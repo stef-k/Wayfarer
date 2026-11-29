@@ -160,7 +160,7 @@ def qualify_removal(journey):
     journey.start_proxy()
     old = configuration(journey)
     # Both candidates share the source migration inventory; the target adds only the fixture DDL.
-    source = json.loads((journey.release_bundle / 'release.json').read_text())
+    source = json.loads(journey.host('cat', str(journey.release_bundle / 'release.json')).stdout)
     assert old['Mode'] == 'external'
     v4_ingress = '20261129120000_SegmentProviderDurationBasis' in source['Application']['Migrations']
     authority = authority_snapshot(journey)
