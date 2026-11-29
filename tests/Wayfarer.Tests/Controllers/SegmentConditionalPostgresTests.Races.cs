@@ -2,10 +2,12 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using Wayfarer.Models.Dtos.Editor;
+using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Models;
 using Wayfarer.Tests.Infrastructure;
 using Xunit;
@@ -121,9 +123,14 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var app = await StartAsync(db, probe);
         using var web = await WebAsync(app, graph.UserId);
         var regionUrl = $"/api/trips/{graph.TripId}/editor/regions/{graph.SourceId}";
-        using var previewResponse = await web.PostAsJsonAsync(regionUrl + "/deletion-preview", new { places = "delete", areas = "keep" });
+        using var previewResponse = await web.PostAsJsonAsync(regionUrl + "/deletion-preview?contract=" + TripMetadataIdentity.StructureVersion, new { places = "delete", areas = "keep" });
         Assert.Equal(HttpStatusCode.OK, previewResponse.StatusCode);
         var preview = (await previewResponse.Content.ReadFromJsonAsync<RegionDeletionPreviewDto>())!;
+        var identity = new TripMetadataIdentity(TripMetadataIdentity.StructureVersion, graph.UserId, "web", "region-delete",
+            graph.TripId, "", Guid.Empty, default) { Target = new("region", graph.SourceId) };
+        var choices = JsonSerializer.Serialize(new { places = "delete", areas = "keep", confirmationToken = preview.Confirmation.Token });
+        // Issue before blocking the Segment so the race observes the two domain writers.
+        var delete = await TripMetadataReceiptHttp.PrepareTypedAsync(web, identity, HttpMethod.Post, regionUrl + "/deletion/receipt", choices);
         await using var blocker = fixture.CreateContext();
         await using var transaction = await blocker.Database.BeginTransactionAsync();
         await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.\"Segments\" WHERE \"Id\" = {segmentId} FOR UPDATE");
@@ -133,13 +140,14 @@ public sealed partial class SegmentConditionalPostgresTests
         try
         {
             await WaitForLockAsync(probe, 0);
-            deletion = web.PostAsJsonAsync(regionUrl + "/deletion", new { places = "delete", areas = "keep", confirmationToken = preview.Confirmation.Token });
+            deletion = delete();
             await WaitForLockAsync(probe, 1);
             await transaction.CommitAsync();
             using var saved = await notes.WaitAsync(TimeSpan.FromSeconds(10));
             using var rejected = await deletion.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+            var refusal = await TripMetadataReceiptHttp.ReadStructureEvidenceAsync(rejected, HttpStatusCode.Conflict, "terminalUnapplied");
+            Assert.Equal("region-deletion-preview-stale", refusal.GetProperty("code").GetString());
             await using var verify = fixture.CreateContext();
             Assert.Equal("Protected newer notes", (await verify.Segments.FindAsync(segmentId))!.Notes);
             Assert.True(await verify.Regions.AnyAsync(r => r.Id == graph.SourceId));

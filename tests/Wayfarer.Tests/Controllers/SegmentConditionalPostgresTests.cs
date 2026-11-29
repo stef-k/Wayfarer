@@ -125,12 +125,13 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
             services.AddSingleton(Mock.Of<ITripEditorGeocodeSearchService>());
         });
 
-    /// <summary>Installs the real User-role cookie and matching antiforgery pair.</summary>
+    /// <summary>Installs the real User-role cookie, antiforgery pair and current Web dispatch version.</summary>
     private static async Task<HttpClient> WebAsync(WebApplication app, string userId)
     {
         var client = app.GetTestClient();
         UserConnectionTokenHttpTests.Cookie(client, app.Services, userId);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Dispatch", "3");
         return client;
     }
 

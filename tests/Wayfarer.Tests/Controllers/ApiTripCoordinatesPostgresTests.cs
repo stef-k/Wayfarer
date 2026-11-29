@@ -12,6 +12,7 @@ using Moq;
 using NetTopologySuite.Geometries;
 using Wayfarer.Models;
 using Wayfarer.Services;
+using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Infrastructure;
 using Wayfarer.Util;
 using Xunit;
@@ -37,6 +38,7 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         var warmup = new Mock<ICacheWarmupScheduler>();
         await using var app = await IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
+            services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(new ManagedImportTestScope.Contexts(fixture));
             services.AddScoped(_ =>
             {
                 var context = fixture.CreateContext();
@@ -60,81 +62,91 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
             .Where(item => item.TripId == original.Region.TripId)
             .Select(item => new { id = item.Id, displayOrder = item.DisplayOrder, isCanonical = item.Name == "Unassigned Places" })
             .ToArrayAsync();
-        string? placePayload = null;
-        if (action == "update-place")
+        using var response = await SendInvalidCoordinatesAsync(client, original, action, regions);
+        switch (action)
         {
-            // Establish an otherwise valid combined intent, then change only its coordinate at apply.
-            var intent = JsonSerializer.SerializeToNode(new
-            {
-                expected = new { regionId = original.Place.RegionId, name = original.Place.Name,
-                    notesHtml = original.Place.Notes, location = new { latitude = 37, longitude = 23 } },
-                changes = new { name = "Changed", notesHtml = "Changed", location = new { latitude = 10, longitude = 10 } }
-            })!;
-            using var prepare = await client.PostAsJsonAsync($"/api/trips/{original.Region.TripId}/editor/places/{original.Place.Id}/prepare", intent);
-            Assert.True(prepare.StatusCode == HttpStatusCode.OK, await prepare.Content.ReadAsStringAsync());
-            var preview = await prepare.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.True(preview.GetProperty("requiresReview").GetBoolean());
-            intent["conditionToken"] = preview.GetProperty("conditionToken").GetString();
-            intent["reviewed"] = true;
-            intent["changes"]!["location"]!["longitude"] = "NaN";
-            placePayload = intent.ToJsonString();
-        }
-        var (method, url, payload) = action switch
-        {
-            "create-place" => (HttpMethod.Post, $"/api/trips/{original.Region.TripId}/conditional/places",
-                JsonSerializer.Serialize(new
-                {
-                    expected = new { regionId = (Guid?)null, places = Array.Empty<object>(), regions },
-                    value = new { regionId = (Guid?)null, name = "Changed", notes = "Changed",
-                        location = new { latitude = "NaN", longitude = 10 }, iconName = "changed", markerColor = "changed" }
-                })),
-            "update-place" => (HttpMethod.Put, $"/api/trips/{original.Region.TripId}/editor/places/{original.Place.Id}", placePayload!),
-            "create-region" => (HttpMethod.Post, $"/api/trips/{original.Region.TripId}/editor/regions/conditional",
-                JsonSerializer.Serialize(new
-                {
-                    expected = new { regions },
-                    value = new { name = "Changed", notesHtml = "Changed", coverImage = new { rawUrl = "https://example.test/changed.jpg" },
-                        center = new { latitude = "NaN", longitude = 10 } }
-                })),
-            "update-region" => (HttpMethod.Patch, $"/api/trips/{original.Region.TripId}/editor/regions/{original.Region.Id}/conditional",
-                JsonSerializer.Serialize(new
-                {
-                    expected = new { name = original.Region.Name, notesHtml = RichNotes.Normalize(original.Region.Notes),
-                        coverImage = new { rawUrl = original.Region.CoverImageUrl },
-                        center = new { latitude = original.Region.Center!.Y, longitude = original.Region.Center.X } },
-                    changes = new { name = "Changed", notesHtml = "Changed", coverImage = new { rawUrl = "https://example.test/changed.jpg" },
-                        center = new { latitude = 10, longitude = "NaN" } }
-                })),
-            "retired-update-region" => (HttpMethod.Put, $"/api/trips/regions/{original.Region.Id}",
-                """{"name":"Changed","notes":"Changed","coverImageUrl":"changed","centerLatitude":10,"centerLongitude":"NaN"}"""),
-            _ => throw new ArgumentOutOfRangeException(nameof(action))
-        };
-        using var request = new HttpRequestMessage(method, url) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
-
-        using var response = await client.SendAsync(request);
-
-        if (action == "retired-update-region")
-        {
-            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-            var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.Equal("mutation-originals-required", problem.GetProperty("code").GetString());
-        }
-        else
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
-            var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
-            Assert.NotNull(problem);
-            Assert.Equal("mutation-request-invalid", problem.Extensions["code"]?.ToString());
-            var error = Assert.Single(problem.Errors);
-            Assert.Equal(action == "create-region" ? "center.latitude" : action == "update-region" ? "center.longitude" : "request", error.Key);
-            Assert.Equal(action == "create-place" ? "location requires a finite WGS84 coordinate pair."
-                : action == "update-place" ? "Complete original evidence and valid operation fields are required."
-                : action == "update-region" ? "The coordinate must be finite and between -180 and 180." : "The field must be a finite number.",
-                Assert.Single(error.Value));
+            case "retired-update-region":
+                Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.Equal("mutation-originals-required", problem.GetProperty("code").GetString());
+                break;
+            case "create-place":
+                Assert.True(response.StatusCode == HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+                var validation = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
+                Assert.NotNull(validation);
+                Assert.Equal("mutation-request-invalid", validation.Extensions["code"]?.ToString());
+                var error = Assert.Single(validation.Errors);
+                Assert.Equal("request", error.Key);
+                Assert.Equal("location requires a finite WGS84 coordinate pair.", Assert.Single(error.Value));
+                break;
+            default:
+                var refusal = await TripMetadataReceiptHttp.ReadStructureEvidenceAsync(response, HttpStatusCode.BadRequest, "terminalUnapplied");
+                Assert.Equal("mutation-request-invalid", refusal.GetProperty("code").GetString());
+                Assert.False(refusal.GetProperty("futureEffects").GetBoolean());
+                Assert.False(refusal.TryGetProperty("result", out _));
+                break;
         }
         await AssertUnchangedAsync(original);
         Assert.Equal(0, saves);
         warmup.Verify(item => item.ScheduleWarmupAsync(It.IsAny<Guid>(), It.IsAny<bool>()), Times.Never);
+    }
+
+    /// <summary>Sends the original NaN witnesses to their respective bearer or protected Web owners.</summary>
+    private static Task<HttpResponseMessage> SendInvalidCoordinatesAsync(HttpClient client, CoordinateSeed original, string action, object regions)
+    {
+        var region = original.Region;
+        var api = $"/api/trips/{region.TripId}";
+        return action switch
+        {
+            "create-place" => client.PostAsJsonAsync(api + "/conditional/places", new
+            {
+                expected = new { regionId = (Guid?)null, places = Array.Empty<object>(), regions },
+                value = new { regionId = (Guid?)null, name = "Changed", notes = "Changed",
+                    location = new { latitude = "NaN", longitude = 10 }, iconName = "changed", markerColor = "changed" }
+            }),
+            "update-place" => ApplyInvalidPlaceSaveAsync(client, original),
+            "create-region" => TripMetadataReceiptHttp.DispatchWebStructureAsync(client, region.UserId, region.TripId,
+                new("trip", region.TripId), "region-create", HttpMethod.Post, api + "/editor/regions/conditional/receipt", new
+                {
+                    expected = new { regions },
+                    value = new { name = "Changed", notesHtml = "Changed", coverImage = new { rawUrl = "https://example.test/changed.jpg" },
+                        center = new { latitude = "NaN", longitude = 10 } }
+                }),
+            "update-region" => TripMetadataReceiptHttp.DispatchWebStructureAsync(client, region.UserId, region.TripId,
+                new("region", region.Id), "region-fields", HttpMethod.Patch, api + $"/editor/regions/{region.Id}/conditional/receipt", new
+                {
+                    expected = new { name = region.Name, notesHtml = RichNotes.Normalize(region.Notes),
+                        coverImage = new { rawUrl = region.CoverImageUrl },
+                        center = new { latitude = region.Center!.Y, longitude = region.Center.X } },
+                    changes = new { name = "Changed", notesHtml = "Changed", coverImage = new { rawUrl = "https://example.test/changed.jpg" },
+                        center = new { latitude = 10, longitude = "NaN" } }
+                }),
+            "retired-update-region" => client.PutAsync($"/api/trips/regions/{region.Id}",
+                new StringContent("""{"name":"Changed","notes":"Changed","coverImageUrl":"changed","centerLatitude":10,"centerLongitude":"NaN"}""",
+                    Encoding.UTF8, "application/json")),
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        };
+    }
+
+    /// <summary>Reviews valid combined intent and changes only one coordinate before the protected apply.</summary>
+    private static async Task<HttpResponseMessage> ApplyInvalidPlaceSaveAsync(HttpClient client, CoordinateSeed original)
+    {
+        var place = original.Place;
+        var region = original.Region;
+        var path = $"/api/trips/{region.TripId}/editor/places/{place.Id}";
+        var expected = new { regionId = place.RegionId, name = place.Name, notesHtml = place.Notes,
+            location = new { latitude = 37, longitude = 23 } };
+        using var prepare = await client.PostAsJsonAsync(path + "/prepare",
+            new { expected, changes = new { name = "Changed", notesHtml = "Changed", location = new { latitude = 10, longitude = 10 } } });
+        Assert.True(prepare.IsSuccessStatusCode, await prepare.Content.ReadAsStringAsync());
+        var preview = await prepare.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(preview.GetProperty("requiresReview").GetBoolean());
+        return await TripMetadataReceiptHttp.DispatchWebStructureAsync(client, region.UserId, region.TripId,
+            new("place", place.Id), "place-save", HttpMethod.Put, path + "/receipt", new
+            {
+                expected, changes = new { name = "Changed", notesHtml = "Changed", location = new { latitude = 10, longitude = "NaN" } },
+                conditionToken = preview.GetProperty("conditionToken").GetString(), reviewed = true
+            });
     }
 
     /// <summary>Null creates remain unlocated; scalar omission and reviewed unchanged coordinates preserve location/provenance.</summary>
@@ -146,6 +158,7 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         await using var app = await IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
             services.AddScoped(_ => fixture.CreateContext());
+            services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(new ManagedImportTestScope.Contexts(fixture));
             services.AddSingleton(Mock.Of<ICacheWarmupScheduler>());
             services.AddSingleton(Mock.Of<IWebHostEnvironment>(environment => environment.WebRootPath == Directory.GetCurrentDirectory()));
             services.AddSingleton(Mock.Of<ITripMapThumbnailGenerator>());
@@ -160,42 +173,21 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         var regions = await db.Regions.AsNoTracking().Where(item => item.TripId == original.Region.TripId)
             .Select(item => new { id = item.Id, displayOrder = item.DisplayOrder, isCanonical = item.Name == "Unassigned Places" })
             .ToArrayAsync();
-        using var regionResponse = await web.PostAsJsonAsync($"/api/trips/{original.Region.TripId}/editor/regions/conditional",
+        var tripId = original.Region.TripId;
+        using var regionResponse = await TripMetadataReceiptHttp.DispatchWebStructureAsync(web, original.Region.UserId, tripId,
+            new("trip", tripId), "region-create", HttpMethod.Post, $"/api/trips/{tripId}/editor/regions/conditional/receipt",
             new { expected = new { regions }, value = new { name = "Optional", notesHtml = (string?)null, coverImage = (object?)null, center = (object?)null } });
-        Assert.True(regionResponse.StatusCode == HttpStatusCode.OK, await regionResponse.Content.ReadAsStringAsync());
-        using var regionDocument = JsonDocument.Parse(await regionResponse.Content.ReadAsStringAsync());
-        Assert.True(regionDocument.RootElement.GetProperty("success").GetBoolean());
-        var createdRegion = regionDocument.RootElement.GetProperty("data");
-        var createdRegionId = createdRegion.GetProperty("id").GetGuid();
-        Assert.Equal(JsonValueKind.Null, createdRegion.GetProperty("center").ValueKind);
-        var places = await db.Places.AsNoTracking().Where(item => item.RegionId == original.Region.Id)
-            .Select(item => new { id = item.Id, displayOrder = item.DisplayOrder }).ToArrayAsync();
-        using var placeResponse = await client.PostAsJsonAsync($"/api/trips/{original.Region.TripId}/conditional/places",
-            new { expected = new { regionId = original.Region.Id, places },
-                value = new { regionId = original.Region.Id, name = "Optional", notes = (string?)null, location = (object?)null, iconName = "", markerColor = "" } });
-        Assert.Equal(HttpStatusCode.OK, placeResponse.StatusCode);
-        Assert.Equal("application/json", placeResponse.Content.Headers.ContentType?.MediaType);
-        using var placeDocument = JsonDocument.Parse(await placeResponse.Content.ReadAsStringAsync());
-        var createdPlace = AssertCreatedPlaceShape(placeDocument.RootElement);
-        Assert.Equal(original.Region.TripId, placeDocument.RootElement.GetProperty("tripId").GetGuid());
-        Assert.Equal(JsonValueKind.Null, placeDocument.RootElement.GetProperty("createdFallback").ValueKind);
-        var createdId = createdPlace.GetProperty("id").GetGuid();
-        Assert.NotEqual(Guid.Empty, createdId);
-        Assert.Equal("Optional", createdPlace.GetProperty("name").GetString());
-        Assert.Equal(3, createdPlace.GetProperty("displayOrder").GetInt32());
-        Assert.Equal("marker", createdPlace.GetProperty("iconName").GetString());
-        Assert.Equal("bg-blue", createdPlace.GetProperty("markerColor").GetString());
-        foreach (var field in new[] { "notes", "address", "resolvedFeatureName", "resolvedFeatureType", "location" })
-            Assert.Equal(JsonValueKind.Null, createdPlace.GetProperty(field).ValueKind);
+        var createdRegionId = (await TripMetadataReceiptHttp.StructureResultAsync(regionResponse)).GetProperty("id").GetGuid();
+        var createdId = await CreateUnlocatedBearerPlaceAsync(client, db, original.Region);
 
-        using var placeUpdate = await web.PatchAsJsonAsync($"/api/trips/{original.Region.TripId}/editor/places/{original.Place.Id}/conditional",
-            new { expected = new { regionId = original.Place.RegionId, name = original.Place.Name, notesHtml = original.Place.Notes },
-                changes = new { name = "Partial", notesHtml = "<p>Partial <strong>rich</strong></p><script>alert('x')</script>" } });
-        Assert.Equal(HttpStatusCode.OK, placeUpdate.StatusCode);
-        Assert.Equal("application/json", placeUpdate.Content.Headers.ContentType?.MediaType);
-        using var updateDocument = JsonDocument.Parse(await placeUpdate.Content.ReadAsStringAsync());
-        var updatedPlace = AssertEditorPlaceShape(updateDocument.RootElement);
-        Assert.Equal(original.Place.Id, updatedPlace.GetProperty("id").GetGuid());
+        using var placeUpdate = await PatchWebPlaceAsync(web, original.Region, original.Place.Id,
+            new { regionId = original.Place.RegionId, name = original.Place.Name, notesHtml = original.Place.Notes },
+            new { name = "Partial", notesHtml = "<p>Partial <strong>rich</strong></p><script>alert('x')</script>" });
+        Assert.Equal(original.Place.Id, (await TripMetadataReceiptHttp.StructureResultAsync(placeUpdate)).GetProperty("id").GetGuid());
+        var editor = await web.GetFromJsonAsync<JsonElement>($"/api/trips/{tripId}/editor");
+        Assert.Equal(JsonValueKind.Null,
+            editor.GetProperty("regionsById").GetProperty(createdRegionId.ToString()).GetProperty("center").ValueKind);
+        var updatedPlace = AssertEditorPlaceShape(editor, original.Place.Id);
         Assert.Equal("Partial", updatedPlace.GetProperty("name").GetString());
         Assert.Equal("<p>Partial <strong>rich</strong></p>", updatedPlace.GetProperty("notesHtml").GetString());
         Assert.Equal(1, updatedPlace.GetProperty("displayOrder").GetInt32());
@@ -208,7 +200,60 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         Assert.Equal(37d, coordinates.GetProperty("latitude").GetDouble());
         Assert.Equal(23d, coordinates.GetProperty("longitude").GetDouble());
 
-        // An explicit unchanged pair uses structural preparation; null is not an old-client partial coordinate command.
+        await AssertReviewedUnchangedCoordinatesAsync(client, original, coordinates);
+
+        // Metadata-only updates preserve absent positions and omitted nullable Notes/Address without coercion (#853 Slice 2).
+        using var absentUpdate = await PatchWebPlaceAsync(web, original.Region, createdId,
+            new { regionId = original.Region.Id, name = "Optional" }, new { name = "Optional edited" });
+        Assert.Equal(createdId, (await TripMetadataReceiptHttp.StructureResultAsync(absentUpdate)).GetProperty("id").GetGuid());
+        editor = await web.GetFromJsonAsync<JsonElement>($"/api/trips/{tripId}/editor");
+        var absentPlace = AssertEditorPlaceShape(editor, createdId);
+        Assert.Equal("Optional edited", absentPlace.GetProperty("name").GetString());
+        Assert.Equal("", absentPlace.GetProperty("notesHtml").GetString());
+        Assert.Equal("", absentPlace.GetProperty("address").GetString());
+        Assert.Equal(JsonValueKind.Null, absentPlace.GetProperty("originalValues").GetProperty("notesHtml").ValueKind);
+        Assert.Equal(JsonValueKind.Null, absentPlace.GetProperty("originalValues").GetProperty("address").ValueKind);
+        Assert.Equal(3, absentPlace.GetProperty("displayOrder").GetInt32());
+        Assert.Equal("marker", absentPlace.GetProperty("iconName").GetString());
+        Assert.Equal("bg-blue", absentPlace.GetProperty("markerColor").GetString());
+        foreach (var field in new[] { "resolvedFeatureName", "resolvedFeatureType", "location" })
+            Assert.Equal(JsonValueKind.Null, absentPlace.GetProperty(field).ValueKind);
+        // A Notes-only Web edit supplies its genuine original and omits center intent to preserve the stored pair.
+        using var regionUpdate = await TripMetadataReceiptHttp.DispatchWebStructureAsync(web, original.Region.UserId, tripId,
+            new("region", original.Region.Id), "region-fields", HttpMethod.Patch, $"/api/trips/{tripId}/editor/regions/{original.Region.Id}/conditional/receipt",
+            new { expected = new { notesHtml = RichNotes.Normalize(original.Region.Notes) }, changes = new { notesHtml = "Partial" } });
+        Assert.Equal(original.Region.Id, (await TripMetadataReceiptHttp.StructureResultAsync(regionUpdate)).GetProperty("id").GetGuid());
+        await AssertOptionalCoordinatesPersistedAsync(original, createdRegionId, createdId);
+    }
+
+    /// <summary>Checks the established bearer creation envelope and defaults for an explicitly unlocated Place.</summary>
+    private static async Task<Guid> CreateUnlocatedBearerPlaceAsync(HttpClient client, ApplicationDbContext db, Region region)
+    {
+        var places = await db.Places.AsNoTracking().Where(item => item.RegionId == region.Id)
+            .Select(item => new { id = item.Id, displayOrder = item.DisplayOrder }).ToArrayAsync();
+        using var placeResponse = await client.PostAsJsonAsync($"/api/trips/{region.TripId}/conditional/places",
+            new { expected = new { regionId = region.Id, places },
+                value = new { regionId = region.Id, name = "Optional", notes = (string?)null, location = (object?)null, iconName = "", markerColor = "" } });
+        Assert.Equal(HttpStatusCode.OK, placeResponse.StatusCode);
+        Assert.Equal("application/json", placeResponse.Content.Headers.ContentType?.MediaType);
+        using var placeDocument = JsonDocument.Parse(await placeResponse.Content.ReadAsStringAsync());
+        var createdPlace = AssertCreatedPlaceShape(placeDocument.RootElement);
+        Assert.Equal(region.TripId, placeDocument.RootElement.GetProperty("tripId").GetGuid());
+        Assert.Equal(JsonValueKind.Null, placeDocument.RootElement.GetProperty("createdFallback").ValueKind);
+        var createdId = createdPlace.GetProperty("id").GetGuid();
+        Assert.NotEqual(Guid.Empty, createdId);
+        Assert.Equal("Optional", createdPlace.GetProperty("name").GetString());
+        Assert.Equal(3, createdPlace.GetProperty("displayOrder").GetInt32());
+        Assert.Equal("marker", createdPlace.GetProperty("iconName").GetString());
+        Assert.Equal("bg-blue", createdPlace.GetProperty("markerColor").GetString());
+        foreach (var field in new[] { "notes", "address", "resolvedFeatureName", "resolvedFeatureType", "location" })
+            Assert.Equal(JsonValueKind.Null, createdPlace.GetProperty(field).ValueKind);
+        return createdId;
+    }
+
+    /// <summary>Applies a reviewed unchanged pair through the retained bearer coordinate writer.</summary>
+    private static async Task AssertReviewedUnchangedCoordinatesAsync(HttpClient client, CoordinateSeed original, JsonElement coordinates)
+    {
         var coordinatePath = $"/api/trips/{original.Region.TripId}/conditional/places/{original.Place.Id}/coordinates";
         var coordinateIntent = new Dictionary<string, object?>
         {
@@ -226,29 +271,11 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         var applied = await unchanged.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(applied.GetProperty("applied").GetBoolean());
         Assert.Equal(coordinates.GetRawText(), applied.GetProperty("data").GetProperty("location").GetRawText());
+    }
 
-        // Metadata-only updates preserve absent positions and omitted nullable Notes/Address without coercion (#853 Slice 2).
-        using var absentUpdate = await web.PatchAsJsonAsync($"/api/trips/{original.Region.TripId}/editor/places/{createdId}/conditional",
-            new { expected = new { regionId = original.Region.Id, name = "Optional" }, changes = new { name = "Optional edited" } });
-        Assert.Equal(HttpStatusCode.OK, absentUpdate.StatusCode);
-        Assert.Equal("application/json", absentUpdate.Content.Headers.ContentType?.MediaType);
-        using var absentDocument = JsonDocument.Parse(await absentUpdate.Content.ReadAsStringAsync());
-        var absentPlace = AssertEditorPlaceShape(absentDocument.RootElement);
-        Assert.Equal(createdId, absentPlace.GetProperty("id").GetGuid());
-        Assert.Equal("Optional edited", absentPlace.GetProperty("name").GetString());
-        Assert.Equal("", absentPlace.GetProperty("notesHtml").GetString());
-        Assert.Equal("", absentPlace.GetProperty("address").GetString());
-        Assert.Equal(JsonValueKind.Null, absentPlace.GetProperty("originalValues").GetProperty("notesHtml").ValueKind);
-        Assert.Equal(JsonValueKind.Null, absentPlace.GetProperty("originalValues").GetProperty("address").ValueKind);
-        Assert.Equal(3, absentPlace.GetProperty("displayOrder").GetInt32());
-        Assert.Equal("marker", absentPlace.GetProperty("iconName").GetString());
-        Assert.Equal("bg-blue", absentPlace.GetProperty("markerColor").GetString());
-        foreach (var field in new[] { "resolvedFeatureName", "resolvedFeatureType", "location" })
-            Assert.Equal(JsonValueKind.Null, absentPlace.GetProperty(field).ValueKind);
-        // A Notes-only Web edit supplies its genuine original and omits center intent to preserve the stored pair.
-        using var regionUpdate = await web.PatchAsJsonAsync($"/api/trips/{original.Region.TripId}/editor/regions/{original.Region.Id}/conditional",
-            new { expected = new { notesHtml = RichNotes.Normalize(original.Region.Notes) }, changes = new { notesHtml = "Partial" } });
-        Assert.Equal(HttpStatusCode.OK, regionUpdate.StatusCode);
+    /// <summary>Reads the final stored coordinates, omitted values and enrichment tuple through a fresh context.</summary>
+    private async Task AssertOptionalCoordinatesPersistedAsync(CoordinateSeed original, Guid createdRegionId, Guid createdId)
+    {
         await using var verify = fixture.CreateContext();
         var place = await verify.Places.SingleAsync(item => item.Id == original.Place.Id);
         var unlocated = await verify.Places.SingleAsync(item => item.Id == createdId);
@@ -317,15 +344,12 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         UserConnectionTokenHttpTests.Cookie(client, app.Services, original.Region.UserId);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
 
-        using var response = await client.PatchAsJsonAsync($"/api/trips/{original.Region.TripId}/editor/places/{historical.Id}/conditional",
-            new { expected = new { regionId = historical.RegionId, name = historical.Name, notesHtml = historical.Notes },
-                changes = new { name = "Historical edited", notesHtml = "<p>Updated <strong>history</strong></p><script>alert('x')</script>" } });
-
-        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var place = AssertEditorPlaceShape(document.RootElement);
-        Assert.Equal(historical.Id, place.GetProperty("id").GetGuid());
+        using var response = await PatchWebPlaceAsync(client, original.Region, historical.Id,
+            new { regionId = historical.RegionId, name = historical.Name, notesHtml = historical.Notes },
+            new { name = "Historical edited", notesHtml = "<p>Updated <strong>history</strong></p><script>alert('x')</script>" });
+        Assert.Equal(historical.Id, (await TripMetadataReceiptHttp.StructureResultAsync(response)).GetProperty("id").GetGuid());
+        var editor = await client.GetFromJsonAsync<JsonElement>($"/api/trips/{original.Region.TripId}/editor");
+        var place = AssertEditorPlaceShape(editor, historical.Id);
         Assert.Equal("Historical edited", place.GetProperty("name").GetString());
         Assert.Equal("<p>Updated <strong>history</strong></p>", place.GetProperty("notesHtml").GetString());
         Assert.Equal(3, place.GetProperty("displayOrder").GetInt32());
@@ -355,18 +379,20 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         Assert.Equal(JsonValueKind.Null, place.GetProperty("location").ValueKind);
     }
 
-    /// <summary>Checks the authenticated owner Web projection, including private Planning and identical affected Place.</summary>
-    private static JsonElement AssertEditorPlaceShape(JsonElement root)
+    /// <summary>Writes selected Place fields through the typed owner without a coordinate selection.</summary>
+    private static Task<HttpResponseMessage> PatchWebPlaceAsync(HttpClient client, Region region, Guid placeId, object expected, object changes) =>
+        TripMetadataReceiptHttp.DispatchWebStructureAsync(client, region.UserId, region.TripId, new("place", placeId), "place-fields",
+            HttpMethod.Patch, $"/api/trips/{region.TripId}/editor/places/{placeId}/conditional/receipt", new { expected, changes });
+
+    /// <summary>Checks the authenticated editor Place projection, including the private Planning fields.</summary>
+    private static JsonElement AssertEditorPlaceShape(JsonElement editor, Guid placeId)
     {
-        Assert.Equal(new[] { "affected", "data", "deletedIds", "success", "warnings" },
-            root.EnumerateObject().Select(item => item.Name).Order());
-        Assert.True(root.GetProperty("success").GetBoolean());
-        var place = root.GetProperty("data");
+        var place = editor.GetProperty("placesById").GetProperty(placeId.ToString());
         Assert.Equal(new[] { "id", "tripId", "regionId", "name", "notesHtml", "address", "resolvedFeatureName",
             "resolvedFeatureType", "location", "iconName", "markerColor", "displayOrder", "visitSummary", "capabilities", "originalValues",
             "planning", "planningDiagnostics" }.Order(),
             place.EnumerateObject().Select(item => item.Name).Order());
-        Assert.Equal(place.GetRawText(), Assert.Single(root.GetProperty("affected").GetProperty("places").EnumerateArray()).GetRawText());
+        Assert.Equal(placeId, place.GetProperty("id").GetGuid());
         return place;
     }
 

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -53,6 +54,75 @@ internal static class TripMetadataReceiptHttp
         if (body != null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         return await client.SendAsync(request);
     }
+
+    /// <summary>Issues a permit on the exact route with the frozen eight-frame digest.</summary>
+    internal static async Task<JsonElement> IssueTypedAsync(HttpClient client, TripMetadataIdentity identity, string route, string body)
+    {
+        using var response = await IssueTypedResponseAsync(client, identity, route, body);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    /// <summary>Routes a Web regression request through the typed contract, retaining issuance refusals for assertions.</summary>
+    internal static async Task<HttpResponseMessage> DispatchTypedAsync(HttpClient client, TripMetadataIdentity identity,
+        HttpMethod method, string route, string payload)
+    {
+        var body = MarkTypedBody(identity.Contract, payload);
+        var issuance = await IssueTypedResponseAsync(client, identity, route, body);
+        if (!issuance.IsSuccessStatusCode) return issuance;
+        using (issuance)
+            return await SendAsync(client, method, route, await issuance.Content.ReadFromJsonAsync<JsonElement>(), body);
+    }
+
+    /// <summary>Dispatches the current cookie route with its exact typed target and original JSON.</summary>
+    internal static Task<HttpResponseMessage> DispatchWebStructureAsync(HttpClient client, string userId, Guid tripId,
+        TripReceiptTarget target, string kind, HttpMethod method, string route, object payload) =>
+        DispatchTypedAsync(client, new(TripMetadataIdentity.StructureVersion, userId, "web", kind, tripId, "", Guid.Empty, default)
+            { Target = target }, method, route, JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
+
+    /// <summary>Reads a typed result or refusal and checks that the response came from the receipt owner.</summary>
+    internal static async Task<JsonElement> ReadStructureEvidenceAsync(HttpResponseMessage response, HttpStatusCode status, string state)
+    {
+        Assert.True(response.StatusCode == status, $"Expected {status}, received {response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        Assert.True(response.Headers.CacheControl is { Private: true, NoStore: true });
+        var receipt = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(TripMetadataIdentity.StructureVersion, receipt.GetProperty("contract").GetString());
+        Assert.Equal(state, receipt.GetProperty("state").GetString());
+        return receipt;
+    }
+
+    /// <summary>Reads the committed effect projection of an applied typed write.</summary>
+    internal static async Task<JsonElement> StructureResultAsync(HttpResponseMessage response) =>
+        (await ReadStructureEvidenceAsync(response, HttpStatusCode.OK, "applied")).GetProperty("result");
+
+    /// <summary>Confirms a protected Web Region deletion using only the reviewed choices and token.</summary>
+    internal static Task<HttpResponseMessage> DispatchRegionDeletionAsync(HttpClient client, string userId, Guid tripId, Guid regionId, object choices)
+    {
+        var identity = new TripMetadataIdentity(TripMetadataIdentity.StructureVersion, userId, "web", "region-delete",
+            tripId, "", Guid.Empty, default) { Target = new("region", regionId) };
+        return DispatchTypedAsync(client, identity, HttpMethod.Post,
+            $"/api/trips/{tripId}/editor/regions/{regionId}/deletion/receipt", JsonSerializer.Serialize(choices));
+    }
+
+    /// <summary>Captures issuance before a race test installs its separate domain-row blocker.</summary>
+    internal static async Task<Func<Task<HttpResponseMessage>>> PrepareTypedAsync(HttpClient client, TripMetadataIdentity identity,
+        HttpMethod method, string route, string payload)
+    {
+        var body = MarkTypedBody(identity.Contract, payload);
+        var permit = await IssueTypedAsync(client, identity, route, body);
+        return () => SendAsync(client, method, route, permit, body);
+    }
+
+    /// <summary>Prepends the contract marker while preserving all fixture bytes, including duplicated names.</summary>
+    private static string MarkTypedBody(string contract, string payload) =>
+        "{\"receiptContract\":\"" + contract + "\"" + (payload == "{}" ? "}" : "," + payload[1..]);
+
+    /// <summary>Hashes validated or deliberately malformed fixture bytes exactly as sent.</summary>
+    private static Task<HttpResponseMessage> IssueTypedResponseAsync(HttpClient client, TripMetadataIdentity identity, string route, string body) =>
+        client.PostAsJsonAsync(route + "/operations", new
+        {
+            contract = identity.Contract, requestDigest = identity.StructureDigest(Encoding.UTF8.GetBytes(body))
+        });
 
     /// <summary>Checks complete correlation independently of the current Trip.</summary>
     internal static async Task<JsonElement> EvidenceAsync(HttpResponseMessage reply, JsonElement permit, string state, int status = 200)

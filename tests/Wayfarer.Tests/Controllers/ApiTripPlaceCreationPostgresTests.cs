@@ -37,25 +37,36 @@ public sealed class ApiTripPlaceCreationPostgresTests(PostgresImportTestFixture 
         using var client = await ClientAsync(app, region.UserId, web);
         var regions = await RegionOriginalsAsync(region.TripId);
         var before = await FootprintAsync(region.UserId);
-        using var createRegion = await client.PostAsJsonAsync(RegionUrl(region, web), new { expected = new { regions }, value = RegionValue(web) });
+        var regionBody = new { expected = new { regions }, value = RegionValue(web) };
+        using var createRegion = web
+            ? await TripMetadataReceiptHttp.DispatchWebStructureAsync(client, region.UserId, region.TripId,
+                new("trip", region.TripId), "region-create", HttpMethod.Post, RegionUrl(region, true) + "/receipt", regionBody)
+            : await client.PostAsJsonAsync(RegionUrl(region, false), regionBody);
         Assert.True(createRegion.IsSuccessStatusCode, await createRegion.Content.ReadAsStringAsync());
-        var regionReply = await createRegion.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("bd2-1", regionReply.GetProperty("contract").GetString());
-        var regionId = regionReply.GetProperty(web ? "data" : "region").GetProperty("id").GetGuid();
+        var regionReply = web ? await TripMetadataReceiptHttp.StructureResultAsync(createRegion)
+            : await createRegion.Content.ReadFromJsonAsync<JsonElement>();
+        if (!web) Assert.Equal("bd2-1", regionReply.GetProperty("contract").GetString());
+        var regionId = (web ? regionReply : regionReply.GetProperty("region")).GetProperty("id").GetGuid();
         Assert.DoesNotContain(regions, original => original.Id == regionId);
         var places = await PlaceOriginalsAsync(region.Id);
         var originalStamp = await db.Trips.AsNoTracking().Where(t => t.Id == region.TripId).Select(t => t.UpdatedAt).SingleAsync();
-        using var createPlace = await client.PostAsJsonAsync(PlaceUrl(region, web), new { expected = new { regionId = region.Id, places }, value = PlaceValue(web, region.Id) });
+        var placeBody = new { expected = new { regionId = region.Id, places }, value = PlaceValue(web, region.Id) };
+        using var createPlace = web ? await CreateWebPlaceAsync(client, region, placeBody)
+            : await client.PostAsJsonAsync(PlaceUrl(region, false), placeBody);
         Assert.True(createPlace.IsSuccessStatusCode, await createPlace.Content.ReadAsStringAsync());
-        var placeReply = await createPlace.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("bd2-1", placeReply.GetProperty("contract").GetString());
-        var placeId = placeReply.GetProperty(web ? "data" : "place").GetProperty("id").GetGuid();
+        var placeReply = web ? await TripMetadataReceiptHttp.StructureResultAsync(createPlace)
+            : await createPlace.Content.ReadFromJsonAsync<JsonElement>();
+        if (!web) Assert.Equal("bd2-1", placeReply.GetProperty("contract").GetString());
+        var placeId = (web ? placeReply : placeReply.GetProperty("place")).GetProperty("id").GetGuid();
+        var order = placeReply.GetProperty("placeOrder");
         if (web)
         {
-            Assert.Equal(4, placeReply.GetProperty("affected").GetProperty("visitProgress").GetProperty("totalPlaces").GetInt32());
-            Assert.Equal(placeId, placeReply.GetProperty("affected").GetProperty("placeOrdersByRegionId").GetProperty(region.Id.ToString())[2].GetGuid());
+            order = order.GetProperty("items");
+            var editor = await client.GetFromJsonAsync<JsonElement>($"/api/trips/{region.TripId}/editor");
+            Assert.Equal(4, editor.GetProperty("visitProgress").GetProperty("totalPlaces").GetInt32());
+            Assert.Equal(placeId, editor.GetProperty("placeOrderByRegionId").GetProperty(region.Id.ToString())[2].GetGuid());
         }
-        else Assert.Equal(placeId, placeReply.GetProperty("placeOrder")[2].GetProperty("id").GetGuid());
+        Assert.Equal(placeId, order[2].GetProperty("id").GetGuid());
         await using var fresh = fixture.CreateContext();
         var stored = await fresh.Places.SingleAsync(p => p.Id == placeId);
         Assert.Equal((region.Id, "Created Place", 5, "marker", "bg-blue", 0d, 0d),
@@ -124,8 +135,9 @@ public sealed class ApiTripPlaceCreationPostgresTests(PostgresImportTestFixture 
         await db.Regions.Where(r => r.Id == region.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.Notes, "New parent notes"));
         await using var app = await StartAsync(db);
         using var client = await ClientAsync(app, region.UserId, true);
-        using var response = await client.PostAsJsonAsync(PlaceUrl(region, true), new { expected = new { regionId = region.Id, places }, value = PlaceValue(true, region.Id) });
-        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        using var response = await CreateWebPlaceAsync(client, region, new { expected = new { regionId = region.Id, places }, value = PlaceValue(true, region.Id) });
+        var result = await TripMetadataReceiptHttp.StructureResultAsync(response);
+        Assert.Equal(region.Id, result.GetProperty("regionId").GetGuid());
         await using var fresh = fixture.CreateContext();
         Assert.All(await fresh.Places.Where(p => places.Select(x => x.Id).Contains(p.Id)).ToArrayAsync(), p => Assert.Equal("New sibling content", p.Notes));
         Assert.Equal("New parent notes", (await fresh.Regions.FindAsync(region.Id))!.Notes);
@@ -302,6 +314,7 @@ public sealed class ApiTripPlaceCreationPostgresTests(PostgresImportTestFixture 
         return IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
             services.AddScoped(_ => fixture.CreateContext(interceptor == null ? [] : [interceptor]));
+            services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(new ManagedImportTestScope.Contexts(fixture));
             services.AddSingleton(Mock.Of<ICacheWarmupScheduler>());
             services.AddSingleton(Mock.Of<ITripMapThumbnailGenerator>());
             services.AddSingleton(Mock.Of<ITripEditorGeocodeSearchService>());
@@ -322,6 +335,11 @@ public sealed class ApiTripPlaceCreationPostgresTests(PostgresImportTestFixture 
         else client.DefaultRequestHeaders.Authorization = new("Bearer", userId);
         return client;
     }
+
+    /// <summary>Appends through the protected Web owner using the destination as the typed target.</summary>
+    private static Task<HttpResponseMessage> CreateWebPlaceAsync(HttpClient client, Region region, object body) =>
+        TripMetadataReceiptHttp.DispatchWebStructureAsync(client, region.UserId, region.TripId, new("region", region.Id),
+            "place-create", HttpMethod.Post, PlaceUrl(region, true) + "/receipt", body);
 
     private static string RegionUrl(Region region, bool web) => $"/api/trips/{region.TripId}/{(web ? "editor/regions/conditional" : "conditional/regions")}";
     private static string PlaceUrl(Region region, bool web) => $"/api/trips/{region.TripId}/{(web ? $"editor/regions/{region.Id}/places/conditional" : "conditional/places")}";

@@ -1,11 +1,8 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wayfarer.Models;
 using Wayfarer.Areas.Api.Controllers;
@@ -23,51 +20,6 @@ namespace Wayfarer.Tests.Controllers;
 public sealed class TripPlaceAddressCompatibilityTests : TripEditorPlaceControllerTestBase
 {
     private static readonly DateTimeOffset OriginalEnrichedAt = new(2026, 8, 28, 12, 0, 0, TimeSpan.Zero);
-
-    /// <summary>The real authenticated, antiforgery-protected PUT retains its response shape and returns stored metadata.</summary>
-    [Fact]
-    public async Task RoutedEditorPutReturnsCommittedMetadataInExistingEnvelope()
-    {
-        using var db = CreateDbContext();
-        var trip = SeedTripGraph(db, "owner-user");
-        var place = SeedMetadata(trip, "Old address");
-        db.Users.Add(TestDataFixtures.CreateUser(id: "owner-user", username: "Owner", displayName: "Owner"));
-        await db.SaveChangesAsync();
-        await using var app = await IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
-        {
-            // Reuse the existing controller fixture because this host omits startup-only services.
-            services.AddControllers().AddControllersAsServices();
-            services.AddSingleton(BuildController(db));
-        });
-        using var client = app.GetTestClient();
-        var authCookie = IdentityRouteHost.Cookie(app.Services, "owner-user", "User");
-        client.DefaultRequestHeaders.Add("Cookie", authCookie);
-        var token = await IdentityRouteHost.AntiforgeryAsync(client);
-        var antiforgeryCookie = client.DefaultRequestHeaders.GetValues("Cookie").Single();
-        client.DefaultRequestHeaders.Remove("Cookie");
-        client.DefaultRequestHeaders.Add("Cookie", authCookie + "; " + antiforgeryCookie);
-        client.DefaultRequestHeaders.Add("RequestVerificationToken", token);
-
-        var request = new Dictionary<string, object?> { ["expected"] = new { regionId = place.RegionId, address = place.Address },
-            ["changes"] = new { address = "Changed" } };
-        var path = $"/api/trips/{trip.Id}/editor/places/{place.Id}";
-        using var prepare = await client.PostAsJsonAsync(path + "/prepare", request);
-        Assert.Equal(HttpStatusCode.OK, prepare.StatusCode);
-        request["conditionToken"] = (await prepare.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("conditionToken").GetString(); request["reviewed"] = true;
-        using var response = await client.PutAsJsonAsync(path, request);
-
-        var responseBody = await response.Content.ReadAsStringAsync();
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var document = JsonDocument.Parse(responseBody);
-        var root = document.RootElement;
-        Assert.Equal(new[] { "affected", "contract", "data", "deletedIds", "success", "warnings" }, root.EnumerateObject().Select(property => property.Name).Order().ToArray());
-        Assert.True(root.GetProperty("success").GetBoolean());
-        Assert.Equal("Changed", root.GetProperty("data").GetProperty("address").GetString());
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("data").GetProperty("resolvedFeatureName").ValueKind);
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("data").GetProperty("resolvedFeatureType").ValueKind);
-        Assert.Equal(0, root.GetProperty("warnings").GetArrayLength());
-        Assert.Equal("Changed", (await db.Places.AsNoTracking().SingleAsync(item => item.Id == place.Id)).Address);
-    }
 
     /// <summary>Preserves compatible manual/fallback values and clears all provenance when either value changes.</summary>
     [Theory]

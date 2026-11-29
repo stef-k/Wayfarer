@@ -18,6 +18,7 @@ using Wayfarer.Models.Dtos.Editor;
 using Wayfarer.Models.Dtos;
 using Wayfarer.Parsers;
 using Wayfarer.Services;
+using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Infrastructure;
 using Xunit;
 using Wayfarer.Util;
@@ -223,35 +224,64 @@ public sealed class PlanningPostgresTests(PostgresImportTestFixture fixture) : T
         var path = $"/api/trips/{trip.Id}/editor";
         var plan = Plan();
         var request = new { expected = new { parentId = region.Id, planning = (object?)null }, operation = "set", value = plan };
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Dispatch", "3");
         using var csrf = await client.PatchAsJsonAsync($"{path}/planning/place/{place.Id}", request);
         Assert.Equal(HttpStatusCode.BadRequest, csrf.StatusCode);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
-        var previewPath = $"{path}/regions/{region.Id}";
-        using var preview = await client.PostAsJsonAsync(previewPath + "/deletion-preview", new { places = "keep", areas = "keep" });
+        var previewPath = $"{path}/regions/{region.Id}/deletion-preview?contract={TripMetadataIdentity.StructureVersion}";
+        using var preview = await client.PostAsJsonAsync(previewPath, new { places = "keep", areas = "keep" });
         Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
         var original = (await preview.Content.ReadFromJsonAsync<RegionDeletionPreviewDto>())!;
         using var saved = await client.PatchAsJsonAsync($"{path}/planning/place/{place.Id}", request);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-        using var stale = await client.PostAsJsonAsync(previewPath + "/deletion", new { places = "keep", areas = "keep", confirmationToken = original.Confirmation.Token });
-        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
-        using var freshPreview = await client.PostAsJsonAsync(previewPath + "/deletion-preview", new { places = "keep", areas = "keep" });
-        var fresh = (await freshPreview.Content.ReadFromJsonAsync<RegionDeletionPreviewDto>())!;
-        using var kept = await client.PostAsJsonAsync(previewPath + "/deletion", new { places = "keep", areas = "keep", confirmationToken = fresh.Confirmation.Token });
-        Assert.Equal(HttpStatusCode.OK, kept.StatusCode);
+
+        Task<HttpResponseMessage> DeleteRegionAsync(string confirmationToken) =>
+            TripMetadataReceiptHttp.DispatchRegionDeletionAsync(client, trip.UserId, trip.Id, region.Id,
+                new { places = "keep", areas = "keep", confirmationToken });
+
+        using var stale = await DeleteRegionAsync(original.Confirmation.Token);
+        var refusal = await TripMetadataReceiptHttp.ReadStructureEvidenceAsync(stale, HttpStatusCode.Conflict, "terminalUnapplied");
+        Assert.Equal("region-deletion-preview-stale", refusal.GetProperty("code").GetString());
         await using var verify = fixture.CreateContext();
+        Assert.Equal(region.Id, await verify.Places.Where(p => p.Id == place.Id).Select(p => p.RegionId).SingleAsync());
+        Assert.False(await verify.Regions.AnyAsync(r => r.TripId == trip.Id && r.Name == "Unassigned Places"));
+        using var freshPreview = await client.PostAsJsonAsync(previewPath, new { places = "keep", areas = "keep" });
+        Assert.Equal(HttpStatusCode.OK, freshPreview.StatusCode);
+        var fresh = (await freshPreview.Content.ReadFromJsonAsync<RegionDeletionPreviewDto>())!;
+        using var kept = await DeleteRegionAsync(fresh.Confirmation.Token);
+        await TripMetadataReceiptHttp.StructureResultAsync(kept);
         var actual = await verify.Places.AsNoTracking().SingleAsync(p => p.Id == place.Id);
         Assert.NotEqual(region.Id, actual.RegionId);
         Assert.True(PlanningCodec.Equal(plan, actual.Planning));
         var area = await verify.Areas.AsNoTracking().SingleAsync(a => a.Id == region.Areas.Single().Id);
-        using var areaPlan = await client.PatchAsJsonAsync($"{path}/planning/area/{area.Id}", new { expected = new { parentId = area.RegionId, planning = (object?)null }, operation = "set", value = plan });
-        Assert.Equal(HttpStatusCode.OK, areaPlan.StatusCode);
-        using var unreviewed = await client.DeleteAsync($"{path}/areas/{area.Id}");
-        Assert.Equal(HttpStatusCode.Conflict, unreviewed.StatusCode);
-        using var deletionRequest = new HttpRequestMessage(HttpMethod.Delete, $"{path}/areas/{area.Id}")
-        { Content = JsonContent.Create(new { expected = new { parentId = area.RegionId, planning = plan }, operation = "clear" }) };
-        using var reviewed = await client.SendAsync(deletionRequest);
-        Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
+        await DeleteAreaWithPlanningConsentAsync(client, trip, area, plan);
         Assert.False(await verify.Areas.AsNoTracking().AnyAsync(a => a.Id == area.Id));
+    }
+
+    /// <summary>Requires explicit Area deletion consent for the currently stored Planning and sibling originals.</summary>
+    private static async Task DeleteAreaWithPlanningConsentAsync(HttpClient client, Trip trip, Area area, PlanningAggregate plan)
+    {
+        var path = $"/api/trips/{trip.Id}/editor";
+        using var areaPlan = await client.PatchAsJsonAsync($"{path}/planning/area/{area.Id}",
+            new { expected = new { parentId = area.RegionId, planning = (object?)null }, operation = "set", value = plan });
+        Assert.Equal(HttpStatusCode.OK, areaPlan.StatusCode);
+        var areaPath = $"{path}/areas/{area.Id}";
+        Task<HttpResponseMessage> DeleteAsync(object body) =>
+            TripMetadataReceiptHttp.DispatchWebStructureAsync(client, trip.UserId, trip.Id, new("area", area.Id),
+                "area-delete", HttpMethod.Delete, areaPath + "/receipt", body);
+        using var unreviewed = await DeleteAsync(new { });
+        var refusal = await TripMetadataReceiptHttp.ReadStructureEvidenceAsync(unreviewed, HttpStatusCode.Conflict, "terminalUnapplied");
+        Assert.Equal("mutation-review-required", refusal.GetProperty("code").GetString());
+        var comparison = new { area.Id, area.RegionId, area.DisplayOrder, area.Name, notes = RichNotes.Normalize(area.Notes),
+            area.FillHex, geometry = AreaGeometryIdentity.For(area.Geometry), planning = plan };
+        using var preview = await client.PostAsJsonAsync(areaPath + "/deletion-preview",
+            new { expected = new { area = comparison, areas = new[] { new { area.Id, area.DisplayOrder } } } });
+        Assert.True(preview.IsSuccessStatusCode, await preview.Content.ReadAsStringAsync());
+        var approval = await preview.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(approval.GetProperty("hasPlanning").GetBoolean());
+        using var reviewed = await DeleteAsync(new { confirmationToken = approval.GetProperty("confirmation").GetProperty("token").GetString() });
+        var result = await TripMetadataReceiptHttp.StructureResultAsync(reviewed);
+        Assert.Equal(TripStructureDigests.Planning(plan), result.GetProperty("planningDigest").GetString());
     }
 
     /// <summary>A failure after rebuilt children were inserted rolls back graph and retained private planning together.</summary>

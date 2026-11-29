@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -12,6 +13,54 @@ namespace Wayfarer.Tests.Controllers;
 
 public sealed partial class PlaceConditionalPostgresTests
 {
+    /// <summary>The routed Place Save receipt attests to the committed Address and cleared enrichment tuple.</summary>
+    [PostgresFact]
+    public async Task RoutedEditorPutReturnsCommittedAddressReceipt()
+    {
+        var place = await SeedAsync();
+        await using var db = fixture.CreateContext();
+        db.Attach(place);
+        place.ResolvedFeatureName = "Old feature";
+        place.ResolvedFeatureType = "building";
+        place.AddressEnrichmentProvider = "geoapify";
+        place.AddressEnrichmentStorageMode = "persistent";
+        place.AddressEnrichedAt = new DateTimeOffset(2026, 8, 28, 12, 0, 0, TimeSpan.Zero);
+        await db.SaveChangesAsync();
+        await using var app = await StartAsync(db);
+        using var web = await WebAsync(app, place.UserId);
+        var tripId = place.Region.TripId;
+        var path = $"/api/trips/{tripId}/editor/places/{place.Id}";
+        var request = new
+        {
+            expected = new { regionId = place.RegionId, address = place.Address },
+            changes = new { address = "Changed" }
+        };
+        using var prepare = await web.PostAsJsonAsync(path + "/prepare", request);
+        Assert.True(prepare.IsSuccessStatusCode, await prepare.Content.ReadAsStringAsync());
+        var approval = await prepare.Content.ReadFromJsonAsync<JsonElement>();
+        using var reply = await TripMetadataReceiptHttp.DispatchWebStructureAsync(web, place.UserId, tripId,
+            new("place", place.Id), "place-save", HttpMethod.Put, path + "/receipt",
+            new { request.expected, request.changes, conditionToken = approval.GetProperty("conditionToken").GetString(), reviewed = true });
+
+        var result = await TripMetadataReceiptHttp.StructureResultAsync(reply);
+        var addressEffect = result.GetProperty("addressEffect");
+        Assert.Equal("cleared", addressEffect.GetProperty("tupleState").GetString());
+        Assert.Empty(addressEffect.GetProperty("warningCodes").EnumerateArray());
+        var stored = await db.Places.AsNoTracking().SingleAsync(item => item.Id == place.Id);
+        Assert.Equal("Changed", stored.Address);
+        Assert.Null(stored.ResolvedFeatureName);
+        Assert.Null(stored.ResolvedFeatureType);
+        Assert.Null(stored.AddressEnrichmentProvider);
+        Assert.Null(stored.AddressEnrichmentStorageMode);
+        Assert.Null(stored.AddressEnrichedAt);
+        Assert.Equal(TripStructureDigests.Place(stored, "address"), result.GetProperty("fieldDigests").GetProperty("address").GetString());
+        var editor = await web.GetFromJsonAsync<JsonElement>($"/api/trips/{tripId}/editor");
+        var projected = editor.GetProperty("placesById").GetProperty(place.Id.ToString());
+        Assert.Equal("Changed", projected.GetProperty("address").GetString());
+        Assert.Equal(JsonValueKind.Null, projected.GetProperty("resolvedFeatureName").ValueKind);
+        Assert.Equal(JsonValueKind.Null, projected.GetProperty("resolvedFeatureType").ValueKind);
+    }
+
     /// <summary>Strict wire intent rejects malformed, duplicate, unknown, nested and forbidden fields without effects.</summary>
     [PostgresTheory]
     [InlineData(false, """{}""")]
@@ -48,9 +97,10 @@ public sealed partial class PlaceConditionalPostgresTests
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db, [probe]);
         using var client = web ? await WebAsync(app, place.UserId) : Bearer(app, place.UserId);
-        using var response = await client.PatchAsync(web ? $"/api/trips/{place.Region.TripId}/editor/places/{place.Id}/conditional"
-            : $"/api/trips/{place.Region.TripId}/conditional/places/{place.Id}",
-            new StringContent(json.Replace("PARENT", place.RegionId.ToString()), Encoding.UTF8, "application/json"));
+        var body = json.Replace("PARENT", place.RegionId.ToString());
+        using var response = web ? await DispatchPlaceFieldsAsync(client, place, body)
+            : await client.PatchAsync($"/api/trips/{place.Region.TripId}/conditional/places/{place.Id}",
+                new StringContent(body, Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("mutation-request-invalid", await response.Content.ReadAsStringAsync());
         Assert.Empty(probe.Updates);
@@ -71,10 +121,11 @@ public sealed partial class PlaceConditionalPostgresTests
         using var web = await WebAsync(app, place.Region.UserId);
         using var bearer = Bearer(app, place.Region.UserId);
         var route = $"/api/trips/{place.Region.TripId}/editor/regions/{place.RegionId}";
-        using var previewResponse = await web.PostAsJsonAsync(route + "/deletion-preview", new { places = "keep", areas = "keep" });
+        using var previewResponse = await web.PostAsJsonAsync(route + "/deletion-preview?contract=" + TripMetadataIdentity.StructureVersion, new { places = "keep", areas = "keep" });
         Assert.Equal(HttpStatusCode.OK, previewResponse.StatusCode);
         var preview = (await previewResponse.Content.ReadFromJsonAsync<RegionDeletionPreviewDto>())!;
-        using var deletion = await web.PostAsJsonAsync(route + "/deletion", new { places = "keep", areas = "keep", confirmationToken = preview.Confirmation.Token });
+        using var deletion = await TripMetadataReceiptHttp.DispatchRegionDeletionAsync(web, place.Region.UserId, place.Region.TripId, place.RegionId,
+            new { places = "keep", areas = "keep", confirmationToken = preview.Confirmation.Token });
         Assert.Equal(HttpStatusCode.OK, deletion.StatusCode);
         using var staleWeb = await PatchAsync(web, place, true, new { notesHtml = place.Notes }, new { notesHtml = "Old scope" });
         using var staleBearer = await PatchAsync(bearer, place, false, new { notes = place.Notes }, new { notes = "Old scope" });
