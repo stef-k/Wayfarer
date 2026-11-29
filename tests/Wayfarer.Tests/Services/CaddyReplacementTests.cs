@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Moq;
+using Wayfarer.Tests.Infrastructure;
 using WayfarerCtl;
 using WayfarerRecovery;
 using Xunit;
@@ -109,24 +111,7 @@ public sealed class CaddyReplacementTests
     {
         var config = new Deployment { Bundle = "/trusted/source", Project = "replacement", Hostname = "wayfarer.example.org", Mode = "managed", Platform = NativePlatform.Current };
         var payload = "sha256:" + new string('a', 64);
-        var proxy = JsonSerializer.SerializeToElement(new
-        {
-            Image = payload,
-            Config = new
-            {
-                Image = "caddy@" + ReleaseContract.LegacyCaddyDigest,
-                Cmd = new[] { "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile" },
-                Env = new[] { "PUBLIC_HOST=wayfarer.example.org" },
-                Labels = new Dictionary<string, string> { ["com.docker.compose.project"] = config.Project,
-                    ["com.docker.compose.service"] = "caddy", ["com.docker.compose.project.working_dir"] = config.Bundle,
-                    ["com.docker.compose.project.config_files"] = config.Bundle + "/compose.yaml" }
-            },
-            Mounts = new object[] {
-                new { Type = "volume", Name = "replacement_caddy-data", Destination = "/data", RW = true },
-                new { Type = "volume", Name = "replacement_caddy-config", Destination = "/config", RW = true },
-                new { Type = "bind", Source = "/trusted/source/caddy/Caddyfile", Destination = "/etc/caddy/Caddyfile", RW = false } },
-            NetworkSettings = new { Networks = new Dictionary<string, object> { ["replacement_edge"] = new { } } }
-        });
+        var proxy = InspectedProxy(config, payload);
         CaddyReplacement.VerifyProxy("/root", config, proxy);
         Assert.Throws<IOException>(() => CaddyReplacement.VerifyProxy("/root", config with { Mode = "external" }, proxy));
         foreach (var (before, after) in new[] { ("replacement_caddy-data", "foreign_data"), ("replacement_caddy-config", "foreign_config"),
@@ -146,6 +131,59 @@ public sealed class CaddyReplacementTests
             { Plan = plan, PlanHash = "unused", Phase = UpdatePhase.PostflightConfirmed, Containers = ["proxy"] }, default);
         Assert.Equal(new[] { "update", "stop" }, runner.Mutations);
     }
+
+    /// <summary>A restored writer stays stopped when its proxy still points at the original bundle policy.</summary>
+    [Theory]
+    [InlineData("start")]
+    [InlineData("restart")]
+    [Trait("Category", "RequiresRoot")]
+    public async Task RetainedLifecycleRefusesWrongProxyBindBeforeWriterStartup(string operation)
+    {
+        using var fixture = new TestDirectory();
+        var root = fixture.Path;
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-minimum"), "4\n");
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-closed.Caddyfile"), TripDispatchIngress.Render(capable: false));
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-v4.Caddyfile"), TripDispatchIngress.Render(capable: true));
+        var config = new Deployment { Bundle = Path.Combine(root, "v3-bundle"), Hostname = "wayfarer.example.org" };
+        var proxy = InspectedProxy(config, "sha256:" + new string('a', 64), running: operation == "start");
+        var calls = new List<string[]>();
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(process => process.RunAsync(It.IsAny<string[]>(), null, It.IsAny<CancellationToken>(), null))
+            .ReturnsAsync((string[] args, string? _, CancellationToken _, Action<string>? _) =>
+            {
+                calls.Add(args);
+                var output = args is ["inspect", "proxy"] ? "[" + proxy.GetRawText() + "]" : args.Contains("-aq") ? "proxy" : "";
+                return new ProcessResult(0, output);
+            });
+
+        var error = await Assert.ThrowsAsync<IOException>(() =>
+            new DeploymentLifecycle(runner.Object, Mock.Of<ITerminal>()).RunAsync(root, config, operation, default));
+
+        Assert.Equal("Proxy configuration mount changed.", error.Message);
+        Assert.DoesNotContain(calls, args => args.Contains("up") || args[0] == "start");
+    }
+
+    /// <summary>Represents a retained proxy using the original bundle configuration and named TLS volumes.</summary>
+    private static JsonElement InspectedProxy(Deployment config, string payload, bool running = false) =>
+        JsonSerializer.SerializeToElement(new
+        {
+            Image = payload,
+            Config = new
+            {
+                Image = "caddy@" + config.CaddyDigest,
+                Cmd = new[] { "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile" },
+                Env = new[] { "PUBLIC_HOST=" + config.Hostname },
+                Labels = new Dictionary<string, string> { ["com.docker.compose.project"] = config.Project,
+                    ["com.docker.compose.service"] = "caddy", ["com.docker.compose.project.working_dir"] = config.Bundle,
+                    ["com.docker.compose.project.config_files"] = Path.Combine(config.Bundle, "compose.yaml") }
+            },
+            State = new { Running = running },
+            Mounts = new object[] {
+                new { Type = "volume", Name = config.Project + "_caddy-data", Destination = "/data", RW = true },
+                new { Type = "volume", Name = config.Project + "_caddy-config", Destination = "/config", RW = true },
+                new { Type = "bind", Source = Path.Combine(config.Bundle, "caddy/Caddyfile"), Destination = "/etc/caddy/Caddyfile", RW = false } },
+            NetworkSettings = new { Networks = new Dictionary<string, object> { [config.Project + "_edge"] = new { } } }
+        });
 
     /// <summary>Existing restore helpers have their own project label and must not be mistaken for managed proxy services.</summary>
     [Fact]

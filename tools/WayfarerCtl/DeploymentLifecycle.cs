@@ -15,9 +15,11 @@ internal sealed class DeploymentLifecycle(IProcessRunner runner, ITerminal termi
         if (operation != "stop")
         {
             var policy = await TripDispatchIngress.PrepareAsync(root, config, token, initialize: false);
+            // Verify ingress before a running proxy can reach the writer.
+            var proxyToStart = policy is null ? null : await PrepareFencedProxyAsync(root, config, policy, token);
             var services = policy is null ? Array.Empty<string>() : ["wayfarer"];
             await Required(config.Compose(root, ["up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", .. services]), token);
-            if (policy is not null) await StartFencedProxyAsync(root, config, policy, token);
+            await StartPreparedProxyAsync(proxyToStart, token);
             if (config.Backup is { Enabled: true })
                 await Required(BackupCompose.Command(root, config, "up", "-d", "--no-deps", "--pull", "never", "backup-scheduler"), token);
             return await new Diagnostics(runner, terminal).RunAsync(root, config, true, token);
@@ -26,8 +28,12 @@ internal sealed class DeploymentLifecycle(IProcessRunner runner, ITerminal termi
         return 0;
     }
 
-    /// <summary>Starts only a proxy whose inspected bind enforces the retained floor, creating it when absent.</summary>
-    internal async Task StartFencedProxyAsync(string root, Deployment config, string policy, CancellationToken token)
+    /// <summary>Starts verified retained ingress during setup after the writer is ready.</summary>
+    internal async Task StartFencedProxyAsync(string root, Deployment config, string policy, CancellationToken token) =>
+        await StartPreparedProxyAsync(await PrepareFencedProxyAsync(root, config, policy, token), token);
+
+    /// <summary>Verifies or creates the fenced proxy and returns its ID when it still needs to start.</summary>
+    private async Task<string?> PrepareFencedProxyAsync(string root, Deployment config, string policy, CancellationToken token)
     {
         var owner = new RestoreContainers(runner);
         var overlay = TripDispatchIngress.Overlay(root, policy);
@@ -43,8 +49,14 @@ internal sealed class DeploymentLifecycle(IProcessRunner runner, ITerminal termi
         var proxy = inspected.RootElement[0];
         CaddyReplacement.VerifyProxy(root, config, proxy, policy);
         await CaddyReplacement.VerifyImageAsync(runner, config, proxy, token);
-        if (!proxy.GetProperty("State").GetProperty("Running").GetBoolean())
-            await owner.Required(["start", id], token);
+        return proxy.GetProperty("State").GetProperty("Running").GetBoolean() ? null : id;
+    }
+
+    /// <summary>Starts a prepared proxy after Compose confirms writer readiness.</summary>
+    private async Task StartPreparedProxyAsync(string? id, CancellationToken token)
+    {
+        if (id is not null)
+            await new RestoreContainers(runner).Required(["start", id], token);
     }
 
     /// <summary>Child diagnostics remain private; client success is followed by ordinary live diagnostics on start.</summary>

@@ -588,9 +588,16 @@ executable before fencing. A joined recovery uses restore receipt schema **2**;
 ordinary updates and restores keep schema **1**. Pending schema-2 intent occupies
 the normal active receipt location so historical operators refuse it. Terminal
 schema-2 receipts are durably archived under `recovery-control/update-history/`
-and `restore-history/` before clearing their active pointer, allowing the genuine
-old operator to work again after recovery. Retained receipt UUIDs remain selectable
-by the new bootstrap. Never delete these files or manually change the release pointer.
+and `restore-history/` before clearing their active pointer. For pre-v4 targets,
+this allows the genuine old operator to work again after recovery. Retained receipt
+UUIDs remain selectable by the new bootstrap. Never delete these files or manually
+change the release pointer.
+
+With a v4 target, a joined Caddy-replacement restore still uses schema **2** and
+retains the target's v4-capable operator even when it restores a v3 writer. Use
+the target bootstrap for subsequent lifecycle commands, including
+`dispatch start` and `dispatch restart`. The retained closed ingress policy keeps
+Segment and Planning writes closed for the restored v3 writer.
 
 After interruption, keep the same corrected bootstrap and deployment root:
 
