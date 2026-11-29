@@ -22,6 +22,7 @@ public sealed class UpdatePreparation(IProcessRunner runner)
         var source = ReleaseStore.Select(root, current.Release);
         var target = ReleaseStore.Import(root, path);
         var boundary = UpdateOptions.Boundary(source, target, UpdateOptions.QualificationCandidates(root, current.Project), replacement);
+        TripDispatchIngress.RequireForwardTarget(root, current, target.Manifest);
         var protocol = UpdateOptions.Protocol(source.Manifest, target.Manifest, replacement);
         var owner = protocol == 1 ? ReleaseDispatch.CurrentOwner(root, current)! : ReleaseAuthority.From(target);
         if (protocol != 1) ReleaseDispatch.RequireExecutable(target);

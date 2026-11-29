@@ -95,6 +95,7 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         RequireOwner(root, receipt.Plan);
         var source = ReleaseStore.Select(root, receipt.Plan.Current.Release!);
         var target = ReleaseStore.Select(root, receipt.Plan.Target.Release!);
+        TripDispatchIngress.RequireForwardTarget(root, receipt.Plan.Current, target.Manifest);
         var replacement = receipt.Plan.UpdateProtocol == 2;
         UpdateOptions.Boundary(source, target, UpdateOptions.QualificationCandidates(root, receipt.Plan.Current.Project), replacement);
         if (receipt.Plan.UpdateProtocol != UpdateOptions.Protocol(source.Manifest, target.Manifest, replacement))

@@ -25,8 +25,16 @@ internal static class TripDispatchIngress
     }
 
     /// <summary>Partial or invalid policy residue also forbids falling back to the release's original proxy.</summary>
-    internal static bool Retained(string root) => new[] { FloorName, CapableName, ClosedName }
+    internal static bool Retained(string root) => new[] { FloorName, CapableName, ClosedName,
+        Path.ChangeExtension(CapableName, ".yaml"), Path.ChangeExtension(ClosedName, ".yaml") }
         .Any(name => Exists(Path.Combine(root, name)));
+
+    /// <summary>Only a capable forward release may own a deployment after this origin installed its floor.</summary>
+    internal static void RequireForwardTarget(string root, Deployment current, ReleaseManifest target)
+    {
+        if ((current.IngressOperator is not null || Retained(root)) && !Capable(target))
+            throw new UsageException("This origin requires a Trip dispatch v4 target release.");
+    }
 
     /// <summary>Preserves this origin's exact policy across local data purge and subsequent fresh setup.</summary>
     internal static string[] RetainedFiles(string root)

@@ -10,10 +10,14 @@ public sealed class RestoreCandidate(IProcessRunner runner)
     public static Deployment Configuration(RestorePlan plan)
     {
         var candidate = plan.Target with { Schema = plan.Target.Release is null ? 3 : 4, StorageGeneration = plan.CandidateGeneration };
-        if (plan.FromUpdate is not null && plan.OperatorOwner is { } owner && TripDispatchIngress.Retained(plan.Root))
+        if (plan.FromUpdate is not null && plan.OperatorOwner is { } owner && owner != candidate.OperatorAuthority)
         {
-            TripDispatchIngress.RequireOperator(ReleaseStore.Select(plan.Root, owner).Manifest);
-            candidate = candidate with { IngressOperator = owner == candidate.Release ? null : owner };
+            var manifest = ReleaseStore.Select(plan.Root, owner).Manifest;
+            if (TripDispatchIngress.Capable(manifest))
+            {
+                TripDispatchIngress.RequireOperator(manifest);
+                candidate = candidate with { IngressOperator = owner };
+            }
         }
         return candidate;
     }

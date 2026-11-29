@@ -170,7 +170,7 @@ public sealed class RestoreActivation(IProcessRunner runner)
         foreach (var id in active)
         {
             var policy = "unless-stopped";
-            if (receipt.Schema == 2 && receipt.Plan.FromUpdate is { } operation)
+            if (receipt.Schema > 1 && receipt.Plan.FromUpdate is { } operation)
             {
                 using var container = JsonDocument.Parse(await owner.Required(["inspect", id], token));
                 var service = container.RootElement[0].GetProperty("Config").GetProperty("Labels").GetProperty("com.docker.compose.service").GetString()!;

@@ -114,6 +114,7 @@ public static class ReleaseContract
         if (value.LegacyCapture is { } capture && (!Match(capture.WorkerVersion, "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+") ||
             capture.ReleaseStatus is not ("candidate" or "released"))) throw new IOException("Unsupported legacy capture authority.");
         ValidateOperator(value.Operator);
+        if (TripDispatchIngress.Capable(value)) TripDispatchIngress.RequireOperator(value);
         if (value.Sources.Length > 100 || value.Sources.Select(source => source.Fingerprint).Distinct().Count() != value.Sources.Length)
             throw new IOException("Ambiguous source boundaries.");
         foreach (var source in value.Sources)

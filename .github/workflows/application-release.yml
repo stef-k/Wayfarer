@@ -326,11 +326,11 @@ jobs:
           printf '127.0.0.1 wayfarer.example.org\n' | sudo tee -a /etc/hosts >/dev/null
           {
             printf '{\n admin off\n auto_https disable_redirects\n}\n'
-            sudo "$bootstrap" ingress-policy capable | sed '/^{$PUBLIC_HOST} {/a\ bind 127.0.0.1\n tls /config/tls.crt /config/tls.key'
+            sudo "$bootstrap" ingress-policy capable | sed '/^{$PUBLIC_HOST} {/a\ bind 127.0.0.1\n tls /etc/caddy/tls.crt /etc/caddy/tls.key'
           } | sudo tee "$root/proxy/Caddyfile" >/dev/null
           sudo docker run --rm -d --name wayfarer-public-acceptance-proxy --network host \
             -e PUBLIC_HOST=wayfarer.example.org -e WAYFARER_UPSTREAM=127.0.0.1:18080 \
-            -v "$root/proxy:/config:ro" "caddy@$proxy_digest" caddy run --config /config/Caddyfile --adapter caddyfile
+            -v "$root/proxy:/etc/caddy:ro" "caddy@$proxy_digest" caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
           trap 'sudo docker stop wayfarer-public-acceptance-proxy >/dev/null' EXIT
           sudo curl --silent --show-error --fail --retry 12 --retry-connrefused --retry-delay 1 --max-time 3 \
             --noproxy '*' --cacert "$root/acceptance-ca.pem" https://wayfarer.example.org/.well-known/wayfarer-trip-dispatch
