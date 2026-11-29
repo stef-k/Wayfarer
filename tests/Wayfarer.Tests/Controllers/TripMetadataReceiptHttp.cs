@@ -107,11 +107,17 @@ internal static class TripMetadataReceiptHttp
 
     /// <summary>Captures issuance before a race test installs its separate domain-row blocker.</summary>
     internal static async Task<Func<Task<HttpResponseMessage>>> PrepareTypedAsync(HttpClient client, TripMetadataIdentity identity,
+        HttpMethod method, string route, string payload) =>
+        (await PrepareCorrelatedAsync(client, identity, method, route, payload)).Send;
+
+    /// <summary>Retains the issued identity alongside the exact dispatch for correlation and replay assertions.</summary>
+    internal static async Task<(JsonElement Permit, Func<Task<HttpResponseMessage>> Send)> PrepareCorrelatedAsync(HttpClient client,
+        TripMetadataIdentity identity,
         HttpMethod method, string route, string payload)
     {
         var body = MarkTypedBody(identity.Contract, payload);
         var permit = await IssueTypedAsync(client, identity, route, body);
-        return () => SendAsync(client, method, route, permit, body);
+        return (permit, () => SendAsync(client, method, route, permit, body));
     }
 
     /// <summary>Prepends the contract marker while preserving all fixture bytes, including duplicated names.</summary>

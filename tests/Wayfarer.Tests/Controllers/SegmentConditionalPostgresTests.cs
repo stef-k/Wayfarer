@@ -204,10 +204,20 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
     }
 
     /// <summary>Issues a Notes permit before the test starts blocking the protected write.</summary>
-    private static Task<Func<Task<HttpResponseMessage>>> PrepareWebNotesAsync(HttpClient client, string userId,
+    private static Task<(JsonElement Permit, Func<Task<HttpResponseMessage>> Send)> PrepareWebNotesAsync(HttpClient client, string userId,
         Guid tripId, Guid segmentId, string? original, string desired) =>
-        TripMetadataReceiptHttp.PrepareTypedAsync(client, WebIdentity(userId, tripId, segmentId, "segment-fields"),
+        TripMetadataReceiptHttp.PrepareCorrelatedAsync(client, WebIdentity(userId, tripId, segmentId, "segment-fields"),
             HttpMethod.Patch, WebUrl(tripId, segmentId) + "/conditional/receipt", NotesPayload(true, original, desired));
+
+    /// <summary>Checks that a Segment refusal settles the issued operation with no future effects.</summary>
+    private static async Task<JsonElement> AssertTerminalRefusalAsync(HttpResponseMessage response, JsonElement permit, int status, string code)
+    {
+        var receipt = await TripMetadataReceiptHttp.EvidenceAsync(response, permit, "terminalUnapplied", status);
+        Assert.Equal(code, receipt.GetProperty("code").GetString());
+        Assert.Equal("unapplied", receipt.GetProperty("historicalOutcome").GetString());
+        Assert.False(receipt.GetProperty("futureEffects").GetBoolean());
+        return receipt;
+    }
 
     /// <summary>Loads fresh persisted values rather than identity-map state.</summary>
     private static Task<Segment> ReadAsync(ApplicationDbContext db, SegmentSeed seed) =>

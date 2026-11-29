@@ -152,14 +152,23 @@ public sealed partial class TripEditorSegmentMutationService
         return new(trip, current, request, route, clear, binding, sameRoute);
     }
 
-    /// <summary>Checks both dialects and independent authored scalar originals against locked storage.</summary>
+    /// <summary>Validates the dialect's scoped token before comparing it and the selected scalar originals to locked storage.</summary>
     private void RequireOriginal(TripStructureWrite write, EditorSegmentSaveRequest request, Segment current)
     {
-        var valid = request.IndependentRoute
-            ? _aggregateTokens.MatchesRoute(request.OriginalRouteToken, write.Subject, write.TripId, current)
-            : _aggregateTokens.TryRead(request.AggregateConcurrencyToken, write.Subject, write.TripId, current.Id, out var version)
-                && version == current.RowVersion;
-        if (!valid || request.NotesIntent is { } notes && notes.Expected != RichNotes.Normalize(current.Notes)
+        bool matches;
+        if (request.IndependentRoute)
+        {
+            if (!_aggregateTokens.TryReadRoute(request.OriginalRouteToken, write.Subject, write.TripId, current.Id, out var fingerprint))
+                throw Invalid();
+            matches = fingerprint == SegmentAggregateTokenService.RouteFingerprint(current);
+        }
+        else
+        {
+            if (!_aggregateTokens.TryRead(request.AggregateConcurrencyToken, write.Subject, write.TripId, current.Id, out var version))
+                throw Invalid();
+            matches = version == current.RowVersion;
+        }
+        if (!matches || request.NotesIntent is { } notes && notes.Expected != RichNotes.Normalize(current.Notes)
             || request.IndependentRoute && request.TitleIntent is { } title && title.Expected != current.Title)
             throw Stale();
     }

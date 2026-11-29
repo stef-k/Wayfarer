@@ -91,11 +91,12 @@ public sealed partial class SegmentConditionalPostgresTests
         before["version"] = after["version"]!.DeepClone();
         Assert.Equal(applied ? 2 : 0, probe.Updates.Count);
         Assert.Empty(_warmup.Invocations);
-        var originalStamp = before["trip"]!["UpdatedAt"]!.ToString();
-        var savedStamp = after["trip"]!["UpdatedAt"]!;
-        before["trip"]!["UpdatedAt"] = savedStamp.DeepClone();
+        var originalStamp = before["trip"]!["UpdatedAt"]!.GetValue<DateTimeOffset>();
+        var savedStamp = after["trip"]!["UpdatedAt"]!.GetValue<DateTimeOffset>();
+        Assert.Equal(applied ? originalStamp.AddTicks(10) : originalStamp, savedStamp);
+        Assert.Equal(savedStamp, receipt.GetProperty("updatedAtUtc").GetDateTimeOffset());
+        before["trip"]!["UpdatedAt"] = after["trip"]!["UpdatedAt"]!.DeepClone();
         Assert.True(JsonNode.DeepEquals(before, after), "All other Segment scalars/provenance, waypoints/xmin and Trip metadata must be identical.");
-        Assert.Equal(originalStamp, savedStamp.ToString());
         foreach (var sql in probe.Updates) output.WriteLine(sql);
     }
 
@@ -231,10 +232,10 @@ public sealed partial class SegmentConditionalPostgresTests
     }
 
     /// <summary>Issues the save before the caller takes the PostgreSQL blocker.</summary>
-    private static Task<Func<Task<HttpResponseMessage>>> PrepareSaveAsync(HttpClient client, SegmentSeed seed, JsonObject payload)
+    private static Task<(JsonElement Permit, Func<Task<HttpResponseMessage>> Send)> PrepareSaveAsync(HttpClient client, SegmentSeed seed, JsonObject payload)
     {
         var id = seed.SegmentId!.Value;
-        return TripMetadataReceiptHttp.PrepareTypedAsync(client, WebIdentity(seed.UserId, seed.TripId, id, "segment-save"),
+        return TripMetadataReceiptHttp.PrepareCorrelatedAsync(client, WebIdentity(seed.UserId, seed.TripId, id, "segment-save"),
             HttpMethod.Put, WebUrl(seed.TripId, id) + "/receipt", payload.ToJsonString());
     }
 }

@@ -123,10 +123,10 @@ public sealed partial class SegmentConditionalPostgresTests
             await other.SaveChangesAsync();
         }
         var before = await SnapshotAsync(seed);
-        using var rejected = await SaveAsync(web, seed, request.ToJsonString());
-        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
-        Assert.Contains(drift is "anchor" or "scope" ? "mutation-dependency-stale" : "mutation-base-stale",
-            await rejected.Content.ReadAsStringAsync());
+        var save = await PrepareSaveAsync(web, seed, request);
+        using var rejected = await save.Send();
+        await AssertTerminalRefusalAsync(rejected, save.Permit, 409,
+            drift is "anchor" or "scope" ? "mutation-dependency-stale" : "mutation-base-stale");
         Assert.Equal(before, await SnapshotAsync(seed));
     }
 
@@ -146,7 +146,7 @@ public sealed partial class SegmentConditionalPostgresTests
         var dispatch = await PrepareSaveAsync(web, seed, request);
         var before = await SnapshotAsync(seed);
         failure.Enabled = applicationFailure;
-        using var rejected = await dispatch();
+        using var rejected = await dispatch.Send();
         Assert.Equal(applicationFailure ? HttpStatusCode.InternalServerError : HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Equal(before, await SnapshotAsync(seed));
     }
@@ -232,8 +232,18 @@ public sealed partial class SegmentConditionalPostgresTests
         if (invalid == "duplicate")
             json = json.Replace("\"contract\":", "\"contract\":\"segment-route-notes-1\",\"contract\":", StringComparison.Ordinal);
         var before = await SnapshotAsync(seed);
-        using var rejected = await SaveAsync(web, seed, json);
+        var identity = WebIdentity(seed.UserId, seed.TripId, id, "segment-save");
+        var route = WebUrl(seed.TripId, id);
+        var save = await TripMetadataReceiptHttp.PrepareCorrelatedAsync(web, identity, HttpMethod.Put, route + "/receipt", json);
+        using var rejected = await save.Send();
+        await AssertTerminalRefusalAsync(rejected, save.Permit, 400, "mutation-request-invalid");
+        if (invalid == "token")
+        {
+            var body = TripMetadataReceiptHttp.MarkTypedBody(identity.Contract, json);
+            using var preview = await web.PostAsync(route + "/route-clear-preview", new StringContent(body, Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.BadRequest, preview.StatusCode);
+            Assert.Contains("mutation-request-invalid", await preview.Content.ReadAsStringAsync());
+        }
         Assert.Equal(before, await SnapshotAsync(seed));
-        Assert.True(rejected.StatusCode == HttpStatusCode.BadRequest, await rejected.Content.ReadAsStringAsync());
     }
 }
