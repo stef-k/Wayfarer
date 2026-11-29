@@ -71,7 +71,9 @@ public static partial class SegmentRouteReconciler
         ApplicationDbContext dbContext,
         SegmentRouteProposal proposal,
         bool refreshCanonicalState,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool validateOnly = false,
+        bool keepIdenticalRoute = false)
     {
         if (refreshCanonicalState)
         {
@@ -90,15 +92,20 @@ public static partial class SegmentRouteReconciler
             dbContext, segment, proposal, geometry, anchors, errors, cancellationToken);
         if (errors.Count > 0) return new(false, errors, anchors);
 
-        if (!SameRouteIdentity(segment, proposal)) SegmentRouteProvenance.Clear(segment);
-        if (dbContext.Database.IsRelational())
+        if (validateOnly) return new(true, [], anchors);
+        var sameRoute = SameRouteIdentity(segment, proposal);
+        if (!sameRoute) SegmentRouteProvenance.Clear(segment);
+        if (!sameRoute || !keepIdenticalRoute)
         {
-            await dbContext.Set<SegmentWaypoint>()
-                .Where(item => item.SegmentId == segment.Id)
-                .ExecuteDeleteAsync(cancellationToken);
-            DetachCurrentWaypoints(dbContext, segment);
+            if (dbContext.Database.IsRelational())
+            {
+                await dbContext.Set<SegmentWaypoint>()
+                    .Where(item => item.SegmentId == segment.Id)
+                    .ExecuteDeleteAsync(cancellationToken);
+                DetachCurrentWaypoints(dbContext, segment);
+            }
+            ApplyTrackedState(dbContext, segment, proposal, placesById, geometry);
         }
-        ApplyTrackedState(dbContext, segment, proposal, placesById, geometry);
         ApplyMeasurements(segment, measurement!);
         if (proposal.ApplyNotes) segment.Notes = proposal.NotesHtml ?? string.Empty;
         if (proposal.ApplyTitle) segment.Title = TripCreditCodec.Title(proposal.Title);

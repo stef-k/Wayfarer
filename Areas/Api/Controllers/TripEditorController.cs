@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -137,14 +138,15 @@ public sealed partial class TripEditorController : ControllerBase
                 ? new Dictionary<Guid, EditorExternalRoutingCapabilityDto>()
                 : await _externalRoutingCapabilities.ProjectAsync(userId, trip.Segments.ToArray(), cancellationToken);
             Response.Headers[RequireTripStructureDispatchAttribute.Header] = RequireTripStructureDispatchAttribute.Version;
-            return Ok(EditorTripStateMapper.ToEditorState(
+            var state = EditorTripStateMapper.ToEditorState(
                 trip,
                 visitsByPlaceId,
                 await BuildOptionsAsync(cancellationToken),
                 publicUrl,
                 progressPublicUrl,
                 segment => _segmentMutations.IssueEditorTokens(userId, tripId, segment),
-                segment => routingCapabilities.GetValueOrDefault(segment.Id)));
+                segment => routingCapabilities.GetValueOrDefault(segment.Id));
+            return Ok(state with { SegmentReceiptOriginals = SegmentOwnerOriginals.Web(trip, SegmentTokens()) });
         }
         catch (EditorInvalidAreaGeometryException ex)
         {

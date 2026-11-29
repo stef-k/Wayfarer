@@ -21,6 +21,9 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
         try
         {
             if (tripId == Guid.Empty || target.Id == Guid.Empty || operationId == Guid.Empty) throw TripStructureBodies.Invalid();
+            var segment = kind.StartsWith("segment-", StringComparison.Ordinal);
+            var clearHeader = segment ? ReadClearHeader(kind == "segment-save" && request.Method == writeMethod) : null;
+            if (segment) RequireCanonicalRoute(tripId, target.Id, operationId);
             var proofs = request.HttpContext.RequestServices.GetRequiredService<TripMetadataProofs>();
             var operations = new TripMetadataOperations(db, proofs, subject, web, credential, kind, target);
             if (operationId is { } id)
@@ -45,9 +48,9 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
             var permit = await operations.VerifyAsync(tripId, ReadProof(), null, token);
             var independent = serializable ? request.HttpContext.RequestServices.GetRequiredService<IDbContextFactory<ApplicationDbContext>>() : null;
             var (evidence, newWrite) = await new TripStructureExecution(db, permit, credential, independent).ExecuteAsync(body,
-                (payload, readmit, frozen) => apply(new(subject, web, tripId, target.Id, payload, readmit, token, frozen)), token,
+                (payload, readmit, frozen) => apply(new(subject, web, tripId, target.Id, payload, readmit, token, frozen, clearHeader, body)), token,
                 prepareProvider == null ? null : (payload, check) => prepareProvider(
-                    new(subject, web, tripId, target.Id, payload, _ => throw new InvalidOperationException("Provider preflight cannot admit a write."), token), check));
+                    new(subject, web, tripId, target.Id, payload, _ => throw new InvalidOperationException("Provider preflight cannot admit a write."), token), check), clearHeader);
             if (newWrite && afterWrite != null) await afterWrite();
             return new ObjectResult(evidence.Envelope(permit.Identity))
             {
@@ -65,15 +68,25 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
 
     /// <summary>Reads one strict qualified preview without issuing a permit or applying effects.</summary>
     internal async Task<IActionResult> PreviewAsync(Guid tripId, Guid targetId,
-        Func<TripStructureWrite, Task<object>> preview, CancellationToken token)
+        Func<TripStructureWrite, Task<object>> preview, CancellationToken token, bool segment = false)
     {
         request.HttpContext.Response.Headers.CacheControl = "private, no-store";
         try
         {
             if (tripId == Guid.Empty || targetId == Guid.Empty) throw TripStructureBodies.Invalid();
-            var body = TripStructureBodies.ReadObject(await ReadBodyAsync(token));
+            var bytes = await ReadBodyAsync(token);
+            var body = TripStructureBodies.ReadObject(bytes);
+            if (segment)
+            {
+                RequireCanonicalRoute(tripId, targetId, null);
+                _ = ReadClearHeader(false);
+            }
             return new OkObjectResult(await preview(new(subject, web, tripId, targetId, body,
-                _ => throw new InvalidOperationException("Preview cannot admit a write."), token)));
+                async ct =>
+                {
+                    await TripMetadataOperations.RequireActiveAsync(db, subject, credential, ct);
+                    return true;
+                }, token, FrozenBody: bytes)));
         }
         catch (TripMetadataMutationRejected error) { return error.ToActionResult(); }
     }
@@ -92,6 +105,29 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
         using var stream = new MemoryStream();
         await request.Body.CopyToAsync(stream, token);
         return stream.ToArray();
+    }
+
+    /// <summary>Rejects ambiguous or inapplicable effect-bearing clear headers.</summary>
+    private string? ReadClearHeader(bool allowed)
+    {
+        if (!request.Headers.TryGetValue(SegmentReceiptTokens.ClearHeader, out var values)) return null;
+        if (!allowed || values.Count != 1 || values[0] is not { Length: > 0 } value
+            || value.AsSpan().ContainsAnyExcept("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"))
+            throw TripStructureBodies.Invalid();
+        return value;
+    }
+
+    /// <summary>Enforces canonical UUID spelling at the bound route positions.</summary>
+    private void RequireCanonicalRoute(Guid tripId, Guid targetId, Guid? operationId)
+    {
+        Require("tripId", tripId);
+        if (targetId != tripId || request.RouteValues.ContainsKey("targetId")) Require("targetId", targetId);
+        if (operationId is { } id) Require("operationId", id);
+
+        void Require(string key, Guid id)
+        {
+            if (request.RouteValues[key] as string != id.ToString("D")) throw TripStructureBodies.Invalid();
+        }
     }
 
     /// <summary>Accepts exactly one bounded proof header.</summary>

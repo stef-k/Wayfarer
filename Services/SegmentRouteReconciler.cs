@@ -403,6 +403,7 @@ public static partial class SegmentRouteReconciler
             ValidateCanonicalPlace("Every waypoint place", place, tripId, errors);
         }
 
+        if (errors.Count > 0) return errors;
         if (geometry == null)
         {
             if (proposal.Waypoints.Any(waypoint => waypoint.RouteVertexIndex.HasValue))
@@ -518,8 +519,8 @@ public static partial class SegmentRouteReconciler
 
     private static bool HasValidLocation(Place place) =>
         place.Location is { IsEmpty: false, SRID: 4326 } location
-        && double.IsFinite(location.X)
-        && double.IsFinite(location.Y);
+        && location.X is >= -180 and <= 180
+        && location.Y is >= -90 and <= 90;
 
     private static bool CoordinatesMatch(Coordinate actual, Coordinate expected)
     {

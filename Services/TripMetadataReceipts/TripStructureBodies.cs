@@ -9,11 +9,11 @@ internal static class TripStructureBodies
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     /// <summary>Removes the transport marker only after the caller has verified the frozen digest.</summary>
-    internal static JsonElement ReadWrite(byte[] body)
+    internal static JsonElement ReadWrite(byte[] body, string contract = TripMetadataIdentity.StructureVersion)
     {
         var root = ReadObject(body);
         if (!root.TryGetProperty("receiptContract", out var marker) || marker.ValueKind != JsonValueKind.String
-            || marker.GetString() != TripMetadataIdentity.StructureVersion)
+            || marker.GetString() != contract)
             throw Invalid();
         return JsonSerializer.SerializeToElement(root.EnumerateObject()
             .Where(property => property.Name != "receiptContract").ToDictionary(property => property.Name, property => property.Value));

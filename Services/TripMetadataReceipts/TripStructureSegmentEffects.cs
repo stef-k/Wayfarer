@@ -53,14 +53,13 @@ internal static class TripStructureSegmentEffects
             segment.EstimatedDistanceKm,
             estimatedDurationTicks = segment.EstimatedDuration?.Ticks.ToString(CultureInfo.InvariantCulture),
             estimatedDurationSource = segment.EstimatedDurationSource.ToString(), segment.TransportProfileId,
-            provenanceDigests = Provenance(segment)
+            provenanceDigests = Provenance(segment, (field, value) => TripStructureDigests.Text("segment", field, value))
         };
     }
 
     /// <summary>Retains the nine provenance comparison values solely as typed field digests.</summary>
-    private static object Provenance(Segment segment)
+    internal static object Provenance(Segment segment, Func<string, string?, string> Hash)
     {
-        static string Hash(string field, string? value) => TripStructureDigests.Text("segment", field, value);
         return new
         {
             routeInstructionsJson = Hash("routeInstructionsJson", segment.RouteInstructionsJson),

@@ -13,6 +13,7 @@ internal sealed record TripMetadataIdentity(string Contract, string SubjectId, s
     internal const string Version = "trip-metadata-receipt-1";
     internal const string Version2 = "trip-metadata-receipt-2";
     internal const string StructureVersion = Models.Dtos.TripStructureOwnerSnapshot.Contract;
+    internal const string SegmentVersion = "trip-segment-receipt-1";
     internal const string OperationKind = "metadata";
     internal const string ProofHeader = "X-Wayfarer-Trip-Attempt";
 
@@ -68,11 +69,12 @@ internal sealed record TripMetadataIdentity(string Contract, string SubjectId, s
     }
 
     /// <summary>Frames the typed route and the exact submitted bytes.</summary>
-    internal string StructureDigest(byte[] body)
+    internal string StructureDigest(byte[] body, string? clearHeader = null)
     {
         var target = Target ?? throw new InvalidOperationException("A typed digest requires a route target.");
-        return Hash(Utf8(Contract), Utf8(Kind), Utf8(Adapter), Utf8(SubjectId), Utf8(TripId.ToString("D")),
-            Utf8(target.Type), Utf8(target.Id.ToString("D")), body);
+        byte[][] frames = [Utf8(Contract), Utf8(Kind), Utf8(Adapter), Utf8(SubjectId), Utf8(TripId.ToString("D")),
+            Utf8(target.Type), Utf8(target.Id.ToString("D")), body];
+        return Contract == SegmentVersion ? Hash([.. frames, Utf8(clearHeader ?? "")]) : Hash(frames);
     }
 }
 
