@@ -29,6 +29,7 @@ public sealed partial class TripCloneCoordinator
             added.Notes = source.Notes;
             added.Planning = source.Planning;
             SegmentRouteProvenance.Capture(source)?.ApplyTo(added);
+            SegmentProviderDuration.Transfer(source, added);
             await dbContext.SaveChangesAsync(token);
         }
         // Every caller-owned row must be flushed before clearing; no helper commits the transaction.

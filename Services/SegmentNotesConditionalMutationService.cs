@@ -34,20 +34,9 @@ internal sealed class SegmentNotesConditionalMutationService(ApplicationDbContex
                 .AsNoTracking().ToListAsync(token);
             if (active.Count == 0 || revalidateBearer != null && !await revalidateBearer(token))
                 throw new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
-            if (request.HasNotes && !string.Equals(request.Expected, RichNotes.Normalize(segment.Notes), StringComparison.Ordinal)
-                || request.HasTitle && !string.Equals(request.ExpectedTitle, segment.Title, StringComparison.Ordinal))
-                throw new TripMetadataMutationRejected(409, "mutation-base-stale",
-                    "Segment Notes changed. Keep your draft, review current Notes and explicitly choose a new base before saving.");
-            var applied = request.HasNotes && !string.Equals(request.Desired, segment.Notes, StringComparison.Ordinal)
-                || request.HasTitle && !string.Equals(request.Title, segment.Title, StringComparison.Ordinal);
+            var applied = await ApplyLockedFieldsAsync(db, segment, request, token);
             if (applied)
             {
-                await db.Segments.Where(s => s.Id == segmentId && s.TripId == tripId && s.UserId == userId)
-                    .ExecuteUpdateAsync(setters =>
-                    {
-                        if (request.HasNotes) setters.SetProperty(s => s.Notes, request.Desired);
-                        if (request.HasTitle) setters.SetProperty(s => s.Title, request.Title);
-                    }, token);
                 var now = DateTime.UtcNow;
                 await db.Trips.Where(t => t.Id == tripId && t.UserId == userId)
                     .ExecuteUpdateAsync(s => s.SetProperty(t => t.UpdatedAt, t => t.UpdatedAt > now ? t.UpdatedAt : now), token);
@@ -68,6 +57,26 @@ internal sealed class SegmentNotesConditionalMutationService(ApplicationDbContex
                 throw new TripMetadataMutationRejected(409, "mutation-contention", "Segment Notes contention prevented this attempt. Review current values before saving.");
             throw;
         }
+    }
+
+    /// <summary>Compares published originals and changes only authored stored scalars under the caller's locks.</summary>
+    internal static async Task<bool> ApplyLockedFieldsAsync(ApplicationDbContext db, Segment segment,
+        SegmentNotesConditionalRequest request, CancellationToken token)
+    {
+        if (request.HasNotes && !string.Equals(request.Expected, RichNotes.Normalize(segment.Notes), StringComparison.Ordinal)
+            || request.HasTitle && !string.Equals(request.ExpectedTitle, segment.Title, StringComparison.Ordinal))
+            throw new TripMetadataMutationRejected(409, "mutation-base-stale",
+                "Segment fields changed. Keep your draft and review the current values before saving.");
+        var applied = request.HasNotes && !string.Equals(request.Desired, segment.Notes, StringComparison.Ordinal)
+            || request.HasTitle && !string.Equals(request.Title, segment.Title, StringComparison.Ordinal);
+        if (!applied) return false;
+        await db.Segments.Where(row => row.Id == segment.Id)
+            .ExecuteUpdateAsync(setters =>
+            {
+                if (request.HasNotes) setters.SetProperty(row => row.Notes, request.Desired);
+                if (request.HasTitle) setters.SetProperty(row => row.Title, request.Title);
+            }, token);
+        return true;
     }
 
     /// <summary>Conceals foreign and missing Segment/Trip chains identically.</summary>

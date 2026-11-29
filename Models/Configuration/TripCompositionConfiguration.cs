@@ -17,6 +17,10 @@ public sealed class TripCompositionConfiguration : IEntityTypeConfiguration<Trip
         row.HasIndex(x => new { x.SourceAId, x.SourceBId }).HasFilter("\"FinishedAt\" IS NULL");
         row.Property(x => x.SnapshotA).HasColumnType("jsonb");
         row.Property(x => x.SnapshotB).HasColumnType("jsonb");
+        row.Property(x => x.ProviderDurationA).HasColumnType("jsonb");
+        row.Property(x => x.ProviderDurationB).HasColumnType("jsonb");
+        row.ToTable(t => t.HasCheckConstraint("CK_TripComposition_ProviderDurationLifetime",
+            "\"FinishedAt\" IS NULL OR (\"ProviderDurationA\" IS NULL AND \"ProviderDurationB\" IS NULL)"));
         row.Property(x => x.Mappings).HasColumnType("jsonb");
         row.ToTable(t => t.HasCheckConstraint("CK_TripComposition_Lifecycle",
             "(\"FinishedAt\" IS NULL AND \"SnapshotA\" IS NOT NULL AND \"SnapshotB\" IS NOT NULL AND \"Mappings\" IS NOT NULL) OR " +

@@ -38,7 +38,8 @@ export const createSegmentRouteProposalDraftController = (
 ) => {
   const current = shallowRef<ExternalRouteProposal | null>(null);
   // Manual intent belongs to the user, including choices made before route generation.
-  const manualOverride = (): boolean => current.value !== null && draft.estimatedDurationSource === 'Manual';
+  const manualOverride = (): boolean => current.value !== null && (draft.durationIntent === 'setManual' ||
+    (!draft.durationIntent || draft.durationIntent === 'keep') && draft.estimatedDurationSource === 'Manual');
   return {
     hasProposal: computed(() => current.value !== null),
     manualOverride: computed(manualOverride),

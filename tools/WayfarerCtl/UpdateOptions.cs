@@ -63,8 +63,28 @@ public sealed record UpdateOptions(string? Bundle = null, bool Plan = false, str
             !next.Application.Migrations.Take(source.Application.Migrations.Length).SequenceEqual(source.Application.Migrations))
             throw new UsageException("Unsupported migration prefix or reference seeding boundary.");
         ReleaseContract.RequireUse(next, ReleaseCommands.OperatorVersion);
-        if (!ReleaseContract.CurrentOperator.UpdateReceiptSchemas.Contains(replacement ? 2 : 1) || !next.Operator.UpdateReceiptSchemas.Contains(replacement ? 2 : 1))
+        var protocol = Protocol(source, next, replacement);
+        if (TripDispatchIngress.Capable(next)) TripDispatchIngress.RequireOperator(next);
+        if (TripDispatchIngress.Capable(source) && !TripDispatchIngress.Capable(next))
+            throw new UsageException("Update would lose the Trip dispatch floor.");
+        if (!ReleaseContract.CurrentOperator.UpdateReceiptSchemas.Contains(protocol) || !next.Operator.UpdateReceiptSchemas.Contains(protocol))
             throw new UsageException("Operator cannot own this update receipt protocol.");
         return boundary;
+    }
+
+    /// <summary>The first v4 writer requires a target-owned ordinary receipt. Caddy replacement keeps protocol two.</summary>
+    internal static int Protocol(ReleaseManifest source, ReleaseManifest target, bool replacement) =>
+        replacement ? 2 : TripDispatchIngress.Capable(target) && !TripDispatchIngress.Capable(source) ? 3 : 1;
+
+    /// <summary>Exact ownership follows the authorized update protocol, including a retained operator after restore.</summary>
+    internal static void RequireOwner(UpdatePlan plan)
+    {
+        var expected = plan.UpdateProtocol switch
+        {
+            1 => plan.Current.OperatorAuthority,
+            2 or 3 => plan.Target.Release,
+            _ => throw new IOException("Unknown update protocol.")
+        };
+        if (plan.OperatorOwner != expected) throw new IOException("Update protocol/operator owner mismatch.");
     }
 }

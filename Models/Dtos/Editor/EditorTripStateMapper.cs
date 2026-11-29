@@ -170,12 +170,12 @@ public static class EditorTripStateMapper
     /// <summary>Builds the effective fallback from the current endpoint and waypoint positions.</summary>
     internal static LineString? BuildEffectiveRoute(Segment segment)
     {
-        var coordinates = new List<Coordinate>();
-        if (segment.FromPlace?.Location is Point from) coordinates.Add(from.Coordinate);
-        coordinates.AddRange(segment.Waypoints.OrderBy(item => item.Position)
-            .Where(item => item.Place.Location != null).Select(item => item.Place.Location!.Coordinate));
-        if (segment.ToPlace?.Location is Point to) coordinates.Add(to.Coordinate);
-        return coordinates.Count >= 2 ? new LineString(coordinates.ToArray()) { SRID = 4326 } : null;
+        var locations = new[] { segment.FromPlace?.Location }
+            .Concat(segment.Waypoints.OrderBy(item => item.Position).Select(item => item.Place.Location))
+            .Append(segment.ToPlace?.Location).OfType<Point>().ToArray();
+        if (locations.Length < 2 || locations.Any(point => !Services.TripMetadataReceipts.SegmentReceiptEffects.IsUsable(point)))
+            return null;
+        return new LineString(locations.Select(point => point.Coordinate).ToArray()) { SRID = 4326 };
     }
 
     /// <summary>
@@ -195,7 +195,7 @@ public static class EditorTripStateMapper
             place.Address ?? string.Empty,
             place.ResolvedFeatureName,
             place.ResolvedFeatureType,
-            place.Location is { } point && double.IsFinite(point.X) && double.IsFinite(point.Y)
+            place.Location is { } point && Services.TripMetadataReceipts.SegmentReceiptEffects.IsUsable(point)
                 ? ToCoordinate(point) : null,
             string.IsNullOrWhiteSpace(place.IconName) ? "marker" : place.IconName,
             string.IsNullOrWhiteSpace(place.MarkerColor) ? "bg-blue" : place.MarkerColor,

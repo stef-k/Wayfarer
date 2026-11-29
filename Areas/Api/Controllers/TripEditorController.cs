@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -97,6 +98,7 @@ public sealed partial class TripEditorController : ControllerBase
             .AsSplitQuery()
             .Include(t => t.Regions).ThenInclude(r => r.Places)
             .Include(t => t.Regions).ThenInclude(r => r.Areas)
+            .Include(t => t.Segments).ThenInclude(s => s.TransportProfile)
             .Include(t => t.Segments).ThenInclude(s => s.FromPlace).ThenInclude(p => p!.Region)
             .Include(t => t.Segments).ThenInclude(s => s.ToPlace).ThenInclude(p => p!.Region)
             .Include(t => t.Segments).ThenInclude(s => s.Waypoints.OrderBy(w => w.Position)).ThenInclude(w => w.Place).ThenInclude(p => p.Region)
@@ -136,15 +138,18 @@ public sealed partial class TripEditorController : ControllerBase
             var routingCapabilities = _externalRoutingCapabilities == null
                 ? new Dictionary<Guid, EditorExternalRoutingCapabilityDto>()
                 : await _externalRoutingCapabilities.ProjectAsync(userId, trip.Segments.ToArray(), cancellationToken);
-            Response.Headers[RequireTripStructureDispatchAttribute.Header] = RequireTripStructureDispatchAttribute.Version;
-            return Ok(EditorTripStateMapper.ToEditorState(
+            Response.Headers[RequireTripStructureDispatchAttribute.Header] =
+                Wayfarer.Middleware.TripDispatchIngressMiddleware.IsVerified(HttpContext)
+                    ? RequireTripStructureDispatchAttribute.Version : "3";
+            var state = EditorTripStateMapper.ToEditorState(
                 trip,
                 visitsByPlaceId,
                 await BuildOptionsAsync(cancellationToken),
                 publicUrl,
                 progressPublicUrl,
                 segment => _segmentMutations.IssueEditorTokens(userId, tripId, segment),
-                segment => routingCapabilities.GetValueOrDefault(segment.Id)));
+                segment => routingCapabilities.GetValueOrDefault(segment.Id));
+            return Ok(state with { SegmentReceiptOriginals = SegmentOwnerOriginals.Web(trip, SegmentTokens()) });
         }
         catch (EditorInvalidAreaGeometryException ex)
         {

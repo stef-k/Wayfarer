@@ -24,9 +24,9 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
 
     /// <summary>Reads a prior winner or commits the domain result and its evidence in one transaction.</summary>
     internal async Task<(TripMetadataEvidence Evidence, bool NewWrite)> ExecuteAsync(byte[] body,
-        ApplyTripStructure apply, CancellationToken token, PrepareTripPlaceProvider? prepareProvider = null)
+        ApplyTripStructure apply, CancellationToken token, PrepareTripPlaceProvider? prepareProvider = null, string? clearHeader = null)
     {
-        if (!string.Equals(Identity.StructureDigest(body), Identity.RequestDigest, StringComparison.Ordinal))
+        if (!string.Equals(Identity.StructureDigest(body, clearHeader), Identity.RequestDigest, StringComparison.Ordinal))
             throw new TripMetadataMutationRejected(409, "trip-attempt-digest-mismatch", "The submitted bytes do not match the Trip save proof.");
 
         byte[]? nonce = null;
@@ -64,8 +64,15 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
             return (prior, false);
         }
 
+        if (Identity.Contract == TripMetadataIdentity.SegmentVersion)
+            await LocationDeletionFence.AcquireAsync(db, Identity.SubjectId, token);
         await RequireClaimAsync(nonce, token);
         var evidence = await ApplyAsync(transaction, body, apply, providerResult, token);
+        if (evidence.State is "retired" or "unresolved" or "unobserved")
+        {
+            await transaction.CommitAsync(token);
+            return (evidence, false);
+        }
         var stored = await RecordAsync(evidence, token);
         if (nonce != null) await _claims.ConsumeAsync(permit, token);
         await transaction.CommitAsync(token);
@@ -136,7 +143,7 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
         await transaction.CreateSavepointAsync(savepoint, token);
         try
         {
-            var result = await apply(TripStructureBodies.ReadWrite(body), ReadmitAsync, providerResult);
+            var result = await apply(TripStructureBodies.ReadWrite(body, Identity.Contract), ReadmitAsync, providerResult);
             var freshness = await db.Trips.Where(trip => trip.Id == Identity.TripId)
                 .Select(trip => trip.UpdatedAt).SingleAsync(token);
             var state = result.Applied ? "applied" : "checkedNoOp";
@@ -146,11 +153,29 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
                 Result = JsonSerializer.SerializeToElement(result.Result, JsonSerializerOptions.Web)
             };
         }
+        catch (TripMetadataMutationRejected error) when (Identity.Contract == TripMetadataIdentity.SegmentVersion
+            && error.Code == "trip-attempt-window-closed")
+        {
+            await transaction.RollbackToSavepointAsync(savepoint, CancellationToken.None);
+            db.ChangeTracker.Clear();
+            await TripMetadataOperations.RequireActiveAsync(db, Identity.SubjectId, credential, token);
+            var sample = await ReadCurrentAdmissionAsync(token);
+            permit.RequireCurrent(sample);
+            return TripMetadataOperations.Observation(true, sample, Identity.ExecuteBeforeUtc);
+        }
         catch (TripMetadataMutationRejected error) when (TerminalStatus(error.Code) != null)
         {
             await transaction.RollbackToSavepointAsync(savepoint, CancellationToken.None);
             db.ChangeTracker.Clear();
-            await ReadmitAsync(token);
+            if (Identity.Contract == TripMetadataIdentity.SegmentVersion)
+            {
+                await TripMetadataOperations.RequireActiveAsync(db, Identity.SubjectId, credential, token);
+                var sample = await ReadCurrentAdmissionAsync(token);
+                permit.RequireCurrent(sample);
+                if (sample.Now >= Identity.ExecuteBeforeUtc || sample.Cutoff >= Identity.ExecuteBeforeUtc)
+                    return TripMetadataOperations.Observation(true, sample, Identity.ExecuteBeforeUtc);
+            }
+            else await ReadmitAsync(token);
             return new("terminalUnapplied", "unapplied", false) { Code = error.Code };
         }
         catch (Exception error) when (independent == null && error.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected })
@@ -170,7 +195,9 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
         "mutation-scope-unavailable" => 404,
         "mutation-base-stale" or "mutation-scope-stale" or "mutation-dependency-stale" or "mutation-contention"
             or "mutation-review-required" or "region-deletion-preview-stale" or "place-deletion-preview-stale"
-            or "area-deletion-preview-stale" or "unassigned_region_conflict" => 409,
+            or "area-deletion-preview-stale" or "unassigned_region_conflict" or "segment-deletion-preview-stale"
+            or "segment-route-clear-confirmation-stale" or "route-proposal-stale"
+            or "route-proposal-invalid-or-expired" or "segment-duration-unavailable" => 409,
         _ => null
     };
 }
@@ -180,7 +207,8 @@ internal sealed record TripStructureResult(bool Applied, object Result);
 
 /// <summary>Bound route and parsed frozen body supplied to the current domain mutation owner.</summary>
 internal sealed record TripStructureWrite(string Subject, bool Web, Guid TripId, Guid TargetId,
-    JsonElement Payload, Func<CancellationToken, Task<bool>> Readmit, CancellationToken Token, TripPlaceProviderResult? Provider = null);
+    JsonElement Payload, Func<CancellationToken, Task<bool>> Readmit, CancellationToken Token, TripPlaceProviderResult? Provider = null,
+    string? ClearHeader = null, byte[]? FrozenBody = null);
 
 /// <summary>Applies a parsed typed body and any frozen provider outcome within the fenced domain transaction.</summary>
 internal delegate Task<TripStructureResult> ApplyTripStructure(JsonElement payload,

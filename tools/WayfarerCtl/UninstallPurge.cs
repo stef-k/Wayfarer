@@ -20,7 +20,7 @@ internal static class UninstallPurge
         if (plan.Current.Backup is { } backup && (backup.Destination == root || backup.Destination.StartsWith(root + "/", StringComparison.Ordinal)))
             throw new UsageException("Backup storage overlaps purge root authority; it must remain untouched.");
         using var directory = OpenRoot(root);
-        var allowed = Files.Concat(Directories).Concat(new[] { "releases", "operation.lock", "uninstall.json" }).ToHashSet(StringComparer.Ordinal);
+        var allowed = Files.Concat(Directories).Concat(TripDispatchIngress.RetainedFiles(root)).Concat(new[] { "releases", "operation.lock", "uninstall.json" }).ToHashSet(StringComparer.Ordinal);
         if (plan.StartingState == UninstallStartingState.Preserved)
         {
             var temporary = UninstallReceipt.TransferName(plan);
@@ -46,7 +46,7 @@ internal static class UninstallPurge
         using var directory = OpenRoot(root);
         string[] names = ["releases", "operation.lock", .. receipt ? new[] { "uninstall.json" } : [],
             .. tombstone ? new[] { UninstallPurgeTombstone.Name } : []];
-        var expected = names.Order(StringComparer.Ordinal);
+        var expected = names.Concat(TripDispatchIngress.RetainedFiles(root)).Order(StringComparer.Ordinal);
         if (!directory.Names().SequenceEqual(expected)) throw new UsageException("Purge root still contains contradictory residue.");
         RequireReleaseCache(root, directory);
         using var operation = directory.Read("operation.lock");

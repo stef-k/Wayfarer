@@ -36,7 +36,7 @@ public sealed record UninstallPlan(Guid Operation, string Root, Deployment Curre
         BackupPolicy.LiteralPath(root);
         Current.Validate();
         OperatorOwner.Validate();
-        if (Protocol != 1 || Operation == Guid.Empty || Root != root || Current.Release is null || OperatorOwner != Current.Release ||
+        if (Protocol != 1 || Operation == Guid.Empty || Root != root || Current.Release is null || OperatorOwner != Current.OperatorAuthority ||
             !Enum.IsDefined(StartingState) || !Enum.IsDefined(Mode) || !Enum.IsDefined(Backup) ||
             !ReleaseContract.Hash(SecretsFingerprint) || !ReleaseContract.Hash(BundleFingerprint) || !ReleaseContract.Hash(HistoryFingerprint))
             throw new UsageException("Invalid uninstall plan authority.");
@@ -110,7 +110,7 @@ public sealed record UninstallPlan(Guid Operation, string Root, Deployment Curre
     internal void CheckAuthority(Deployment current, byte[] configuration, byte[] environment, string secrets,
         string bundle, string history, UninstallStartingState state)
     {
-        if (JsonSerializer.Serialize(Current) != JsonSerializer.Serialize(current) || OperatorOwner != current.Release ||
+        if (JsonSerializer.Serialize(Current) != JsonSerializer.Serialize(current) || OperatorOwner != current.OperatorAuthority ||
             Configuration != Convert.ToBase64String(configuration) || Environment != Convert.ToBase64String(environment) ||
             SecretsFingerprint != secrets || BundleFingerprint != bundle || HistoryFingerprint != history || StartingState != state)
             throw new UsageException("Uninstall plan is stale; installation/environment/secrets/release/history authority changed.");

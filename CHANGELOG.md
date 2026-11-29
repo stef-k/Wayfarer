@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Recover Segment create, edit, order and confirmed deletion after a lost
+  reply. Web and bearer duration edits share saved-route eligibility and can
+  reset to the original provider estimate without contacting the provider.
+  Segment and Planning dispatch v4 uses a durable ingress fence. The first v4
+  upgrade requires the bundled target operator. Start and restore retain the
+  fence, including with a verified external proxy. Cancelling Segment deletion
+  allows a fresh preview (#1019).
+
 - Add durable Region, Place and Area edit receipts, Web draft recovery, and shared account-deletion ordering for protected Place geocoding (#1019).
 
 - Recover mixed Trip metadata, tags and progress sharing through the Editor,
@@ -919,6 +927,12 @@
   server-renderer and transitive source-map-js security advisories while retaining
   Quill 2.0.2 (#786).
 - Give the shared external HTTPS qualification proxy its own project-scoped fixture label and cleanup selector, keeping it outside product Compose update ownership while preserving existing product/helper cleanup and HTTPS behavior (#748).
+
+
+## [1.9.23] - 2026-11-29
+
+### Changed
+- TODO: Add release notes before publishing.
 
 ## [1.9.22] - 2026-10-04
 

@@ -313,11 +313,32 @@ jobs:
           sudo tar --extract --gzip --file "$RUNNER_TEMP/$asset" --directory /tmp/wayfarer-public-acceptance/bootstrap --no-same-owner
           bootstrap=/tmp/wayfarer-public-acceptance/bootstrap/wayfarerctl
           sudo chmod 555 "$bootstrap"
+          # The retained release supplies the proxy image. A fixture hostname and CA exercise the
+          # shipped external ingress policy before the ordinary public setup command publishes loopback.
+          root=/tmp/wayfarer-public-acceptance
+          sudo "$bootstrap" --deployment-root "$root/install" release acquire "${RELEASE_TAG#v}"
+          bundle="$root/install/releases/$RELEASE_TAG"
+          proxy_digest="$(sudo python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["Images"]["CaddyDigest"])' "$bundle/release.json")"
+          sudo install -d -m 700 "$root/proxy"
+          sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=wayfarer.example.org \
+            -addext subjectAltName=DNS:wayfarer.example.org -keyout "$root/proxy/tls.key" -out "$root/proxy/tls.crt"
+          sudo sh -c 'cat /etc/ssl/certs/ca-certificates.crt "$1/proxy/tls.crt" > "$1/acceptance-ca.pem"' sh "$root"
+          printf '127.0.0.1 wayfarer.example.org\n' | sudo tee -a /etc/hosts >/dev/null
+          {
+            printf '{\n admin off\n auto_https disable_redirects\n}\n'
+            sudo "$bootstrap" ingress-policy capable | sed '/^{$PUBLIC_HOST} {/a\ bind 127.0.0.1\n tls /etc/caddy/tls.crt /etc/caddy/tls.key'
+          } | sudo tee "$root/proxy/Caddyfile" >/dev/null
+          sudo docker run --rm -d --name wayfarer-public-acceptance-proxy --network host \
+            -e PUBLIC_HOST=wayfarer.example.org -e WAYFARER_UPSTREAM=127.0.0.1:18080 \
+            -v "$root/proxy:/etc/caddy:ro" "caddy@$proxy_digest" caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+          trap 'sudo docker stop wayfarer-public-acceptance-proxy >/dev/null' EXIT
+          sudo curl --silent --show-error --fail --retry 12 --retry-connrefused --retry-delay 1 --max-time 3 \
+            --noproxy '*' --cacert "$root/acceptance-ca.pem" https://wayfarer.example.org/.well-known/wayfarer-trip-dispatch
           # A disposable root-only stdin file follows the shipped protected-password convention.
           sudo sh -c 'umask 077; printf "Acceptance-Aa1!%s\n" "$(openssl rand -hex 16)" > /tmp/wayfarer-public-acceptance/password'
           # No --bundle, --version or digest injection: this is the ordinary latest-stable setup route.
           # Both operator streams are sanitized; captured child stderr and protected stdin remain suppressed.
-          sudo sh -c 'exec "$1" --deployment-root /tmp/wayfarer-public-acceptance/install setup --hostname wayfarer.example.org --project wayfarer-public-acceptance --edge-prefix 172.30.69 --mode external --loopback-port 18080 --password-stdin < /tmp/wayfarer-public-acceptance/password' sh "$bootstrap" 2>&1 | tee "$RUNNER_TEMP/setup.log"
+          sudo SSL_CERT_FILE="$root/acceptance-ca.pem" sh -c 'exec "$1" --deployment-root /tmp/wayfarer-public-acceptance/install setup --hostname wayfarer.example.org --project wayfarer-public-acceptance --edge-prefix 172.30.69 --mode external --loopback-port 18080 --password-stdin < /tmp/wayfarer-public-acceptance/password' sh "$bootstrap" 2>&1 | tee "$RUNNER_TEMP/setup.log"
           bundle="/tmp/wayfarer-public-acceptance/install/releases/$RELEASE_TAG"
           sudo cmp "$bootstrap" "$bundle/wayfarerctl"
           sudo "$bootstrap" --deployment-root /tmp/wayfarer-public-acceptance/install dispatch release inspect "$bundle" | tee "$RUNNER_TEMP/acquisition.json"

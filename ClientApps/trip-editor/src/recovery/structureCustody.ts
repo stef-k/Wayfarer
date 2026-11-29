@@ -2,19 +2,20 @@ import { access, CustodyRefusal, readCustody, requireGeneration, type Custody } 
 import type { Evidence, TerminalState } from './receiptApi';
 import { lookupStructure, type StructureDispatch } from './receiptStructure';
 import { footprintsOverlap, structureFootprint, type Footprint } from './structureFootprint';
-import type { StructureRoute } from './structureRoutes';
+import { segmentContract, type StructureRoute } from './structureRoutes';
 import { object } from './receiptStructureResults';
 import type { EditorTripState } from '../types';
 
 export type StructureDraft = { route: StructureRoute; localId?: string; payload: object; generation: number; review?: boolean };
 export type StructureDraftVersion = { key: string; generation: number };
 export type StructureAttempt = StructureDispatch & { key: string; generation: number; footprint: Footprint };
-export type DependentReservation = { id: string; path: string; method: string; footprint: Footprint };
+export type DependentReservation = { version?: 3 | 4; id: string; path: string; method: string; footprint: Footprint };
 export type StructureCustody = {
   drafts: Record<string, StructureDraft>;
   attempts: StructureAttempt[];
   outcomes: Record<string, Evidence & { state: TerminalState }>;
   dependents: DependentReservation[];
+  earlierUnconfirmed?: DependentReservation[];
 };
 
 type Scope = { account: string; tripId: string };
@@ -31,13 +32,15 @@ export class StaleStructureDraft extends CustodyRefusal {
 
 /** Both existing-Place Save routes edit the same durable draft. */
 export function structureDraftKey({ kind, target }: StructureRoute, localId?: string): string {
-  const draftKind = kind === 'place-fields' ? 'place-save' : kind;
+  const draftKind = kind === 'place-fields' ? 'place-save' : kind === 'segment-fields' || kind === 'segment-save' ? 'segment-edit' : kind;
   return JSON.stringify(localId === undefined ? [draftKind, target.type, target.id] : [draftKind, target.type, target.id, localId]);
 }
 
 /** Replaces only the expected draft generation, or starts a draft in an empty slot. */
 export function persistStructure(scope: Scope, route: StructureRoute, payload: object, localId?: string,
   expectedGeneration?: number): Promise<StructureDraftVersion & { row: Custody }> {
+  // The wire snapshot also detaches any reactive owner vectors before IndexedDB clones the row.
+  const frozen = JSON.stringify(payload);
   return access(scope.account, scope.tripId, row => {
     const drafts = state(row).drafts;
     const key = structureDraftKey(route, localId);
@@ -48,8 +51,8 @@ export function persistStructure(scope: Scope, route: StructureRoute, payload: o
     const prior = drafts[key];
     const matches = expectedGeneration === undefined ? prior === undefined : prior?.generation === expectedGeneration;
     if (!matches || prior?.review) throw new StaleStructureDraft();
-    if (!prior || prior.route.kind !== route.kind || JSON.stringify(prior.payload) !== JSON.stringify(payload))
-      drafts[key] = { route, localId, payload, generation: ++row.generation };
+    if (!prior || prior.route.kind !== route.kind || JSON.stringify(prior.payload) !== frozen)
+      drafts[key] = { route, localId, payload: JSON.parse(frozen) as object, generation: ++row.generation };
     return { next: row, value: { row, key, generation: drafts[key].generation } };
   });
 }
@@ -67,16 +70,16 @@ export async function readStagedStructure(scope: Scope, route: StructureRoute, p
 }
 
 /** Makes the final scope, generation, overlap and exact frozen-attempt checks in one strict transaction. */
-export function reserveStructure(view: Custody, key: string, frozen: StructureDispatch, scopeCurrent: () => boolean): Promise<StructureAttempt> {
+export function reserveStructure(view: Custody, key: string, frozen: StructureDispatch, scopeCurrent: () => boolean, reviewed?: object): Promise<StructureAttempt> {
   return access(view.account, view.tripId, row => {
-    requireGeneration(row, view.generation);
+    if (frozen.permit.contract !== segmentContract) requireGeneration(row, view.generation);
     const custody = state(row);
     const draft = custody.drafts[key];
     const { permit, route, body } = frozen;
     const expected = view.structure?.drafts[key];
     if (!scopeCurrent() || row.account !== view.account || row.tripId !== view.tripId || !draft || draft.generation !== expected?.generation ||
         permit.subjectId !== view.account || permit.tripId !== view.tripId || route.path !== draft.route.path ||
-        route.method !== draft.route.method || JSON.stringify(draft.payload) !== JSON.stringify(authoredIntent(route, withoutMarker(body))))
+        route.method !== draft.route.method || JSON.stringify(draft.payload) !== JSON.stringify(authoredIntent(route, reviewed ?? withoutMarker(body))))
       throw new CustodyRefusal('stale');
     if (draft.review) throw new CustodyRefusal('review');
     const footprint = structureFootprint(route, draft.payload);
@@ -84,6 +87,34 @@ export function reserveStructure(view: Custody, key: string, frozen: StructureDi
     const attempt = { ...frozen, key, generation: draft.generation, footprint };
     custody.attempts.push(attempt);
     return { next: row, value: attempt };
+  });
+}
+
+/** Releases only a matched reservation whose invocation never handed the request to fetch. */
+export function releaseUnsentStructure(scope: Scope, invocation: StructureAttempt): Promise<void> {
+  return access(scope.account, scope.tripId, row => {
+    const custody = state(row);
+    custody.attempts = custody.attempts.filter(attempt => attempt.permit.operationId !== invocation.permit.operationId
+      || attempt.generation !== invocation.generation || attempt.key !== invocation.key);
+    return { next: row, value: undefined };
+  });
+}
+
+/** Moves proofless v3 holds to unknown history after a qualified owner drain signal. */
+export function retireEarlierDispatch(scope: Scope): Promise<void> {
+  return access(scope.account, scope.tripId, row => {
+    const custody = state(row);
+    const earlier = custody.dependents.filter(attempt => (attempt.version ?? 3) === 3);
+    custody.dependents = custody.dependents.filter(attempt => attempt.version === 4);
+    if (earlier.length) {
+      custody.earlierUnconfirmed = [...(custody.earlierUnconfirmed ?? []),
+        ...earlier.map(attempt => ({ ...attempt, version: 3 as const }))];
+      for (const draft of Object.values(custody.drafts)) {
+        const footprint = structureFootprint(draft.route, draft.payload);
+        if (earlier.some(attempt => footprintsOverlap(footprint, attempt.footprint))) draft.review = true;
+      }
+    }
+    return { next: row, value: undefined };
   });
 }
 
@@ -156,8 +187,9 @@ export function settleStructure(view: Custody, graph: EditorTripState, scopeCurr
 /** Keeps a saved create's generated identity and overlap hold when its current row cannot be loaded. */
 function createdTargetUnavailable(attempt: StructureAttempt, result: Evidence, graph: EditorTripState): boolean {
   if (!attempt.route.kind.endsWith('-create')) return false;
-  if (!object(result.result) || typeof result.result.id !== 'string') return true;
-  return !targetRow(graph, attempt.route.kind.slice(0, -7), result.result.id);
+  if (!object(result.result)) return true;
+  const id = attempt.route.kind === 'segment-create' && object(result.result.segment) ? result.result.segment.id : result.result.id;
+  return typeof id !== 'string' || !targetRow(graph, attempt.route.kind.slice(0, -7), id);
 }
 
 /** Reads current entities only from their exact typed identities. */
@@ -165,6 +197,7 @@ export function targetRow(graph: EditorTripState, type: string, id: string) {
   if (type === 'region') return graph.regionsById[id];
   if (type === 'place') return graph.placesById[id];
   if (type === 'area') return graph.areasById[id];
+  if (type === 'segment') return graph.segmentsById[id];
   return undefined;
 }
 
@@ -177,6 +210,18 @@ export function discardStructure(view: Custody, key: string): Promise<Custody> {
       row.generation++;
     }
     return { next: row, value: row };
+  });
+}
+
+/** Discards an abandoned review only while its own draft is current and has no attempt. */
+export function discardUnsentReview(scope: Scope, { key, generation }: StructureDraftVersion): Promise<void> {
+  return access(scope.account, scope.tripId, row => {
+    const custody = state(row);
+    if (custody.drafts[key]?.generation !== generation || custody.attempts.some(attempt => attempt.key === key && attempt.generation === generation))
+      return { next: row, value: undefined };
+    delete custody.drafts[key];
+    row.generation++;
+    return { next: row, value: undefined };
   });
 }
 

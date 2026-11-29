@@ -21,6 +21,10 @@ public sealed class TripComposition
     public string? SnapshotA { get; set; }
     /// <summary>Immutable authorized comparison graph; foreign planning is never serialized.</summary>
     public string? SnapshotB { get; set; }
+    /// <summary>Private retained route qualification from the source-A capture.</summary>
+    public string? ProviderDurationA { get; set; }
+    /// <summary>Private retained route qualification from the source-B capture.</summary>
+    public string? ProviderDurationB { get; set; }
     /// <summary>Type-scoped A/B mappings and explicit reuse, separate, skip and destination-removed product decisions; not request histories.</summary>
     public string? Mappings { get; set; }
 }

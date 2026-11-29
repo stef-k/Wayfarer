@@ -224,7 +224,7 @@ public sealed class PlanningPostgresTests(PostgresImportTestFixture fixture) : T
         var path = $"/api/trips/{trip.Id}/editor";
         var plan = Plan();
         var request = new { expected = new { parentId = region.Id, planning = (object?)null }, operation = "set", value = plan };
-        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Dispatch", "3");
+        IdentityRouteHost.UseTripDispatchV4(client);
         using var csrf = await client.PatchAsJsonAsync($"{path}/planning/place/{place.Id}", request);
         Assert.Equal(HttpStatusCode.BadRequest, csrf.StatusCode);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);

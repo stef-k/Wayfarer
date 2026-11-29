@@ -2,7 +2,9 @@ import { uuid } from './receiptV2';
 
 export const structureContract = 'trip-region-place-area-receipt-1';
 export const dispatchHeader = 'X-Wayfarer-Trip-Dispatch';
-export const dispatchVersion = '3';
+export const dispatchVersion = '4';
+export const segmentContract = 'trip-segment-receipt-1';
+export const clearRouteHeader = 'X-Wayfarer-Clear-Route-Confirmation';
 export type Target = { type: 'trip' | 'region' | 'place' | 'area' | 'segment'; id: string };
 
 export const isId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value) &&
@@ -22,13 +24,18 @@ const routes = {
   'area-geometry': ['area', 'PUT', 'areas/:id/geometry'],
   'area-create': ['region', 'POST', 'regions/:id/areas'],
   'area-order': ['region', 'PUT', 'regions/:id/areas/order'],
-  'area-delete': ['area', 'DELETE', 'areas/:id']
+  'area-delete': ['area', 'DELETE', 'areas/:id'],
+  'segment-fields': ['segment', 'PATCH', 'segments/:id/conditional'],
+  'segment-create': ['trip', 'POST', 'segments'],
+  'segment-save': ['segment', 'PUT', 'segments/:id'],
+  'segment-order': ['trip', 'PUT', 'segments/order'],
+  'segment-delete': ['segment', 'DELETE', 'segments/:id/deletion']
 } as const;
 
 export type StructureKind = keyof typeof routes;
 export type StructureRoute = { kind: StructureKind; target: Target; method: string; path: string };
 
-type EditorAuthority = { account: string; tripId: string; endpoint: string; advertised: boolean };
+type EditorAuthority = { account: string; tripId: string; endpoint: string; advertised: boolean; version: string | null };
 let active: EditorAuthority | null = null;
 
 /** The owner bootstrap binds the advertised protocol to a single account and workspace. */
@@ -36,7 +43,7 @@ export function acceptDispatchVersion(endpoint: string, account: string | undefi
   advertised: string | null): void {
   const mount = document.getElementById('trip-editor-app');
   active = account && isId(tripId) && mount?.dataset.accountId === account && mount.dataset.tripId === tripId
-    ? { account, tripId, endpoint, advertised: advertised === dispatchVersion } : null;
+    ? { account, tripId, endpoint, advertised: advertised === dispatchVersion || advertised === '3', version: advertised } : null;
 }
 
 /** Rechecks the mounted root so a delayed attempt cannot send after a workspace change. */
@@ -55,6 +62,10 @@ export function structureRoute(endpoint: string, tripId: string, kind: string, t
   if (target.type !== type || type === 'trip' && target.id !== tripId) throw new Error('Uncorrelated protected Trip target');
   return { kind: operation, target, method, path: `${endpoint}/${suffix.replace(':id', target.id)}/receipt` };
 }
+
+/** Retains earlier typed grammar and selects the Segment contract from the literal route. */
+export const contractOf = (route: StructureRoute): string =>
+  route.kind.startsWith('segment-') ? segmentContract : structureContract;
 
 /** Identifies the existing control's operation without treating prepare and preview as writes. */
 export function findStructureRoute(endpoint: string, tripId: string, url: string, verb: string): StructureRoute | null {

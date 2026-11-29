@@ -82,6 +82,12 @@ public class Segment : Wayfarer.Models.Planning.IPlanningTarget
     /// <summary>Identifies whether the estimated duration is automatic or manual.</summary>
     public EstimatedDurationSource EstimatedDurationSource { get; set; } = EstimatedDurationSource.Automatic;
 
+    /// <summary>Accepted provider aggregate duration in PostgreSQL-precision ticks, independent of active duration.</summary>
+    public long? ProviderAutomaticTicks { get; set; }
+
+    /// <summary>Receipt-framed digest of the exact saved route to which the provider total applies.</summary>
+    public string? ProviderRouteDigest { get; set; }
+
     /// <summary>The accepted route's saved distance in kilometres; a different planning formula does not replace it.</summary>
     public double? EstimatedDistanceKm { get; set; }
 

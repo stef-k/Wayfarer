@@ -10,6 +10,10 @@ internal static class TripStructureEligibility
     internal static async Task RequireAsync(ApplicationDbContext db, string subject, Guid tripId, TripReceiptTarget target,
         string kind, bool web, CancellationToken token)
     {
+        if (target.Type == "segment" && !await db.Segments.FromSqlInterpolated($"""
+                SELECT * FROM public."Segments" WHERE "Id" = {target.Id} AND "TripId" = {tripId}
+                    AND "UserId" = {subject} FOR SHARE
+                """).AsNoTracking().AnyAsync(token)) throw Missing();
         var regionId = target.Type switch
         {
             "area" => (await db.Areas.FromSqlInterpolated($"""
@@ -20,6 +24,7 @@ internal static class TripStructureEligibility
                 """).AsNoTracking().SingleOrDefaultAsync(token))?.RegionId ?? throw Missing(),
             "region" => target.Id,
             "trip" when target.Id == tripId => (Guid?)null,
+            "segment" => null,
             _ => throw Missing()
         };
 

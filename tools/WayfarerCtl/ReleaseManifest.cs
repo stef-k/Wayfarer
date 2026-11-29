@@ -58,8 +58,8 @@ public static class ReleaseContract
     public static string[] Folders(ReleaseManifest manifest) => manifest.LegacyCapture is null ? Directories : [.. Directories, "capture"];
 
     /// <summary>Independent protocol declaration emitted by the exact bundled operator.</summary>
-    public static ReleaseOperator CurrentOperator => new(ReleaseCommands.OperatorVersion, "1.9.19", 1,
-        [1], [1, 2, 3, 4], [1], [1, 2], [1, 2]);
+    public static ReleaseOperator CurrentOperator => new(ReleaseCommands.OperatorVersion, TripDispatchIngress.MinimumOperator, 1,
+        [1], [1, 2, 3, 4], [1], [1, 2, 3], [1, 2, 3]);
 
     /// <summary>Reject duplicate JSON keys before strict required-constructor deserialization.</summary>
     public static ReleaseManifest Read(Stream stream)
@@ -114,6 +114,7 @@ public static class ReleaseContract
         if (value.LegacyCapture is { } capture && (!Match(capture.WorkerVersion, "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+") ||
             capture.ReleaseStatus is not ("candidate" or "released"))) throw new IOException("Unsupported legacy capture authority.");
         ValidateOperator(value.Operator);
+        if (TripDispatchIngress.Capable(value)) TripDispatchIngress.RequireOperator(value);
         if (value.Sources.Length > 100 || value.Sources.Select(source => source.Fingerprint).Distinct().Count() != value.Sources.Length)
             throw new IOException("Ambiguous source boundaries.");
         foreach (var source in value.Sources)
@@ -132,9 +133,12 @@ public static class ReleaseContract
         if (!VersionSyntax(value.Version) || !VersionSyntax(value.MinimumVersion) || value.Contract != 1 ||
             System.Version.Parse(value.MinimumVersion) > System.Version.Parse(value.Version) ||
             !value.ManifestSchemas.SequenceEqual(new[] { 1 }) || !value.InstallationSchemas.SequenceEqual(new[] { 1, 2, 3, 4 }) ||
-            !value.ArchiveSchemas.SequenceEqual(new[] { 1 }) || (!value.RestoreReceiptSchemas.SequenceEqual(new[] { 1 }) && !value.RestoreReceiptSchemas.SequenceEqual(new[] { 1, 2 })) ||
-            !value.UpdateReceiptSchemas.SequenceEqual(Array.Empty<int>()) && !value.UpdateReceiptSchemas.SequenceEqual(new[] { 1 }) && !value.UpdateReceiptSchemas.SequenceEqual(new[] { 1, 2 })) throw new IOException("Unsupported operator contract.");
+            !value.ArchiveSchemas.SequenceEqual(new[] { 1 }) || !SupportedReceipts(value.RestoreReceiptSchemas, 1) || !SupportedReceipts(value.UpdateReceiptSchemas, 0)) throw new IOException("Unsupported operator contract.");
     }
+
+    /// <summary>Published receipt inventories are ordered prefixes of the supported protocol set.</summary>
+    private static bool SupportedReceipts(int[] schemas, int minimum) =>
+        schemas.Length >= minimum && schemas.Length <= 3 && schemas.SequenceEqual(Enumerable.Range(1, schemas.Length));
 
     /// <summary>Inspect permission is distinct from activation and exact receipt ownership.</summary>
     public static void RequireUse(ReleaseManifest manifest, string operatorVersion)

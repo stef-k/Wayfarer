@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -11,6 +12,7 @@ using Moq;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos.Editor;
 using Wayfarer.Services;
+using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Infrastructure;
 using Wayfarer.Tests.Services;
 using Wayfarer.Util;
@@ -118,6 +120,7 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
         IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
             services.AddScoped(_ => fixture.CreateContext(interceptors));
+            services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(new ManagedImportTestScope.Contexts(fixture));
             services.AddSingleton(_warmup.Object);
             services.AddSingleton(Mock.Of<IIconColorProvider>());
             services.AddSingleton(Mock.Of<IWebHostEnvironment>(env => env.WebRootPath == Directory.GetCurrentDirectory()));
@@ -131,7 +134,7 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
         var client = app.GetTestClient();
         UserConnectionTokenHttpTests.Cookie(client, app.Services, userId);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
-        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Dispatch", "3");
+        IdentityRouteHost.UseTripDispatchV4(client);
         return client;
     }
 
@@ -150,42 +153,71 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
         await using var db = fixture.CreateContext();
         db.ApiTokens.Add(new ApiToken { UserId = seed.UserId, User = null!, Name = "853 Slice 6", TokenHash = ApiTokenService.HashToken(seed.UserId) });
         await db.SaveChangesAsync();
-        await db.Segments.Where(s => s.Id == seed.SegmentId).ExecuteUpdateAsync(s => s
-            .SetProperty(s => s.RouteProvider, "geoapify").SetProperty(s => s.RouteMappingMode, "walk")
-            .SetProperty(s => s.RouteTransportProfileId, seed.FirstProfileId).SetProperty(s => s.RouteStorageMode, "retained")
-            .SetProperty(s => s.RouteInstructionsJson, "[]").SetProperty(s => s.RouteAttribution, "Provider attribution")
-            .SetProperty(s => s.RouteProviderConfigurationId, Guid.NewGuid()).SetProperty(s => s.RouteProviderConfigurationVersion, 3)
-            .SetProperty(s => s.RouteGeneratedAt, DateTimeOffset.UtcNow));
+        var segment = await SegmentReceiptEffects.WithRoute(db.Segments).AsTracking().SingleAsync(s => s.Id == seed.SegmentId);
+        new SegmentRouteProvenance("geoapify", "persistent", "walk", DateTimeOffset.UtcNow, "Provider attribution", "[]",
+            seed.FirstProfileId, Guid.NewGuid(), 3).ApplyTo(segment);
+        var providerTicks = SegmentProviderDuration.NormalizeTicks(5_600);
+        SegmentProviderDuration.Assign(segment, providerTicks);
+        Assert.Equal(providerTicks, SegmentProviderDuration.QualifiedTicks(segment));
+        await db.SaveChangesAsync();
         return seed;
     }
 
     /// <summary>Reads the actual published state, including server-issued opaque token and nullable original evidence.</summary>
-    private static async Task<EditorSegmentDto> PublishedAsync(WebApplication app, SegmentSeed seed)
+    private static async Task<EditorSegmentDto> PublishedAsync(WebApplication app, SegmentSeed seed) =>
+        (await PublishedStateAsync(app, seed)).SegmentsById[seed.SegmentId!.Value];
+
+    /// <summary>Reads the Segment drafts and their receipt originals in one owner snapshot.</summary>
+    private static async Task<EditorTripStateDto> PublishedStateAsync(WebApplication app, SegmentSeed seed)
     {
         using var client = await WebAsync(app, seed.UserId);
-        var state = await client.GetFromJsonAsync<EditorTripStateDto>($"/api/trips/{seed.TripId}/editor");
-        return state!.SegmentsById[seed.SegmentId!.Value];
+        return (await client.GetFromJsonAsync<EditorTripStateDto>($"/api/trips/{seed.TripId}/editor"))!;
     }
 
-    /// <summary>Retains the existing aggregate wire shape; no decomposition of combined Notes/route changes.</summary>
-    private static object FullRequest(EditorSegmentDto dto, string? notes = null, double? duration = null) => new
-    {
-        dto.FromPlaceId, dto.ToPlaceId, dto.WaypointPlaceIds, dto.WaypointRouteVertexIndices, dto.Mode,
-        dto.EstimatedDistanceKm, estimatedDurationMinutes = duration ?? dto.EstimatedDurationMinutes,
-        dto.EstimatedDurationSource, notesHtml = notes ?? dto.NotesHtml, dto.Route, dto.AggregateConcurrencyToken
-    };
+    /// <summary>Locates the Segment in the authenticated Web editor.</summary>
+    private static string WebUrl(Guid tripId, Guid segmentId) => $"/api/trips/{tripId}/editor/segments/{segmentId}";
 
-    private static string WebUrl(SegmentSeed seed) => $"/api/trips/{seed.TripId}/editor/segments/{seed.SegmentId}";
-    private static string PatchUrl(SegmentSeed seed, bool web) => web ? WebUrl(seed) + "/conditional"
-        : $"/api/trips/{seed.TripId}/conditional/segments/{seed.SegmentId}";
+    /// <summary>Locates the retained bearer Notes endpoint.</summary>
+    private static string BearerPatchUrl(SegmentSeed seed) => $"/api/trips/{seed.TripId}/conditional/segments/{seed.SegmentId}";
 
-    /// <summary>Submits independently present original Notes including null, with adapter-specific field spelling.</summary>
-    private static Task<HttpResponseMessage> PatchAsync(HttpClient client, SegmentSeed seed, bool web, string? original, string? desired) =>
-        client.PatchAsJsonAsync(PatchUrl(seed, web), new
+    /// <summary>Binds the Web permit to the exact Segment and write kind.</summary>
+    private static TripMetadataIdentity WebIdentity(string userId, Guid tripId, Guid segmentId, string kind) =>
+        new(TripMetadataIdentity.SegmentVersion, userId, "web", kind, tripId, "", default, default)
+            { Target = new("segment", segmentId) };
+
+    /// <summary>Serializes independently present original Notes including null, with adapter-specific field spelling.</summary>
+    private static string NotesPayload(bool web, string? original, string? desired) =>
+        JsonSerializer.Serialize(new
         {
             expected = new Dictionary<string, object?> { [web ? "notesHtml" : "notes"] = original },
             changes = new Dictionary<string, object?> { [web ? "notesHtml" : "notes"] = desired }
         });
+
+    /// <summary>Submits a protected Web receipt or the independent retained bearer PATCH.</summary>
+    private static Task<HttpResponseMessage> PatchAsync(HttpClient client, SegmentSeed seed, bool web, string? original, string? desired)
+    {
+        var body = NotesPayload(web, original, desired);
+        if (!web) return client.PatchAsync(BearerPatchUrl(seed), new StringContent(body, Encoding.UTF8, "application/json"));
+        var id = seed.SegmentId!.Value;
+        return TripMetadataReceiptHttp.DispatchTypedAsync(client, WebIdentity(seed.UserId, seed.TripId, id, "segment-fields"),
+            HttpMethod.Patch, WebUrl(seed.TripId, id) + "/conditional/receipt", body);
+    }
+
+    /// <summary>Issues a Notes permit before the test starts blocking the protected write.</summary>
+    private static Task<(JsonElement Permit, Func<Task<HttpResponseMessage>> Send)> PrepareWebNotesAsync(HttpClient client, string userId,
+        Guid tripId, Guid segmentId, string? original, string desired) =>
+        TripMetadataReceiptHttp.PrepareCorrelatedAsync(client, WebIdentity(userId, tripId, segmentId, "segment-fields"),
+            HttpMethod.Patch, WebUrl(tripId, segmentId) + "/conditional/receipt", NotesPayload(true, original, desired));
+
+    /// <summary>Checks that a Segment refusal settles the issued operation with no future effects.</summary>
+    private static async Task<JsonElement> AssertTerminalRefusalAsync(HttpResponseMessage response, JsonElement permit, int status, string code)
+    {
+        var receipt = await TripMetadataReceiptHttp.EvidenceAsync(response, permit, "terminalUnapplied", status);
+        Assert.Equal(code, receipt.GetProperty("code").GetString());
+        Assert.Equal("unapplied", receipt.GetProperty("historicalOutcome").GetString());
+        Assert.False(receipt.GetProperty("futureEffects").GetBoolean());
+        return receipt;
+    }
 
     /// <summary>Loads fresh persisted values rather than identity-map state.</summary>
     private static Task<Segment> ReadAsync(ApplicationDbContext db, SegmentSeed seed) =>

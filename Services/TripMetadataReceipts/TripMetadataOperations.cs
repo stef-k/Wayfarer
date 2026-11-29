@@ -20,6 +20,8 @@ internal sealed class TripMetadataOperations(ApplicationDbContext db, TripMetada
         var (contract, digest) = await ReadIssuanceAsync(body, token);
         validateTransport?.Invoke(contract);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        if (contract == TripMetadataIdentity.SegmentVersion)
+            await LocationDeletionFence.AcquireAsync(db, subject, token);
         if (requireEligibility != null)
             await requireEligibility(token);
         else
@@ -64,7 +66,7 @@ internal sealed class TripMetadataOperations(ApplicationDbContext db, TripMetada
 
     /// <summary>Typed writers use their own contract and earlier writers retain their original transport versions.</summary>
     private bool Supports(string contract) => target != null
-        ? contract == TripMetadataIdentity.StructureVersion
+        ? contract == (kind.StartsWith("segment-", StringComparison.Ordinal) ? TripMetadataIdentity.SegmentVersion : TripMetadataIdentity.StructureVersion)
         : contract == TripMetadataIdentity.Version2 || kind == TripMetadataIdentity.OperationKind && contract == TripMetadataIdentity.Version;
 
     /// <summary>Reads the active authority before accepting any proof and binds it to this authenticated route.</summary>

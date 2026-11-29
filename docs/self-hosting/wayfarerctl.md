@@ -533,6 +533,29 @@ Running/foreign/ambiguous helpers block resume and restore. See the
 Restoring a recovery set does not automatically prepare or rewrite its history;
 stale restored rows require a separate authorized forward maintenance operation.
 
+### First Trip dispatch v4 upgrade
+
+Acquire the exact trusted target operator before planning. Use it directly for
+planning, acceptance and recovery. For releases with the same Caddy image:
+
+```sh
+sudo /root/target-bootstrap/wayfarerctl release acquire X.Y.Z
+sudo /etc/wayfarer/releases/vX.Y.Z/wayfarerctl update --bundle /etc/wayfarer/releases/vX.Y.Z --plan
+sudo /etc/wayfarer/releases/vX.Y.Z/wayfarerctl update --accept-plan <printed-sha256>
+```
+
+The first same-proxy v4 upgrade uses update receipt schema **3**. A joined
+restore uses restore receipt schema **3** under that same target operator.
+
+For the published v1.9.22 predecessor with Caddy 2.11.4, follow the explicit
+Caddy replacement procedure below. Both paths require the target's declared
+exact source fingerprint. Keep the target operator available for
+`update --resume`, `update --restore` and `restore --resume`.
+After a v3 restore with the floor in place, use the target bootstrap for
+`dispatch start`, `dispatch restart` and other lifecycle commands. The
+restored installation selects that capable executable and keeps the v3 writer
+behind the closed gate.
+
 ### Explicit managed Caddy replacement
 
 The replacement-capable **target release bootstrap/operator** is required for this
@@ -559,18 +582,26 @@ sudo /root/corrected-bootstrap/wayfarerctl --deployment-root /etc/wayfarer \
 ```
 
 Alternatively, invoke that target's retained operator directly for acceptance.
-Ordinary planning still belongs to the installed operator. Replacement planning is
-explicit and must invoke the target directly; ordinary installed dispatch cannot
-introduce the new command into an immutable historical operator.
+Invoke the exact target operator directly to plan a replacement or a first
+same-proxy v4 upgrade. Outside these transitions, the installed operator owns
+ordinary planning.
 
 Update protocol/receipt schema **2** binds source, target and the target's exact
-executable before fencing. A joined recovery uses restore receipt schema **2**;
-ordinary updates and restores keep schema **1**. Pending schema-2 intent occupies
-the normal active receipt location so historical operators refuse it. Terminal
-schema-2 receipts are durably archived under `recovery-control/update-history/`
-and `restore-history/` before clearing their active pointer, allowing the genuine
-old operator to work again after recovery. Retained receipt UUIDs remain selectable
-by the new bootstrap. Never delete these files or manually change the release pointer.
+executable before fencing. A joined replacement restore uses restore receipt
+schema **2**. Outside these two transitions, updates and restores keep schema **1**.
+Pending schema-2 intent occupies the normal active receipt location so
+historical operators refuse it. Terminal schema-2 receipts are durably archived
+under `recovery-control/update-history/` and `restore-history/` before clearing
+their active pointer. For pre-v4 targets,
+this allows the genuine old operator to work again after recovery. Retained receipt
+UUIDs remain selectable by the new bootstrap. Never delete these files or manually
+change the release pointer.
+
+With a v4 target, a joined Caddy-replacement restore still uses schema **2** and
+retains the target's v4-capable operator even when it restores a v3 writer. Use
+the target bootstrap for subsequent lifecycle commands, including
+`dispatch start` and `dispatch restart`. The retained closed ingress policy keeps
+Segment and Planning writes closed for the restored v3 writer.
 
 After interruption, keep the same corrected bootstrap and deployment root:
 

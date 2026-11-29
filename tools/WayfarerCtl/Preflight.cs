@@ -181,7 +181,10 @@ public sealed class Preflight(IProcessRunner runner)
                 (actualFiles.StartsWith(files + "," + Path.Combine(root, "restore-plans") + "/", StringComparison.Ordinal) ||
                  actualFiles.StartsWith(files + "," + Path.Combine(root, "update-plans") + "/", StringComparison.Ordinal)) &&
                 System.Text.RegularExpressions.Regex.IsMatch(actualFiles[files.Length..], @",.*/[a-f0-9]{32}/(transition|exposure)\.yaml$");
-            if (Label("project.working_dir") != bundle || actualFiles != files && !transition ||
+            var ingress = service == "caddy" && config.Mode == "managed" && root is not null && actualFiles is not null &&
+                actualFiles.StartsWith(files + ",", StringComparison.Ordinal) &&
+                TripDispatchIngress.IsRetainedOverlay(root, actualFiles[files.Length..]);
+            if (Label("project.working_dir") != bundle || actualFiles != files && !transition && !ingress ||
                 service is not ("db" or "wayfarer" or "caddy" or "backup-worker" or "backup-scheduler" or "backup-reader" or "backup-destination-check"))
                 throw new UsageException("Retained container belongs to different Compose inputs.");
         }

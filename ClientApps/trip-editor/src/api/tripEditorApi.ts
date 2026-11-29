@@ -1,5 +1,7 @@
 import { dependentRefusal, dependentSegmentSuccess, sendDependent } from '../recovery/dependentDispatch';
-import { acceptDispatchVersion, dispatchHeader, findStructureRoute } from '../recovery/structureRoutes';
+import { validSegmentOwner } from '../recovery/segmentOwner';
+import { retireEarlierDispatch } from '../recovery/structureCustody';
+import { acceptDispatchVersion, dispatchHeader, dispatchVersion, findStructureRoute } from '../recovery/structureRoutes';
 import { sendStructureMutation } from '../recovery/structureMutation';
 import type { RegionCreationRequest, PlaceCreationRequest } from './creationTypes';
 import type { PlaceStructureRequest, PlaceStructurePreview } from '../components/placeStructuralEditing';
@@ -124,7 +126,13 @@ export const loadEditorState = async (endpoint: string): Promise<EditorTripState
   }
 
   const graph = (await response.json()) as EditorTripState;
-  acceptDispatchVersion(endpoint, graph.ownerId, graph.tripId, response.headers.get(dispatchHeader));
+  let version = response.headers.get(dispatchHeader);
+  if (version === dispatchVersion) {
+    if (!graph.ownerId || !validSegmentOwner(graph)) throw new Error('Current Segment comparisons are incomplete.');
+    try { await retireEarlierDispatch({ account: graph.ownerId, tripId: graph.tripId }); }
+    catch { version = null; }
+  }
+  acceptDispatchVersion(endpoint, graph.ownerId, graph.tripId, version);
   return graph;
 };
 

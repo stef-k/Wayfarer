@@ -133,6 +133,7 @@ public sealed class Setup(IProcessRunner runner, ITerminal terminal,
         Directory.CreateDirectory(root, ProtectedFiles.PrivateDirectory);
         using var operationLock = Lock(root);
         // Recheck after taking the lock: another setup may have completed during preflight/password input.
+        if (bundle is not null) TripDispatchIngress.RequireForwardTarget(root, config, bundle.Manifest);
         if (purged is not null) UninstallPurgeTombstone.Consume(root, purged);
         RequireFreshState(root);
         Stage("Preparing installation files");
@@ -151,7 +152,9 @@ public sealed class Setup(IProcessRunner runner, ITerminal terminal,
             return;
         }
         UninstallReceipt.RequireActive(root);
-        if (Directory.EnumerateFileSystemEntries(root).Any(path => Path.GetFileName(path) is not ("releases" or "operation.lock")))
+        var retained = TripDispatchIngress.RetainedFiles(root);
+        if (Directory.EnumerateFileSystemEntries(root).Select(Path.GetFileName)
+            .Except(new[] { "releases", "operation.lock" }.Concat(retained), StringComparer.Ordinal).Any())
             throw new UsageException("Existing installation files prevent fresh setup; never overwrite them.");
     }
 
@@ -261,8 +264,11 @@ public sealed class Setup(IProcessRunner runner, ITerminal terminal,
         }
         if (progress.Completed < 3)
             await BootstrapAsync(root, config, password, progress, checkpoint, retryAdmin, token);
+        var ingress = await TripDispatchIngress.PrepareAsync(root, config, token);
         await Step("Starting Wayfarer", config.Compose(root, "up", "-d", "--wait", "--wait-timeout", "180", "wayfarer"), null, token);
-        if (config.Mode == "managed")
+        if (ingress is not null)
+            await new DeploymentLifecycle(runner, terminal).StartFencedProxyAsync(root, config, ingress, token);
+        else if (config.Mode == "managed")
             await Step("Starting HTTPS", config.Compose(root, "up", "-d", "--wait", "--wait-timeout", "180", "caddy"), null, token);
     }
 

@@ -276,12 +276,26 @@ internal sealed class UninstallInventory(IProcessRunner runner)
                 (Path.Combine(config.Bundle, "db/20-wayfarer.sh"), "/docker-entrypoint-initdb.d/20-wayfarer.sh", "bind", true) },
             "wayfarer" => new[] { (ActiveStorage.Volume(config, "app-logs"), "/var/log/wayfarer", "volume", false) },
             "caddy" => [(ActiveStorage.Volume(config, "caddy-data"), "/data", "volume", false),
-                (ActiveStorage.Volume(config, "caddy-config"), "/config", "volume", false),
-                (Path.Combine(config.Bundle, "caddy/Caddyfile"), "/etc/caddy/Caddyfile", "bind", true)],
+                (ActiveStorage.Volume(config, "caddy-config"), "/config", "volume", false)],
             _ => []
         };
         foreach (var (source, target, type, readOnly) in expected) RequireMount(container, source, target, type, readOnly);
-        if (service == "caddy" && !container.GetProperty("NetworkSettings").GetProperty("Networks").EnumerateObject()
+        if (service == "caddy") VerifyProxyMount(root, config, container);
+    }
+
+    /// <summary>Accepts only the exact read-only configuration bind installed by verified activation.</summary>
+    private static void VerifyProxyMount(string root, Deployment config, JsonElement container)
+    {
+        const string target = "/etc/caddy/Caddyfile";
+        var mounts = container.GetProperty("Mounts").EnumerateArray()
+            .Where(mount => mount.GetProperty("Destination").GetString() == target).ToArray();
+        if (mounts.Length != 1 || mounts[0].GetProperty("Type").GetString() != "bind" ||
+            mounts[0].GetProperty("RW").GetBoolean())
+            throw new UsageException("Container mount authority changed.");
+        var source = mounts[0].GetProperty("Source").GetString();
+        if (source != Path.Combine(config.Bundle, "caddy/Caddyfile") && !TripDispatchIngress.IsRetainedConfig(root, source))
+            throw new UsageException("Container mount authority changed.");
+        if (!container.GetProperty("NetworkSettings").GetProperty("Networks").EnumerateObject()
             .Select(value => value.Name).SequenceEqual(new[] { config.Project + "_edge" }))
             throw new UsageException("Proxy network authority changed.");
     }

@@ -38,7 +38,10 @@ export interface EditorSegmentNotesConditionalRequest {
 }
 
 /** Route/create wire fields; the save owner selects the strict dialect and optional authored Notes. */
+export type DurationChange = { kind: 'setManual'; minutes: number } | { kind: 'resetAutomatic' };
+
 export interface EditorSegmentSaveRequest {
+  durationChange?: DurationChange;
   title?: string | null;
   proposal?: { proposalId: Guid; protectedContext: string; manualDurationOverride: boolean };
   fromPlaceId: Guid | null;
@@ -61,6 +64,14 @@ export interface EditorSegmentSaveRequest {
 
 /** Component-owned route and Notes draft with independently pinned route evidence. */
 export interface EditorSegmentDraft {
+  /** Explicit choice, kept independently of the currently displayed saved estimate. */
+  durationIntent?: 'keep' | 'setManual' | 'resetAutomatic';
+  /** Exact captured eligibility for an unchanged saved route. */
+  durationAvailable?: boolean;
+  /** User-facing qualification reason for the saved inputs. */
+  durationSavedInputs?: string;
+  /** An accepted provider review without a new total can only be saved with Keep. */
+  proposalHasTotal?: boolean;
   title: string;
   id: Guid | null;
   fromPlaceId: Guid | null;

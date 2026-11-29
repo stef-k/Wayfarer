@@ -86,6 +86,13 @@ Source-only/native releases are not implicit Compose update sources. A target bu
 must explicitly authorize the installed release authority; semantic-version ordering
 alone is insufficient.
 
+The first Trip dispatch v4 release requires a v1.9.23 or later operator and the
+target's exact bundled executable for a same-proxy upgrade from a v3 writer.
+The target owns update and joined restore receipt schema 3. The v1.9.22 Caddy
+replacement keeps its explicit source fingerprints, template boundary and
+receipt schema 2. An older bootstrap cannot plan or recover the v4 transition.
+See the [operator procedure](../self-hosting/wayfarerctl.md#first-trip-dispatch-v4-upgrade).
+
 The maintained PostgreSQL major outside the pinned Compose image is PostgreSQL 18.
 Production Compose separately pins PostgreSQL 18.6 + PostGIS 3.6.4 and rejects use of
 an obsolete PG17 physical cluster as an ordinary update path.

@@ -56,6 +56,11 @@ public sealed class Cli(IProcessRunner runner, ITerminal terminal)
             return 0;
         }
         ValidateCommand(args);
+        if (args is ["ingress-policy", var mode])
+        {
+            terminal.Write(TripDispatchIngress.Render(mode == "capable", external: true));
+            return 0;
+        }
         if (args[0] == "uninstall") UninstallOptions.Parse(args[1..]).CheckInteraction(terminal.Interactive);
         if (args[0] != "dispatch" && UninstallReceipt.State(root) == UninstallState.Purged)
         {
@@ -145,7 +150,7 @@ public sealed class Cli(IProcessRunner runner, ITerminal terminal)
     /// <summary>Validate all direct argument forms before touching deployment state.</summary>
     public static void ValidateCommand(string[] args)
     {
-        if (args is ["version"] or ["release", "protocol"] or ["help"]) return;
+        if (args is ["version"] or ["release", "protocol"] or ["help"] or ["ingress-policy", "capable" or "closed"]) return;
         if (args is ["dispatch", ..] && args.Length > 1 && args[1] != "dispatch") { ValidateCommand(args[1..]); return; }
         if (args is ["release", ..]) { ReleaseCommands.Validate(args[1..]); return; }
         if (args is ["update", ..]) { UpdateOptions.Parse(args[1..]); return; }

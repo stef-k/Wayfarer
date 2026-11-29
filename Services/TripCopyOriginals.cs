@@ -32,14 +32,23 @@ internal static class TripCopyOriginals
             foreach (var place in region["places"]!.AsArray()) Add("place", place!, Guid.Parse(region["id"]!.ToString()));
             foreach (var area in region["areas"]!.AsArray()) Add("area", area!, Guid.Parse(region["id"]!.ToString()));
         }
-        foreach (var segment in graph["segments"]!.AsArray()) Add("segment", segment!, source.Id);
+        var segments = source.Segments.ToDictionary(segment => segment.Id);
+        foreach (var segment in graph["segments"]!.AsArray())
+        {
+            var id = Guid.Parse(segment!["id"]!.ToString());
+            Add("segment", segment, source.Id, basis: segments[id]);
+        }
         return (Hash(new { own, policy = source.ContributionPolicy, source.Credits, title = own ? null : source.Name }), objects.ToArray());
 
-        void Add(string kind, JsonNode value, Guid parent, string? children = null)
+        void Add(string kind, JsonNode value, Guid parent, string? children = null, Segment? basis = null)
         {
             var id = Guid.Parse(value["id"]!.ToString());
             var planning = own ? root["planning"]![$"{kind}s"]?[id.ToString()] : null;
-            objects.Add(new(kind, id, Hash(new { parent, value, planning }), children));
+            var original = basis is { ProviderAutomaticTicks: null, ProviderRouteDigest: null } || basis == null
+                ? Hash(new { parent, value, planning })
+                : Hash(new { parent, value, planning, basis.ProviderAutomaticTicks, basis.ProviderRouteDigest,
+                    qualifiedTicks = SegmentProviderDuration.QualifiedTicks(basis) });
+            objects.Add(new(kind, id, original, children));
         }
     }
 

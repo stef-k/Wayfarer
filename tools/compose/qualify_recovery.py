@@ -37,7 +37,8 @@ class RecoveryJourney(Journey):
         shutil.copy2(Path(worker).parent / 'lock-probe', self.lock_probe)
 
     def recovery(self, restore_only=False, native_only=False):
-        """Setup uses existing authority; source inspection must work without changing the app image."""
+        """Setup verifies the fixture gate before loopback and preserves the exact app image."""
+        self.start_release_proxy()
         self.ctl('setup', '--bundle', str(self.release_bundle), '--hostname', 'wayfarer.example.org',
                  '--project', self.project, '--edge-prefix', '172.30.69',
                  '--mode', 'external', '--loopback-port', str(self.loopback),

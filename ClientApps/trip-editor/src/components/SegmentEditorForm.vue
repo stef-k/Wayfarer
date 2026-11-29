@@ -38,6 +38,17 @@ function focusNotes(): void {
 
 defineExpose({ focusNotes });
 
+/** New route authoring can qualify its own inputs. An unchanged route uses the owner original. */
+const durationChangeAllowed = computed(() => {
+  const { draft, baselineDraft } = props;
+  if (draft.proposalHasTotal !== undefined) return draft.proposalHasTotal;
+  if (draft.durationAvailable) return true;
+  return Boolean(draft.mode) && (!draft.id || draft.mode !== baselineDraft.mode ||
+    draft.fromPlaceId !== baselineDraft.fromPlaceId || draft.toPlaceId !== baselineDraft.toPlaceId ||
+    JSON.stringify(draft.route) !== JSON.stringify(baselineDraft.route) ||
+    JSON.stringify(draft.waypointRows) !== JSON.stringify(baselineDraft.waypointRows));
+});
+
 const placeGroups = computed(() => segmentPlaceGroups(props.state));
 // Preserve the current inactive or legacy value as a disabled option; changing away removes it from the selectable list.
 /** Retains the stored mode value when its profile is inactive. */
@@ -122,14 +133,17 @@ function unavailableEndpoint(id: Guid | null): boolean {
 
       <div class="trip-editor-field">
         <span>{{ localize("Editor.DurationEstimate", "Duration estimate") }}</span>
-        <label><input v-model="draft.estimatedDurationSource" data-segment-field="estimatedDurationSource" type="radio" value="Automatic" /> {{ localize("Editor.UseAutomaticEstimate", "Use automatic estimate") }}</label>
-        <label><input v-model="draft.estimatedDurationSource" data-segment-field="estimatedDurationSource" type="radio" value="Manual" /> {{ localize("Editor.EnterManually", "Enter manually") }}</label>
+        <label><input v-model="draft.durationIntent" data-segment-field="durationIntent" type="radio" value="keep" /> {{ localize("Editor.KeepDuration", "Keep duration") }}</label>
+        <label v-if="draft.id"><input v-model="draft.durationIntent" :disabled="!durationChangeAllowed" data-segment-field="durationIntent" type="radio" value="resetAutomatic" /> {{ localize("Editor.UseAutomaticEstimate", "Use automatic estimate") }}</label>
+        <label><input v-model="draft.durationIntent" :disabled="!durationChangeAllowed" data-segment-field="durationIntent" type="radio" value="setManual" /> {{ localize("Editor.EnterManually", "Enter manually") }}</label>
+        <small v-if="draft.durationSavedInputs === 'providerUnavailable' && draft.proposalHasTotal === undefined">{{ localize("Editor.OriginalProviderEstimateUnavailable", "The original Automatic estimate is unavailable. Generate and save a new provider route to restore it.") }}</small>
+        <small v-if="draft.proposalHasTotal === false && draft.durationIntent !== 'keep'">{{ localize("Editor.ProposalRequiresKeepDuration", "Select Keep duration before saving this proposal.") }}</small>
         <small v-for="message in fieldErrors('estimatedDurationSource')" :key="message">{{ message }}</small>
       </div>
 
       <label class="trip-editor-field">
         <span>{{ localize("Editor.EstimatedDurationMinutes", "Estimated duration minutes") }}</span>
-        <input v-if="draft.estimatedDurationSource === 'Manual'" v-model="draft.estimatedDurationMinutes" data-segment-field="estimatedDurationMinutes" type="number" min="0" step="any" />
+        <input v-if="draft.durationIntent === 'setManual'" v-model="draft.estimatedDurationMinutes" data-segment-field="estimatedDurationMinutes" type="number" min="0" step="any" />
         <input v-else :value="draft.estimatedDurationMinutes" type="number" disabled readonly aria-readonly="true" :placeholder="draft.estimatedDurationMinutes === '' ? localize('Editor.EstimateNeedsRouteSpeed', 'Unavailable until route and speed are available') : undefined" />
         <small v-for="message in fieldErrors('estimatedDurationMinutes')" :key="message">{{ message }}</small>
       </label>

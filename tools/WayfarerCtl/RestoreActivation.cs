@@ -8,8 +8,8 @@ namespace WayfarerCtl;
 public sealed class RestoreActivation(IProcessRunner runner)
 {
     /// <summary>Fixed YAML tags remove external ports until private postflight, overriding only trusted services.</summary>
-    public static string Transition(Deployment config, bool expose) => "services:\n  db:\n    restart: 'no'\n  wayfarer:\n    restart: 'no'\n" +
-        (expose ? "" : "    ports: !reset []\n") + (config.Mode == "managed" ? "  caddy:\n    restart: 'no'\n" : "");
+    public static string Transition(Deployment config, bool expose, string? tripFence = null) => "services:\n  db:\n    restart: 'no'\n  wayfarer:\n    restart: 'no'\n" +
+        (expose ? "" : "    ports: !reset []\n") + (config.Mode == "managed" ? "  caddy:\n    restart: 'no'\n" + TripDispatchIngress.OverlayMount(tripFence) : "");
 
     /// <summary>Commit configuration with an immutable prewritten overlay and flush the pointer's parent directory.</summary>
     public static void Commit(string root, Deployment candidate)
@@ -138,8 +138,10 @@ public sealed class RestoreActivation(IProcessRunner runner)
         await owner.Required(Compose("up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", "wayfarer"), token);
         await owner.Required(Compose("exec", "-T", "wayfarer", "dotnet", "Wayfarer.dll", "healthcheck"), token);
         var exposed = Path.Combine(directory, "exposure.yaml");
-        if (!File.Exists(exposed)) ProtectedFiles.Create(exposed, Transition(candidate, true));
-        if (File.ReadAllText(exposed) != Transition(candidate, true)) throw new IOException("Exposure configuration changed.");
+        var tripFence = await TripDispatchIngress.PrepareAsync(root, candidate, token);
+        var exposure = Transition(candidate, true, tripFence);
+        if (!File.Exists(exposed)) ProtectedFiles.Create(exposed, exposure);
+        if (File.ReadAllText(exposed) != exposure) throw new IOException("Exposure configuration changed.");
         await owner.Required(candidate.Compose(root, "-f", exposed, "up", "-d", "--force-recreate", "--pull", "never",
             "--wait", "--wait-timeout", "180", "wayfarer"), token);
         if (candidate.Mode == "managed")
@@ -147,7 +149,7 @@ public sealed class RestoreActivation(IProcessRunner runner)
             await owner.Required(candidate.Compose(root, "-f", exposed, "create", "--force-recreate", "--pull", "never", "caddy"), token);
             var id = (await owner.Required(candidate.Compose(root, "ps", "-aq", "caddy"), token)).Trim();
             using var proxy = JsonDocument.Parse(await owner.Required(["inspect", id], token));
-            CaddyReplacement.VerifyProxy(root, candidate, proxy.RootElement[0]);
+            CaddyReplacement.VerifyProxy(root, candidate, proxy.RootElement[0], tripFence);
             await CaddyReplacement.VerifyImageAsync(runner, candidate, proxy.RootElement[0], token);
             await owner.Required(["start", id], token);
         }
@@ -168,7 +170,7 @@ public sealed class RestoreActivation(IProcessRunner runner)
         foreach (var id in active)
         {
             var policy = "unless-stopped";
-            if (receipt.Schema == 2 && receipt.Plan.FromUpdate is { } operation)
+            if (receipt.Schema > 1 && receipt.Plan.FromUpdate is { } operation)
             {
                 using var container = JsonDocument.Parse(await owner.Required(["inspect", id], token));
                 var service = container.RootElement[0].GetProperty("Config").GetProperty("Labels").GetProperty("com.docker.compose.service").GetString()!;

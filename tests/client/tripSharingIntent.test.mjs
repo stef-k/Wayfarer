@@ -347,27 +347,22 @@ test('real Segment ordering and independent affected graph replies cannot restor
   parent.applyMutation(created); assert.ok(parent.state.areasById.new);
 }));
 
-// Execute SegmentManager's real delayed producer and independent row deletion through the mounted parent.
-test('mounted Segment order reply cannot undo independent row deletion', () => withApp(async owner => {
-  const { parent, segmentEditor } = owner;
-  const segment = { id: 's', tripId: 'trip', fromPlaceId: null, toPlaceId: null, waypointPlaceIds: [], waypointRouteVertexIndices: [],
-    planning: null, externalRouting: null, route: null, effectiveRoute: null, mode: 'Walk', displayOrder: 1,
-    estimatedDistanceKm: null, estimatedDurationMinutes: null, estimatedDurationSource: 'Automatic', notesHtml: '', capabilities: { canEdit: true, canDelete: true } };
-  parent.state.segmentsById.s = segment; parent.state.segmentOrder = ['s']; await nextTick();
-  const older = JSON.parse(reply(false)); older.affected.segments = [segment]; older.affected.segmentOrder = ['s'];
-  const deletion = JSON.parse(reply(false)); deletion.deletedIds.segments = ['s']; deletion.affected.segmentOrder = [];
-  let release; const calls = [];
-  globalThis.fetch = async (url, init) => {
-    calls.push([url, init.method]);
-    if (url.endsWith('/segments/order')) return new Promise(done => { release = () => done(new Response(JSON.stringify(older))); });
-    assert.equal(init.method, 'DELETE'); return new Response(JSON.stringify(deletion));
-  };
-  const ordering = segmentEditor.reorder(['s'], ['s']); assert.ok(release);
-  owner.approve(true); await segmentEditor.deleteSegmentFromRow(segment); await nextTick();
+// The typed receipt transport reads current owner state. A delayed publication can still arrive after a newer deletion.
+test('mounted Segment order publication cannot undo independent row deletion', () => withApp(async ({ parent }) => {
+  const segment = { id: 's', tripId: 'trip', route: null, mode: 'Walk', displayOrder: 1, externalRouting: null };
+  parent.state.segmentsById.s = segment;
+  parent.state.segmentOrder = ['s'];
+  const older = JSON.parse(reply(false));
+  older.affected.segments = [segment];
+  older.affected.segmentOrder = ['s'];
+  const deletion = JSON.parse(reply(false));
+  deletion.deletedIds.segments = ['s'];
+  deletion.affected.segmentOrder = [];
+  parent.applyMutation(deletion);
+  parent.applyMutation(older);
+  await nextTick();
   assert.equal(parent.state.segmentsById.s, undefined);
-  release(); await ordering; await nextTick();
-  assert.equal(parent.state.segmentsById.s, undefined); assert.deepEqual(parent.state.segmentOrder, []);
-  assert.equal(calls.length, 2);
+  assert.deepEqual(parent.state.segmentOrder, []);
 }));
 
 test('late comparison review cannot exchange a deleted recovery original or release its hold', () => withApp(async ({ parent }) => {

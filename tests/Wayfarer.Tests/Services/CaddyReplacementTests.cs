@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Moq;
+using Wayfarer.Tests.Infrastructure;
 using WayfarerCtl;
 using WayfarerRecovery;
 using Xunit;
@@ -50,6 +52,31 @@ public sealed class CaddyReplacementTests
             { Images = target.Manifest.Images with { DatabaseDigest = "sha256:" + new string('f', 64) } } }, replacement: true));
     }
 
+    /// <summary>A pre-v4 operator cannot own either the ordinary cutover or its joined restore.</summary>
+    [Fact]
+    public void OrdinaryDispatchCutoverPinsTargetWhileReplacementKeepsProtocolTwo()
+    {
+        var (source, target) = Pair(NativePlatform.Current);
+        var next = target.Manifest with { Application = target.Manifest.Application with
+            { Migrations = [.. source.Manifest.Application.Migrations, TripDispatchIngress.BasisMigration] } };
+        var ordinary = target with { Manifest = next with { Images = next.Images with { CaddyDigest = source.Manifest.Images.CaddyDigest } } };
+        Assert.Throws<IOException>(() => ReleaseContract.RequireUse(ordinary.Manifest, source.Manifest.Version));
+        Assert.Equal(source.Fingerprint, UpdateOptions.Boundary(source, ordinary).Fingerprint);
+        Assert.Equal(3, UpdateOptions.Protocol(source.Manifest, ordinary.Manifest, replacement: false));
+        Assert.Equal(source.Fingerprint, UpdateOptions.Boundary(source, target with { Manifest = next }, replacement: true).Fingerprint);
+        Assert.Equal(2, UpdateOptions.Protocol(source.Manifest, next, replacement: true));
+        var missingRecovery = ordinary with { Manifest = ordinary.Manifest with
+            { Operator = ordinary.Manifest.Operator with { RestoreReceiptSchemas = [1, 2] } } };
+        Assert.Throws<UsageException>(() => UpdateOptions.Boundary(source, missingRecovery));
+
+        var current = new Deployment { Release = ReleaseAuthority.From(source) };
+        var deployment = new Deployment { Release = ReleaseAuthority.From(ordinary) };
+        var plan = new UpdatePlan(Guid.NewGuid(), "/root", current, deployment, deployment.Release!, next.Sources[0],
+            [TripDispatchIngress.BasisMigration], "", "", "", new(1, 2, 2, 2, 1, 1)) { UpdateProtocol = 3 };
+        UpdateOptions.RequireOwner(plan);
+        Assert.Throws<IOException>(() => UpdateOptions.RequireOwner(plan with { OperatorOwner = current.Release! }));
+    }
+
     /// <summary>Both native authorities are supported; no unrelated template change gains admission.</summary>
     [Theory]
     [InlineData("linux/amd64")]
@@ -72,10 +99,10 @@ public sealed class CaddyReplacementTests
         var next = current with { Release = ReleaseAuthority.From(target) };
         var plan = new UpdatePlan(Guid.NewGuid(), "/root", current, next, next.Release!, target.Manifest.Sources[0], [], "", "", "", new(1, 2, 2, 2, 1, 1))
             { UpdateProtocol = 2 };
-        CaddyReplacement.RequireOwner(plan);
-        Assert.Throws<IOException>(() => CaddyReplacement.RequireOwner(plan with { OperatorOwner = current.Release! }));
-        Assert.Throws<IOException>(() => CaddyReplacement.RequireOwner(plan with { UpdateProtocol = 1 }));
-        CaddyReplacement.RequireOwner(plan with { UpdateProtocol = 1, OperatorOwner = current.Release! });
+        UpdateOptions.RequireOwner(plan);
+        Assert.Throws<IOException>(() => UpdateOptions.RequireOwner(plan with { OperatorOwner = current.Release! }));
+        Assert.Throws<IOException>(() => UpdateOptions.RequireOwner(plan with { UpdateProtocol = 1 }));
+        UpdateOptions.RequireOwner(plan with { UpdateProtocol = 1, OperatorOwner = current.Release! });
     }
 
     /// <summary>Labels alone cannot authorize a different proxy configuration, TLS store, mode or native payload.</summary>
@@ -84,24 +111,7 @@ public sealed class CaddyReplacementTests
     {
         var config = new Deployment { Bundle = "/trusted/source", Project = "replacement", Hostname = "wayfarer.example.org", Mode = "managed", Platform = NativePlatform.Current };
         var payload = "sha256:" + new string('a', 64);
-        var proxy = JsonSerializer.SerializeToElement(new
-        {
-            Image = payload,
-            Config = new
-            {
-                Image = "caddy@" + ReleaseContract.LegacyCaddyDigest,
-                Cmd = new[] { "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile" },
-                Env = new[] { "PUBLIC_HOST=wayfarer.example.org" },
-                Labels = new Dictionary<string, string> { ["com.docker.compose.project"] = config.Project,
-                    ["com.docker.compose.service"] = "caddy", ["com.docker.compose.project.working_dir"] = config.Bundle,
-                    ["com.docker.compose.project.config_files"] = config.Bundle + "/compose.yaml" }
-            },
-            Mounts = new object[] {
-                new { Type = "volume", Name = "replacement_caddy-data", Destination = "/data", RW = true },
-                new { Type = "volume", Name = "replacement_caddy-config", Destination = "/config", RW = true },
-                new { Type = "bind", Source = "/trusted/source/caddy/Caddyfile", Destination = "/etc/caddy/Caddyfile", RW = false } },
-            NetworkSettings = new { Networks = new Dictionary<string, object> { ["replacement_edge"] = new { } } }
-        });
+        var proxy = InspectedProxy(config, payload);
         CaddyReplacement.VerifyProxy("/root", config, proxy);
         Assert.Throws<IOException>(() => CaddyReplacement.VerifyProxy("/root", config with { Mode = "external" }, proxy));
         foreach (var (before, after) in new[] { ("replacement_caddy-data", "foreign_data"), ("replacement_caddy-config", "foreign_config"),
@@ -121,6 +131,111 @@ public sealed class CaddyReplacementTests
             { Plan = plan, PlanHash = "unused", Phase = UpdatePhase.PostflightConfirmed, Containers = ["proxy"] }, default);
         Assert.Equal(new[] { "update", "stop" }, runner.Mutations);
     }
+
+    /// <summary>A restored writer stays stopped when its proxy still points at the original bundle policy.</summary>
+    [Theory]
+    [InlineData("start")]
+    [InlineData("restart")]
+    [Trait("Category", "RequiresRoot")]
+    public async Task RetainedLifecycleRefusesWrongProxyBindBeforeWriterStartup(string operation)
+    {
+        using var fixture = new TestDirectory();
+        var root = fixture.Path;
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-minimum"), "4\n");
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-closed.Caddyfile"), TripDispatchIngress.Render(capable: false));
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-v4.Caddyfile"), TripDispatchIngress.Render(capable: true));
+        var config = new Deployment { Bundle = Path.Combine(root, "v3-bundle"), Hostname = "wayfarer.example.org" };
+        var proxy = InspectedProxy(config, "sha256:" + new string('a', 64), running: operation == "start");
+        var calls = new List<string[]>();
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(process => process.RunAsync(It.IsAny<string[]>(), null, It.IsAny<CancellationToken>(), null))
+            .ReturnsAsync((string[] args, string? _, CancellationToken _, Action<string>? _) =>
+            {
+                calls.Add(args);
+                var output = args is ["inspect", "proxy"] ? "[" + proxy.GetRawText() + "]" : args.Contains("-aq") ? "proxy" : "";
+                return new ProcessResult(0, output);
+            });
+
+        var error = await Assert.ThrowsAsync<IOException>(() =>
+            new DeploymentLifecycle(runner.Object, Mock.Of<ITerminal>()).RunAsync(root, config, operation, default));
+
+        Assert.Equal("Proxy configuration mount changed.", error.Message);
+        Assert.DoesNotContain(calls, args => args.Contains("up") || args[0] == "start");
+    }
+
+    /// <summary>Creating a missing retained proxy preserves dependencies and verifies ingress before starting the writer.</summary>
+    [Theory]
+    [InlineData("start")]
+    [InlineData("restart")]
+    [Trait("Category", "RequiresRoot")]
+    public async Task RetainedLifecycleCreatesMissingProxyBeforeStartingWriter(string operation)
+    {
+        using var fixture = new TestDirectory();
+        var root = fixture.Path;
+        var policy = Path.Combine(root, "trip-dispatch-closed.Caddyfile");
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-minimum"), "4\n");
+        ProtectedFiles.Create(policy, TripDispatchIngress.Render(capable: false));
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-v4.Caddyfile"), TripDispatchIngress.Render(capable: true));
+        var config = new Deployment { Bundle = Path.Combine(root, "v3-bundle"), Hostname = "wayfarer.example.org" };
+        var overlay = Path.ChangeExtension(policy, ".yaml");
+        var lookup = config.Compose(root, "-f", overlay, "ps", "-aq", "caddy");
+        var payload = "sha256:" + new string('a', 64);
+        var proxy = InspectedProxy(config, payload, policy: policy);
+        var image = "caddy@" + config.CaddyDigest;
+        var steps = new Queue<(string[] Command, string Output)>();
+        if (operation == "restart")
+            steps.Enqueue((config.Compose(root, "stop", "--timeout", "70"), ""));
+        steps.Enqueue((lookup, ""));
+        steps.Enqueue((config.Compose(root, "-f", overlay, "create", "--no-recreate", "--pull", "never", "caddy"), ""));
+        steps.Enqueue((lookup, "proxy"));
+        steps.Enqueue((["inspect", "proxy"], "[" + proxy.GetRawText() + "]"));
+        steps.Enqueue((["image", "inspect", image], JsonSerializer.Serialize(new[]
+        {
+            new { Id = payload, Os = "linux", Architecture = config.RuntimePlatform.Split('/')[1], RepoDigests = new[] { image } }
+        })));
+        steps.Enqueue((config.Compose(root, "up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", "wayfarer"), ""));
+        steps.Enqueue((["start", "proxy"], ""));
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(process => process.RunAsync(It.IsAny<string[]>(), null, It.IsAny<CancellationToken>(), null))
+            .ReturnsAsync((string[] args, string? _, CancellationToken _, Action<string>? _) =>
+            {
+                var (expected, output) = steps.Dequeue();
+                Assert.Equal(expected, args);
+                return new ProcessResult(0, output);
+            });
+        var terminal = new Mock<ITerminal>();
+        var diagnostics = new InvalidOperationException("Reached live diagnostics.");
+        terminal.Setup(value => value.Write(It.Is<string>(message => message.StartsWith("Deployment:")))).Throws(diagnostics);
+
+        var result = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new DeploymentLifecycle(runner.Object, terminal.Object).RunAsync(root, config, operation, default));
+
+        Assert.Same(diagnostics, result);
+        Assert.Empty(steps);
+    }
+
+    /// <summary>Represents a retained proxy with its selected configuration and named TLS volumes.</summary>
+    private static JsonElement InspectedProxy(Deployment config, string payload, bool running = false, string? policy = null) =>
+        JsonSerializer.SerializeToElement(new
+        {
+            Image = payload,
+            Config = new
+            {
+                Image = "caddy@" + config.CaddyDigest,
+                Cmd = new[] { "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile" },
+                Env = new[] { "PUBLIC_HOST=" + config.Hostname },
+                Labels = new Dictionary<string, string> { ["com.docker.compose.project"] = config.Project,
+                    ["com.docker.compose.service"] = "caddy", ["com.docker.compose.project.working_dir"] = config.Bundle,
+                    ["com.docker.compose.project.config_files"] = Path.Combine(config.Bundle, "compose.yaml") +
+                        (policy is null ? "" : "," + Path.ChangeExtension(policy, ".yaml")) }
+            },
+            State = new { Running = running },
+            Mounts = new object[] {
+                new { Type = "volume", Name = config.Project + "_caddy-data", Destination = "/data", RW = true },
+                new { Type = "volume", Name = config.Project + "_caddy-config", Destination = "/config", RW = true },
+                new { Type = "bind", Source = policy ?? Path.Combine(config.Bundle, "caddy/Caddyfile"), Destination = "/etc/caddy/Caddyfile", RW = false } },
+            NetworkSettings = new { Networks = new Dictionary<string, object> { [config.Project + "_edge"] = new { } } }
+        });
 
     /// <summary>Existing restore helpers have their own project label and must not be mistaken for managed proxy services.</summary>
     [Fact]

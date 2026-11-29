@@ -53,7 +53,9 @@ internal sealed partial class TripCompositionApply
             : await SegmentRouteReconciler.ReconcileLockedAsync(db, proposal, false, token);
         if (!result.Succeeded) throw RouteInvalid();
         var saved = db.Segments.Local.Single(s => s.Id == idToSave);
-        SegmentRouteProvenance.Clear(saved); SegmentRouteProvenance.Capture(sourceSegment)?.ApplyTo(saved);
+        SegmentRouteProvenance.Clear(saved);
+        SegmentRouteProvenance.Capture(sourceSegment)?.ApplyTo(saved);
+        SegmentProviderDuration.Transfer(sourceSegment, saved, map);
         if (existing == null) { saved.Notes = Wayfarer.Util.RichNotes.Normalize(sourceSegment.Notes); saved.Title = sourceSegment.Title; if (!destination.Segments.Contains(saved)) destination.Segments.Add(saved); }
         return saved;
     }

@@ -2143,6 +2143,13 @@ namespace Wayfarer.Migrations
                     b.Property<string>("Planning")
                         .HasColumnType("jsonb");
 
+                    b.Property<long?>("ProviderAutomaticTicks")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ProviderRouteDigest")
+                        .HasMaxLength(71)
+                        .HasColumnType("character varying(71)");
+
                     b.Property<string>("RouteAttribution")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
@@ -2214,6 +2221,13 @@ namespace Wayfarer.Migrations
                     b.ToTable("Segments", t =>
                         {
                             t.HasCheckConstraint("CK_Segments_EstimatedDurationSource", "\"EstimatedDurationSource\" IN (0, 1)");
+
+                            t.HasCheckConstraint("CK_Segments_ProviderDurationBasis", """
+                                ("ProviderAutomaticTicks" IS NULL AND "ProviderRouteDigest" IS NULL) OR
+                                ("ProviderAutomaticTicks" IS NOT NULL AND "ProviderRouteDigest" IS NOT NULL AND
+                                    "ProviderAutomaticTicks" >= 0 AND "ProviderAutomaticTicks" % 10 = 0 AND
+                                    "ProviderRouteDigest" ~ '^sha256:[0-9a-f]{64}$')
+                                """);
                         });
                 });
 
@@ -2479,6 +2493,12 @@ namespace Wayfarer.Migrations
                     b.Property<string>("Mappings")
                         .HasColumnType("jsonb");
 
+                    b.Property<string>("ProviderDurationA")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("ProviderDurationB")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("SnapshotA")
                         .HasColumnType("jsonb");
 
@@ -2511,6 +2531,8 @@ namespace Wayfarer.Migrations
                     b.ToTable("TripCompositions", null, t =>
                         {
                             t.HasCheckConstraint("CK_TripComposition_Lifecycle", "(\"FinishedAt\" IS NULL AND \"SnapshotA\" IS NOT NULL AND \"SnapshotB\" IS NOT NULL AND \"Mappings\" IS NOT NULL) OR (\"FinishedAt\" IS NOT NULL AND \"SnapshotA\" IS NULL AND \"SnapshotB\" IS NULL AND \"Mappings\" IS NULL AND \"SourceAId\" IS NULL AND \"SourceBId\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_TripComposition_ProviderDurationLifetime", "\"FinishedAt\" IS NULL OR (\"ProviderDurationA\" IS NULL AND \"ProviderDurationB\" IS NULL)");
                         });
                 });
 

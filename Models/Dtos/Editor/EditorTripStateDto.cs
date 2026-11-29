@@ -45,6 +45,9 @@ public sealed record EditorTripStateDto
     /// <summary>Authoritative segment display order.</summary>
     public required IReadOnlyList<Guid> SegmentOrder { get; init; }
 
+    /// <summary>Exact owner-only Segment, sibling and anchor comparisons from this graph.</summary>
+    public object? SegmentReceiptOriginals { get; init; }
+
     /// <summary>Tags keyed by slug.</summary>
     public required IReadOnlyDictionary<string, EditorTagDto> TagsBySlug { get; init; }
 

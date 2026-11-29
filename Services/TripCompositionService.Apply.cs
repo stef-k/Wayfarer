@@ -26,6 +26,7 @@ public sealed partial class TripCompositionService
             var workspace = await OwnedAsync(owner, id, token);
             if (workspace.FinishedAt != null) throw Closed();
             var source = TripCompositionSource.Read(action.Source == "a" ? workspace.SnapshotA! : workspace.SnapshotB!);
+            TripCompositionProviderDuration.Restore(source.Trip, action.Source == "a" ? workspace.ProviderDurationA : workspace.ProviderDurationB);
             var discovered = await DestinationAsync(workspace.TripId, owner, false, token);
             var profiles = discovered.Segments.Select(s => s.TransportProfileId).OfType<Guid>()
                 .Concat(source.Trip.Segments.Select(s => s.TransportProfileId).OfType<Guid>())

@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Wayfarer.Services.TripMetadataReceipts;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using Wayfarer.Tests.Infrastructure;
@@ -22,14 +24,16 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var app = await StartAsync(db);
         using var web = await WebAsync(app, seed.UserId);
         using var bearer = Bearer(app, seed.UserId);
-        var original = await PublishedAsync(app, seed);
+        var id = seed.SegmentId!.Value;
+        var state = await PublishedStateAsync(app, seed);
+        var original = state.SegmentsById[id];
         async Task SaveNotes()
         {
             using var response = await PatchAsync(bearer, seed, false, original.OriginalValues!.NotesHtml, "Independent Notes");
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
         if (notesFirst) await SaveNotes();
-        using var route = await web.PutAsJsonAsync(WebUrl(seed), RouteRequest(original, duration: 123));
+        using var route = await SaveAsync(web, seed, RouteRequest(state, id).ToJsonString());
         Assert.True(route.StatusCode == HttpStatusCode.OK, await route.Content.ReadAsStringAsync());
         if (!notesFirst) await SaveNotes();
         await using var verify = fixture.CreateContext();
@@ -51,9 +55,10 @@ public sealed partial class SegmentConditionalPostgresTests
         await db.Segments.Where(s => s.Id == seed.SegmentId).ExecuteUpdateAsync(s => s.SetProperty(s => s.Notes, notes));
         await using var app = await StartAsync(db);
         using var web = await WebAsync(app, seed.UserId);
-        var request = RouteRequest(await PublishedAsync(app, seed), duration: 123);
-        request["changes"] = new JsonObject { ["notesHtml"] = null };
-        using var response = await web.PutAsJsonAsync(WebUrl(seed), request);
+        var request = RouteRequest(await PublishedStateAsync(app, seed), seed.SegmentId!.Value);
+        request["value"]!["expected"] = new JsonObject { ["notesHtml"] = null };
+        request["value"]!["changes"] = new JsonObject { ["notesHtml"] = null };
+        using var response = await SaveAsync(web, seed, request.ToJsonString());
         Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         await using var verify = fixture.CreateContext();
         Assert.Equal(notes, (await ReadAsync(verify, seed)).Notes);
@@ -71,8 +76,8 @@ public sealed partial class SegmentConditionalPostgresTests
         await db.Segments.Where(s => s.Id == seed.SegmentId).ExecuteUpdateAsync(s => s.SetProperty(s => s.Notes, original));
         await using var app = await StartAsync(db);
         using var web = await WebAsync(app, seed.UserId);
-        var request = RouteRequest(await PublishedAsync(app, seed), desired, 123);
-        using var response = await web.PutAsJsonAsync(WebUrl(seed), request);
+        var request = RouteRequest(await PublishedStateAsync(app, seed), seed.SegmentId!.Value, desired);
+        using var response = await SaveAsync(web, seed, request.ToJsonString());
         Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         await using var verify = fixture.CreateContext();
         var stored = await ReadAsync(verify, seed);
@@ -97,7 +102,7 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db);
         using var web = await WebAsync(app, seed.UserId);
-        var original = await PublishedAsync(app, seed);
+        var request = RouteRequest(await PublishedStateAsync(app, seed), seed.SegmentId!.Value, "My Notes");
         await using (var other = fixture.CreateContext())
         {
             var segment = await other.Segments.FindAsync(seed.SegmentId);
@@ -118,9 +123,10 @@ public sealed partial class SegmentConditionalPostgresTests
             await other.SaveChangesAsync();
         }
         var before = await SnapshotAsync(seed);
-        using var rejected = await web.PutAsJsonAsync(WebUrl(seed), RouteRequest(original, "My Notes", 123));
-        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
-        Assert.Contains(drift == "notes" ? "segment-notes-stale" : "segment-route-stale", await rejected.Content.ReadAsStringAsync());
+        var save = await PrepareSaveAsync(web, seed, request);
+        using var rejected = await save.Send();
+        await AssertTerminalRefusalAsync(rejected, save.Permit, 409,
+            drift is "anchor" or "scope" ? "mutation-dependency-stale" : "mutation-base-stale");
         Assert.Equal(before, await SnapshotAsync(seed));
     }
 
@@ -132,11 +138,15 @@ public sealed partial class SegmentConditionalPostgresTests
     {
         var seed = await SeedAsync();
         await using var db = fixture.CreateContext();
-        await using var app = applicationFailure ? await StartAsync(db, new FailCommit(false)) : await StartAsync(db);
+        var failure = new FailCommit(false) { Enabled = false };
+        await using var app = await StartAsync(db, failure);
         using var web = await WebAsync(app, seed.UserId);
-        var request = RouteRequest(await PublishedAsync(app, seed), "My Notes", applicationFailure ? 123 : double.MaxValue);
+        var request = RouteRequest(await PublishedStateAsync(app, seed), seed.SegmentId!.Value,
+            "My Notes", applicationFailure ? 123 : double.MaxValue);
+        var dispatch = await PrepareSaveAsync(web, seed, request);
         var before = await SnapshotAsync(seed);
-        using var rejected = await web.PutAsJsonAsync(WebUrl(seed), request);
+        failure.Enabled = applicationFailure;
+        using var rejected = await dispatch.Send();
         Assert.Equal(applicationFailure ? HttpStatusCode.InternalServerError : HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Equal(before, await SnapshotAsync(seed));
     }
@@ -149,31 +159,38 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db);
         using var web = await WebAsync(app, seed.UserId);
-        var original = await PublishedAsync(app, seed);
-        var request = RouteRequest(original, duration: 123);
-        request["waypointPlaceIds"]![0] = seed.AlternateId.ToString();
-        using var challenge = await web.PutAsJsonAsync(WebUrl(seed), request);
+        var id = seed.SegmentId!.Value;
+        var state = await PublishedStateAsync(app, seed);
+        var original = state.SegmentsById[id].OriginalValues!.NotesHtml;
+        var request = RouteRequest(state, id, replacementVia: seed.AlternateId);
+        var body = request.ToJsonString();
+        var beforePreview = await SnapshotAsync(seed);
+        using var challenge = await SaveAsync(web, seed, body);
         Assert.Equal(HttpStatusCode.Conflict, challenge.StatusCode);
-        var consent = challenge.Headers.GetValues("X-Wayfarer-Clear-Route-Confirmation").Single();
-        using var notes = await PatchAsync(web, seed, true, original.OriginalValues!.NotesHtml, "Later Notes");
+        Assert.Contains("mutation-review-required", await challenge.Content.ReadAsStringAsync());
+        using var preview = await web.PostAsync(WebUrl(seed.TripId, id) + "/route-clear-preview",
+            new StringContent(TripMetadataReceiptHttp.MarkTypedBody(TripMetadataIdentity.SegmentVersion, body), Encoding.UTF8, "application/json"));
+        Assert.True(preview.IsSuccessStatusCode, await preview.Content.ReadAsStringAsync());
+        var reviewed = await preview.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(reviewed.GetProperty("requiresConfirmation").GetBoolean());
+        var consent = reviewed.GetProperty("confirmation").GetProperty("token").GetString()!;
+        Assert.Equal(beforePreview, await SnapshotAsync(seed));
+        using var notes = await PatchAsync(web, seed, true, original, "Later Notes");
         Assert.Equal(HttpStatusCode.OK, notes.StatusCode);
         var before = await SnapshotAsync(seed);
-        web.DefaultRequestHeaders.Add("X-Wayfarer-Clear-Route-Confirmation", consent);
         var altered = request.DeepClone().AsObject();
-        altered["estimatedDurationMinutes"] = 124;
-        using var staleConsent = await web.PutAsJsonAsync(WebUrl(seed), altered);
+        altered["value"]!["durationChange"]!["minutes"] = 124;
+        using var staleConsent = await SaveAsync(web, seed, altered.ToJsonString(), consent);
         Assert.Equal(HttpStatusCode.Conflict, staleConsent.StatusCode);
         Assert.Contains("segment-route-clear-confirmation-stale", await staleConsent.Content.ReadAsStringAsync());
-        Assert.False(staleConsent.Headers.Contains("X-Wayfarer-Clear-Route-Confirmation"));
+        Assert.False(staleConsent.Headers.Contains(SegmentReceiptTokens.ClearHeader));
         Assert.Equal(before, await SnapshotAsync(seed));
-        var combined = request.DeepClone().AsObject();
-        combined["expected"] = new JsonObject { ["notesHtml"] = original.OriginalValues.NotesHtml };
-        combined["changes"] = new JsonObject { ["notesHtml"] = "My stale Notes" };
-        using var rejected = await web.PutAsJsonAsync(WebUrl(seed), combined);
+        var combined = RouteRequest(state, id, "My stale Notes", replacementVia: seed.AlternateId);
+        using var rejected = await SaveAsync(web, seed, combined.ToJsonString(), consent);
         Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
-        Assert.Contains("segment-notes-stale", await rejected.Content.ReadAsStringAsync());
+        Assert.Contains("mutation-base-stale", await rejected.Content.ReadAsStringAsync());
         Assert.Equal(before, await SnapshotAsync(seed));
-        using var saved = await web.PutAsJsonAsync(WebUrl(seed), request);
+        using var saved = await SaveAsync(web, seed, body, consent);
         Assert.True(saved.StatusCode == HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
         await using var verify = fixture.CreateContext();
         var stored = await ReadAsync(verify, seed);
@@ -197,23 +214,36 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db);
         using var web = await WebAsync(app, seed.UserId);
-        var original = await PublishedAsync(app, seed);
-        var request = RouteRequest(original, "My Notes", 123);
-        if (invalid == "contract") request["contract"] = "future-unsupported";
-        if (invalid == "token") request["originalRouteToken"] = original.AggregateConcurrencyToken;
-        if (invalid == "original") request.Remove("expected");
+        var id = seed.SegmentId!.Value;
+        var state = await PublishedStateAsync(app, seed);
+        var request = RouteRequest(state, id, "My Notes");
+        var draft = request["value"]!.AsObject();
+        if (invalid == "contract") draft["contract"] = "future-unsupported";
+        if (invalid == "token") draft["originalRouteToken"] = state.SegmentsById[id].AggregateConcurrencyToken;
+        if (invalid == "original") draft.Remove("expected");
         if (invalid == "unchanged-original")
         {
-            request["expected"]!["notesHtml"] = 5;
-            request["changes"]!["notesHtml"] = null;
+            draft["expected"]!["notesHtml"] = 5;
+            draft["changes"]!["notesHtml"] = null;
         }
-        if (invalid == "legacy") request["notesHtml"] = "Unconditional";
-        if (invalid == "unknown") request["changes"]!["route"] = null;
+        if (invalid == "legacy") draft["notesHtml"] = "Unconditional";
+        if (invalid == "unknown") draft["changes"]!["route"] = null;
         var json = request.ToJsonString();
-        if (invalid == "duplicate") json = json.Insert(1, "\"contract\":\"segment-route-notes-1\",");
+        if (invalid == "duplicate")
+            json = json.Replace("\"contract\":", "\"contract\":\"segment-route-notes-1\",\"contract\":", StringComparison.Ordinal);
         var before = await SnapshotAsync(seed);
-        using var rejected = await web.PutAsync(WebUrl(seed), new StringContent(json, Encoding.UTF8, "application/json"));
-        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var identity = WebIdentity(seed.UserId, seed.TripId, id, "segment-save");
+        var route = WebUrl(seed.TripId, id);
+        var save = await TripMetadataReceiptHttp.PrepareCorrelatedAsync(web, identity, HttpMethod.Put, route + "/receipt", json);
+        using var rejected = await save.Send();
+        await AssertTerminalRefusalAsync(rejected, save.Permit, 400, "mutation-request-invalid");
+        if (invalid == "token")
+        {
+            var body = TripMetadataReceiptHttp.MarkTypedBody(identity.Contract, json);
+            using var preview = await web.PostAsync(route + "/route-clear-preview", new StringContent(body, Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.BadRequest, preview.StatusCode);
+            Assert.Contains("mutation-request-invalid", await preview.Content.ReadAsStringAsync());
+        }
         Assert.Equal(before, await SnapshotAsync(seed));
     }
 }

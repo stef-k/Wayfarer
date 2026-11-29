@@ -159,6 +159,10 @@ def qualify_removal(journey):
     observe_removal(journey)
     journey.start_proxy()
     old = configuration(journey)
+    # Both candidates share the source migration inventory; the target adds only the fixture DDL.
+    source = json.loads(journey.host('cat', str(journey.release_bundle / 'release.json')).stdout)
+    assert old['Mode'] == 'external'
+    v4_ingress = '20261129120000_SegmentProviderDurationBasis' in source['Application']['Migrations']
     authority = authority_snapshot(journey)
     secrets = journey.host('sh', '-ec', 'sha256sum "$1"/secrets/*', 'secrets', str(journey.install)).stdout
     images = run('docker', 'image', 'ls', '-aq', '--no-trunc').stdout.splitlines()
@@ -211,6 +215,7 @@ def qualify_removal(journey):
                   and resource['DockerId'] is not None and resource['LifecycleOperation'] is not None]
     # This real update/restore journey retains old generations; no fabricated history or debris.
     assert historical, 'update/restore no longer retains generations; reassess the documented evidence boundary'
+    retained_floor = trip_dispatch_floor(journey) if v4_ingress else None
     sentinel = 'qualification-uninstall-sentinel-' + uuid.uuid4().hex
     run('docker', 'volume', 'create', '--label', 'wayfarer.qualification-uninstall=' + journey.project, sentinel)
     try:
@@ -227,8 +232,13 @@ def qualify_removal(journey):
         assert set(run('docker', 'volume', 'ls', '-q').stdout.splitlines()) == set(purge_volumes) - removed
         run('docker', 'volume', 'inspect', sentinel)
         assert destination_snapshot(journey, old) == before_purge
-        root_names = journey.host('ls', '-A', str(journey.install)).stdout.splitlines()
-        assert sorted(root_names) == ['operation.lock', 'releases', 'uninstall-purged.json']
+        root_names = sorted(journey.host('ls', '-A', str(journey.install)).stdout.splitlines())
+        expected_root = ['operation.lock', 'releases', 'uninstall-purged.json']
+        if v4_ingress:
+            expected_root.insert(2, 'trip-dispatch-minimum')
+        assert root_names == expected_root, (root_names, expected_root)
+        if retained_floor is not None:
+            assert trip_dispatch_floor(journey) == retained_floor
         tombstone = json.loads(journey.host('cat', str(journey.install / 'uninstall-purged.json')).stdout)
         assert set(tombstone) == {'Schema', 'Operation', 'PlanHash', 'OperatorOwner', 'Result'}
         assert tombstone['PlanHash'] == purge_hash and tombstone['Result'] == 'purged'
@@ -238,8 +248,11 @@ def qualify_removal(journey):
             assert 'Purged' in journey.ctl(command).stdout
         assert command_trace(journey) == before_replay
         print('PASS Preserved-to-purge archived exact normal receipt before Authorized; removed current and historical volumes: ' + ', '.join(sorted(removed)), flush=True)
-        print('PASS minimal Purged root, tombstone-only no-Docker replay/status/doctor, unrelated sentinel and byte-identical backup custody', flush=True)
+        print('PASS exact Purged root, no-Docker replay/status/doctor, unrelated sentinel and byte-identical backup custody', flush=True)
         fresh_setup(journey, secrets, old, before_purge)
+        if retained_floor is not None:
+            assert trip_dispatch_floor(journey) == retained_floor
+            print('PASS same protected Trip dispatch floor and exact bytes through purge and fresh setup', flush=True)
         assert sorted(images) == sorted(run('docker', 'image', 'ls', '-aq', '--no-trunc').stdout.splitlines())
         commands = command_trace(journey)
         assert journey.host('test', '-e', str(journey.directory / 'failure.forbidden'), check=False).returncode != 0
@@ -247,7 +260,7 @@ def qualify_removal(journey):
                         finalBackup=final_backup, retainedVolumes=retained, historicalVolumes=historical,
                         purgedVolumes=sorted(removed), preservedReceiptSha256=hashlib.sha256(previous.encode()).hexdigest(),
                         transferPhase=transfer['Phase'], sentinel=sentinel, backupBefore=before_purge,
-                        backupAfterFreshSetup=destination_snapshot(journey, old), purgedRoot=root_names,
+                        backupAfterFreshSetup=destination_snapshot(journey, old), purgedRoot=root_names, tripDispatchFloor=retained_floor,
                         tombstone=tombstone, continuitySha256=hashlib.sha256(durable.encode()).hexdigest(),
                         dockerCommandCount=len(commands), dockerCommandsSha256=hashlib.sha256(json.dumps(commands).encode()).hexdigest(),
                         freshInstallation=configuration(journey).get('Installation', str(uuid.UUID(int=0))), result='passed')
@@ -257,6 +270,16 @@ def qualify_removal(journey):
     finally:
         run('docker', 'volume', 'rm', sentinel)
     print('PASS complete Wayfarer Compose lifecycle including uninstall, reactivation, purge and fresh reinstall', flush=True)
+
+
+def trip_dispatch_floor(journey):
+    """Check protected bytes and capture identity to catch removal or replacement across lifecycle boundaries."""
+    path = str(journey.install / 'trip-dispatch-minimum')
+    kind, protection, identity = journey.host('stat', '-c', '%F|%u:%g:%a:%h|%d:%i', path).stdout.strip().split('|')
+    assert kind == 'regular file' and protection == '0:0:600:1', (kind, protection)
+    contents = journey.host('od', '-An', '-tx1', path).stdout.split()
+    assert contents == ['34', '0a'], contents
+    return dict(identity=identity, protection=protection, hex=''.join(contents))
 
 
 def observe_removal(journey):
@@ -407,7 +430,7 @@ def fresh_setup(journey, secrets, old, backup):
     assert destination_snapshot(journey, old) == backup
     journey.ctl('doctor')
     assert journey.curl('/health/ready', '-o', '/dev/null', '-w', '%{http_code}') == '200'
-    print('PASS fresh setup consumed tombstone: healthy, every secret fresh, Guid.Empty no-backup identity, no inherited policy/destination or relabelling', flush=True)
+    print('PASS fresh setup consumed tombstone: healthy, every secret fresh, Guid.Empty no-backup identity, no inherited backup policy/destination or relabelling', flush=True)
 
 
 def prepare_candidates(source_bundle, output):

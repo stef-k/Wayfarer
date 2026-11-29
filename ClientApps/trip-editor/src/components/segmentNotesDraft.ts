@@ -1,9 +1,11 @@
 import { message } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, ref, watch, type Ref } from 'vue';
-import { createSegment, EditorMutationHttpError, EditorSegmentConflictError, EditorValidationError, patchSegmentNotes, updateSegment } from '../api/tripEditorApi';
-import type { EditorMutationResult, EditorSegment, EditorSegmentConflict, EditorSegmentDraft, EditorSegmentSaveRequest, EditorSegmentWaypointDraftRow } from '../types';
+import { EditorSegmentConflictError } from '../api/tripEditorApi';
+import type { EditorMutationResult, EditorSegment, EditorSegmentConflict, EditorSegmentDraft, EditorSegmentSaveRequest, EditorSegmentWaypointDraftRow, EditorTripState } from '../types';
 import { buildSegmentRequest, toSegmentDraft } from './regionPlaceDrafts';
 import { confirm } from '../composables/useConfirmDialog';
+import { aggregateSegmentPlan, segmentDraftOriginals, sendSegment, stageSegment, type SegmentPlan } from '../recovery/segmentDispatch';
+import { structureRoute } from '../recovery/structureRoutes';
 
 /** Existing aggregate fields remain a single intent with their pinned route token, separate from Notes display/originals. */
 const routeIntent = (draft: EditorSegmentDraft, request = buildSegmentRequest(draft)): string => {
@@ -65,13 +67,11 @@ const validateComplete = (result: EditorMutationResult<EditorSegment>, tripId: s
     throw new Error('The Segment save acknowledgement is incomplete. Keep your draft and review the unknown outcome.');
 };
 
-/** Only explicit admission/validation/conflict failures establish a rejected attempt; proxy timeouts can hide a commit. */
-const knownRejected = (error: unknown): boolean => error instanceof EditorValidationError || error instanceof EditorSegmentConflictError
-  || error instanceof EditorMutationHttpError && [401, 403, 404, 405, 409, 429].includes(error.status);
-
 /** Binds Notes-only acknowledgements and feedback to the originating editor session. */
 export const createSegmentNotesDraft = (options: {
   draft: EditorSegmentDraft;
+  ownerState: () => EditorTripState;
+  active: () => boolean;
   baseline: Ref<EditorSegmentDraft>;
   isSaving: Ref<boolean>;
   current: () => EditorSegment | null;
@@ -81,14 +81,18 @@ export const createSegmentNotesDraft = (options: {
   antiforgery: () => string;
   resetFeedback: () => void;
   applyError: (error: unknown, fallback: string, rows?: EditorSegmentWaypointDraftRow[]) => void;
-  applied: (result: EditorMutationResult<EditorSegment>) => void;
-  saved: () => void;
   buildRequest: () => EditorSegmentSaveRequest;
   accepted: (result: EditorMutationResult<EditorSegment>, wasCreate: boolean) => void;
   showConflict: (conflict: EditorSegmentConflict) => void;
-  formId: string;
 }) => {
   const { draft, baseline, isSaving } = options;
+  let originals = segmentDraftOriginals(options.ownerState(), null);
+  let formSession = Symbol();
+  let localId: string | undefined;
+  let revision = 0;
+  let suppressStage = false;
+  let pendingStage: ReturnType<typeof stageSegment> | undefined;
+  let acceptedProposalId: string | undefined;
   let submittedTitle = '';
   let originalTitle: string | null | undefined;
   const pending = ref(false);
@@ -108,12 +112,35 @@ export const createSegmentNotesDraft = (options: {
   };
 
   /** Explicit open/reset/discard retires all late feedback and the old saving gate. */
-  const reset = (segment: EditorSegment | null): void => {
+  const reset = (segment: EditorSegment | null, install?: () => void): void => {
+    suppressStage = true;
+    try {
+      install?.();
+      resetSession(segment);
+    } finally { suppressStage = false; }
+  };
+
+  /** Discards only the local editing session, respecting existing durable recovery holds. */
+  function resetSession(segment: EditorSegment | null): void {
+    revision++;
     session.value++;
+    formSession = Symbol();
+    localId = undefined;
+    pendingStage = undefined;
+    acceptedProposalId = undefined;
+    originals = segmentDraftOriginals(options.ownerState(), segment?.id ?? null);
+    draft.durationIntent = 'keep';
+    installDurationControls();
     pending.value = uncertain.value = routeHeld.value = false;
     isSaving.value = false;
     pin(segment);
-  };
+  }
+
+  /** Updates displayed eligibility from the same edit-start values used to issue a duration original. */
+  function installDurationControls(): void {
+    draft.durationAvailable = originals.duration?.canSetManual ?? false;
+    draft.durationSavedInputs = originals.duration?.savedInputs;
+  }
 
   watch([() => routeIntent(draft, options.buildRequest()), options.routeAuthored], () => {
     if (pending.value) routeChangedDuringSave = true;
@@ -135,7 +162,8 @@ export const createSegmentNotesDraft = (options: {
 
   /** A hold remains dirty even when a newer reversal equals the old display baseline. */
   const held = computed(() => pending.value || uncertain.value || routeHeld.value);
-  const onlyNotes = (): boolean => Boolean(draft.id) && !options.routeAuthored()
+  const onlyNotes = (proposal: boolean): boolean => Boolean(draft.id) && !proposal && !options.routeAuthored()
+    && (!draft.durationIntent || draft.durationIntent === 'keep')
     && routeIntent(draft) === routeIntent(baseline.value)
     && (buildSegmentRequest(draft).notesHtml !== buildSegmentRequest(baseline.value).notesHtml || draft.title !== baseline.value.title);
 
@@ -162,54 +190,55 @@ export const createSegmentNotesDraft = (options: {
     return next;
   };
 
-  /** Performs exactly one Notes request, retaining later Notes and the original dependency proof of later route work. */
-  const saveNotes = async (): Promise<void> => {
-    const attempt = session.value;
-    const currentAttempt = (): boolean => attempt === session.value;
-    let attempted = false;
-    options.resetFeedback();
-    try {
-      if (original === undefined) throw new Error('Original Segment Notes are unavailable. Keep your draft and reload before saving.');
-      const desired = buildSegmentRequest(draft).notesHtml ?? '';
-      const desiredTitle = draft.title;
-      const titleChanged = desiredTitle !== baseline.value.title;
-      pending.value = isSaving.value = true;
-      routeChangedDuringSave = false;
-      attempted = true;
-      const result = await patchSegmentNotes(options.endpoint(), draft.id!, options.antiforgery(), {
-        expected: { ...(desired !== buildSegmentRequest(baseline.value).notesHtml ? { notesHtml: original } : {}), ...(titleChanged ? { title: originalTitle ?? null } : {}) },
-        changes: { ...(desired !== buildSegmentRequest(baseline.value).notesHtml ? { notesHtml: desired } : {}), ...(titleChanged ? { title: desiredTitle.trim() || null } : {}) }
-      });
-      if (!currentAttempt()) return;
-      const next = validate(result, titleChanged ? desiredTitle.trim() || null : undefined);
-      const previousNotes = draft.notesHtml;
-      const newer = buildSegmentRequest(draft).notesHtml !== desired ? draft.notesHtml : null;
-      const incoming = toSegmentDraft(next);
-      const retainedTitle = draft.title !== desiredTitle ? draft.title : incoming.title;
-      // End observation before authoritative adoption; our own updates are not authored route changes.
-      pending.value = false;
-      if (routeChangedDuringSave) {
-        baseline.value.title = incoming.title;
-        draft.title = retainedTitle;
-        baseline.value.notesHtml = incoming.notesHtml;
-        draft.notesHtml = newer ?? incoming.notesHtml;
-        routeHeld.value = true;
-      } else {
-        baseline.value = JSON.parse(JSON.stringify(incoming)) as EditorSegmentDraft;
-        Object.assign(draft, incoming, { notesHtml: newer ?? incoming.notesHtml, title: retainedTitle });
-      }
-      if (draft.notesHtml !== previousNotes) notesAdoption.value++;
-      pin(next);
-      options.applied(result);
-      options.saved();
-    } catch (error) {
-      if (!currentAttempt()) return;
-      uncertain.value = attempted && !knownRejected(error);
-      options.applyError(error, 'Segment Notes save failed.');
-    } finally {
-      if (currentAttempt()) pending.value = isSaving.value = false;
+  /** Freezes the selected mode, scalar originals and exact saved-route inputs for this revision. */
+  const plan = (): SegmentPlan => {
+    const preview = options.buildRequest();
+    const accepted = preview.proposal?.proposalId === acceptedProposalId && acceptedProposalId !== undefined;
+    const request = accepted ? preview : buildSegmentRequest(draft);
+    const endpoint = options.endpoint();
+    const tripId = options.tripId();
+    const desired = buildSegmentRequest(draft).notesHtml;
+    const notesChanged = desired !== buildSegmentRequest(baseline.value).notesHtml;
+    const titleChanged = draft.title !== baseline.value.title;
+    const scalars = {
+      expected: { ...(notesChanged ? { notesHtml: original } : {}), ...(titleChanged ? { title: originalTitle ?? null } : {}) },
+      changes: { ...(notesChanged ? { notesHtml: desired ?? '' } : {}), ...(titleChanged ? { title: draft.title.trim() || null } : {}) }
+    };
+    if (draft.id && onlyNotes(accepted)) return {
+      route: structureRoute(endpoint, tripId, 'segment-fields', { type: 'segment', id: draft.id }), payload: scalars
+    };
+    if (draft.id) {
+      if (!draft.originalRouteToken || original === undefined) throw new Error('Original Segment evidence is unavailable. Reload and review.');
+      request.contract = 'segment-route-notes-1';
+      request.originalRouteToken = draft.originalRouteToken;
+      if (notesChanged || titleChanged) Object.assign(request, scalars);
+      delete request.notesHtml;
+      delete request.aggregateConcurrencyToken;
     }
+    if (draft.durationIntent === 'resetAutomatic') request.durationChange = { kind: 'resetAutomatic' };
+    if (draft.durationIntent === 'setManual') request.durationChange = {
+      kind: 'setManual', minutes: draft.estimatedDurationMinutes === '' ? -1 : Number(draft.estimatedDurationMinutes)
+    };
+    return aggregateSegmentPlan(endpoint, tripId, draft.id, request,
+      originals.anchors(request, options.ownerState().segmentReceiptOriginals), originals.order, originals.duration,
+      draft.id ? '' : localId ??= crypto.randomUUID());
   };
+
+  /** Advances local intent synchronously and queues its matching cross-tab CAS before any preview or permit. */
+  watch(() => [JSON.stringify(options.buildRequest()), draft.title, draft.durationIntent, options.routeAuthored(), session.value],
+    () => {
+      revision++;
+      if (suppressStage || !options.active()) return;
+      if (!onlyNotes(false) && !options.routeAuthored() && (!draft.durationIntent || draft.durationIntent === 'keep') &&
+          routeIntent(draft) === routeIntent(baseline.value) && draft.title === baseline.value.title &&
+          buildSegmentRequest(draft).notesHtml === buildSegmentRequest(baseline.value).notesHtml && !pendingStage) return;
+      try {
+        pendingStage = stageSegment(options.endpoint(), plan(), formSession);
+        void pendingStage.catch(() => { /* A deliberate Save presents the storage or generation failure. */ });
+      } catch {
+        // A not-yet-authorized form remains editable. Save will report the missing authority.
+      }
+    }, { flush: 'sync' });
 
   /** Adopts only a validated complete acknowledgement, retaining any newer Notes obligation. */
   const acceptComplete = (next: EditorSegment): EditorSegmentDraft => {
@@ -236,84 +265,62 @@ export const createSegmentNotesDraft = (options: {
     return incoming;
   };
 
-  /** Keeps complete route/proposal saves atomic, with explicit clear confirmation and the same retired-session fence. */
+  /** Reserves and sends at most one fully staged invocation, with a final live check before fetch. */
   const save = async (): Promise<void> => {
     if (isSaving.value || blocked()) return;
-    if (onlyNotes()) { await saveNotes(); return; }
     const attempt = session.value;
-    const currentAttempt = (): boolean => attempt === session.value;
-    const request = options.buildRequest();
-    submittedNotes = buildSegmentRequest(draft).notesHtml;
-    submittedTitle = draft.title;
-    const segmentId = draft.id;
-    if (segmentId) {
-      if (!draft.originalRouteToken || original === undefined) {
-        options.applyError(new Error('Original Segment evidence is unavailable. Keep your draft and reload before saving.'), 'Reload the editor.');
-        return;
-      }
-      request.contract = 'segment-route-notes-1';
-      request.originalRouteToken = draft.originalRouteToken;
-      if (submittedNotes !== buildSegmentRequest(baseline.value).notesHtml) {
-        request.expected = { notesHtml: original };
-        request.changes = { notesHtml: submittedNotes ?? '' };
-      }
-      if (draft.title !== baseline.value.title) {
-        request.expected = { ...request.expected, title: originalTitle ?? null };
-        request.changes = { ...request.changes, title: draft.title.trim() || null };
-      }
-      delete request.notesHtml;
-      delete request.aggregateConcurrencyToken;
-    }
-    routeChangedDuringSave = false;
-    const tripId = options.tripId();
-    // Every complete response crosses this boundary before draft, proposal, preview, parent or Saved adoption.
-    const accept = (result: EditorMutationResult<EditorSegment>): void => {
-      validateComplete(result, tripId, segmentId);
-      const title = request.changes && Object.hasOwn(request.changes, 'title') ? request.changes.title : request.title;
-      if (title !== undefined && (result.data.title !== title || result.data.originalValues?.title !== title))
-        throw new Error('The Segment title acknowledgement is incomplete. Keep your draft and review the outcome.');
-      options.accepted(result, segmentId === null);
-    };
+    const currentAttempt = (): boolean => attempt === session.value && options.active();
     const rows = draft.waypointRows.map(row => ({ ...row }));
+    const segmentId = draft.id;
+    const endpoint = options.endpoint();
+    const tripId = options.tripId();
     pending.value = isSaving.value = true;
     options.resetFeedback();
     try {
-      const result = segmentId
-        ? await updateSegment(options.endpoint(), segmentId, options.antiforgery(), request)
-        : await createSegment(options.endpoint(), options.antiforgery(), request);
-      if (currentAttempt()) accept(result);
+      if (draft.proposalHasTotal === false && draft.durationIntent && draft.durationIntent !== 'keep')
+        throw new Error('Select Keep duration before saving this proposal.');
+      acceptedProposalId = options.buildRequest().proposal?.proposalId;
+      const frozen = plan();
+      if (frozen.route.kind === 'segment-fields' && original === undefined)
+        throw new Error('Original Segment Notes are unavailable. Reload and review.');
+      const formRevision = revision;
+      const current = (): boolean => currentAttempt() && revision === formRevision &&
+        options.endpoint() === endpoint && options.tripId() === tripId && draft.id === segmentId;
+      const staged = stageSegment(endpoint, frozen, formSession);
+      pendingStage = staged;
+      await staged;
+      if (!current()) return;
+      submittedNotes = buildSegmentRequest(draft).notesHtml;
+      submittedTitle = draft.title;
+      routeChangedDuringSave = false;
+      const result = await sendSegment<EditorSegment>(endpoint, options.antiforgery(), frozen, current, () => confirm({
+        title: message('Editor.ClearCustomRouteQuestion', 'Clear custom route?'),
+        message: message('Editor.SegmentConflictClear', 'This change clears the saved custom route and waypoint positions on that route. Confirm to save, or keep editing.'),
+        confirmLabel: message('Editor.ClearCustomRouteSave', 'Clear route and save'),
+        cancelLabel: message('Shell.KeepEditing', 'Keep editing'), variant: 'warning'
+      }));
+      if (!result || !current()) return;
+      if (frozen.route.kind === 'segment-fields') validate(result);
+      else validateComplete(result, tripId, segmentId);
+      suppressStage = true;
+      try {
+        options.accepted(result, segmentId === null);
+        originals = segmentDraftOriginals({ ...options.ownerState(), segmentReceiptOriginals: result.segmentReceiptOriginals,
+          segmentsById: { ...options.ownerState().segmentsById, [result.data.id]: result.data } }, result.data.id);
+        draft.durationIntent = 'keep';
+        acceptedProposalId = undefined;
+        installDurationControls();
+        pendingStage = undefined;
+        formSession = Symbol();
+      } finally { suppressStage = false; }
     } catch (error) {
       if (!currentAttempt()) return;
-      if (!(error instanceof EditorSegmentConflictError) || !segmentId) {
-        uncertain.value = !knownRejected(error);
-        options.applyError(error, 'Segment save failed.', rows);
-        return;
-      }
-      if (!error.confirmationToken || error.conflict.code !== 'segment-route-clear-confirmation-required') {
-        options.showConflict(error.conflict);
-        options.applyError(error, 'Segment save failed.', rows);
-        return;
-      }
-      const accepted = await confirm({ title: message('Editor.ClearCustomRouteQuestion', 'Clear custom route?'),
-        message: message('Editor.SegmentConflictClear', 'This change clears the saved custom route and waypoint positions on that route. Confirm to save, or keep editing.'),
-        confirmLabel: message('Editor.ClearCustomRouteSave', 'Clear route and save'), cancelLabel: message('Shell.KeepEditing', 'Keep editing'), variant: 'warning' });
-      if (!currentAttempt()) return;
-      if (!accepted) {
-        document.querySelector<HTMLElement>(`button[form="${options.formId}"]`)?.focus();
-        return;
-      }
-      try {
-        // Confirmation binds the submitted aggregate, never a rebuilt draft containing later edits.
-        const result = await updateSegment(options.endpoint(), segmentId, options.antiforgery(), request, error.confirmationToken);
-        if (currentAttempt()) accept(result);
-      } catch (retryError) {
-        if (!currentAttempt()) return;
-        uncertain.value = !knownRejected(retryError);
-        if (retryError instanceof EditorSegmentConflictError) options.showConflict(retryError.conflict);
-        options.applyError(retryError, 'Segment save failed.', rows);
-      }
+      uncertain.value = false;
+      if (error instanceof EditorSegmentConflictError) options.showConflict(error.conflict);
+      options.applyError(error, 'Segment save failed.', rows);
     } finally {
-      if (currentAttempt()) pending.value = isSaving.value = false;
+      // Successful creation replaces the visible target. This session still owns its saving indicator.
+      if (attempt === session.value) pending.value = isSaving.value = false;
     }
   };
 

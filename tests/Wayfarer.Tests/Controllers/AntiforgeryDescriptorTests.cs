@@ -62,6 +62,9 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         Api.TripEditor.ExecuteEditorSharing Api.TripEditor.IssueEditorSharing
         Api.TripEditor.PatchConditionalMetadata Api.TripEditor.PatchConditionalRegion Api.TripEditor.PatchConditionalArea
         Api.TripEditor.PatchConditionalSegmentNotes Api.TripEditor.PatchConditionalPlace Api.TripEditor.PatchPlanning
+        Api.TripEditor.ProtectedSegmentFields Api.TripEditor.ProtectedSegmentCreation Api.TripEditor.ProtectedSegmentSave
+        Api.TripEditor.ProtectedSegmentOrder Api.TripEditor.ProtectedSegmentDeletion Api.TripEditor.PreviewProtectedSegmentDeletion
+        Api.TripEditor.PreviewProtectedSegmentRouteClear
         Api.TripEditor.ProtectedPlaceCreation Api.TripEditor.ProtectedPlaceSave Api.TripEditor.ProtectedPlaceOrder
         Api.TripEditor.ProtectedRegionDeletion Api.TripEditor.ProtectedPlaceDeletion
         Api.TripEditor.ProtectedRegionCreation Api.TripEditor.ProtectedRegionOrder
@@ -83,6 +86,8 @@ public sealed class AntiforgeryDescriptorTests : TestBase
     // These routes have their own credential authority; cookie tokens must not become a mobile requirement.
     // KeyStatus is a read-only POST under the same active bearer authority as Location ingestion.
     private const string BearerActions = """
+        Api.Trips.ProtectedSegmentFields Api.Trips.ProtectedSegmentDuration Api.Trips.ProtectedSegmentOrder
+        Api.Trips.ProtectedSegmentDeletion Api.Trips.PreviewProtectedSegmentDeletion
         Api.Trips.ProtectedPlaceCoordinates Api.Trips.ProtectedPlaceMove Api.Trips.ProtectedPlaceOrder
         Api.Trips.ProtectedRegionDeletion Api.Trips.ProtectedPlaceDeletion
         Api.Trips.ProtectedRegionCreation Api.Trips.ProtectedRegionOrder Api.Trips.ProtectedPlaceCreation

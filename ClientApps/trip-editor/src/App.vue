@@ -403,6 +403,7 @@ const applyMutation = (result: EditorMutationResult<unknown>): void => {
     areasById: { ...state.value.areasById },
     areaOrderByRegionId: { ...state.value.areaOrderByRegionId },
     segmentsById: { ...state.value.segmentsById },
+    segmentReceiptOriginals: result.segmentReceiptOriginals ?? state.value.segmentReceiptOriginals,
     segmentOrder: result.affected.segmentOrder ?? [...state.value.segmentOrder],
     tagsBySlug: { ...state.value.tagsBySlug },
     tagOrder: result.affected.tagOrder ?? [...state.value.tagOrder],

@@ -155,7 +155,7 @@ public sealed class RestoreFencing(IProcessRunner runner)
             UpdateRestoreHandoff.Require(receipt.Plan.Root, receipt.Plan);
             var update = UpdateReceipt.Find(receipt.Plan.Root, receipt.Plan.FromUpdate.Value)!;
             replacement = update.Plan.UpdateProtocol == 2 && update.Phase >= UpdatePhase.PostflightConfirmed ? update.Plan.Target : null;
-            sameProxyTarget = update.Plan.UpdateProtocol == 1 && update.Phase >= UpdatePhase.PostflightConfirmed ? update.Plan.Target : null;
+            sameProxyTarget = update.Plan.UpdateProtocol != 2 && update.Phase >= UpdatePhase.PostflightConfirmed ? update.Plan.Target : null;
             updateImage = "ghcr.io/stef-k/wayfarer@" + update.Plan.Target.AppDigest;
         }
         if (image != updateImage && image != "ghcr.io/stef-k/wayfarer@" + config.AppDigest && image != "ghcr.io/stef-k/wayfarer-db@" + config.DbDigest &&

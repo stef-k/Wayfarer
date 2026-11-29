@@ -154,8 +154,14 @@ The bounded v1.9.22 Caddy 2.11.4 to 2.11.7 replacement uses update protocol/rece
 2 and joined restore receipt 2 because the target operator owns both operations.
 The genuine platform-specific public source fingerprint, explicit target source
 boundary and exact executable hash are all required before fencing. Ordinary
-installed-operator updates and ordinary restores retain receipt schema 1.
-Terminal replacement receipts move durably into existing history before clearing
-active intent; historical operators therefore refuse pending new intent but remain
-usable after explicit old-release recovery. This grants no general downgrade,
-version skip or TLS-state deletion authority.
+installed-operator updates and standalone restores retain receipt schema 1.
+
+The first same-proxy update from a v3 writer to v4 uses target-owned update and
+joined restore receipt schema 3. The target must declare its exact predecessor,
+the v4 migration, a minimum operator of 1.9.23 or later, and both schema 3
+protocols. It keeps the ordinary unchanged-proxy and database boundaries.
+Terminal receipts for protocols 2 and 3 move durably into history. When restore
+reinstates a v3 writer after the dispatch floor was installed, the installation
+retains the capable operator separately from its application release. Older
+operators reject the new installation field. The restored proxy retains the
+closed policy and the TLS volumes associated with the restored release.

@@ -1,16 +1,26 @@
 import type { EditorMutationResult, EditorTripState } from '../types';
 import { CustodyRefusal, readCustody } from './custody';
-import { issueStructure, sendStructure } from './receiptStructure';
+import { issueStructure, KnownUnsentStructure, sendStructure } from './receiptStructure';
 import { object } from './receiptStructureResults';
-import { persistStructure, readStagedStructure, rememberStructure, reserveStructure, settleStructure, StaleStructureDraft,
+import { discardUnsentReview, persistStructure, readStagedStructure, rememberStructure, releaseUnsentStructure, reserveStructure, settleStructure, StaleStructureDraft,
   structureDraftKey, targetRow, type StructureDraftVersion } from './structureCustody';
 import { readStructureOwner, StructureOwnerUnavailable } from './structureOwner';
-import { dispatchAuthority, structureContract, structureRoute, type StructureRoute } from './structureRoutes';
+import { dispatchAuthority, dispatchVersion, structureContract, structureRoute, type StructureRoute } from './structureRoutes';
 
 export const structureCustodyChanged = 'trip-structure-custody-changed';
 export const structureOwnerLost = 'trip-structure-owner-unavailable';
+export const structureCustodyChannel = 'wayfarer-trip-structure-custody';
 type StagedIntent = { formSession?: symbol; generation?: number; latest?: Promise<StructureDraftVersion> };
 const stagedIntents = new Map<string, StagedIntent>();
+
+/** Drops no scope data into the channel. Other tabs read their own account/Trip rows. */
+function notifyStructureCustody(): void {
+  window.dispatchEvent(new Event(structureCustodyChanged));
+  if (typeof BroadcastChannel === 'undefined') return;
+  const channel = new BroadcastChannel(structureCustodyChannel);
+  try { channel.postMessage(null); }
+  finally { channel.close(); }
+}
 
 /** Serializes all edits to the same durable slot through one in-memory staging queue. */
 const revisionKey = (scope: { account: string; tripId: string }, route: StructureRoute, localId?: string): string =>
@@ -22,36 +32,43 @@ export class StructureRefused extends Error {
 
 /** Verifies the staged intent, obtains its exact permit, then reserves the final dispatch in one transaction. */
 export async function sendStructureMutation<T>(endpoint: string, token: string, route: StructureRoute, payload: object,
-  localId?: string): Promise<EditorMutationResult<T>> {
+  localId?: string, options?: { current: () => boolean; clearHeader?: string; reviewed?: object }): Promise<EditorMutationResult<T>> {
   const scope = dispatchAuthority(endpoint);
+  if (route.kind.startsWith('segment-') && scope.version !== dispatchVersion)
+    throw new Error('Reload the editor through verified Trip ingress before saving.');
   const current = (): boolean => {
     try { return dispatchAuthority(endpoint) === scope; } catch { return false; }
   };
   if (legacyRegionHold(scope.account, scope.tripId) !== null) throw new CustodyRefusal('held');
   const revision = revisionKey(scope, route, localId);
   const staged = stagedIntents.get(revision)?.latest;
-  const canDispatch = (): boolean => current() && stagedIntents.get(revision)?.latest === staged;
+  const canDispatch = (): boolean => current() && stagedIntents.get(revision)?.latest === staged && (options?.current() ?? true);
   let attempt: Awaited<ReturnType<typeof reserveStructure>>;
   try {
+    const intent = options?.reviewed ?? payload;
     const { row, key } = staged
-      ? await readStagedStructure(scope, route, payload, await staged)
-      : await stageNewSubmission(scope, route, payload, localId);
+      ? await readStagedStructure(scope, route, intent, await staged)
+      : await stageNewSubmission(scope, route, intent, localId);
     if (!canDispatch()) throw new CustodyRefusal('stale');
-    const frozen = await issueStructure(route, scope.account, scope.tripId, token, payload);
-    attempt = await reserveStructure(row, key, frozen, canDispatch);
+    const frozen = await issueStructure(route, scope.account, scope.tripId, token, payload, options?.clearHeader);
+    attempt = await reserveStructure(row, key, frozen, canDispatch, options?.reviewed);
   } catch (error) {
     if (!(error instanceof CustodyRefusal) || error.reason !== 'stale') throw error;
-    window.dispatchEvent(new Event(structureCustodyChanged));
+    notifyStructureCustody();
     throw new StaleStructureDraft();
   }
-  window.dispatchEvent(new Event(structureCustodyChanged));
-  if (!canDispatch()) throw new CustodyRefusal('stale');
-  const evidence = await sendStructure(endpoint, token, attempt);
+  notifyStructureCustody();
+  const evidence = await sendStructure(endpoint, token, attempt, canDispatch).catch(async error => {
+    if (!(error instanceof KnownUnsentStructure)) throw error;
+    await releaseUnsentStructure(scope, attempt);
+    notifyStructureCustody();
+    throw new StaleStructureDraft();
+  });
   const before = await rememberStructure(scope, attempt, evidence);
   if (!before.structure?.outcomes[attempt.permit.operationId]) throw new CustodyRefusal('held');
 
   let graph: EditorTripState;
-  try { graph = await readStructureOwner(endpoint, scope.account, scope.tripId); }
+  try { graph = await readStructureOwner(endpoint, scope.account, scope.tripId, route.kind.startsWith('segment-')); }
   catch (error) {
     if (error instanceof StructureOwnerUnavailable && current()) window.dispatchEvent(new Event(structureOwnerLost));
     throw new Error(evidence.state === 'applied' || evidence.state === 'checkedNoOp'
@@ -60,7 +77,7 @@ export async function sendStructureMutation<T>(endpoint: string, token: string, 
   try {
     await settleStructure(before, graph, current);
   } finally {
-    window.dispatchEvent(new Event(structureCustodyChanged));
+    notifyStructureCustody();
   }
   if (evidence.state !== 'applied' && evidence.state !== 'checkedNoOp')
     throw new StructureRefused(String(evidence.code ?? evidence.state));
@@ -105,7 +122,20 @@ function projectReceipt<T>(route: StructureRoute, graph: EditorTripState, receip
     affected.areaOrdersByRegionId[id] = order;
     affected.areas.push(...order.map(id => graph.areasById[id]));
   };
-  const id = receipt.id as string;
+  const id = object(receipt.segment) ? receipt.segment.id as string : receipt.id as string;
+  if (kind.startsWith('segment-')) {
+    affected.metadata = null;
+    if (kind === 'segment-order' || kind === 'segment-delete' || kind === 'segment-create') affected.segmentOrder = graph.segmentOrder;
+    const segment = graph.segmentsById[id];
+    if (kind === 'segment-delete' && !segment) deletedIds.segments = [id];
+    if (kind === 'segment-order' || kind === 'segment-delete')
+      affected.segments = graph.segmentOrder.map(segmentId => graph.segmentsById[segmentId]);
+    else if (segment) affected.segments = [segment];
+    const data = kind === 'segment-order' ? { tripId: graph.tripId, segmentOrder: graph.segmentOrder }
+      : kind === 'segment-delete' ? { tripId: graph.tripId, segmentId: id } : segment;
+    if (!data) throw new Error('Saved, current details unavailable. Use Check server.');
+    return { success: true, data: data as T, deletedIds, affected, warnings: [], segmentReceiptOriginals: graph.segmentReceiptOriginals };
+  }
   let data: unknown = null;
   if (kind.endsWith('-fields') || kind.endsWith('-create') || kind === 'place-save' || kind === 'area-geometry') {
     const type = kind.split('-')[0];
@@ -159,7 +189,7 @@ function projectReceipt<T>(route: StructureRoute, graph: EditorTripState, receip
   }
   const warnings = object(receipt.addressEffect) ? (receipt.addressEffect.warningCodes as string[]).map(code =>
     ({ code, message: '', entityType: 'place', entityId: id })) : [];
-  return { contract: structureContract, success: true, data: data as T, affected, deletedIds, warnings };
+  return { contract: structureContract, success: true, segmentReceiptOriginals: graph.segmentReceiptOriginals, data: data as T, affected, deletedIds, warnings };
 }
 
 /** Sends one explicitly confirmed Region disposition through its typed receipt route. */
@@ -171,7 +201,7 @@ export function submitRegionDeletion<T>(endpoint: string, tripId: string, source
 
 /** Queues authored edits for this form, advancing only from a committed stage. */
 export async function saveStructureIntent(endpoint: string, kind: string, target: StructureRoute['target'],
-  payload: object, draftId?: string, formSession?: symbol): Promise<void> {
+  payload: object, draftId?: string, formSession?: symbol): Promise<StructureDraftVersion> {
   const scope = dispatchAuthority(endpoint);
   const route = structureRoute(endpoint, scope.tripId, kind, target);
   const revision = revisionKey(scope, route, draftId);
@@ -188,8 +218,17 @@ export async function saveStructureIntent(endpoint: string, kind: string, target
   });
   intent.latest = staged;
   stagedIntents.set(revision, intent);
-  try { await staged; }
-  finally { window.dispatchEvent(new Event(structureCustodyChanged)); }
+  try { return await staged; }
+  finally { notifyStructureCustody(); }
+}
+
+/** Releases a cancelled review's own generation without discarding any possible dispatch. */
+export async function cancelStructureReview(scope: ReturnType<typeof dispatchAuthority>, route: StructureRoute,
+  staged: StructureDraftVersion, formSession: symbol): Promise<void> {
+  await discardUnsentReview(scope, staged);
+  const revision = revisionKey(scope, route);
+  if (stagedIntents.get(revision)?.formSession === formSession) stagedIntents.delete(revision);
+  notifyStructureCustody();
 }
 
 /** An old hold has no proof and may only be acknowledged locally after inspecting the current Trip. */

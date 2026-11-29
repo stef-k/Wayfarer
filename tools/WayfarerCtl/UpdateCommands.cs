@@ -84,7 +84,7 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
     /// <summary>Exact retained executable ownership survives release-pointer changes.</summary>
     public static void RequireOwner(string root, UpdatePlan plan)
     {
-        CaddyReplacement.RequireOwner(plan);
+        UpdateOptions.RequireOwner(plan);
         var bundle = ReleaseStore.Select(root, plan.OperatorOwner);
         if (!bundle.Manifest.Operator.UpdateReceiptSchemas.Contains(plan.UpdateProtocol)) throw new IOException("Unsupported update receipt owner.");
         ReleaseDispatch.RequireExecutable(bundle);
@@ -95,7 +95,11 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         RequireOwner(root, receipt.Plan);
         var source = ReleaseStore.Select(root, receipt.Plan.Current.Release!);
         var target = ReleaseStore.Select(root, receipt.Plan.Target.Release!);
-        UpdateOptions.Boundary(source, target, UpdateOptions.QualificationCandidates(root, receipt.Plan.Current.Project), receipt.Plan.UpdateProtocol == 2);
+        TripDispatchIngress.RequireForwardTarget(root, receipt.Plan.Current, target.Manifest);
+        var replacement = receipt.Plan.UpdateProtocol == 2;
+        UpdateOptions.Boundary(source, target, UpdateOptions.QualificationCandidates(root, receipt.Plan.Current.Project), replacement);
+        if (receipt.Plan.UpdateProtocol != UpdateOptions.Protocol(source.Manifest, target.Manifest, replacement))
+            throw new IOException("Update protocol differs from the verified release boundary.");
         if (!target.Manifest.Application.Migrations.SequenceEqual(receipt.Plan.TargetMigrations))
             throw new IOException("Target migration inventory changed from plan.");
         source.Corroborate(receipt.Plan.Current);

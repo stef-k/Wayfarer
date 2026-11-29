@@ -61,6 +61,17 @@ export function structureFootprint(route: StructureRoute, request: unknown): Foo
       [`area-list/${target.id}`, ...members(expected.areas, 'area'), ...members(expected.areas, 'planning-area')]
         .forEach(key => effects.add(key));
       break;
+    case 'segment-create': case 'segment-fields': case 'segment-order':
+      effects.add('segments/*');
+      break;
+    case 'segment-save':
+      effects.add('segments/*');
+      if (Object.hasOwn(record(root.value), 'aggregateConcurrencyToken')) effects.add(`planning-segment/${target.id}`);
+      break;
+    case 'segment-delete':
+      effects.add('segments/*');
+      effects.add(`planning-segment/${target.id}`);
+      break;
     case 'area-delete':
       [leaf, 'area-list/*', `planning-area/${target.id}`].forEach(key => effects.add(key));
       break;

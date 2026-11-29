@@ -14,7 +14,17 @@ internal sealed record SegmentNotesConditionalRequest(string? Expected, string? 
         try
         {
             using var document = await JsonDocument.ParseAsync(body, cancellationToken: token);
-            var root = Fields(document.RootElement, ["expected", "changes"]);
+            return Parse(document.RootElement, web, strict: false);
+        }
+        catch (JsonException) { throw Invalid("The request contains invalid title or Notes data."); }
+    }
+
+    /// <summary>Parses a protected scalar draft after transport verification.</summary>
+    internal static SegmentNotesConditionalRequest Parse(JsonElement payload, bool web, bool strict = true)
+    {
+        try
+        {
+            var root = Fields(payload, ["expected", "changes"]);
             if (!root.TryGetValue("expected", out var expected) || !root.TryGetValue("changes", out var changes))
                 throw Invalid("Both expected and changes objects are required.");
             var key = web ? "notesHtml" : "notes";
@@ -23,6 +33,7 @@ internal sealed record SegmentNotesConditionalRequest(string? Expected, string? 
             if (originals.Keys.Except(desired.Keys).Any() || desired.Keys.Except(originals.Keys).Any())
                 throw Invalid("Each selected field requires its original, including null.");
             var notes = desired.TryGetValue(key, out var n) ? Text(n) : null;
+            if (strict && originals.TryGetValue(key, out var originalNotes)) _ = Text(originalNotes);
             var hasNotes = notes != null;
             var hasTitle = desired.ContainsKey("title");
             if (!hasNotes && !hasTitle) throw Invalid("Select at least one field. Clear Notes with an empty string.");

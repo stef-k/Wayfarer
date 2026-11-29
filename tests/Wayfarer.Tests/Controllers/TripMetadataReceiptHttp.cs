@@ -47,10 +47,11 @@ internal static class TripMetadataReceiptHttp
         SendAsync(client, HttpMethod.Get, Route(trip, web) + "/operations/" + permit.GetProperty("operationId").GetString(), permit, null);
 
     /// <summary>Uses the exact proof without putting it in the URL or response logs.</summary>
-    internal static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string route, JsonElement permit, string? body)
+    internal static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string route, JsonElement permit, string? body, string? clearConfirmation = null)
     {
         using var request = new HttpRequestMessage(method, route);
         request.Headers.Add("X-Wayfarer-Trip-Attempt", permit.GetProperty("proof").GetString());
+        if (clearConfirmation != null) request.Headers.Add(SegmentReceiptTokens.ClearHeader, clearConfirmation);
         if (body != null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         return await client.SendAsync(request);
     }
@@ -65,13 +66,13 @@ internal static class TripMetadataReceiptHttp
 
     /// <summary>Routes a Web regression request through the typed contract, retaining issuance refusals for assertions.</summary>
     internal static async Task<HttpResponseMessage> DispatchTypedAsync(HttpClient client, TripMetadataIdentity identity,
-        HttpMethod method, string route, string payload)
+        HttpMethod method, string route, string payload, string? clearConfirmation = null)
     {
         var body = MarkTypedBody(identity.Contract, payload);
-        var issuance = await IssueTypedResponseAsync(client, identity, route, body);
+        var issuance = await IssueTypedResponseAsync(client, identity, route, body, clearConfirmation);
         if (!issuance.IsSuccessStatusCode) return issuance;
         using (issuance)
-            return await SendAsync(client, method, route, await issuance.Content.ReadFromJsonAsync<JsonElement>(), body);
+            return await SendAsync(client, method, route, await issuance.Content.ReadFromJsonAsync<JsonElement>(), body, clearConfirmation);
     }
 
     /// <summary>Dispatches the current cookie route with its exact typed target and original JSON.</summary>
@@ -106,22 +107,28 @@ internal static class TripMetadataReceiptHttp
 
     /// <summary>Captures issuance before a race test installs its separate domain-row blocker.</summary>
     internal static async Task<Func<Task<HttpResponseMessage>>> PrepareTypedAsync(HttpClient client, TripMetadataIdentity identity,
+        HttpMethod method, string route, string payload) =>
+        (await PrepareCorrelatedAsync(client, identity, method, route, payload)).Send;
+
+    /// <summary>Retains the issued identity alongside the exact dispatch for correlation and replay assertions.</summary>
+    internal static async Task<(JsonElement Permit, Func<Task<HttpResponseMessage>> Send)> PrepareCorrelatedAsync(HttpClient client,
+        TripMetadataIdentity identity,
         HttpMethod method, string route, string payload)
     {
         var body = MarkTypedBody(identity.Contract, payload);
         var permit = await IssueTypedAsync(client, identity, route, body);
-        return () => SendAsync(client, method, route, permit, body);
+        return (permit, () => SendAsync(client, method, route, permit, body));
     }
 
     /// <summary>Prepends the contract marker while preserving all fixture bytes, including duplicated names.</summary>
-    private static string MarkTypedBody(string contract, string payload) =>
+    internal static string MarkTypedBody(string contract, string payload) =>
         "{\"receiptContract\":\"" + contract + "\"" + (payload == "{}" ? "}" : "," + payload[1..]);
 
     /// <summary>Hashes validated or deliberately malformed fixture bytes exactly as sent.</summary>
-    private static Task<HttpResponseMessage> IssueTypedResponseAsync(HttpClient client, TripMetadataIdentity identity, string route, string body) =>
+    private static Task<HttpResponseMessage> IssueTypedResponseAsync(HttpClient client, TripMetadataIdentity identity, string route, string body, string? clearConfirmation = null) =>
         client.PostAsJsonAsync(route + "/operations", new
         {
-            contract = identity.Contract, requestDigest = identity.StructureDigest(Encoding.UTF8.GetBytes(body))
+            contract = identity.Contract, requestDigest = identity.StructureDigest(Encoding.UTF8.GetBytes(body), clearConfirmation)
         });
 
     /// <summary>Checks complete correlation independently of the current Trip.</summary>

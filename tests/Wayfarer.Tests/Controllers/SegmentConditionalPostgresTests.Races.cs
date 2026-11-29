@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -10,6 +11,7 @@ using Wayfarer.Models.Dtos.Editor;
 using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Models;
 using Wayfarer.Tests.Infrastructure;
+using Wayfarer.Tests.Services;
 using Xunit;
 
 namespace Wayfarer.Tests.Controllers;
@@ -21,7 +23,7 @@ public sealed partial class SegmentConditionalPostgresTests
     [InlineData(false, "Segments", "notes", 409)]
     [InlineData(true, "Segments", "notes", 409)]
     [InlineData(false, "Segments", "owner", 404)]
-    [InlineData(true, "Segments", "trip", 409)]
+    [InlineData(true, "Segments", "trip", 404)]
     [InlineData(true, "Trips", "owner", 404)]
     [InlineData(false, "Trips", "token", 401)]
     [InlineData(false, "Trips", "inactive", 401)]
@@ -31,17 +33,20 @@ public sealed partial class SegmentConditionalPostgresTests
         var seed = await SeedAsync();
         var other = await SeedAsync();
         await using var db = fixture.CreateContext();
-        // Same-owner Trip drift is a stale scope, rather than evidence authorizing a move.
+        // The same owner holds both Trips, but the permit binds only the original Trip.
         if (drift == "trip") await db.Trips.Where(t => t.Id == other.TripId).ExecuteUpdateAsync(s => s.SetProperty(t => t.UserId, seed.UserId));
         var before = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == seed.TripId);
         var probe = new SegmentProbe(table);
         await using var app = await StartAsync(db, probe);
         using var client = web ? await WebAsync(app, seed.UserId) : Bearer(app, seed.UserId);
+        var prepared = web
+            ? await PrepareWebNotesAsync(client, seed.UserId, seed.TripId, seed.SegmentId!.Value, "original notes", "Must not commit")
+            : default;
         await using var blocker = fixture.CreateContext();
         await using var transaction = await blocker.Database.BeginTransactionAsync();
         if (table == "Segments") await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.\"Segments\" WHERE \"Id\" = {seed.SegmentId} FOR UPDATE");
         else await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.\"Trips\" WHERE \"Id\" = {seed.TripId} FOR UPDATE");
-        var pending = PatchAsync(client, seed, web, "original notes", "Must not commit");
+        var pending = web ? prepared.Send() : PatchAsync(client, seed, false, "original notes", "Must not commit");
         try
         {
             await WaitForLockAsync(probe, 0);
@@ -54,18 +59,21 @@ public sealed partial class SegmentConditionalPostgresTests
             if (drift == "token") await authority.ApiTokens.Where(t => t.UserId == seed.UserId).ExecuteDeleteAsync();
             await transaction.CommitAsync();
             using var response = await pending.WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.Equal(status, (int)response.StatusCode);
             Assert.Empty(probe.Updates);
             await using var verify = fixture.CreateContext();
             Assert.Equal(drift == "notes" ? "Other notes" : "original notes", (await ReadAsync(verify, seed)).Notes);
             Assert.Equal(before.UpdatedAt, (await verify.Trips.FindAsync(seed.TripId))!.UpdatedAt);
             Assert.Empty(_warmup.Invocations);
-            output.WriteLine($"Observed PostgreSQL {table} lock wait; web={web}; drift={drift}; {status}; zero operation SQL writes.");
+            output.WriteLine($"Observed PostgreSQL {table} lock wait; web={web}; drift={drift}; {(int)response.StatusCode}; zero operation SQL writes.");
+            Assert.True(status == (int)response.StatusCode,
+                $"Expected {status}, received {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+            if (drift == "trip")
+                await AssertTerminalRefusalAsync(response, prepared.Permit, 404, "mutation-scope-unavailable");
         }
         finally { await transaction.DisposeAsync(); using var response = await pending.WaitAsync(TimeSpan.FromSeconds(10)); }
     }
 
-    /// <summary>The real complete writer and conditional Notes writer use compatible child-first locks in either queue order.</summary>
+    /// <summary>Both queue orders preserve Notes and the route edit, with a fresh Save after a definitive Serializable refusal.</summary>
     [PostgresTheory]
     [InlineData(true)]
     [InlineData(false)]
@@ -77,13 +85,17 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var app = await StartAsync(db, probe);
         using var web = await WebAsync(app, seed.UserId);
         using var bearer = Bearer(app, seed.UserId);
-        var dto = await PublishedAsync(app, seed);
+        var id = seed.SegmentId!.Value;
+        var state = await PublishedStateAsync(app, seed);
+        var dto = state.SegmentsById[id];
+        var saveRoute = await PrepareSaveAsync(web, seed, RouteRequest(state, id));
+        var before = notesFirst ? JsonNode.Parse(await SnapshotAsync(seed)) : null;
         await using var blocker = fixture.CreateContext();
         await using var transaction = await blocker.Database.BeginTransactionAsync();
         await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.\"Segments\" WHERE \"Id\" = {seed.SegmentId} FOR UPDATE");
         Task<HttpResponseMessage> Save(bool notes) => notes
             ? PatchAsync(bearer, seed, false, dto.NotesHtml, "Mobile notes")
-            : web.PutAsJsonAsync(WebUrl(seed), RouteRequest(dto, duration: 123));
+            : saveRoute.Send();
         var first = Save(notesFirst);
         Task<HttpResponseMessage>? second = null;
         try
@@ -94,8 +106,15 @@ public sealed partial class SegmentConditionalPostgresTests
             await transaction.CommitAsync();
             using var one = await first.WaitAsync(TimeSpan.FromSeconds(10));
             using var two = await second.WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.Equal(HttpStatusCode.OK, one.StatusCode);
-            Assert.True(two.StatusCode == HttpStatusCode.OK, await two.Content.ReadAsStringAsync());
+            Assert.True(one.StatusCode == HttpStatusCode.OK, await one.Content.ReadAsStringAsync());
+            if (before is not null)
+            {
+                await ConfirmQueuedSaveRefusalAsync(seed, before, saveRoute, two);
+                var fresh = RouteRequest(await PublishedStateAsync(app, seed), id);
+                using var retried = await SaveAsync(web, seed, fresh.ToJsonString());
+                Assert.True(retried.StatusCode == HttpStatusCode.OK, await retried.Content.ReadAsStringAsync());
+            }
+            else Assert.True(two.StatusCode == HttpStatusCode.OK, await two.Content.ReadAsStringAsync());
             await using var verify = fixture.CreateContext();
             var stored = await ReadAsync(verify, seed);
             Assert.Equal("Mobile notes", stored.Notes);
@@ -110,6 +129,23 @@ public sealed partial class SegmentConditionalPostgresTests
             using var one = await first.WaitAsync(TimeSpan.FromSeconds(10));
             if (second != null) { using var two = await second.WaitAsync(TimeSpan.FromSeconds(10)); }
         }
+    }
+
+    /// <summary>Notes commits alone and exact replay preserves the Serializable refusal and persisted footprint.</summary>
+    private async Task ConfirmQueuedSaveRefusalAsync(SegmentSeed seed, JsonNode before,
+        (JsonElement Permit, Func<Task<HttpResponseMessage>> Send) saveRoute, HttpResponseMessage response)
+    {
+        var refusal = await AssertTerminalRefusalAsync(response, saveRoute.Permit, 409, "mutation-contention");
+        var committed = await SnapshotAsync(seed);
+        var after = JsonNode.Parse(committed)!;
+        Assert.Equal("Mobile notes", after["notes"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(before["segment"], after["segment"]));
+        Assert.True(JsonNode.DeepEquals(before["waypoints"], after["waypoints"]));
+        using var replay = await saveRoute.Send();
+        var replayed = await AssertTerminalRefusalAsync(replay, saveRoute.Permit, 409, "mutation-contention");
+        Assert.True(JsonElement.DeepEquals(refusal, replayed));
+        Assert.Equal(committed, await SnapshotAsync(seed));
+        output.WriteLine("Definitive Serializable refusal and exact replay preserved the committed Notes and original route.");
     }
 
     /// <summary>Notes serialize with #848's real deletion owner; changed Segment content invalidates destructive approval.</summary>
@@ -129,13 +165,13 @@ public sealed partial class SegmentConditionalPostgresTests
         var identity = new TripMetadataIdentity(TripMetadataIdentity.StructureVersion, graph.UserId, "web", "region-delete",
             graph.TripId, "", Guid.Empty, default) { Target = new("region", graph.SourceId) };
         var choices = JsonSerializer.Serialize(new { places = "delete", areas = "keep", confirmationToken = preview.Confirmation.Token });
-        // Issue before blocking the Segment so the race observes the two domain writers.
+        // Issue both permits before blocking the Segment so the race observes the two domain writers.
         var delete = await TripMetadataReceiptHttp.PrepareTypedAsync(web, identity, HttpMethod.Post, regionUrl + "/deletion/receipt", choices);
+        var saveNotes = await PrepareWebNotesAsync(web, graph.UserId, graph.TripId, segmentId, "Segment notes", "Protected newer notes");
         await using var blocker = fixture.CreateContext();
         await using var transaction = await blocker.Database.BeginTransactionAsync();
         await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.\"Segments\" WHERE \"Id\" = {segmentId} FOR UPDATE");
-        var notes = web.PatchAsJsonAsync($"/api/trips/{graph.TripId}/editor/segments/{segmentId}/conditional",
-            new { expected = new { notesHtml = "Segment notes" }, changes = new { notesHtml = "Protected newer notes" } });
+        var notes = saveNotes.Send();
         Task<HttpResponseMessage>? deletion = null;
         try
         {
@@ -196,7 +232,7 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db, new CancelAfterNotes(cancellation));
         using var bearer = Bearer(app, seed.UserId);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => bearer.PatchAsJsonAsync(PatchUrl(seed, false),
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => bearer.PatchAsJsonAsync(BearerPatchUrl(seed),
             new { expected = new { notes = "original notes" }, changes = new { notes = "Cancelled" } }, cancellation.Token));
         Assert.Equal(before, await SnapshotAsync(seed));
         Assert.Empty(_warmup.Invocations);
@@ -205,11 +241,14 @@ public sealed partial class SegmentConditionalPostgresTests
     /// <summary>Injects only at the actual transaction commit boundary.</summary>
     private sealed class FailCommit(bool after) : DbTransactionInterceptor
     {
+        /// <summary>Lets a receipt test arm failure after permit issuance and before the write.</summary>
+        internal bool Enabled { get; set; } = true;
+
         public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction, TransactionEventData data,
-            InterceptionResult result, CancellationToken cancellationToken = default) => after
+            InterceptionResult result, CancellationToken cancellationToken = default) => after || !Enabled
                 ? ValueTask.FromResult(result) : throw new IOException("Controlled precommit failure");
         public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData data, CancellationToken cancellationToken = default) =>
-            after ? throw new IOException("Controlled lost commit acknowledgement") : Task.CompletedTask;
+            after && Enabled ? throw new IOException("Controlled lost commit acknowledgement") : Task.CompletedTask;
     }
 
     /// <summary>Cancels once PostgreSQL has performed the Notes update, before commit.</summary>

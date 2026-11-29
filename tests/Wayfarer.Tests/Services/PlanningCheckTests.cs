@@ -22,8 +22,8 @@ public sealed class PlanningCheckTests
             End: new("known", new("dateTime", "2027-03-02T" + end, "UTC"))), Kind: kind)]);
         var trip = new Trip { Id = Guid.NewGuid(), UserId = "alice", Name = "Trip", Planning = new(1, [new(Guid.NewGuid(), new("at", new("month", "2027-03")))]) };
         var region = new Region { Id = Guid.NewGuid(), TripId = trip.Id, Trip = trip, Name = "Context", Planning = Period("09:00", "18:00", "window") };
-        var museum = new Place { Id = Guid.NewGuid(), Region = region, RegionId = region.Id, Name = "Museum", Location = new Point(0, 0), Planning = Period("10:00", "11:00", "presence") };
-        var lunch = new Place { Id = Guid.NewGuid(), Region = region, RegionId = region.Id, Name = "Lunch", Location = new Point(1, 1), Planning = Period("12:00", "13:00", "presence") };
+        var museum = new Place { Id = Guid.NewGuid(), Region = region, RegionId = region.Id, Name = "Museum", Location = new Point(0, 0) { SRID = 4326 }, Planning = Period("10:00", "11:00", "presence") };
+        var lunch = new Place { Id = Guid.NewGuid(), Region = region, RegionId = region.Id, Name = "Lunch", Location = new Point(1, 1) { SRID = 4326 }, Planning = Period("12:00", "13:00", "presence") };
         region.Places = [museum, lunch]; trip.Regions = [region];
         return EditorTripStateMapper.ToEditorState(trip, new Dictionary<Guid, IReadOnlyList<PlaceVisitEvent>>(), null!, null, null);
     }

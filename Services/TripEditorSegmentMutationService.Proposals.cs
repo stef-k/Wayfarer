@@ -40,7 +40,7 @@ public sealed partial class TripEditorSegmentMutationService
         var manual = measurement.DurationSource == EstimatedDurationSource.Manual;
         var provider = SegmentRouteProvenance.Capture(canonical)?.IsQualifiedProvider() == true;
         var duration = binding != null
-            ? binding.DurationSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : (TimeSpan?)null
+            ? binding.DurationSeconds is { } seconds ? TimeSpan.FromTicks(SegmentProviderDuration.NormalizeTicks(seconds)) : (TimeSpan?)null
             : !manual && canonical.EstimatedDurationSource == EstimatedDurationSource.Manual ? null : canonical.EstimatedDuration;
         var source = manual ? EstimatedDurationSource.Manual : EstimatedDurationSource.Automatic;
         var recalculateDuration = binding == null && !provider && !manual

@@ -18,6 +18,16 @@ public sealed class SegmentMeasurementConfiguration : IEntityTypeConfiguration<S
             .HasDefaultValue(EstimatedDurationSource.Automatic)
             .IsRequired();
 
+        builder.Property(segment => segment.ProviderRouteDigest).HasMaxLength(71);
+        builder.ToTable(table => table.HasCheckConstraint(
+            "CK_Segments_ProviderDurationBasis",
+            """
+            ("ProviderAutomaticTicks" IS NULL AND "ProviderRouteDigest" IS NULL) OR
+            ("ProviderAutomaticTicks" IS NOT NULL AND "ProviderRouteDigest" IS NOT NULL AND
+                "ProviderAutomaticTicks" >= 0 AND "ProviderAutomaticTicks" % 10 = 0 AND
+                "ProviderRouteDigest" ~ '^sha256:[0-9a-f]{64}$')
+            """));
+
         builder.ToTable(table => table.HasCheckConstraint(
             "CK_Segments_EstimatedDurationSource",
             "\"EstimatedDurationSource\" IN (0, 1)"));

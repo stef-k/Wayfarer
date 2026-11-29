@@ -192,15 +192,34 @@ exec /usr/bin/docker "$@"
         run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
             '-subj', '/CN=wayfarer.example.org', '-addext', 'subjectAltName=DNS:wayfarer.example.org',
             '-keyout', str(self.bundle / 'caddy/tls.key'), '-out', str(self.bundle / 'caddy/tls.crt'))
-    def start_proxy(self, digest='sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f'):
+    def start_proxy(self, digest='sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f', dispatch_policy=None):
         """Route real Identity/health traffic through the existing fixture-controlled HTTPS origin."""
+        if getattr(self, 'release_proxy_started', False):
+            return
         proxy = self.bundle / 'caddy' / ('ExternalTest-' + self.project)
-        self.host('tee', str(proxy), data='{\n auto_https disable_redirects\n}\nhttps://wayfarer.example.org:' + str(self.port) +
-                  ' {\n bind 127.0.0.1\n tls /etc/caddy/tls.crt /etc/caddy/tls.key\n reverse_proxy 127.0.0.1:' + str(self.loopback) + '\n}\n')
+        if dispatch_policy is None:
+            policy = '{\n auto_https disable_redirects\n}\nhttps://wayfarer.example.org:' + str(self.port) + (
+                ' {\n bind 127.0.0.1\n tls /etc/caddy/tls.crt /etc/caddy/tls.key\n reverse_proxy 127.0.0.1:' + str(self.loopback) + '\n}\n')
+        else:
+            site = dispatch_policy.replace('{$PUBLIC_HOST}', 'https://wayfarer.example.org:443').replace(
+                '{$WAYFARER_UPSTREAM}', '127.0.0.1:' + str(self.loopback))
+            site = site.replace(' {', ' {\n bind 127.0.0.1\n tls /etc/caddy/tls.crt /etc/caddy/tls.key', 1)
+            policy = '{\n admin off\n auto_https disable_redirects\n}\n' + site
+        self.host('tee', str(proxy), data=policy)
         run('docker', 'run', '-d', '--name', self.proxy, '--network', 'host',
             '--label', f'{QUALIFICATION_PROXY_LABEL}={self.project}',
             '-v', f'{self.bundle}/caddy:/etc/caddy:ro', 'caddy@' + digest,
             'caddy', 'run', '--config', '/etc/caddy/' + proxy.name, '--adapter', 'caddyfile')
+
+    def start_release_proxy(self):
+        """Serve and verify the shipped v4 policy before setup publishes the loopback backend."""
+        manifest = json.loads(self.host('cat', str(self.release_bundle / 'release.json')).stdout)
+        if '20261129120000_SegmentProviderDurationBasis' in manifest['Application']['Migrations']:
+            self.port = 443
+            policy = self.ctl('ingress-policy', 'capable').stdout
+            self.start_proxy(manifest['Images']['CaddyDigest'], dispatch_policy=policy)
+            self.curl('/.well-known/wayfarer-trip-dispatch', '--retry', '5', '--retry-connrefused', '--retry-max-time', '20')
+            self.release_proxy_started = True
 
     def probe_command(self, operation):
         """Run the existing synthetic credential/token probe against the active application image."""
@@ -248,6 +267,7 @@ exec /usr/bin/docker "$@"
     def qualify(self):
         """Fresh setup -> diagnostics -> restart -> user recovery through one product journey."""
         self.host('sh', '-ec', f'printf seed > {self.directory}/failure')
+        self.start_release_proxy()
         result = self.ctl('setup', '--bundle', str(self.release_bundle), '--hostname', 'wayfarer.example.org',
                           '--project', self.project, '--edge-prefix', '172.30.68',
                           '--mode', 'external', '--loopback-port', str(self.loopback),

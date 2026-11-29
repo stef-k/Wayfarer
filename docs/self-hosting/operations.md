@@ -390,3 +390,55 @@ For user-facing provider privacy and billing controls, see
 
 [Self-hosting guide](index.md) · [wayfarerctl reference](wayfarerctl.md) ·
 [Troubleshooting](troubleshooting.md)
+## Segment receipt and Planning dispatch v4 upgrade
+
+Stop new legacy Web Segment, Planning, and overlapping Region and Place writes
+at every public ingress before upgrading. Let admitted requests finish,
+including Place address and coordinate resolution. Wait for old writers to
+stop before enabling the new paths. Keep the existing proof authority and key
+ring on forward upgrade.
+
+The managed Caddy activation writes and verifies the installation-owned
+`trip-dispatch-minimum`, `trip-dispatch-v4.Caddyfile`, and
+`trip-dispatch-closed.Caddyfile` in the installation root before exposure.
+These files belong to the served origin. Keep them across failed activations,
+restarts, application rollback, and database restores. A restored release
+without Segment receipt support uses the closed policy for Web Segment and
+Planning writes. Receipt lookups and other authorized reads remain routable.
+For a protected receipt restore, keep the usual proof-authority rotation.
+
+For an external-mode Compose installation, generate the administrator-operated
+Caddy site with `wayfarerctl ingress-policy capable` or
+`wayfarerctl ingress-policy closed`. Set Caddy's `PUBLIC_HOST` to the installation
+hostname and `WAYFARER_UPSTREAM` to its loopback app address and port. Serve the
+site with valid TLS and route every client through it. Keep its configuration
+outside application storage and remove other public routes to the app. The
+operator checks the actual HTTPS origin for the configured mode and live
+refusal of obsolete requests before publishing the loopback service.
+
+Use `capable` before fresh v4 setup. During a v3 upgrade, quiesce external
+access first. Leave the gate closed while a v3 writer can receive traffic.
+Switch to `capable` once the operator has fenced the old writer and completed
+private v4 postflight. If activation reports the mode mismatch, install the
+matching policy and run `update --resume` with the same target operator.
+Set `closed` before recovering to v3. Start and restart verify the retained
+floor and the appropriate proxy mode. Local purge retains the origin's floor.
+
+For manual ingress, persist the equivalent floor and closed route policy
+outside the application and its restored storage. Keep alternate app ports
+private. On every path to an incapable writer, refuse POST, PATCH, PUT and
+DELETE under `/api/trips/{tripId}/editor/segments` and
+`/api/trips/{tripId}/editor/planning`, including nested paths. Return HTTP 409
+with `trip-write-upgrade-required` for these refused requests. Use the closed
+policy until the drain, the provider-duration migration, and capability of all
+writable nodes have been verified. If ingress policy cannot be verified, keep
+affected write paths closed.
+
+Remove any incoming `X-Wayfarer-Verified-Trip-Ingress` header at the proxy.
+When the above conditions are verified, set it to `4` on proxy-to-application
+requests from the explicitly configured `TrustedProxy:Addresses` peer.
+The application advertises dispatch 4 only on the qualified owner graph.
+It requires dispatch 4 on the retained Planning PATCH and refuses the
+superseded Segment writers. Never add an unverified hop to the trusted proxy
+address list. Verify the owner response and send one suspended legacy Segment
+and Planning request through the restored ingress before allowing traffic.
