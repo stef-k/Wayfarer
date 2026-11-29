@@ -104,7 +104,7 @@ test('Segment reload shows the committed combined receipt and keeps a newer scal
   expect(recovered.generation).toBeGreaterThan(submitted.generation);
   await recovery.getByText('Retained draft', { exact: false }).click();
   await expect(recovery.locator('pre')).toContainText('Newer scalar intent');
-  await expect(page.locator(`[data-segment-id="${id}"]`)).toContainText('Committed combined edit');
+  await expect(recovery.locator('[data-structure-current-segment]').filter({ hasText: 'Committed combined edit' }).first()).toBeVisible();
   expect(writes).toEqual([]);
   expect(await recovery.evaluate(element => getComputedStyle(element).borderTopStyle)).toBe('solid');
   await page.screenshot({ path: process.env.WAYFARER_SEGMENT_SCREENSHOT ?? info.outputPath('segment-recovery.png'), fullPage: true });

@@ -7,7 +7,7 @@ import { discardStructure, emptyStructure, observeStructure, settleStructure, ta
 import { legacyRegionHold, legacyRegionHoldKey, structureCustodyChanged, structureCustodyChannel, structureOwnerLost } from './structureMutation';
 import { readStructureOwner, StructureOwnerUnavailable } from './structureOwner';
 import { object } from './receiptStructureResults';
-import { isId } from './structureRoutes';
+import { isId, segmentContract } from './structureRoutes';
 import type { EditorTripState } from '../types';
 import type { Evidence, TerminalState } from './receiptApi';
 
@@ -140,6 +140,18 @@ function historyStatus(id: string, evidence: Evidence & { state: TerminalState }
   return receiptStatus(evidence.state);
 }
 
+/** Names the current Segment from the independent owner read, including when history outlives the row. */
+function currentSegmentStatus(evidence: Evidence): string | null {
+  if (!graph.value || evidence.contract !== segmentContract || !object(evidence.result)) return null;
+  const id = object(evidence.result.segment) ? evidence.result.segment.id : evidence.result.id;
+  if (!isId(id)) return null;
+  const current = graph.value.segmentsById[id];
+  if (!current) return message('Editor.StructureTargetUnavailable', 'The original target is no longer available.');
+  return current.title
+    ? message('Editor.StructureCurrentSegment', 'Current Segment · {0}', current.title)
+    : message('Editor.StructureCurrentUntitledSegment', 'The current Segment has no title.');
+}
+
 /** Lists only committed historical order vectors, independent of the current owner graph. */
 function historicalOrders(result: Record<string, unknown>): { label: string; ids: string }[] {
   const output: { label: string; ids: string }[] = [];
@@ -187,6 +199,7 @@ onUnmounted(() => {
         <span v-if="object(evidence.result) && typeof evidence.result.id === 'string'">{{ evidence.result.id }}</span>
         <span v-if="object(evidence.result) && object(evidence.result.segment)">{{ evidence.result.segment.id }}</span>
       </p>
+      <p v-if="currentSegmentStatus(evidence)" class="mb-1" data-structure-current-segment>{{ currentSegmentStatus(evidence) }}</p>
       <details v-if="object(evidence.result) && historicalOrders(evidence.result).length" class="mb-1">
         <summary>{{ message('Editor.StructureSavedOrders', 'Orders at time of save') }}</summary>
         <dl class="mb-1">
