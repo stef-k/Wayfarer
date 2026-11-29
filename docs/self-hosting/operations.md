@@ -407,6 +407,23 @@ without Segment receipt support uses the closed policy for Web Segment and
 Planning writes. Receipt lookups and other authorized reads remain routable.
 For a protected receipt restore, keep the usual proof-authority rotation.
 
+For an external-mode Compose installation, generate the administrator-operated
+Caddy site with `wayfarerctl ingress-policy capable` or
+`wayfarerctl ingress-policy closed`. Set Caddy's `PUBLIC_HOST` to the installation
+hostname and `WAYFARER_UPSTREAM` to its loopback app address and port. Serve the
+site with valid TLS and route every client through it. Keep its configuration
+outside application storage and remove other public routes to the app. The
+operator checks the actual HTTPS origin for the configured mode and live
+refusal of obsolete requests before publishing the loopback service.
+
+Use `capable` before fresh v4 setup. During a v3 upgrade, quiesce external
+access first. Leave the gate closed while a v3 writer can receive traffic.
+Switch to `capable` once the operator has fenced the old writer and completed
+private v4 postflight. If activation reports the mode mismatch, install the
+matching policy and run `update --resume` with the same target operator.
+Set `closed` before recovering to v3. Start and restart verify the retained
+floor and the appropriate proxy mode. Local purge retains the origin's floor.
+
 For manual ingress, persist the equivalent floor and closed route policy
 outside the application and its restored storage. Keep alternate app ports
 private. On every path to an incapable writer, refuse POST, PATCH, PUT and

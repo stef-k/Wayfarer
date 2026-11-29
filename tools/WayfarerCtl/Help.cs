@@ -18,8 +18,10 @@ public static class Help
         ["release repair-backup-source-v1.9.21"] = "release repair-backup-source-v1.9.21 — reconcile only the exact public v1.9.21 candidate backup-source defect.\n" +
             "  Invoke this repair-capable operator directly as root; immutable v1.9.21 dispatch cannot select it. No release, payload or policy override.",
         ["dispatch"] = "dispatch COMMAND — invoke the retained operator; restore --resume/--abort uses its receipt owner.",
+        ["ingress-policy"] = "ingress-policy capable|closed — print the external Caddy policy for the selected writer capability.",
         ["update"] = "update [X.Y.Z] --plan | --bundle /trusted/local/bundle --plan | --accept-plan SHA256\n" +
             "  Explicit Caddy bridge: target operator update --replace-release --bundle /trusted/target --plan. Target owns acceptance and recovery.\n" +
+            "  First Trip dispatch v4 update: invoke the exact target operator directly to plan, accept or recover.\n" +
             "  Recovery: --resume UUID | --abort UUID (before migration only) | --restore UUID.\n" +
             "  Requires fresh held quiesced recovery. Forward-only; retained old images are not rollback. Public acquisition only prepares the existing plan.",
         ["uninstall"] = "uninstall [--purge] --plan [--backup | --without-backup] | --accept-plan SHA256\n" +

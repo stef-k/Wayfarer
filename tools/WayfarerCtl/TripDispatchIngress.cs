@@ -6,28 +6,70 @@ namespace WayfarerCtl;
 /// <summary>Retains the Segment and Planning ingress floor outside application releases and restored database state.</summary>
 internal static class TripDispatchIngress
 {
-    private const string BasisMigration = "20261129120000_SegmentProviderDurationBasis";
+    internal const string BasisMigration = "20261129120000_SegmentProviderDurationBasis";
+    internal const string MinimumOperator = "1.9.23";
     private const string FloorName = "trip-dispatch-minimum";
     private const string CapableName = "trip-dispatch-v4.Caddyfile";
     private const string ClosedName = "trip-dispatch-closed.Caddyfile";
 
-    /// <summary>Requires the verified release's receipt-capable application and migration before advertising version 4.</summary>
-    internal static bool Capable(string root, Deployment deployment) => deployment.Release != null &&
-        ReleaseStore.Select(root, deployment.Release).Manifest.Application.Migrations.Contains(BasisMigration, StringComparer.Ordinal);
+    /// <summary>The exact release's migration inventory identifies receipt-capable application bytes.</summary>
+    internal static bool Capable(ReleaseManifest manifest) =>
+        manifest.Application.Migrations.Contains(BasisMigration, StringComparer.Ordinal);
 
-    /// <summary>Installs or verifies the durable fence after quiescence and before public service startup.</summary>
-    internal static string? Prepare(string root, Deployment config, bool restore = false)
+    /// <summary>Rejects manifests that could admit a pre-cutover executable or lack cutover recovery.</summary>
+    internal static void RequireOperator(ReleaseManifest manifest)
     {
-        var capable = Capable(root, config);
+        if (!Capable(manifest) || Version.Parse(manifest.Operator.MinimumVersion) < Version.Parse(MinimumOperator) ||
+            !manifest.Operator.UpdateReceiptSchemas.Contains(3) || !manifest.Operator.RestoreReceiptSchemas.Contains(3))
+            throw new UsageException("Release lacks the required Trip dispatch cutover operator and recovery protocols.");
+    }
+
+    /// <summary>Partial or invalid policy residue also forbids falling back to the release's original proxy.</summary>
+    internal static bool Retained(string root) => new[] { FloorName, CapableName, ClosedName }
+        .Any(name => Exists(Path.Combine(root, name)));
+
+    /// <summary>Preserves this origin's exact policy across local data purge and subsequent fresh setup.</summary>
+    internal static string[] RetainedFiles(string root)
+    {
+        if (!Retained(root)) return [];
+        Check(Path.Combine(root, FloorName), "4\n");
+        var retained = new List<string> { FloorName };
+        foreach (var name in new[] { ClosedName, CapableName })
+        {
+            var path = Path.Combine(root, name);
+            if (!Exists(path)) continue;
+            Check(path, Render(name == CapableName));
+            retained.Add(name);
+            var overlay = Path.ChangeExtension(name, ".yaml");
+            if (Exists(Path.Combine(root, overlay)))
+            {
+                _ = IsRetainedOverlay(root, "," + Path.Combine(root, overlay));
+                retained.Add(overlay);
+            }
+        }
+        return retained.ToArray();
+    }
+
+    /// <summary>Verifies the protected floor before public exposure. Only activation may initialize a new floor.</summary>
+    internal static async Task<string?> PrepareAsync(string root, Deployment config, CancellationToken token, bool initialize = true)
+    {
+        var capable = config.Release is { } release && Capable(ReleaseStore.Select(root, release).Manifest);
+        if (!capable && config.IngressOperator is null && !Retained(root)) return null;
+
         var floor = Path.Combine(root, FloorName);
-        var retained = Exists(floor) || Exists(Path.Combine(root, CapableName)) || Exists(Path.Combine(root, ClosedName));
-        if (!capable && !restore && !retained) return null;
-        if (config.Mode != "managed")
-            throw new IOException("Cannot verify the durable Trip ingress fence on the external exposure path.");
-        Install(root, ClosedName, Render(capable: false));
-        Install(root, CapableName, Render(capable: true));
-        Install(root, FloorName, "4\n");
-        return Path.Combine(root, capable ? CapableName : ClosedName);
+        if (!initialize || Exists(floor)) Check(floor, "4\n");
+        string? policy = null;
+        if (config.Mode == "managed")
+        {
+            VerifyOrCreate(root, ClosedName, Render(capable: false), initialize && !Exists(floor));
+            VerifyOrCreate(root, CapableName, Render(capable: true), initialize && !Exists(floor));
+            policy = Path.Combine(root, capable ? CapableName : ClosedName);
+        }
+        else
+            await ExternalTripDispatchGate.VerifyAsync(config, capable, token);
+
+        VerifyOrCreate(root, FloorName, "4\n", initialize);
+        return policy;
     }
 
     /// <summary>Overrides only the managed configuration bind mount and preserves proxy/TLS service identity.</summary>
@@ -35,7 +77,31 @@ internal static class TripDispatchIngress
         "    volumes:\n      - type: bind\n        source: " + JsonSerializer.Serialize(path) +
         "\n        target: /etc/caddy/Caddyfile\n        read_only: true\n        bind:\n          create_host_path: false\n";
 
-    /// <summary>Recognizes a provably protected proxy configuration retained from an earlier activation.</summary>
+    /// <summary>Writes the fixed ingress-only overlay used by setup and ordinary lifecycle operations.</summary>
+    internal static string Overlay(string root, string policy)
+    {
+        var name = Path.GetFileNameWithoutExtension(policy) + ".yaml";
+        VerifyOrCreate(root, name, "services:\n  caddy:\n" + OverlayMount(policy), create: true);
+        return Path.Combine(root, name);
+    }
+
+    /// <summary>Corroborates the exact ingress-only Compose input when inventorying a recreated proxy.</summary>
+    internal static bool IsRetainedOverlay(string root, string suffix)
+    {
+        foreach (var (name, capable) in new[] { (CapableName, true), (ClosedName, false) })
+        {
+            var overlay = Path.ChangeExtension(name, ".yaml");
+            if (suffix != "," + Path.Combine(root, overlay)) continue;
+            var policy = Path.Combine(root, name);
+            Check(Path.Combine(root, FloorName), "4\n");
+            Check(policy, Render(capable));
+            Check(Path.Combine(root, overlay), "services:\n  caddy:\n" + OverlayMount(policy));
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Recognizes only exact and protected retained configuration bytes from the verified floor.</summary>
     internal static bool IsRetainedConfig(string root, string? source)
     {
         var capable = source == Path.Combine(root, CapableName);
@@ -45,10 +111,23 @@ internal static class TripDispatchIngress
         return true;
     }
 
-    /// <summary>Applies the closed legacy policy before routing to an incapable restored node.</summary>
-    internal static string Render(bool capable)
+    /// <summary>Renders the same write refusal for managed and administrator-operated Caddy ingress.</summary>
+    internal static string Render(bool capable, bool external = false)
     {
-        var refusal = capable ? "" : """
+        var refusal = capable ? """
+            @legacySegment {
+                method POST PUT PATCH DELETE
+                path_regexp legacy_segment (?i)^/api/trips/[^/]+/editor/segments(/[^/]+(/conditional)?)?/?$
+                not path_regexp protected_create (?i)^/api/trips/[^/]+/editor/segments/receipt/?$
+            }
+            respond @legacySegment `{"status":409,"code":"trip-write-upgrade-required"}` 409
+            @legacyPlanning {
+                method PATCH
+                path_regexp legacy_planning (?i)^/api/trips/[^/]+/editor/planning(/|$)
+                not header X-Wayfarer-Trip-Dispatch 4
+            }
+            respond @legacyPlanning `{"status":409,"code":"trip-write-upgrade-required"}` 409
+            """ : """
             @held {
                 method POST PUT PATCH DELETE
                 path_regexp trip_dispatch (?i)^/api/trips/[^/]+/editor/(segments|planning)(/|$)
@@ -56,11 +135,13 @@ internal static class TripDispatchIngress
             respond @held `{"status":409,"code":"trip-write-upgrade-required"}` 409
             """;
         var signal = capable ? "X-Wayfarer-Verified-Trip-Ingress 4" : "-X-Wayfarer-Verified-Trip-Ingress";
+        var proof = external ? $"    respond {ExternalTripDispatchGate.ProbePath} \"{ExternalTripDispatchGate.Mode(capable)}\" 200\n" : "";
+        var upstream = external ? "{$WAYFARER_UPSTREAM}" : "wayfarer:8080";
         return """
             {$PUBLIC_HOST} {
                 route {
-            """ + "\n" + refusal + "\n" + $$"""
-                    reverse_proxy wayfarer:8080 {
+            """ + "\n" + proof + refusal + "\n" + $$"""
+                    reverse_proxy {{upstream}} {
                         header_up {{signal}}
                     }
                 }
@@ -69,20 +150,24 @@ internal static class TripDispatchIngress
     }
 
     /// <summary>Persists exact policy bytes and fsyncs the directory before any mount can use the policy.</summary>
-    private static void Install(string root, string name, string value)
+    private static void VerifyOrCreate(string root, string name, string value, bool create)
     {
         var path = Path.Combine(root, name);
-        if (!Exists(path)) ProtectedFiles.Create(path, value);
+        if (create && !Exists(path))
+        {
+            ProtectedFiles.Create(path, value);
+            using var directory = new SafeDirectory(root);
+            directory.Flush();
+        }
         Check(path, value);
-        using var directory = new SafeDirectory(root);
-        directory.Flush();
     }
 
-    /// <summary>Fails closed for modified, untrusted or unreadable policy artifacts.</summary>
+    /// <summary>Fails closed for modified, missing, unreadable or untrusted policy artifacts.</summary>
     private static void Check(string path, string value)
     {
         ProtectedFiles.Check(path, 0);
-        if (File.ReadAllText(path) != value) throw new IOException("Durable Trip ingress policy differs from the verified fence.");
+        if (new FileInfo(path).Length != System.Text.Encoding.UTF8.GetByteCount(value) || File.ReadAllText(path) != value)
+            throw new IOException("Durable Trip ingress policy differs from the verified fence.");
     }
 
     /// <summary>Recognizes invalid symlink residue so it cannot be mistaken for an uninitialized fence.</summary>

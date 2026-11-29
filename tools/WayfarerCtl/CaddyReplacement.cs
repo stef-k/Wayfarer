@@ -36,13 +36,6 @@ public static class CaddyReplacement
             throw new UsageException("Target operator lacks replacement recovery protocols.");
     }
 
-    /// <summary>Protocol one keeps its installed owner; protocol two belongs exclusively to the bound target operator.</summary>
-    public static void RequireOwner(UpdatePlan plan)
-    {
-        var expected = plan.UpdateProtocol == 2 ? plan.Target.Release : plan.Current.Release;
-        if (plan.UpdateProtocol is not (1 or 2) || plan.OperatorOwner != expected)
-            throw new IOException("Update protocol/operator owner mismatch.");
-    }
     /// <summary>Proxy identity includes the protected configuration, named TLS stores and the exact service network.</summary>
     public static void VerifyProxy(string root, Deployment config, JsonElement container, string? expectedFence = null)
     {

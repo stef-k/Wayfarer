@@ -106,8 +106,8 @@ public sealed record UpdateReceipt
         Plan.Current.Validate();
         Plan.Target.Validate();
         Plan.OperatorOwner.Validate();
-        CaddyReplacement.RequireOwner(Plan);
-        if (Plan.UpdateProtocol is not (1 or 2) || Plan.RecoveryRequirement != "fresh-verified-quiesced-held" ||
+        UpdateOptions.RequireOwner(Plan);
+        if (Plan.RecoveryRequirement != "fresh-verified-quiesced-held" ||
             Plan.Fencing != "stop-app-jobs-ingress-scheduler;restart=no" ||
             Plan.Postflight != "exact-EF-Quartz-DB-DP-Identity-credentials-Uploads;private-before-ingress" ||
             Plan.Current.Backup is null ||
@@ -161,7 +161,7 @@ public sealed record UpdateReceipt
         else if (!File.Exists(marker)) ProtectedFiles.Create(marker, Plan.Operation.ToString("D"));
         using var parent = new SafeDirectory(Path.GetDirectoryName(path)!);
         parent.Flush();
-        if (Schema == 2 && (Resolved))
+        if (Schema > 1 && Resolved)
         {
             var history = Path.Combine(root, "recovery-control", "update-history");
             Directory.CreateDirectory(history, ProtectedFiles.PrivateDirectory);

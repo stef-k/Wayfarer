@@ -99,13 +99,13 @@ public sealed record RestoreReceipt
     {
         Plan.Target.Validate();
         Plan.OperatorOwner?.Validate();
-        if (Schema == 2 && Plan.FromUpdate is not null)
+        if (Schema is 2 or 3 && Plan.FromUpdate is not null)
         {
             UpdateRestoreHandoff.Require(root, Plan);
-            if (UpdateReceipt.Find(root, Plan.FromUpdate.Value)!.Plan.UpdateProtocol != 2)
-                throw new UsageException("Restore replacement protocol mismatch.");
+            if (UpdateReceipt.Find(root, Plan.FromUpdate.Value)!.Plan.UpdateProtocol != Schema)
+                throw new UsageException("Joined update and restore protocols differ.");
         }
-        else if (Schema != 1 || Plan.OperatorOwner != Plan.Target.Release)
+        else if (Schema != 1 || Plan.OperatorOwner != Plan.Target.OperatorAuthority)
             throw new UsageException("Restore release/operator owner mismatch.");
         if (CandidateAttempt is < 0 or > 100 || !Enum.IsDefined(Phase) || Plan.Root != root || Plan.Operation == Guid.Empty ||
             Plan.Archive == Guid.Empty || Plan.SourceInstallation == Guid.Empty || Plan.Target.Installation == Guid.Empty ||
@@ -131,7 +131,7 @@ public sealed record RestoreReceipt
         else if (!File.Exists(marker)) ProtectedFiles.Create(marker, Plan.Operation.ToString("D"));
         using var parent = new SafeDirectory(Path.GetDirectoryName(path)!);
         parent.Flush();
-        if (Schema == 2 && (Phase is RestorePhase.Accepted or RestorePhase.Aborted))
+        if (Schema > 1 && (Phase is RestorePhase.Accepted or RestorePhase.Aborted))
         {
             var history = Path.Combine(root, "recovery-control", "restore-history");
             Directory.CreateDirectory(history, ProtectedFiles.PrivateDirectory);

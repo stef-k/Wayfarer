@@ -138,7 +138,7 @@ public sealed class RestoreActivation(IProcessRunner runner)
         await owner.Required(Compose("up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", "wayfarer"), token);
         await owner.Required(Compose("exec", "-T", "wayfarer", "dotnet", "Wayfarer.dll", "healthcheck"), token);
         var exposed = Path.Combine(directory, "exposure.yaml");
-        var tripFence = TripDispatchIngress.Prepare(root, candidate, restore: candidate.Mode == "managed" || receipt.Plan.FromUpdate.HasValue);
+        var tripFence = await TripDispatchIngress.PrepareAsync(root, candidate, token);
         var exposure = Transition(candidate, true, tripFence);
         if (!File.Exists(exposed)) ProtectedFiles.Create(exposed, exposure);
         if (File.ReadAllText(exposed) != exposure) throw new IOException("Exposure configuration changed.");

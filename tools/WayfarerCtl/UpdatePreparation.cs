@@ -22,11 +22,12 @@ public sealed class UpdatePreparation(IProcessRunner runner)
         var source = ReleaseStore.Select(root, current.Release);
         var target = ReleaseStore.Import(root, path);
         var boundary = UpdateOptions.Boundary(source, target, UpdateOptions.QualificationCandidates(root, current.Project), replacement);
-        var owner = replacement ? ReleaseAuthority.From(target) : ReleaseDispatch.CurrentOwner(root, current)!;
-        if (replacement) ReleaseDispatch.RequireExecutable(target);
+        var protocol = UpdateOptions.Protocol(source.Manifest, target.Manifest, replacement);
+        var owner = protocol == 1 ? ReleaseDispatch.CurrentOwner(root, current)! : ReleaseAuthority.From(target);
+        if (protocol != 1) ReleaseDispatch.RequireExecutable(target);
         await VerifyAsync(root, current, source, token);
         if (!await new ReleaseImagesVerifier(runner).VerifyAsync(target, token)) throw new IOException("Target images unavailable locally.");
-        var next = current with { Bundle = target.Directory, AppDigest = target.Manifest.Images.PlatformDigest, Platform = target.Manifest.Platform, Release = ReleaseAuthority.From(target) };
+        var next = current with { Bundle = target.Directory, AppDigest = target.Manifest.Images.PlatformDigest, Platform = target.Manifest.Platform, Release = ReleaseAuthority.From(target), IngressOperator = null };
         await TopologyAsync(root, current, next, source, target, token);
         var operation = Guid.NewGuid();
         var facts = await InspectAsync(root, current, source, operation, token);
@@ -34,7 +35,7 @@ public sealed class UpdatePreparation(IProcessRunner runner)
         var plan = new UpdatePlan(operation, root, current, next, owner, boundary,
             target.Manifest.Application.Migrations.Skip(source.Manifest.Application.Migrations.Length).ToArray(),
             File.ReadAllText(Path.Combine(root, "installation.json")), File.ReadAllText(current.EnvironmentPath(root)),
-            ProtectedFiles.SecretsFingerprint(root), capacity) { TargetMigrations = target.Manifest.Application.Migrations, UpdateProtocol = replacement ? 2 : 1 };
+            ProtectedFiles.SecretsFingerprint(root), capacity) { TargetMigrations = target.Manifest.Application.Migrations, UpdateProtocol = protocol };
         var directory = DirectoryFor(root, operation);
         Directory.CreateDirectory(directory, ProtectedFiles.PrivateDirectory);
         ProtectedFiles.Create(Path.Combine(directory, "plan.json"), JsonSerializer.Serialize(plan));

@@ -3,7 +3,7 @@ import type { EditorMutationResult, EditorSegmentSaveRequest, EditorTripState } 
 import { keysAre, rejectDuplicateMembers } from './receiptV2';
 import { object, utc } from './receiptStructureResults';
 import { dispatchAuthority, dispatchVersion, segmentContract, structureRoute, type StructureRoute } from './structureRoutes';
-import { saveStructureIntent, sendStructureMutation } from './structureMutation';
+import { cancelStructureReview, saveStructureIntent, sendStructureMutation } from './structureMutation';
 import { validSegmentOrder, validSegmentRemovals } from './segmentReceiptResults';
 import type { AnchorOriginal, DurationOriginal, SegmentReceiptOriginals } from './segmentOwner';
 
@@ -50,7 +50,7 @@ export function aggregateSegmentPlan(endpoint: string, tripId: string, id: strin
 }
 
 /** Uses one durable generation across scalar and aggregate form revisions. */
-export function stageSegment(endpoint: string, plan: SegmentPlan, session: symbol): Promise<void> {
+export function stageSegment(endpoint: string, plan: SegmentPlan, session: symbol) {
   if (dispatchAuthority(endpoint).version !== dispatchVersion) throw new Error('Reload through verified Trip ingress before saving.');
   return saveStructureIntent(endpoint, plan.route.kind, plan.route.target, plan.payload, plan.localId, session);
 }
@@ -88,8 +88,14 @@ export async function deleteProtectedSegment<T>(endpoint: string, token: string,
   const payload = { expected: { materialToken, segmentOrder: original.segmentOrder } };
   const plan = { route: structureRoute(endpoint, graph.tripId, 'segment-delete', { type: 'segment', id }), payload };
   const publish = captureMutationPublication(plan.route.path);
-  await stageSegment(endpoint, plan, Symbol());
-  if (!current()) return null;
+  const scope = dispatchAuthority(endpoint);
+  const session = Symbol();
+  const staged = await stageSegment(endpoint, plan, session);
+  const cancel = async () => {
+    await cancelStructureReview(scope, plan.route, staged, session);
+    return null;
+  };
+  if (!current()) return cancel();
   const reply = await preview(endpoint, token, id, 'deletion', payload);
   const survivors = original.segmentOrder.filter(row => row.id !== id);
   if (!keysAre(reply, ['contract', 'tripId', 'segmentId', 'title', 'hasPlanning', 'removedWaypoints', 'resultingSegmentOrder', 'confirmation']) ||
@@ -101,7 +107,7 @@ export async function deleteProtectedSegment<T>(endpoint: string, token: string,
       !reply.resultingSegmentOrder.every((row, i) => row.id === survivors[i].id))
     throw new Error('Segment deletion preview is incomplete.');
   const confirmationToken = consent(reply.confirmation);
-  if (!current() || !await confirmDelete(reply.hasPlanning === true, reply.removedWaypoints.length) || !current()) return null;
+  if (!current() || !await confirmDelete(reply.hasPlanning === true, reply.removedWaypoints.length) || !current()) return cancel();
   const result = await sendStructureMutation<T>(endpoint, token, plan.route, { confirmationToken }, undefined, { current, reviewed: payload });
   publish(result);
   return result;

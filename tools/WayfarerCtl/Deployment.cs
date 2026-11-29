@@ -17,6 +17,13 @@ public sealed record Deployment
     /// <summary>Optional retained release identity; old operators reject this additive unknown field.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReleaseAuthority? Release { get; init; }
+    /// <summary>Retains the ingress-capable operator when restore selects an older application release.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReleaseAuthority? IngressOperator { get; init; }
+    /// <summary>Application release and lifecycle executable may differ after a fenced restore.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ReleaseAuthority? OperatorAuthority => IngressOperator ?? Release;
+
     public string Bundle { get; init; } = "";
     public string Project { get; init; } = "wayfarer";
     public string Hostname { get; init; } = "";
@@ -55,6 +62,9 @@ public sealed record Deployment
             Schema is 2 or 3 && Installation == Guid.Empty || !Path.IsPathFullyQualified(Bundle) || Bundle.IndexOfAny(['\n', '\r', '$', '"', '\'','`']) >= 0)
             throw new UsageException("Invalid installation schema or absolute bundle path.");
         Release?.Validate();
+        IngressOperator?.Validate();
+        if (IngressOperator is not null && Release is null)
+            throw new UsageException("A retained ingress operator requires release authority.");
         if (!WayfarerRecovery.NativePlatform.Supported(RuntimePlatform) || RuntimePlatform != WayfarerRecovery.NativePlatform.Current)
             throw new UsageException("Deployment platform must match the supported native operator/host.");
         if ((Schema == 4) != (Release is not null) || Backup is not null && Installation == Guid.Empty)
@@ -105,7 +115,8 @@ public sealed record Deployment
             ?? throw new UsageException("Missing installation identity.");
         config.CheckBundle();
         if (config.Release is { } release) ReleaseStore.Select(root, release).Corroborate(config);
-        if (config.Release is not null) ReleaseStore.Select(root, config.Release);
+        if (config.IngressOperator is { } owner)
+            TripDispatchIngress.RequireOperator(ReleaseStore.Select(root, owner).Manifest);
         if (config.Backup is not null && !InstallationCompletion.HasCompletionEvidence(root))
             throw new UsageException("Incomplete setup cannot use backup schema/policy.");
         var environment = inputs == root ? config.EnvironmentPath(root) : Path.Combine(inputs, "deployment.env");

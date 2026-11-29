@@ -61,7 +61,7 @@ public sealed class UpdateActivation(IProcessRunner runner)
         }
         if (receipt.Phase == UpdatePhase.PostflightConfirmed)
         {
-            var tripFence = TripDispatchIngress.Prepare(root, target);
+            var tripFence = await TripDispatchIngress.PrepareAsync(root, target, token);
             var exposure = Overlay(directory, target, true, tripFence);
             await owner.Required(target.Compose(root, "-f", exposure, "up", "-d", "--force-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", "wayfarer"), token);
             if (target.Mode == "managed")

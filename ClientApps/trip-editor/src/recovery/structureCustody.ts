@@ -213,6 +213,18 @@ export function discardStructure(view: Custody, key: string): Promise<Custody> {
   });
 }
 
+/** Discards an abandoned review only while its own draft is current and has no attempt. */
+export function discardUnsentReview(scope: Scope, { key, generation }: StructureDraftVersion): Promise<void> {
+  return access(scope.account, scope.tripId, row => {
+    const custody = state(row);
+    if (custody.drafts[key]?.generation !== generation || custody.attempts.some(attempt => attempt.key === key && attempt.generation === generation))
+      return { next: row, value: undefined };
+    delete custody.drafts[key];
+    row.generation++;
+    return { next: row, value: undefined };
+  });
+}
+
 export const readStructureCustody = (scope: Scope): Promise<Custody> => readCustody(scope.account, scope.tripId);
 
 /** Preparation adds fresh consent to the submission while the stored authored intent keeps its originals. */

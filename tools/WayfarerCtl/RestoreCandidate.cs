@@ -6,7 +6,17 @@ namespace WayfarerCtl;
 public sealed class RestoreCandidate(IProcessRunner runner)
 {
     public static string Network(RestorePlan plan) => plan.Target.Project + "-restore-" + plan.CandidateGeneration;
-    public static Deployment Configuration(RestorePlan plan) => plan.Target with { Schema = plan.Target.Release is null ? 3 : 4, StorageGeneration = plan.CandidateGeneration };
+    /// <summary>A fenced restore keeps its verified ingress operator even when it reinstates old writer bytes.</summary>
+    public static Deployment Configuration(RestorePlan plan)
+    {
+        var candidate = plan.Target with { Schema = plan.Target.Release is null ? 3 : 4, StorageGeneration = plan.CandidateGeneration };
+        if (plan.FromUpdate is not null && plan.OperatorOwner is { } owner && TripDispatchIngress.Retained(plan.Root))
+        {
+            TripDispatchIngress.RequireOperator(ReleaseStore.Select(plan.Root, owner).Manifest);
+            candidate = candidate with { IngressOperator = owner == candidate.Release ? null : owner };
+        }
+        return candidate;
+    }
 
     /// <summary>Persist every owned resource name before creation; failures retain inactive evidence.</summary>
     public async Task<RestoreReceipt> StageAsync(string root, RestoreReceipt receipt, CancellationToken token)

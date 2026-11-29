@@ -151,7 +151,9 @@ public sealed class Setup(IProcessRunner runner, ITerminal terminal,
             return;
         }
         UninstallReceipt.RequireActive(root);
-        if (Directory.EnumerateFileSystemEntries(root).Any(path => Path.GetFileName(path) is not ("releases" or "operation.lock")))
+        var retained = TripDispatchIngress.RetainedFiles(root);
+        if (Directory.EnumerateFileSystemEntries(root).Select(Path.GetFileName)
+            .Except(new[] { "releases", "operation.lock" }.Concat(retained), StringComparer.Ordinal).Any())
             throw new UsageException("Existing installation files prevent fresh setup; never overwrite them.");
     }
 
@@ -261,22 +263,12 @@ public sealed class Setup(IProcessRunner runner, ITerminal terminal,
         }
         if (progress.Completed < 3)
             await BootstrapAsync(root, config, password, progress, checkpoint, retryAdmin, token);
-        var ingress = TripDispatchIngress.Prepare(root, config);
-        var overlay = ingress == null ? [] : TripDispatchOverlay(root, ingress);
-        await Step("Starting Wayfarer", config.Compose(root, [.. overlay, "up", "-d", "--wait", "--wait-timeout", "180", "wayfarer"]), null, token);
-        if (config.Mode == "managed")
-            await Step("Starting HTTPS", config.Compose(root, [.. overlay, "up", "-d", "--wait", "--wait-timeout", "180", "caddy"]), null, token);
-    }
-
-    /// <summary>Names an installation-owned overlay that cannot be replaced by a release or restored volume.</summary>
-    private static string[] TripDispatchOverlay(string root, string ingress)
-    {
-        var path = Path.Combine(root, "trip-dispatch-setup.yaml");
-        var content = "services:\n  caddy:\n" + TripDispatchIngress.OverlayMount(ingress);
-        if (!File.Exists(path)) ProtectedFiles.Create(path, content);
-        ProtectedFiles.Check(path, 0);
-        if (File.ReadAllText(path) != content) throw new IOException("Trip ingress setup overlay changed.");
-        return ["-f", path];
+        var ingress = await TripDispatchIngress.PrepareAsync(root, config, token);
+        await Step("Starting Wayfarer", config.Compose(root, "up", "-d", "--wait", "--wait-timeout", "180", "wayfarer"), null, token);
+        if (ingress is not null)
+            await new DeploymentLifecycle(runner, terminal).StartFencedProxyAsync(root, config, ingress, token);
+        else if (config.Mode == "managed")
+            await Step("Starting HTTPS", config.Compose(root, "up", "-d", "--wait", "--wait-timeout", "180", "caddy"), null, token);
     }
 
     /// <summary>Never blindly repeat bootstrap after a lost result; application startup verifies admin security.</summary>

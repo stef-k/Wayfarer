@@ -533,6 +533,26 @@ Running/foreign/ambiguous helpers block resume and restore. See the
 Restoring a recovery set does not automatically prepare or rewrite its history;
 stale restored rows require a separate authorized forward maintenance operation.
 
+### First Trip dispatch v4 upgrade
+
+Acquire the exact trusted target operator before planning. Use it directly for
+planning, acceptance and recovery. For releases with the same Caddy image:
+
+```sh
+sudo /root/target-bootstrap/wayfarerctl release acquire X.Y.Z
+sudo /etc/wayfarer/releases/vX.Y.Z/wayfarerctl update --bundle /etc/wayfarer/releases/vX.Y.Z --plan
+sudo /etc/wayfarer/releases/vX.Y.Z/wayfarerctl update --accept-plan <printed-sha256>
+```
+
+For the published v1.9.22 predecessor with Caddy 2.11.4, follow the explicit
+Caddy replacement procedure below. Both paths require the target's declared
+exact source fingerprint. Keep the target operator available for
+`update --resume`, `update --restore` and `restore --resume`.
+After a v3 restore with the floor in place, use the target bootstrap for
+`dispatch start`, `dispatch restart` and other lifecycle commands. The
+restored installation selects that capable executable and keeps the v3 writer
+behind the closed gate.
+
 ### Explicit managed Caddy replacement
 
 The replacement-capable **target release bootstrap/operator** is required for this

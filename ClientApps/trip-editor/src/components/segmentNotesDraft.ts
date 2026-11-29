@@ -91,7 +91,7 @@ export const createSegmentNotesDraft = (options: {
   let localId: string | undefined;
   let revision = 0;
   let suppressStage = false;
-  let pendingStage: Promise<void> | undefined;
+  let pendingStage: ReturnType<typeof stageSegment> | undefined;
   let acceptedProposalId: string | undefined;
   let submittedTitle = '';
   let originalTitle: string | null | undefined;

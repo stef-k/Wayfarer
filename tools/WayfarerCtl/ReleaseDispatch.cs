@@ -22,7 +22,7 @@ public static class ReleaseDispatch
             tombstone.RequireMatch(root, null);
             owner = tombstone.OperatorOwner;
         }
-        else owner = Deployment.Load(root).Release ?? throw new UsageException("Installation has not adopted a local release.");
+        else owner = Deployment.Load(root).OperatorAuthority ?? throw new UsageException("Installation has not adopted a local release.");
         var bundle = ReleaseStore.Select(root, owner);
         ReleaseContract.RequireUse(bundle.Manifest, bundle.Manifest.Operator.Version);
         return bundle;
@@ -73,8 +73,8 @@ public static class ReleaseDispatch
     /// <summary>Use the same retained authority for hosted tests with a protected executable fixture.</summary>
     internal static ReleaseAuthority? CurrentOwner(string root, Deployment config, string? executable)
     {
-        if (config.Release is null) return null;
-        var bundle = ReleaseStore.Select(root, config.Release);
+        if (config.OperatorAuthority is not { } owner) return null;
+        var bundle = ReleaseStore.Select(root, owner);
         RequireExecutable(bundle, executable);
         return ReleaseAuthority.From(bundle);
     }
@@ -97,7 +97,9 @@ public static class ReleaseDispatch
     {
         if (plan.OperatorOwner is not { } owner) return; // Existing receipts retain their explicit recovery path.
         var bundle = ReleaseStore.Select(root, owner);
-        if (!bundle.Manifest.Operator.RestoreReceiptSchemas.Contains(plan.FromUpdate is { } operation && UpdateReceipt.Find(root, operation)?.Plan.UpdateProtocol == 2 ? 2 : 1)) throw new IOException("Unsupported receipt owner.");
+        var schema = plan.FromUpdate is { } operation ? UpdateReceipt.Find(root, operation)?.Plan.UpdateProtocol : 1;
+        if (schema is null || !bundle.Manifest.Operator.RestoreReceiptSchemas.Contains(schema.Value))
+            throw new IOException("Unsupported receipt owner.");
         RequireExecutable(bundle);
     }
 }

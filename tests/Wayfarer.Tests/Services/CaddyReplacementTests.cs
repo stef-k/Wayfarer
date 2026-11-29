@@ -50,6 +50,31 @@ public sealed class CaddyReplacementTests
             { Images = target.Manifest.Images with { DatabaseDigest = "sha256:" + new string('f', 64) } } }, replacement: true));
     }
 
+    /// <summary>A pre-v4 operator cannot own either the ordinary cutover or its joined restore.</summary>
+    [Fact]
+    public void OrdinaryDispatchCutoverPinsTargetWhileReplacementKeepsProtocolTwo()
+    {
+        var (source, target) = Pair(NativePlatform.Current);
+        var next = target.Manifest with { Application = target.Manifest.Application with
+            { Migrations = [.. source.Manifest.Application.Migrations, TripDispatchIngress.BasisMigration] } };
+        var ordinary = target with { Manifest = next with { Images = next.Images with { CaddyDigest = source.Manifest.Images.CaddyDigest } } };
+        Assert.Throws<IOException>(() => ReleaseContract.RequireUse(ordinary.Manifest, source.Manifest.Version));
+        Assert.Equal(source.Fingerprint, UpdateOptions.Boundary(source, ordinary).Fingerprint);
+        Assert.Equal(3, UpdateOptions.Protocol(source.Manifest, ordinary.Manifest, replacement: false));
+        Assert.Equal(source.Fingerprint, UpdateOptions.Boundary(source, target with { Manifest = next }, replacement: true).Fingerprint);
+        Assert.Equal(2, UpdateOptions.Protocol(source.Manifest, next, replacement: true));
+        var missingRecovery = ordinary with { Manifest = ordinary.Manifest with
+            { Operator = ordinary.Manifest.Operator with { RestoreReceiptSchemas = [1, 2] } } };
+        Assert.Throws<UsageException>(() => UpdateOptions.Boundary(source, missingRecovery));
+
+        var current = new Deployment { Release = ReleaseAuthority.From(source) };
+        var deployment = new Deployment { Release = ReleaseAuthority.From(ordinary) };
+        var plan = new UpdatePlan(Guid.NewGuid(), "/root", current, deployment, deployment.Release!, next.Sources[0],
+            [TripDispatchIngress.BasisMigration], "", "", "", new(1, 2, 2, 2, 1, 1)) { UpdateProtocol = 3 };
+        UpdateOptions.RequireOwner(plan);
+        Assert.Throws<IOException>(() => UpdateOptions.RequireOwner(plan with { OperatorOwner = current.Release! }));
+    }
+
     /// <summary>Both native authorities are supported; no unrelated template change gains admission.</summary>
     [Theory]
     [InlineData("linux/amd64")]
@@ -72,10 +97,10 @@ public sealed class CaddyReplacementTests
         var next = current with { Release = ReleaseAuthority.From(target) };
         var plan = new UpdatePlan(Guid.NewGuid(), "/root", current, next, next.Release!, target.Manifest.Sources[0], [], "", "", "", new(1, 2, 2, 2, 1, 1))
             { UpdateProtocol = 2 };
-        CaddyReplacement.RequireOwner(plan);
-        Assert.Throws<IOException>(() => CaddyReplacement.RequireOwner(plan with { OperatorOwner = current.Release! }));
-        Assert.Throws<IOException>(() => CaddyReplacement.RequireOwner(plan with { UpdateProtocol = 1 }));
-        CaddyReplacement.RequireOwner(plan with { UpdateProtocol = 1, OperatorOwner = current.Release! });
+        UpdateOptions.RequireOwner(plan);
+        Assert.Throws<IOException>(() => UpdateOptions.RequireOwner(plan with { OperatorOwner = current.Release! }));
+        Assert.Throws<IOException>(() => UpdateOptions.RequireOwner(plan with { UpdateProtocol = 1 }));
+        UpdateOptions.RequireOwner(plan with { UpdateProtocol = 1, OperatorOwner = current.Release! });
     }
 
     /// <summary>Labels alone cannot authorize a different proxy configuration, TLS store, mode or native payload.</summary>

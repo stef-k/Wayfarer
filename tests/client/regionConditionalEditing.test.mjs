@@ -18,6 +18,7 @@ const bundled = await build({ stdin: { contents: script.content, loader: 'ts',
     builder.onLoad({ filter: /structureMutation\.ts$/ }, () => ({ contents: `
       export class StructureRefused extends Error {}
       export const saveStructureIntent = async () => {};
+      export const cancelStructureReview = async () => {};
       export const submitRegionDeletion = async (endpoint, trip, id, token, body) =>
         (await fetch(endpoint + '/regions/' + id + '/deletion/receipt', { method: 'POST', body: JSON.stringify(body) })).json();
       export const sendStructureMutation = async () => { throw new Error('Expected mounted owner transport fixture'); };

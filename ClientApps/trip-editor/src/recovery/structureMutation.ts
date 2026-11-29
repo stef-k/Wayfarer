@@ -2,7 +2,7 @@ import type { EditorMutationResult, EditorTripState } from '../types';
 import { CustodyRefusal, readCustody } from './custody';
 import { issueStructure, KnownUnsentStructure, sendStructure } from './receiptStructure';
 import { object } from './receiptStructureResults';
-import { persistStructure, readStagedStructure, rememberStructure, releaseUnsentStructure, reserveStructure, settleStructure, StaleStructureDraft,
+import { discardUnsentReview, persistStructure, readStagedStructure, rememberStructure, releaseUnsentStructure, reserveStructure, settleStructure, StaleStructureDraft,
   structureDraftKey, targetRow, type StructureDraftVersion } from './structureCustody';
 import { readStructureOwner, StructureOwnerUnavailable } from './structureOwner';
 import { dispatchAuthority, dispatchVersion, structureContract, structureRoute, type StructureRoute } from './structureRoutes';
@@ -201,7 +201,7 @@ export function submitRegionDeletion<T>(endpoint: string, tripId: string, source
 
 /** Queues authored edits for this form, advancing only from a committed stage. */
 export async function saveStructureIntent(endpoint: string, kind: string, target: StructureRoute['target'],
-  payload: object, draftId?: string, formSession?: symbol): Promise<void> {
+  payload: object, draftId?: string, formSession?: symbol): Promise<StructureDraftVersion> {
   const scope = dispatchAuthority(endpoint);
   const route = structureRoute(endpoint, scope.tripId, kind, target);
   const revision = revisionKey(scope, route, draftId);
@@ -218,8 +218,17 @@ export async function saveStructureIntent(endpoint: string, kind: string, target
   });
   intent.latest = staged;
   stagedIntents.set(revision, intent);
-  try { await staged; }
+  try { return await staged; }
   finally { notifyStructureCustody(); }
+}
+
+/** Releases a cancelled review's own generation without discarding any possible dispatch. */
+export async function cancelStructureReview(scope: ReturnType<typeof dispatchAuthority>, route: StructureRoute,
+  staged: StructureDraftVersion, formSession: symbol): Promise<void> {
+  await discardUnsentReview(scope, staged);
+  const revision = revisionKey(scope, route);
+  if (stagedIntents.get(revision)?.formSession === formSession) stagedIntents.delete(revision);
+  notifyStructureCustody();
 }
 
 /** An old hold has no proof and may only be acknowledged locally after inspecting the current Trip. */
