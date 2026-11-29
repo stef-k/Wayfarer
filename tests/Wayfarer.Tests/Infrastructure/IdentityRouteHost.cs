@@ -36,6 +36,14 @@ internal static class IdentityRouteHost
         services.AddSingleton(Mock.Of<IApplicationSettingsService>(service => service.GetSettings() == settings));
     }
 
+    /// <summary>Sends dispatch v4 through the same trusted peer and ingress marker as the deployed proxy.</summary>
+    public static void UseTripDispatchV4(HttpClient client)
+    {
+        client.DefaultRequestHeaders.Add("X-Test-Peer", "192.0.2.10");
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "4");
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Dispatch", "4");
+    }
+
     /// <summary>Protects a representative Identity ticket with the persisted account's security stamp.</summary>
     public static string Cookie(IServiceProvider services, string userId, string role = "User")
     {

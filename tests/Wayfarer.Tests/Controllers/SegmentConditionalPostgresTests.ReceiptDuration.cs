@@ -32,8 +32,6 @@ public sealed partial class SegmentConditionalPostgresTests
         db.ChangeTracker.Clear();
         await using var app = await StartAsync(db);
         using var browser = await WebAsync(app, seed.UserId);
-        browser.DefaultRequestHeaders.Add("X-Test-Peer", "192.0.2.10");
-        browser.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "4");
         using var bearer = Bearer(app, seed.UserId);
         var path = $"/api/trips/{seed.TripId}";
         var editor = $"{path}/editor";

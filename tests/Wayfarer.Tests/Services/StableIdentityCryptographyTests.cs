@@ -173,6 +173,9 @@ public sealed class StableIdentityCryptographyTests
             // Transient Trip permits bind the operation to the issuing authority and version.
             "Wayfarer.TripMetadata.Permit.v1",
             "Wayfarer.TripMetadata.Permit.v2",
+            // Segment permits and owner comparison/consent tokens have separate purposes.
+            "Wayfarer.TripSegment.Permit.v1",
+            "Wayfarer.TripSegment.Receipt.v1",
             "Wayfarer.TripStructure.AreaDeletion.v1",
             "Wayfarer.TripStructure.Permit.v1"
         }, purposes);

@@ -3,11 +3,14 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Wayfarer.Models.Dtos.Editor;
+using Wayfarer.Services.TripMetadataReceipts;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Wayfarer.Services;
 using Wayfarer.Tests.Infrastructure;
+using Wayfarer.Tests.Services;
 using Wayfarer.Util;
 using Xunit;
 
@@ -41,7 +44,7 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db, probe);
         using var bearer = Bearer(app, seed.UserId);
-        using var response = await bearer.PatchAsync(PatchUrl(seed, false), new StringContent(json, Encoding.UTF8, "application/json"));
+        using var response = await bearer.PatchAsync(BearerPatchUrl(seed), new StringContent(json, Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(before, await SnapshotAsync(seed));
         Assert.Empty(probe.Updates);
@@ -71,16 +74,16 @@ public sealed partial class SegmentConditionalPostgresTests
         using var web = await WebAsync(app, seed.UserId);
         using var response = await PatchAsync(web, seed, true, published.OriginalValues.NotesHtml, desired);
         Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        var saved = json.GetProperty("data");
-        Assert.Equal(RichNotes.Normalize(desired), saved.GetProperty("notesHtml").GetString());
-        Assert.Equal(RichNotes.Normalize(desired), saved.GetProperty("originalValues").GetProperty("notesHtml").GetString());
-        Assert.Equal(JsonValueKind.Null, json.GetProperty("affected").GetProperty("segmentOrder").ValueKind);
+        var receipt = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(applied ? "applied" : "checkedNoOp", receipt.GetProperty("state").GetString());
+        var saved = await PublishedAsync(app, seed);
+        Assert.Equal(RichNotes.Normalize(desired), saved.NotesHtml);
+        Assert.Equal(RichNotes.Normalize(desired), saved.OriginalValues!.NotesHtml);
         var after = JsonNode.Parse(await SnapshotAsync(seed))!;
         Assert.Equal(applied, before["version"]!.ToString() != after["version"]!.ToString());
         var tokens = app.Services.GetRequiredService<SegmentAggregateTokenService>();
         Assert.True(tokens.TryRead(published.AggregateConcurrencyToken, seed.UserId, seed.TripId, seed.SegmentId!.Value, out var originalVersion));
-        Assert.True(tokens.TryRead(saved.GetProperty("aggregateConcurrencyToken").GetString(), seed.UserId, seed.TripId, seed.SegmentId!.Value, out var savedVersion));
+        Assert.True(tokens.TryRead(saved.AggregateConcurrencyToken, seed.UserId, seed.TripId, seed.SegmentId!.Value, out var savedVersion));
         Assert.Equal(applied, originalVersion != savedVersion);
         Assert.Equal(after["version"]!.ToString(), savedVersion.ToString());
         before["notes"] = after["notes"]?.DeepClone();
@@ -147,40 +150,82 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var app = await StartAsync(db, probe);
         using var web = await WebAsync(app, seed.UserId);
         using var bearer = Bearer(app, seed.UserId);
-        var old = await PublishedAsync(app, seed);
-        using var notes = await PatchAsync(bearer, seed, false, old.NotesHtml, "Mobile first");
+        var id = seed.SegmentId!.Value;
+        var old = await PublishedStateAsync(app, seed);
+        using var notes = await PatchAsync(bearer, seed, false, old.SegmentsById[id].NotesHtml, "Mobile first");
         Assert.Equal(HttpStatusCode.OK, notes.StatusCode);
         var before = await SnapshotAsync(seed);
-        using var stale = await web.PutAsJsonAsync(WebUrl(seed), FullRequest(old, mixed ? "Stale mixed" : null, 123));
+        using var stale = await SaveAsync(web, seed, RouteRequest(old, id, mixed ? "Stale mixed" : null, 123, aggregate: true).ToJsonString());
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
-        Assert.Contains("segment-aggregate-stale", await stale.Content.ReadAsStringAsync());
+        Assert.Contains("mutation-base-stale", await stale.Content.ReadAsStringAsync());
         Assert.Equal(before, await SnapshotAsync(seed));
         Assert.Equal(2, probe.Updates.Count);
-        var reviewed = await PublishedAsync(app, seed);
-        using var retry = await web.PutAsJsonAsync(WebUrl(seed), FullRequest(reviewed, mixed ? "Reviewed mixed" : null, 123));
+        var reviewed = await PublishedStateAsync(app, seed);
+        using var retry = await SaveAsync(web, seed, RouteRequest(reviewed, id, mixed ? "Reviewed mixed" : null, 123, aggregate: true).ToJsonString());
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
         await using var verify = fixture.CreateContext();
         var stored = await ReadAsync(verify, seed);
         Assert.Equal(mixed ? "Reviewed mixed" : "Mobile first", stored.Notes);
         Assert.Equal(123, stored.EstimatedDuration!.Value.TotalMinutes);
-        using var mobileAfter = await PatchAsync(bearer, seed, false, mixed ? "Mobile first" : reviewed.NotesHtml, "Mobile after route");
+        using var mobileAfter = await PatchAsync(bearer, seed, false, mixed ? "Mobile first" : reviewed.SegmentsById[id].NotesHtml, "Mobile after route");
         Assert.Equal(mixed ? HttpStatusCode.Conflict : HttpStatusCode.OK, mobileAfter.StatusCode);
         output.WriteLine($"Complete Web mixed={mixed}: stale token rejected with zero effects; deliberate refreshed retry retained single aggregate commit.");
     }
-    /// <summary>Builds the strict C4 dialect without the fields an older server requires.</summary>
-    private static JsonObject RouteRequest(Wayfarer.Models.Dtos.Editor.EditorSegmentDto dto, string? notes = null, double? duration = null)
+
+    /// <summary>Freezes the chosen dialect with the owner's duration proof and exact old/new anchor union.</summary>
+    private static JsonObject RouteRequest(EditorTripStateDto state, Guid id, string? notes = null, double duration = 123,
+        bool aggregate = false, Guid? replacementVia = null)
     {
-        var request = JsonSerializer.SerializeToNode(FullRequest(dto, duration: duration), new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
-        request.Remove("notesHtml");
-        request.Remove("aggregateConcurrencyToken");
-        request["contract"] = "segment-route-notes-1";
-        request["originalRouteToken"] = dto.OriginalRouteToken;
-        if (notes != null)
+        var dto = state.SegmentsById[id];
+        var vias = dto.WaypointPlaceIds.ToArray();
+        if (replacementVia.HasValue) vias[0] = replacementVia.Value;
+        var value = JsonSerializer.SerializeToNode(new
         {
-            request["expected"] = new JsonObject { ["notesHtml"] = dto.OriginalValues!.NotesHtml };
-            request["changes"] = new JsonObject { ["notesHtml"] = notes };
-        }
-        return request;
+            dto.FromPlaceId, dto.ToPlaceId, waypointPlaceIds = vias, dto.WaypointRouteVertexIndices, dto.Mode,
+            dto.EstimatedDistanceKm, dto.EstimatedDurationMinutes, dto.EstimatedDurationSource, dto.Route,
+            durationChange = new { kind = "setManual", minutes = duration }
+        }, JsonSerializerOptions.Web)!.AsObject();
+        AddDraftOriginals(value, dto, notes, aggregate);
+        var refs = dto.WaypointPlaceIds.Concat(vias).Concat(new[] { dto.FromPlaceId, dto.ToPlaceId }.OfType<Guid>()).ToHashSet();
+        var originals = Assert.IsType<JsonElement>(state.SegmentReceiptOriginals);
+        var anchors = originals.GetProperty("anchors").EnumerateArray()
+            .Where(row => refs.Contains(row.GetProperty("placeId").GetGuid())).ToArray();
+        var durationToken = originals.GetProperty("durations").GetProperty(id.ToString()).GetProperty("durationToken");
+        return JsonSerializer.SerializeToNode(new { expected = new { durationToken, anchors }, value })!.AsObject();
     }
 
+    /// <summary>Keeps the complete aggregate and independent route/Notes drafts distinct inside the receipt.</summary>
+    private static void AddDraftOriginals(JsonObject value, EditorSegmentDto dto, string? notes, bool aggregate)
+    {
+        if (aggregate)
+        {
+            value["aggregateConcurrencyToken"] = dto.AggregateConcurrencyToken;
+            value["notesHtml"] = notes ?? dto.NotesHtml;
+            return;
+        }
+
+        value["contract"] = "segment-route-notes-1";
+        value["originalRouteToken"] = dto.OriginalRouteToken;
+        if (notes != null)
+        {
+            value["expected"] = new JsonObject { ["notesHtml"] = dto.OriginalValues!.NotesHtml };
+            value["changes"] = new JsonObject { ["notesHtml"] = notes };
+        }
+    }
+
+    /// <summary>Issues and sends one frozen Segment save, binding any reviewed clear consent into the permit.</summary>
+    private static Task<HttpResponseMessage> SaveAsync(HttpClient client, SegmentSeed seed, string payload, string? clearConfirmation = null)
+    {
+        var id = seed.SegmentId!.Value;
+        return TripMetadataReceiptHttp.DispatchTypedAsync(client, WebIdentity(seed.UserId, seed.TripId, id, "segment-save"),
+            HttpMethod.Put, WebUrl(seed.TripId, id) + "/receipt", payload, clearConfirmation);
+    }
+
+    /// <summary>Issues the save before the caller takes the PostgreSQL blocker.</summary>
+    private static Task<Func<Task<HttpResponseMessage>>> PrepareSaveAsync(HttpClient client, SegmentSeed seed, JsonObject payload)
+    {
+        var id = seed.SegmentId!.Value;
+        return TripMetadataReceiptHttp.PrepareTypedAsync(client, WebIdentity(seed.UserId, seed.TripId, id, "segment-save"),
+            HttpMethod.Put, WebUrl(seed.TripId, id) + "/receipt", payload.ToJsonString());
+    }
 }

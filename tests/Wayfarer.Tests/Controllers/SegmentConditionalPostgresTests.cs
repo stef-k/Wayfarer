@@ -11,6 +11,7 @@ using Moq;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos.Editor;
 using Wayfarer.Services;
+using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Infrastructure;
 using Wayfarer.Tests.Services;
 using Wayfarer.Util;
@@ -132,7 +133,7 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
         var client = app.GetTestClient();
         UserConnectionTokenHttpTests.Cookie(client, app.Services, userId);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
-        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Dispatch", "3");
+        IdentityRouteHost.UseTripDispatchV4(client);
         return client;
     }
 
@@ -161,32 +162,50 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
     }
 
     /// <summary>Reads the actual published state, including server-issued opaque token and nullable original evidence.</summary>
-    private static async Task<EditorSegmentDto> PublishedAsync(WebApplication app, SegmentSeed seed)
+    private static async Task<EditorSegmentDto> PublishedAsync(WebApplication app, SegmentSeed seed) =>
+        (await PublishedStateAsync(app, seed)).SegmentsById[seed.SegmentId!.Value];
+
+    /// <summary>Reads the Segment drafts and their receipt originals in one owner snapshot.</summary>
+    private static async Task<EditorTripStateDto> PublishedStateAsync(WebApplication app, SegmentSeed seed)
     {
         using var client = await WebAsync(app, seed.UserId);
-        var state = await client.GetFromJsonAsync<EditorTripStateDto>($"/api/trips/{seed.TripId}/editor");
-        return state!.SegmentsById[seed.SegmentId!.Value];
+        return (await client.GetFromJsonAsync<EditorTripStateDto>($"/api/trips/{seed.TripId}/editor"))!;
     }
 
-    /// <summary>Retains the existing aggregate wire shape; no decomposition of combined Notes/route changes.</summary>
-    private static object FullRequest(EditorSegmentDto dto, string? notes = null, double? duration = null) => new
-    {
-        dto.FromPlaceId, dto.ToPlaceId, dto.WaypointPlaceIds, dto.WaypointRouteVertexIndices, dto.Mode,
-        dto.EstimatedDistanceKm, estimatedDurationMinutes = duration ?? dto.EstimatedDurationMinutes,
-        dto.EstimatedDurationSource, notesHtml = notes ?? dto.NotesHtml, dto.Route, dto.AggregateConcurrencyToken
-    };
+    /// <summary>Locates the Segment in the authenticated Web editor.</summary>
+    private static string WebUrl(Guid tripId, Guid segmentId) => $"/api/trips/{tripId}/editor/segments/{segmentId}";
 
-    private static string WebUrl(SegmentSeed seed) => $"/api/trips/{seed.TripId}/editor/segments/{seed.SegmentId}";
-    private static string PatchUrl(SegmentSeed seed, bool web) => web ? WebUrl(seed) + "/conditional"
-        : $"/api/trips/{seed.TripId}/conditional/segments/{seed.SegmentId}";
+    /// <summary>Locates the retained bearer Notes endpoint.</summary>
+    private static string BearerPatchUrl(SegmentSeed seed) => $"/api/trips/{seed.TripId}/conditional/segments/{seed.SegmentId}";
 
-    /// <summary>Submits independently present original Notes including null, with adapter-specific field spelling.</summary>
-    private static Task<HttpResponseMessage> PatchAsync(HttpClient client, SegmentSeed seed, bool web, string? original, string? desired) =>
-        client.PatchAsJsonAsync(PatchUrl(seed, web), new
+    /// <summary>Binds the Web permit to the exact Segment and write kind.</summary>
+    private static TripMetadataIdentity WebIdentity(string userId, Guid tripId, Guid segmentId, string kind) =>
+        new(TripMetadataIdentity.SegmentVersion, userId, "web", kind, tripId, "", default, default)
+            { Target = new("segment", segmentId) };
+
+    /// <summary>Serializes independently present original Notes including null, with adapter-specific field spelling.</summary>
+    private static string NotesPayload(bool web, string? original, string? desired) =>
+        JsonSerializer.Serialize(new
         {
             expected = new Dictionary<string, object?> { [web ? "notesHtml" : "notes"] = original },
             changes = new Dictionary<string, object?> { [web ? "notesHtml" : "notes"] = desired }
         });
+
+    /// <summary>Submits a protected Web receipt or the independent retained bearer PATCH.</summary>
+    private static Task<HttpResponseMessage> PatchAsync(HttpClient client, SegmentSeed seed, bool web, string? original, string? desired)
+    {
+        var body = NotesPayload(web, original, desired);
+        if (!web) return client.PatchAsync(BearerPatchUrl(seed), new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+        var id = seed.SegmentId!.Value;
+        return TripMetadataReceiptHttp.DispatchTypedAsync(client, WebIdentity(seed.UserId, seed.TripId, id, "segment-fields"),
+            HttpMethod.Patch, WebUrl(seed.TripId, id) + "/conditional/receipt", body);
+    }
+
+    /// <summary>Issues a Notes permit before the test starts blocking the protected write.</summary>
+    private static Task<Func<Task<HttpResponseMessage>>> PrepareWebNotesAsync(HttpClient client, string userId,
+        Guid tripId, Guid segmentId, string? original, string desired) =>
+        TripMetadataReceiptHttp.PrepareTypedAsync(client, WebIdentity(userId, tripId, segmentId, "segment-fields"),
+            HttpMethod.Patch, WebUrl(tripId, segmentId) + "/conditional/receipt", NotesPayload(true, original, desired));
 
     /// <summary>Loads fresh persisted values rather than identity-map state.</summary>
     private static Task<Segment> ReadAsync(ApplicationDbContext db, SegmentSeed seed) =>

@@ -270,7 +270,7 @@ public sealed partial class PlaceConditionalPostgresTests
         await PrepareStructureAsync(web, place, true, "coordinates", request);
         var segmentId = graph.EndpointIds[0];
         var plan = new PlanningAggregate(1, [new(Guid.NewGuid(), new("unknown"))]);
-        web.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Dispatch", "3");
+        IdentityRouteHost.UseTripDispatchV4(web);
         using var saved = await web.PatchAsJsonAsync($"/api/trips/{graph.TripId}/editor/planning/segment/{segmentId}", new { expected = new { parentId = graph.TripId, planning = (object?)null }, operation = "set", value = plan });
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         using var moved = await DispatchPlaceStructureAsync(web, place, true, "coordinates", request);

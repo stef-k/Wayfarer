@@ -1,8 +1,6 @@
 using System.Reflection;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NetTopologySuite;
@@ -22,7 +20,7 @@ namespace Wayfarer.Tests.Controllers;
 /// <summary>
 /// Focused tests for the read-only Trip Editor API spike.
 /// </summary>
-public sealed class TripEditorControllerTests : TestBase
+public sealed partial class TripEditorControllerTests : TestBase
 {
     private const string PublicTripViewRouteName = "PublicTripView";
 
@@ -361,65 +359,10 @@ public sealed class TripEditorControllerTests : TestBase
         Assert.Equal(trip.Id, problem.Extensions["tripId"]);
     }
 
-    private static void ConfigureControllerWithUserRole(ControllerBase controller, string userId, string role = "User")
-    {
-        var httpContext = BuildHttpContextWithUser(userId, role);
-        httpContext.Request.Scheme = "https";
-        httpContext.Request.Host = new HostString("example.test");
-
-        controller.ControllerContext = new ControllerContext
-        {
-            HttpContext = httpContext
-        };
-    }
-
     private static void AssertForbiddenStatus(IActionResult result)
     {
         var status = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status403Forbidden, status.StatusCode);
-    }
-
-    private static TripEditorController BuildController(
-        ApplicationDbContext db,
-        string? webRoot = null,
-        Mock<ITripMapThumbnailGenerator>? thumbnailMock = null,
-        Mock<ICacheWarmupScheduler>? warmupMock = null)
-    {
-        var environment = BuildEnvironment(webRoot);
-        var controller = new TripEditorController(
-            db,
-            environment,
-            new IconColorProvider(environment),
-            thumbnailMock?.Object ?? Mock.Of<ITripMapThumbnailGenerator>(),
-            warmupMock?.Object ?? Mock.Of<ICacheWarmupScheduler>(),
-            Mock.Of<ITripTagService>(),
-            new TripEditorRegionMutationService(db),
-            new TripEditorPlaceMutationService(db, environment, new IconColorProvider(environment), new ReverseGeocodingService(new HttpClient(), Mock.Of<ILogger<BaseApiController>>())),
-            new TripEditorAreaMutationService(db),
-            new TripEditorSegmentMutationService(db),
-            Mock.Of<ILogger<TripEditorController>>());
-
-        var url = new Mock<IUrlHelper>(MockBehavior.Strict);
-        url.Setup(u => u.RouteUrl(It.IsAny<UrlRouteContext>()))
-            .Returns((UrlRouteContext context) =>
-            {
-                var id = context.Values?.GetType().GetProperty("id")?.GetValue(context.Values);
-                var progress = context.Values?.GetType().GetProperty("progress")?.GetValue(context.Values);
-                Assert.Equal(PublicTripViewRouteName, context.RouteName);
-                Assert.Equal("https", context.Protocol);
-                return progress == null
-                    ? $"https://example.test/Public/Trips/{id}"
-                    : $"https://example.test/Public/Trips/{id}?progress={progress}";
-            });
-        controller.Url = url.Object;
-        return controller;
-    }
-
-    private static IWebHostEnvironment BuildEnvironment(string? webRoot = null)
-    {
-        var mock = new Mock<IWebHostEnvironment>();
-        mock.SetupGet(e => e.WebRootPath).Returns(webRoot ?? Path.GetTempPath());
-        return mock.Object;
     }
 
     private string CreateIconWebRoot()

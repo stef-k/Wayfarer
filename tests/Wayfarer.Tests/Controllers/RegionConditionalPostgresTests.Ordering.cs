@@ -388,7 +388,7 @@ public sealed partial class RegionConditionalPostgresTests
             "canonical" => ("region", graph.DestinationId!.Value, graph.TripId),
             _ => ("region", graph.SourceId, graph.TripId)
         };
-        web.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Dispatch", "3");
+        IdentityRouteHost.UseTripDispatchV4(web);
         using var saved = await web.PatchAsJsonAsync($"/api/trips/{graph.TripId}/editor/planning/{kind}/{id}", new { expected = new { parentId = parent, planning = (object?)null }, operation = "set", value = plan });
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         using var reordered = await DispatchRegionOrderAsync(web, graph.UserId, graph.TripId, true, request);
