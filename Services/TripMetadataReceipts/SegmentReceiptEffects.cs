@@ -34,6 +34,16 @@ internal static class SegmentReceiptEffects
     internal static IEnumerable<Place> Anchors(Segment segment) => new[] { segment.FromPlace, segment.ToPlace }
         .Concat(segment.Waypoints.Select(row => row.Place)).OfType<Place>().DistinctBy(place => place.Id).OrderBy(place => place.Id);
 
+    /// <summary>Verifies exact referenced identity and owner chain without requiring usable coordinates.</summary>
+    internal static bool OwnsAnchors(Segment segment) =>
+        OwnsAnchor(segment, segment.FromPlaceId, segment.FromPlace) && OwnsAnchor(segment, segment.ToPlaceId, segment.ToPlace)
+        && segment.Waypoints.All(row => OwnsAnchor(segment, row.PlaceId, row.Place));
+
+    /// <summary>Checks the optional endpoint or resolved Via against the Segment's scope.</summary>
+    private static bool OwnsAnchor(Segment segment, Guid? id, Place? place) =>
+        id == null ? place == null : place?.Id == id && place.UserId == segment.UserId
+            && place.Region?.UserId == segment.UserId && place.Region.TripId == segment.TripId;
+
     /// <summary>Uses a digest for unusable stored geography, distinct from genuinely absent geography.</summary>
     internal static SegmentReceiptAnchor Anchor(Place place) => new(place.Id, place.RegionId,
         JsonSerializer.SerializeToElement<object?>(place.Location switch

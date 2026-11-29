@@ -1,4 +1,5 @@
 import { digestPattern, keysAre, validDigests } from './receiptV2';
+import { validSegmentResult } from './segmentReceiptResults';
 import { isId, type StructureRoute } from './structureRoutes';
 
 type Wire = Record<string, unknown>;
@@ -136,8 +137,9 @@ function placeSaved(value: Wire, route: StructureRoute, request: Wire, fields: s
 }
 
 /** Checks the exact successful result for the protected Web route and its frozen selected fields. */
-export function validStructureResult(value: unknown, route: StructureRoute, request: Wire): value is Wire {
+export function validStructureResult(value: unknown, route: StructureRoute, request: Wire, clear?: string): value is Wire {
   if (!object(value)) return false;
+  if (route.kind.startsWith('segment-')) return validSegmentResult(value, route, request, clear);
   const { kind, target } = route;
   const changes = object(request.changes) ? request.changes : {};
   const fields = Object.keys(changes).filter(key => !['regionId', 'reverseGeocode'].includes(key) &&
@@ -188,6 +190,7 @@ export function validStructureResult(value: unknown, route: StructureRoute, requ
       return keysAre(value, ['id', 'regionId', 'planningDigest', 'areaOrder']) && value.id === target.id && isId(value.regionId) &&
         nullableDigest(value.planningDigest) && vector(value.areaOrder) && value.areaOrder.regionId === value.regionId &&
         !(value.areaOrder.items as Wire[]).some(row => row.id === value.id);
+    default: return false;
   }
 }
 

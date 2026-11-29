@@ -164,10 +164,12 @@ internal sealed class SegmentReceiptMutations(ApplicationDbContext db, SegmentRe
     }
 
     /// <summary>Returns an owned target and its route from the caller's snapshot.</summary>
-    internal static async Task<Segment> OwnedRouteAsync(ApplicationDbContext db, TripStructureWrite write) =>
-        await SegmentReceiptEffects.WithRoute(db.Segments)
-            .SingleOrDefaultAsync(row => row.Id == write.TargetId && row.TripId == write.TripId && row.UserId == write.Subject, write.Token)
-        ?? throw Missing();
+    internal static async Task<Segment> OwnedRouteAsync(ApplicationDbContext db, TripStructureWrite write)
+    {
+        var segment = await SegmentReceiptEffects.WithRoute(db.Segments)
+            .SingleOrDefaultAsync(row => row.Id == write.TargetId && row.TripId == write.TripId && row.UserId == write.Subject, write.Token);
+        return segment != null && SegmentReceiptEffects.OwnsAnchors(segment) ? segment : throw Missing();
+    }
 
     /// <summary>Ships exact persisted positions before or after a domain write.</summary>
     internal static Task<SegmentReceiptPosition[]> ReadOrderAsync(ApplicationDbContext db, Guid tripId, CancellationToken token) =>

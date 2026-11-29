@@ -34,7 +34,7 @@ internal sealed class SegmentReceiptTokens(IDataProtectionProvider provider, Tim
     internal SegmentReceiptConsent Issue(string purpose, string fingerprint)
     {
         var expiresAt = clock.GetUtcNow().AddMinutes(5);
-        return new(Protector(purpose).Protect(JsonSerializer.Serialize(new Consent(fingerprint, expiresAt))), expiresAt);
+        return new(Protector(purpose).Protect(JsonSerializer.Serialize(new Consent(fingerprint, expiresAt))), expiresAt.UtcDateTime);
     }
 
     /// <summary>Checks the original expiry without extending it after waits or replay.</summary>
@@ -64,4 +64,4 @@ internal sealed class SegmentReceiptTokens(IDataProtectionProvider provider, Tim
 }
 
 /// <summary>Opaque consent and its user-facing expiry.</summary>
-internal sealed record SegmentReceiptConsent(string Token, DateTimeOffset ExpiresAt);
+internal sealed record SegmentReceiptConsent(string Token, DateTime ExpiresAt);

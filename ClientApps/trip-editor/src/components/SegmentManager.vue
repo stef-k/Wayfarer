@@ -3,7 +3,7 @@ import { editorFieldError, editorProposalError } from '../editorValidation';
 import { editorErrorText, editorOperationText, editorStatusText } from './editorFeedbackText';
 import { date, message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { EditorValidationError, deleteSegment, orderSegments } from '../api/tripEditorApi';
+import { EditorValidationError } from '../api/tripEditorApi';
 import { confirm } from '../composables/useConfirmDialog';
 import type { EditorSurfaceController, EditorTarget } from '../composables/useEditorSurface';
 import type { SegmentDraftRoutePreview } from '../map/leafletAdapter';
@@ -22,6 +22,8 @@ import { createSegmentRouteProposalDraftController, routeProposalDraftContextKey
 import { createSegmentSemanticTaint } from './segmentSemanticTaint';
 import { activateAuthoritativeSegment } from './segmentDraftActivation';
 import { createSegmentNotesDraft } from './segmentNotesDraft';
+import { deleteProtectedSegment, orderProtectedSegments } from '../recovery/segmentDispatch';
+import type { EditorSegmentDeleteResult, EditorSegmentOrderResult } from '../types';
 
 declare global {
   interface Window {
@@ -82,7 +84,7 @@ let reorderSnapshotIds: Guid[] | null = null;
 const activeSegment = computed(() => (draft.id ? props.state.segmentsById[draft.id] ?? null : null));
 const isDraftOpen = computed(() => props.editorSurface.isTargetActive(activeSegmentTarget.value) || draft.id !== null || Boolean(draft.fromPlaceId || draft.toPlaceId || draft.mode || draft.estimatedDistanceKm || draft.estimatedDurationMinutes || draft.notesHtml || draft.route));
 const baselineRequest = computed(() => draft.id ? buildSegmentRequest(persistedBaseline.value) : createBaselineRequest.value ?? buildSegmentRequest(emptySegmentDraft()));
-const isDirty = computed(() => draft.title !== persistedBaseline.value.title || notes.held.value || routeProposalDraft.hasProposal.value || JSON.stringify(buildSegmentRequest(draft)) !== JSON.stringify(baselineRequest.value));
+const isDirty = computed(() => Boolean(draft.durationIntent && draft.durationIntent !== 'keep') || draft.title !== persistedBaseline.value.title || notes.held.value || routeProposalDraft.hasProposal.value || JSON.stringify(buildSegmentRequest(draft)) !== JSON.stringify(baselineRequest.value));
 const statusText = computed(() => isSaving.value ? 'Saving...' : isOrdering.value ? 'Saving order...' : saveError.value ? 'Save failed' : isDirty.value ? 'Unsaved changes' : lastSavedAt.value ? `Saved ${lastSavedAt.value}` : 'Saved');
 const formSummaryErrors = computed(() => Object.entries(validationErrors.value)
   .filter(([key]) => !segmentFields.includes(key) && !key.startsWith('waypoint.'))
@@ -101,11 +103,11 @@ const draftOrientation = computed(() => {
 const routeProposalContextKey = computed(() => routeProposalDraftContextKey(draft, props.state, routeProposalDraftRevision.value));
 const routeProposalDraft = createSegmentRouteProposalDraftController(
   draft, routePreviewIdentity, preview => emit('routeDraftPreviewChanged', preview));
-const notes = createSegmentNotesDraft({ draft, baseline: persistedBaseline, isSaving, current: () => activeSegment.value,
-  routeAuthored: () => routeProposalDraft.hasProposal.value || !semanticTaint.isSafe.value || Boolean(routeMapWork.work) || isGenerating.value,
+const notes = createSegmentNotesDraft({ draft, ownerState: () => props.state,
+  active: () => props.editorSurface.isTargetActive(activeSegmentTarget.value), baseline: persistedBaseline, isSaving, current: () => activeSegment.value,
+  routeAuthored: () => !semanticTaint.isSafe.value || Boolean(routeMapWork.work) || isGenerating.value,
   tripId: () => props.state.tripId, endpoint: () => props.editorEndpoint, antiforgery: () => props.antiforgeryToken, resetFeedback, applyError,
-  applied: result => emit('mutationApplied', result), saved: () => { syncRouteDraftPreview(); publishPresentation(); markSaved(); },
-  buildRequest: () => routeProposalDraft.buildRequest(), accepted: acceptSavedSegment, showConflict, formId: segmentFormId });
+  buildRequest: () => routeProposalDraft.buildRequest(), accepted: acceptSavedSegment, showConflict });
 
 watch(isDirty, value => emit('dirtyStateChanged', value), { immediate: true });
 watch(
@@ -149,9 +151,10 @@ async function openCreate(): Promise<void> {
     return;
   }
 
-  Object.assign(draft, emptySegmentDraft());
-  notes.reset(null);
-  persistedBaseline.value = emptySegmentDraft();
+  notes.reset(null, () => {
+    Object.assign(draft, emptySegmentDraft());
+    persistedBaseline.value = emptySegmentDraft();
+  });
   createBaselineRequest.value = buildSegmentRequest(draft); semanticTaint.resetFromAuthoritativeBaseline();
   resetFeedback();
   syncRouteDraftPreview();
@@ -170,9 +173,11 @@ function resetDraft(): void {
   routeProposalDraftRevision.value += 1;
   const next = activeSegment.value ? toSegmentDraft(activeSegment.value) : emptySegmentDraft();
   const focusDestination = resetFocusDestination(draft, next);
-  persistedBaseline.value = cloneDraft(next);
-  Object.assign(draft, next); semanticTaint.resetFromAuthoritativeBaseline();
-  notes.reset(activeSegment.value);
+  notes.reset(activeSegment.value, () => {
+    persistedBaseline.value = cloneDraft(next);
+    Object.assign(draft, next);
+    semanticTaint.resetFromAuthoritativeBaseline();
+  });
   resetFeedback();
   syncRouteDraftPreview();
   publishPresentation();
@@ -260,10 +265,11 @@ async function activatePersistedSegment(
 
 /** Replaces draft, persisted baseline, feedback, and semantic history as one ownership commit. */
 function installAuthoritativeSegment(segment: EditorSegment): void {
-  notes.reset(segment);
   const authoritativeDraft = toSegmentDraft(segment);
-  persistedBaseline.value = cloneDraft(authoritativeDraft);
-  Object.assign(draft, authoritativeDraft);
+  notes.reset(segment, () => {
+    persistedBaseline.value = cloneDraft(authoritativeDraft);
+    Object.assign(draft, authoritativeDraft);
+  });
   createBaselineRequest.value = null;
   semanticTaint.resetFromAuthoritativeBaseline();
   resetFeedback();
@@ -274,21 +280,23 @@ async function deleteSegmentWithConfirmation(segment: EditorSegment, deletedTarg
     return;
   }
 
-  if (!(await confirm({
-    title: localize('Editor.DeleteSegmentQuestion', 'Delete segment?'),
-    message: localize('Editor.DeleteSegmentDescription', 'Delete this segment and its private planning?'),
-    confirmLabel: localize('Editor.Delete', 'Delete'),
-    cancelLabel: localize('Editor.KeepSegment', 'Keep segment'),
-    variant: 'danger'
-  }))) {
-    return;
-  }
-
-  notes.reset(null);
+  const graph = props.state;
+  const endpoint = props.editorEndpoint;
+  const current = () => props.editorEndpoint === endpoint && props.state.tripId === graph.tripId &&
+    props.state.ownerId === graph.ownerId && props.state.segmentsById[segment.id] != null;
   isSaving.value = true;
   resetFeedback();
   try {
-    const result = await deleteSegment(props.editorEndpoint, segment.id, props.antiforgeryToken, { parentId: segment.tripId, planning: segment.planning ?? null });
+    const result = await deleteProtectedSegment<EditorSegmentDeleteResult>(endpoint, props.antiforgeryToken, graph, segment.id,
+      current, (hasPlanning, viaCount) => confirm({
+        title: localize('Editor.DeleteSegmentQuestion', 'Delete segment?'),
+        message: hasPlanning
+          ? localize('Editor.DeleteSegmentPlanningAndVia', 'Delete this Segment, its private planning, and {0} Via associations? Places will be kept.', viaCount)
+          : localize('Editor.DeleteSegmentVia', 'Delete this Segment and its {0} Via associations? Places will be kept.', viaCount),
+        confirmLabel: localize('Editor.Delete', 'Delete'), cancelLabel: localize('Editor.KeepSegment', 'Keep segment'), variant: 'danger'
+      }));
+    if (!result || !current()) return;
+    notes.reset(null);
     emit('mutationApplied', result as EditorMutationResult<unknown>);
     const hidden = new Set(props.hiddenSegmentIds);
     hidden.delete(segment.id);
@@ -364,7 +372,10 @@ async function reorder(ids: Guid[], previousIds: Guid[]): Promise<void> {
   isOrdering.value = true;
   resetFeedback();
   try {
-    const result = await orderSegments(props.editorEndpoint, props.antiforgeryToken, { segmentIds: ids });
+    const graph = props.state;
+    const endpoint = props.editorEndpoint;
+    const result = await orderProtectedSegments<EditorSegmentOrderResult>(endpoint, props.antiforgeryToken, graph, ids,
+      () => props.editorEndpoint === endpoint && props.state.tripId === graph.tripId && props.state.ownerId === graph.ownerId);
     emit('mutationApplied', result as EditorMutationResult<unknown>);
     markSaved();
   } catch (error) {
@@ -504,7 +515,11 @@ function syncRouteDraftPreview(): void {
 
 /** Retains pending geometry separately; discard never restores a draft snapshot. */
 const previewRouteProposal = (proposal: ExternalRouteProposal | null): void =>
-  { routeProposalDraft.preview(proposal); syncRouteDraftPreview(); };
+  {
+    draft.proposalHasTotal = proposal ? proposal.durationSeconds != null : undefined;
+    routeProposalDraft.preview(proposal);
+    syncRouteDraftPreview();
+  };
 
 function buildRouteDraftPreview(segmentId: Guid | null = draft.id): SegmentDraftRoutePreview {
   return {

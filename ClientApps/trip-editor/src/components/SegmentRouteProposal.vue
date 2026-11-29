@@ -147,7 +147,10 @@ onUnmounted(() => {
         <dt>{{ localize("Editor.EstimatedTravelTime", "Estimated travel time") }}</dt>
         <dd><strong>{{ state.proposal.durationSeconds == null ? localize('Editor.EstimateUnavailable', 'Unavailable') : localize('Editor.ProposalDurationEstimate', '{0} minutes', number(state.proposal.durationSeconds / 60, { maximumFractionDigits: 2 })) }}</strong></dd>
       </dl>
-      <p v-if="manualDurationOverride" class="small">{{ localize("Editor.SaveKeepsYourManualDurationInsteadOf", "Save keeps your manual duration instead of the proposed duration estimate.") }}</p>
+      <p v-if="state.proposal.durationSeconds == null" class="small">{{ manualDurationOverride
+        ? localize('Editor.ProposalKeepsManualWithoutAutomatic', 'Save keeps your current Manual duration. Automatic will be unavailable.')
+        : localize('Editor.ProposalRemovesAutomatic', 'Save removes the current Automatic estimate. Automatic will be unavailable.') }}</p>
+      <p v-else-if="manualDurationOverride" class="small">{{ localize("Editor.SaveKeepsYourManualDurationInsteadOf", "Save keeps your manual duration instead of the proposed duration estimate.") }}</p>
       <button type="button" class="btn btn-outline-secondary btn-sm ms-2" :disabled="isSaving" @click="discard">{{ localize("Editor.DiscardProposal", "Discard proposal") }}</button>
     </div>
     <p v-if="state.error" class="trip-editor-form-error mt-2 mb-0" role="alert" tabindex="-1">{{ state.error }}</p>

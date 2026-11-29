@@ -65,7 +65,7 @@ export async function access<T>(account: string, tripId: string, update: (row: C
 /** Upgrades the existing store in one transaction. Existing v1 and v2 records keep their frozen wire identities and generations. */
 function openCustody(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('wayfarer-trip-metadata', 3);
+    const request = indexedDB.open('wayfarer-trip-metadata', 4);
     let blocked = false;
     request.onupgradeneeded = event => {
       if (event.oldVersion !== 0) return;

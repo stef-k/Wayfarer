@@ -1,22 +1,30 @@
 import type { EditorTripState } from '../types';
 import { keysAre, rejectDuplicateMembers } from './receiptV2';
 import { object } from './receiptStructureResults';
+import { validSegmentOwner } from './segmentOwner';
+import { retireEarlierDispatch } from './structureCustody';
 import { dispatchHeader, dispatchVersion, isId } from './structureRoutes';
 
 export class StructureOwnerUnavailable extends Error {}
 
 /** Reads exact current owner state, rejecting log-in redirects and attributed or incomplete snapshots. */
-export async function readStructureOwner(endpoint: string, account: string, tripId: string): Promise<EditorTripState> {
+export async function readStructureOwner(endpoint: string, account: string, tripId: string, requireSegment = false): Promise<EditorTripState> {
   const reply = await fetch(endpoint, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
   if (reply.redirected || [401, 403, 404].includes(reply.status)) throw new StructureOwnerUnavailable();
-  if (!reply.ok || reply.headers.get(dispatchHeader) !== dispatchVersion)
+  const version = reply.headers.get(dispatchHeader);
+  if (!reply.ok || version !== dispatchVersion && (requireSegment || version !== '3'))
     throw new Error('Current Trip values are unavailable');
   const raw = await reply.text();
   rejectDuplicateMembers(raw, false);
   const graph: unknown = JSON.parse(raw);
   if (!object(graph) || graph.ownerId !== account || graph.tripId !== tripId) throw new StructureOwnerUnavailable();
   if (!coherentOwnerGraph(graph, tripId)) throw new Error('Current Trip comparisons are incomplete');
-  return graph as unknown as EditorTripState;
+  const state = graph as unknown as EditorTripState;
+  if (version === dispatchVersion) {
+    if (!validSegmentOwner(state)) throw new Error('Current Segment comparisons are incomplete');
+    await retireEarlierDispatch({ account, tripId });
+  }
+  return state;
 }
 
 /** Rejects partial graphs before recovery interprets an absent row as a missing target. */

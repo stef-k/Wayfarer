@@ -14,13 +14,13 @@ export function sendDependent(endpoint: string, url: string, init: RequestInit):
 /** Owns the durable reservation and transport of one recognized dependent write. */
 async function dispatchDependent(endpoint: string, url: string, init: RequestInit): Promise<Dispatch> {
   const scope = dispatchAuthority(endpoint);
-  if (!scope.advertised) throw new Error('Reload the editor before saving this Trip change.');
+  if (scope.version !== dispatchVersion) throw new Error('Reload the editor before saving this Trip change.');
   const target = dependentTarget(endpoint, scope.tripId, url, init.method ?? '')!;
   const id = crypto.randomUUID();
   const current = (): boolean => {
     try { return dispatchAuthority(endpoint) === scope; } catch { return false; }
   };
-  await reserveDependent(scope, { id, path: url, method: init.method!, footprint: dependentFootprint(target, url.startsWith(endpoint + '/planning/')) }, current);
+  await reserveDependent(scope, { version: 4, id, path: url, method: init.method!, footprint: dependentFootprint(target, url.startsWith(endpoint + '/planning/')) }, current);
   if (!current()) {
     await releaseDependent(scope, id);
     throw new Error('Trip scope changed before dispatch.');

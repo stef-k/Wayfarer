@@ -5,6 +5,7 @@ using Npgsql;
 using NetTopologySuite.Geometries;
 using System.Runtime.ExceptionServices;
 using Wayfarer.Models;
+using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Infrastructure;
 using Xunit;
 
@@ -103,6 +104,53 @@ public sealed class SegmentMeasurementMigrationPostgresTests(PostgresMigrationTe
         if (primary is not null) ExceptionDispatchInfo.Capture(primary).Throw();
     }
 
+
+    /// <summary>Upgrading a provider route keeps its precise active estimate without inventing a trusted basis.</summary>
+    [PostgresFact]
+    public async Task ProviderBasisMigration_PreservesLegacyManualAndAutomaticValues()
+    {
+        var user = await fixture.CreateUserAsync();
+        await using var db = fixture.CreateContext();
+        var migrator = db.GetService<IMigrator>();
+        var trip = new Trip { Id = Guid.NewGuid(), UserId = user.Id, Name = "Legacy provider estimates" };
+        var automatic = Guid.NewGuid();
+        var manual = Guid.NewGuid();
+        var estimate = TimeSpan.FromTicks(121254330);
+        db.Trips.Add(trip);
+        await db.SaveChangesAsync();
+        Exception? primary = null;
+        try
+        {
+            await migrator.MigrateAsync("20261128120000_TripStructureExecutorClaims");
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO public."Segments" ("Id", "UserId", "TripId", "Mode", "DisplayOrder", "EstimatedDuration",
+                    "EstimatedDurationSource", "RouteGeometry", "RouteProvider", "RouteStorageMode") VALUES
+                    ({automatic}, {user.Id}, {trip.Id}, 'walk', 1, {estimate}, 0, ST_GeomFromText('LINESTRING(0 0,1 1)',4326), 'geoapify', 'persistent'),
+                    ({manual}, {user.Id}, {trip.Id}, 'walk', 2, {estimate}, 1, ST_GeomFromText('LINESTRING(0 0,1 1)',4326), 'geoapify', 'persistent')
+                """);
+
+            await migrator.MigrateAsync();
+            var segments = await db.Segments.AsNoTracking().Where(row => row.TripId == trip.Id)
+                .OrderBy(row => row.DisplayOrder).ToArrayAsync();
+            Assert.Equal([EstimatedDurationSource.Automatic, EstimatedDurationSource.Manual], segments.Select(row => row.EstimatedDurationSource));
+            Assert.All(segments, row =>
+            {
+                Assert.Equal(estimate, row.EstimatedDuration);
+                Assert.Null(row.ProviderAutomaticTicks);
+                Assert.Null(row.ProviderRouteDigest);
+                Assert.Equal("providerUnavailable", SegmentDuration.Qualify(row).SavedInputs);
+            });
+            await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync(
+                $"""UPDATE public."Segments" SET "ProviderAutomaticTicks" = 10 WHERE "Id" = {manual}"""));
+        }
+        catch (Exception failure) { primary = failure; }
+        finally
+        {
+            try { await migrator.MigrateAsync(); }
+            catch when (primary != null) { primary.Data["PostgresMigrationRestore"] = "Latest migration restoration also failed."; }
+        }
+        if (primary != null) ExceptionDispatchInfo.Capture(primary).Throw();
+    }
 
     private static async Task<bool> ColumnExistsAsync(ApplicationDbContext context, string table, string column)
     {

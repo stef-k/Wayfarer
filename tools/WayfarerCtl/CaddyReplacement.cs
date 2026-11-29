@@ -44,7 +44,7 @@ public static class CaddyReplacement
             throw new IOException("Update protocol/operator owner mismatch.");
     }
     /// <summary>Proxy identity includes the protected configuration, named TLS stores and the exact service network.</summary>
-    public static void VerifyProxy(string root, Deployment config, JsonElement container)
+    public static void VerifyProxy(string root, Deployment config, JsonElement container, string? expectedFence = null)
     {
         if (config.Mode != "managed") throw new IOException("External ingress cannot own a managed proxy.");
         Preflight.VerifyRetainedResource(config, "container", container, root);
@@ -62,11 +62,15 @@ public static class CaddyReplacement
                 mount.GetProperty("Destination").GetString() == destination && mount.GetProperty("RW").GetBoolean()))
                 throw new IOException("Proxy TLS volume changed.");
         if (!mounts.Any(mount => mount.GetProperty("Type").GetString() == "bind" &&
-            mount.GetProperty("Source").GetString() == Path.Combine(config.Bundle, "caddy/Caddyfile") &&
+            AcceptMount(mount.GetProperty("Source").GetString()) &&
             mount.GetProperty("Destination").GetString() == "/etc/caddy/Caddyfile" && !mount.GetProperty("RW").GetBoolean()))
             throw new IOException("Proxy configuration mount changed.");
         var networks = container.GetProperty("NetworkSettings").GetProperty("Networks").EnumerateObject().Select(value => value.Name);
         if (!networks.SequenceEqual(new[] { config.Project + "_edge" })) throw new IOException("Proxy network changed.");
+
+        bool AcceptMount(string? source) => expectedFence != null
+            ? source == expectedFence && TripDispatchIngress.IsRetainedConfig(root, source)
+            : source == Path.Combine(config.Bundle, "caddy/Caddyfile") || TripDispatchIngress.IsRetainedConfig(root, source);
     }
 
     /// <summary>Corroborate the actual running payload against Docker's content-addressed native image selection.</summary>

@@ -118,6 +118,7 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
         IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
             services.AddScoped(_ => fixture.CreateContext(interceptors));
+            services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(new ManagedImportTestScope.Contexts(fixture));
             services.AddSingleton(_warmup.Object);
             services.AddSingleton(Mock.Of<IIconColorProvider>());
             services.AddSingleton(Mock.Of<IWebHostEnvironment>(env => env.WebRootPath == Directory.GetCurrentDirectory()));

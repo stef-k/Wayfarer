@@ -32,9 +32,14 @@ public partial class TripsController
         if (!await _dbContext.Trips.AnyAsync(row => row.Id == tripId && row.UserId == user.Id, token)) return NotFound();
         var segments = await SegmentReceiptEffects.WithRoute(_dbContext.Segments)
             .Where(row => row.TripId == tripId).ToArrayAsync(token);
-        if (segments.Any(row => row.UserId != user.Id)) return NotFound();
-        if (!await authority.RevalidateMutationAsync(HttpContext, user.Id, token)) return Unauthorized();
-        return Ok(SegmentOwnerOriginals.Bearer(user.Id, tripId, segments, SegmentTokens()));
+        if (segments.Any(row => row.UserId != user.Id || !SegmentReceiptEffects.OwnsAnchors(row))) return NotFound();
+        try
+        {
+            await TripMetadataOperations.RequireActiveAsync(_dbContext, user.Id,
+                (_, ct) => authority.RevalidateMutationAsync(HttpContext, user.Id, ct), token);
+            return Ok(SegmentOwnerOriginals.Bearer(user.Id, tripId, segments, SegmentTokens()));
+        }
+        catch (TripMetadataMutationRejected error) { return error.ToActionResult(); }
     }
 
     /// <summary>Issues, executes or recovers a protected bearer duration operation.</summary>

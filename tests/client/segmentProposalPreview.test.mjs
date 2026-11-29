@@ -257,7 +257,7 @@ test('pending template labels present, absent and zero estimates and explains Ma
     assert.match(html, /Proposed distance/);
     assert.match(html, /Estimated travel time/);
     for (const value of expected) assert.ok(html.includes(`<strong>${value}</strong>`), html);
-    assert.match(html, /Save keeps your manual duration/);
+    assert.match(html, /Save keeps your (?:current )?[Mm]anual duration/);
     bindings.proposalStore.discard('segment');
     const discarded = await renderToString(createSSRApp({ render: () => render({}, [], props, bindings, {}, {}) }));
     assert.equal(discarded.includes('Proposed distance'), false);

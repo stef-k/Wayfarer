@@ -1,3 +1,4 @@
+import type { SegmentReceiptOriginals } from './recovery/segmentOwner';
 import type { EditorSegment } from './api/segmentTypes';
 export type { EditorSegment, EditorSegmentNotesConditionalRequest, EditorSegmentSaveRequest, EditorSegmentDraft } from './api/segmentTypes';
 import type { EditorMetadataOriginalValues } from './api/metadataTypes';
@@ -23,6 +24,7 @@ export interface EditorTripState {
   areasById: Record<Guid, EditorArea>;
   areaOrderByRegionId: Record<Guid, Guid[]>;
   segmentsById: Record<Guid, EditorSegment>;
+  segmentReceiptOriginals?: SegmentReceiptOriginals;
   segmentOrder: Guid[];
   tagsBySlug: Record<string, EditorTag>;
   tagOrder: string[];
@@ -403,45 +405,7 @@ export interface EditorSegmentConflict {
   expiresAt: string | null;
 }
 
-export interface EditorMutationResult<TData> {
-  contract?: string | null;
-  success: true;
-  data: TData;
-  affected: EditorAffectedSlices;
-  deletedIds: EditorDeletedIds;
-  warnings: EditorWarning[];
-}
-
-export interface EditorAffectedSlices {
-  metadata: EditorTripMetadata | null;
-  regions: EditorRegion[];
-  regionOrder: Guid[] | null;
-  places: EditorPlace[];
-  placeOrdersByRegionId: Record<Guid, Guid[]>;
-  areas: EditorArea[];
-  areaOrdersByRegionId: Record<Guid, Guid[]>;
-  segments: EditorSegment[];
-  segmentOrder: Guid[] | null;
-  tags: EditorTag[];
-  tagOrder: string[] | null;
-  visitProgress: EditorVisitProgress | null;
-  options: EditorOptions | null;
-}
-
-export interface EditorDeletedIds {
-  regions: Guid[];
-  places: Guid[];
-  areas: Guid[];
-  segments: Guid[];
-  tags: string[];
-}
-
-export interface EditorWarning {
-  code: string;
-  message: string;
-  entityType: string | null;
-  entityId: string | null;
-}
+export type { EditorMutationResult, EditorAffectedSlices, EditorDeletedIds, EditorWarning } from './api/mutationTypes';
 
 export interface ValidationProblemDetails {
   title?: string;

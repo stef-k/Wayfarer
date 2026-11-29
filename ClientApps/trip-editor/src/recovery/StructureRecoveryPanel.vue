@@ -4,7 +4,7 @@ import { message } from '../../../../wwwroot/js/localization/messages.js';
 import { readCustody, type Custody } from './custody';
 import { metadataWorkspaceError, receiptStatus } from './recoverMetadata';
 import { discardStructure, emptyStructure, observeStructure, settleStructure, targetRow } from './structureCustody';
-import { legacyRegionHold, legacyRegionHoldKey, structureCustodyChanged, structureOwnerLost } from './structureMutation';
+import { legacyRegionHold, legacyRegionHoldKey, structureCustodyChanged, structureCustodyChannel, structureOwnerLost } from './structureMutation';
 import { readStructureOwner, StructureOwnerUnavailable } from './structureOwner';
 import { object } from './receiptStructureResults';
 import { isId } from './structureRoutes';
@@ -19,6 +19,7 @@ const legacy = ref<string | null>(null);
 const error = ref('');
 const busy = ref(false);
 let mounted = true;
+let custodyChannel: BroadcastChannel | null = null;
 
 const custody = computed(() => row.value?.structure ?? emptyStructure());
 const histories = computed(() => Object.entries(custody.value.outcomes)
@@ -43,7 +44,7 @@ const legacySource = computed(() => {
 
 const drafts = computed(() => Object.entries(custody.value.drafts));
 const visible = computed(() => !!error.value || legacy.value !== null || histories.value.length || drafts.value.length ||
-  custody.value.attempts.length || custody.value.dependents.length);
+  custody.value.attempts.length || custody.value.dependents.length || custody.value.earlierUnconfirmed?.length);
 
 /** Refreshes browser records without contacting the server or changing generations. */
 async function refresh(): Promise<void> {
@@ -117,8 +118,10 @@ const desired = (payload: object): unknown => {
     .filter(([key]) => !['expected', 'confirmationToken', 'conditionToken', 'reviewed'].includes(key)));
 };
 
-const targetName = (type: string, id: string): string =>
-  graph.value ? targetRow(graph.value, type, id)?.name ?? id : id;
+const targetName = (type: string, id: string): string => {
+  const target = graph.value && targetRow(graph.value, type, id);
+  return target && ('name' in target ? target.name : target.title) || id;
+};
 const currentParent = (type: string, id: string): string | null => {
   const current = graph.value && targetRow(graph.value, type, id);
   return current && 'regionId' in current ? current.regionId : null;
@@ -144,6 +147,7 @@ function historicalOrders(result: Record<string, unknown>): { label: string; ids
     if (Array.isArray(items)) output.push({ label, ids: items.map(item => item.id).join(' → ') });
   };
   record(message('Editor.StructureRegionOrder', 'Saved Region order'), result.regionOrder);
+  record(message('Editor.StructureSegmentOrder', 'Saved Segment order'), result.segmentOrder);
   for (const [label, single, plural] of [
     [message('Editor.StructurePlaceOrder', 'Saved Place order'), result.placeOrder, result.placeOrders],
     [message('Editor.StructureAreaOrder', 'Saved Area order'), result.areaOrder, result.areaOrders]
@@ -160,12 +164,17 @@ onMounted(() => {
   window.addEventListener(structureCustodyChanged, refresh);
   window.addEventListener(structureOwnerLost, hideOwner);
   window.addEventListener('focus', refresh);
+  if (typeof BroadcastChannel !== 'undefined') {
+    custodyChannel = new BroadcastChannel(structureCustodyChannel);
+    custodyChannel.onmessage = () => { void refresh(); };
+  }
 });
 onUnmounted(() => {
   mounted = false;
   window.removeEventListener(structureCustodyChanged, refresh);
   window.removeEventListener(structureOwnerLost, hideOwner);
   window.removeEventListener('focus', refresh);
+  custodyChannel?.close();
 });
 </script>
 
@@ -176,6 +185,7 @@ onUnmounted(() => {
       <p role="status" class="mb-0">
         {{ historyStatus(id, evidence) }}
         <span v-if="object(evidence.result) && typeof evidence.result.id === 'string'">{{ evidence.result.id }}</span>
+        <span v-if="object(evidence.result) && object(evidence.result.segment)">{{ evidence.result.segment.id }}</span>
       </p>
       <details v-if="object(evidence.result) && historicalOrders(evidence.result).length" class="mb-1">
         <summary>{{ message('Editor.StructureSavedOrders', 'Orders at time of save') }}</summary>
@@ -189,6 +199,10 @@ onUnmounted(() => {
     </div>
     <p v-if="custody.dependents.length" class="mb-1">
       {{ message('Editor.StructureDependentHeld', 'An earlier Planning or Segment save is still unconfirmed.') }}
+    </p>
+    <p v-for="entry in custody.earlierUnconfirmed" :key="entry.id" class="mb-1">
+      {{ message('Editor.EarlierTripDispatchUnknown', 'Earlier save outcome unknown. Review current values before submitting again.') }}
+      <span class="text-break">{{ entry.method }} {{ entry.path }}</span>
     </p>
     <p v-if="legacy !== null" class="mb-1">
       {{ message('Editor.StructureLegacyHold', 'An earlier Region deletion has no recoverable receipt.') }}

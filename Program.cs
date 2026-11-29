@@ -653,7 +653,8 @@ static void ConfigureMiddleware(WebApplication app)
     // Response compression must be early in the pipeline to compress all subsequent responses
     app.UseResponseCompression();
 
-    // CRITICAL: Add this as the FIRST middleware to process forwarded headers from nginx
+    // Capture the transport peer before forwarded headers alter the connection address.
+    app.UseMiddleware<TripDispatchIngressMiddleware>();
     app.UseForwardedHeaders();
     app.UseMiddleware<AppVersionHeaderMiddleware>();
 

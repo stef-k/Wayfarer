@@ -61,14 +61,15 @@ public sealed class UpdateActivation(IProcessRunner runner)
         }
         if (receipt.Phase == UpdatePhase.PostflightConfirmed)
         {
-            var exposure = Overlay(directory, target, true);
+            var tripFence = TripDispatchIngress.Prepare(root, target);
+            var exposure = Overlay(directory, target, true, tripFence);
             await owner.Required(target.Compose(root, "-f", exposure, "up", "-d", "--force-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", "wayfarer"), token);
             if (target.Mode == "managed")
             {
                 await owner.Required(target.Compose(root, "-f", exposure, "create", "--force-recreate", "--pull", "never", "caddy"), token);
                 var id = (await owner.Required(target.Compose(root, "ps", "-aq", "caddy"), token)).Trim();
                 using var proxy = JsonDocument.Parse(await owner.Required(["inspect", id], token));
-                CaddyReplacement.VerifyProxy(root, target, proxy.RootElement[0]);
+                CaddyReplacement.VerifyProxy(root, target, proxy.RootElement[0], tripFence);
                 await CaddyReplacement.VerifyImageAsync(runner, target, proxy.RootElement[0], token);
                 await owner.Required(["start", id], token);
             }
@@ -141,10 +142,10 @@ public sealed class UpdateActivation(IProcessRunner runner)
         parent.Flush();
     }
 
-    private static string Overlay(string directory, Deployment config, bool expose)
+    private static string Overlay(string directory, Deployment config, bool expose, string? tripFence = null)
     {
         var path = Path.Combine(directory, expose ? "exposure.yaml" : "transition.yaml");
-        var content = RestoreActivation.Transition(config, expose);
+        var content = RestoreActivation.Transition(config, expose, tripFence);
         if (!File.Exists(path)) ProtectedFiles.Create(path, content);
         if (File.ReadAllText(path) != content) throw new IOException("Update transition changed.");
         return path;

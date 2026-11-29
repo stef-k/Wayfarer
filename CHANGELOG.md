@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Recover Segment create, edit, order and confirmed deletion after a lost
+  reply. Web and bearer duration edits share saved-route eligibility and can
+  reset to the original provider estimate without contacting the provider.
+  Segment and Planning dispatch v4 uses a durable ingress fence (#1019).
+
 - Add durable Region, Place and Area edit receipts, Web draft recovery, and shared account-deletion ordering for protected Place geocoding (#1019).
 
 - Recover mixed Trip metadata, tags and progress sharing through the Editor,

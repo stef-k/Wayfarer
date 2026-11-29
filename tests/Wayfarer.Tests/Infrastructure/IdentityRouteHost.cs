@@ -109,6 +109,7 @@ internal static class IdentityRouteHost
             await next(context);
         });
         app.UseMiddleware<Wayfarer.Middleware.BrowserResponsePolicyMiddleware>();
+        app.UseMiddleware<Wayfarer.Middleware.TripDispatchIngressMiddleware>();
         app.UseForwardedHeaders();
         app.UseWebLocalization();
         app.UseRouting();

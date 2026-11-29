@@ -138,7 +138,9 @@ public sealed partial class TripEditorController : ControllerBase
             var routingCapabilities = _externalRoutingCapabilities == null
                 ? new Dictionary<Guid, EditorExternalRoutingCapabilityDto>()
                 : await _externalRoutingCapabilities.ProjectAsync(userId, trip.Segments.ToArray(), cancellationToken);
-            Response.Headers[RequireTripStructureDispatchAttribute.Header] = RequireTripStructureDispatchAttribute.Version;
+            Response.Headers[RequireTripStructureDispatchAttribute.Header] =
+                Wayfarer.Middleware.TripDispatchIngressMiddleware.IsVerified(HttpContext)
+                    ? RequireTripStructureDispatchAttribute.Version : "3";
             var state = EditorTripStateMapper.ToEditorState(
                 trip,
                 visitsByPlaceId,
