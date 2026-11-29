@@ -267,6 +267,8 @@ public sealed partial class TripEditorSegmentMutationService
                     return ProposalFailed("route-proposal-invalid-or-expired");
                 }
                 ApplyProposalProvenance(canonical, binding);
+                SegmentProviderDuration.Assign(canonical, binding.DurationSeconds is { } seconds
+                    ? SegmentProviderDuration.NormalizeTicks(seconds) : null);
             }
             await _dbContext.SaveChangesAsync(cancellationToken);
             commitStarted = true;

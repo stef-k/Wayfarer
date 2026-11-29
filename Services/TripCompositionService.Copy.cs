@@ -48,6 +48,7 @@ public sealed partial class TripCompositionService
             TripCopyOriginals.Validate(request, originals.Context, originals.Objects);
             // Decode the same normalized authorized representation as retained composition; source graphs stay detached.
             var source = TripCompositionSource.Read(System.Text.Json.JsonSerializer.Serialize(projection, TripCompositionSnapshot.Json));
+            TripCompositionProviderDuration.Restore(source.Trip, TripCompositionProviderDuration.Capture(live));
             var mappings = new List<TripCompositionMapping>();
             var apply = new TripCompositionApply(db, current, source, "b", mappings, lifecycle, routeTokens, routeConsent, icons, colors, routes);
             await apply.ApplyAsync(request.Items, token);

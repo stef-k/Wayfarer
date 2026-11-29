@@ -1,4 +1,5 @@
 using Wayfarer.Models;
+using Wayfarer.Util;
 
 namespace Wayfarer.Services.TripMetadataReceipts;
 
@@ -10,6 +11,22 @@ internal static class SegmentOwnerOriginals
     {
         segmentOrder = SegmentReceiptEffects.Order(trip.Segments),
         anchors = trip.Regions.SelectMany(region => region.Places).OrderBy(place => place.Id).Select(SegmentReceiptEffects.Anchor).ToArray(),
-        materialTokens = trip.Segments.ToDictionary(segment => segment.Id, tokens.Material)
+        materialTokens = trip.Segments.ToDictionary(segment => segment.Id, tokens.Material),
+        durations = trip.Segments.ToDictionary(segment => segment.Id, segment => SegmentDuration.Original(segment, tokens))
+    };
+
+    /// <summary>Publishes only the private scalar originals and duration state needed by the bearer adapter.</summary>
+    internal static object Bearer(string subjectId, Guid tripId, Segment[] segments, SegmentReceiptTokens tokens) => new
+    {
+        contract = TripMetadataIdentity.SegmentVersion,
+        subjectId,
+        tripId,
+        segments = segments.OrderBy(row => row.DisplayOrder).ThenBy(row => row.Id).Select(segment => new
+        {
+            segment.Id, segment.Title, notes = RichNotes.Normalize(segment.Notes),
+            hasPlanning = segment.Planning != null, materialToken = tokens.Material(segment),
+            duration = SegmentDuration.Original(segment, tokens)
+        }).ToArray(),
+        segmentOrder = SegmentReceiptEffects.Order(segments)
     };
 }

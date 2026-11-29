@@ -27,6 +27,39 @@ internal sealed class SegmentReceiptMutations(ApplicationDbContext db, SegmentRe
         return new(applied, new { saved.Id, fieldDigests = SegmentReceiptEffects.Fields(saved, request.HasTitle, request.HasNotes) });
     }
 
+    /// <summary>Sets or resets the active duration against final locked saved inputs without authoring route fields.</summary>
+    internal async Task<TripStructureResult> DurationAsync(TripStructureWrite write)
+    {
+        Require(write.Payload, ["expected", "change"]);
+        var expected = write.Payload.GetProperty("expected");
+        Require(expected, ["durationToken"]);
+        var change = SegmentDuration.Parse(write.Payload.GetProperty("change"));
+        var original = await OwnedRouteAsync(db, write);
+        if (original.TransportProfileId is { } profile)
+            await SegmentRouteReconciler.LockProfilesAsync(db, [profile], write.Token);
+        await SegmentRouteReconciler.LockSegmentAsync(db, write.TargetId, write.Token);
+        var sampled = await OwnedRouteAsync(db, write);
+        var anchors = SegmentReceiptEffects.Anchors(sampled).Select(place => (place.Id, place.RegionId)).ToArray();
+        await SegmentRouteReconciler.LockPlacesAndRegionsAsync(db, anchors.Select(anchor => anchor.Id).ToArray(), write.Token);
+        var trip = await LockTripAsync(db, write);
+        var current = await OwnedRouteAsync(db, write);
+        if (current.TransportProfileId != original.TransportProfileId
+            || !anchors.SequenceEqual(SegmentReceiptEffects.Anchors(current).Select(place => (place.Id, place.RegionId))))
+            throw Stale();
+        SegmentDuration.RequireOriginal(Opaque(expected.GetProperty("durationToken")), current, tokens);
+        var (duration, source) = SegmentDuration.Select(current, change);
+        var applied = current.EstimatedDuration != duration || current.EstimatedDurationSource != source;
+        if (applied)
+        {
+            await db.Segments.Where(row => row.Id == current.Id).ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.EstimatedDuration, duration)
+                .SetProperty(row => row.EstimatedDurationSource, source), write.Token);
+            await StampAsync(db, trip, write.Token);
+            current = await SegmentReceiptEffects.ReadAsync(db, current.Id, write.Token);
+        }
+        return new(applied, new { segment = SegmentReceiptEffects.Project(current) });
+    }
+
     /// <summary>Compares complete original stored positions before assigning contiguous positions.</summary>
     internal async Task<TripStructureResult> OrderAsync(TripStructureWrite write)
     {

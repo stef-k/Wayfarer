@@ -16,6 +16,7 @@ internal static class SegmentReceiptEffects
 {
     /// <summary>Selects detached route, waypoint and complete anchor ownership data under the caller's snapshot.</summary>
     internal static IQueryable<Segment> WithRoute(IQueryable<Segment> segments) => segments.AsNoTracking().AsSplitQuery()
+        .Include(row => row.TransportProfile)
         .Include(row => row.FromPlace).ThenInclude(place => place!.Region)
         .Include(row => row.ToPlace).ThenInclude(place => place!.Region)
         .Include(row => row.Waypoints).ThenInclude(waypoint => waypoint.Place).ThenInclude(place => place.Region);
@@ -64,19 +65,28 @@ internal static class SegmentReceiptEffects
     }
 
     /// <summary>Captures every saved route, anchor, order, duration and provenance effect.</summary>
-    internal static object Project(Segment segment) => new
+    internal static object Project(Segment segment)
     {
-        segment.Id, segment.DisplayOrder, segment.FromPlaceId, segment.ToPlaceId,
-        anchors = Anchors(segment).Select(place => new { placeId = place.Id, place.RegionId, locationDigest = GeometryDigest(place.Location) }).ToArray(),
-        waypoints = segment.Waypoints.OrderBy(row => row.Position).Select(row => new { row.PlaceId, row.Position, row.RouteVertexIndex }).ToArray(),
-        route = new
+        var ticks = SegmentProviderDuration.QualifiedTicks(segment);
+        return new
         {
-            storedDigest = GeometryDigest(segment.RouteGeometry),
-            effectiveDigest = GeometryDigest(segment.RouteGeometry ?? EditorTripStateMapper.BuildEffectiveRoute(segment))
-        },
-        segment.Mode, segment.TransportProfileId, segment.EstimatedDistanceKm,
-        estimatedDurationTicks = segment.EstimatedDuration?.Ticks.ToString(CultureInfo.InvariantCulture),
-        estimatedDurationSource = segment.EstimatedDurationSource.ToString(),
-        provenanceDigests = TripStructureSegmentEffects.Provenance(segment, Text)
-    };
+            segment.Id, segment.DisplayOrder, segment.FromPlaceId, segment.ToPlaceId,
+            anchors = Anchors(segment).Select(place => new { placeId = place.Id, place.RegionId, locationDigest = GeometryDigest(place.Location) }).ToArray(),
+            waypoints = segment.Waypoints.OrderBy(row => row.Position).Select(row => new { row.PlaceId, row.Position, row.RouteVertexIndex }).ToArray(),
+            route = new
+            {
+                storedDigest = GeometryDigest(segment.RouteGeometry),
+                effectiveDigest = GeometryDigest(segment.RouteGeometry ?? EditorTripStateMapper.BuildEffectiveRoute(segment))
+            },
+            segment.Mode, segment.TransportProfileId, segment.EstimatedDistanceKm,
+            estimatedDurationTicks = segment.EstimatedDuration?.Ticks.ToString(CultureInfo.InvariantCulture),
+            estimatedDurationSource = segment.EstimatedDurationSource.ToString(),
+            provenanceDigests = TripStructureSegmentEffects.Provenance(segment, Text),
+            durationBasis = new
+            {
+                providerAutomaticTicks = ticks?.ToString(CultureInfo.InvariantCulture),
+                providerRouteDigest = ticks.HasValue ? segment.ProviderRouteDigest : null
+            }
+        };
+    }
 }

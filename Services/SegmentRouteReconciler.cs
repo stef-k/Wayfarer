@@ -32,6 +32,9 @@ public sealed record SegmentRouteProposal(
 {
     /// <summary>Save-owned, validated measurements; never deserialized from client provenance.</summary>
     internal PreservedRouteMeasurements? PreservedMeasurements { get; init; }
+
+    /// <summary>Active measurement already qualified against the final protected route.</summary>
+    internal SegmentActiveDuration? AuthoredDuration { get; init; }
 }
 
 /// <summary>Reports whether a route proposal committed and its effective canonical anchor chain.</summary>
@@ -499,11 +502,15 @@ public static partial class SegmentRouteReconciler
     /// <summary>Validates route shape independently from waypoint anchor semantics.</summary>
     private static void ValidateBasicCustomGeometry(LineString geometry, List<string> errors)
     {
-        if (geometry.SRID != 4326 || geometry.IsEmpty || geometry.NumPoints < 2 || !geometry.IsValid
-            || geometry.Coordinates.Any(coordinate => !double.IsFinite(coordinate.X) || !double.IsFinite(coordinate.Y)
-                || coordinate.X is < -180d or > 180d || coordinate.Y is < -90d or > 90d))
+        if (!IsValidSavedLine(geometry))
             errors.Add("Custom route geometry must be a valid SRID 4326 LineString with at least two finite longitude/latitude vertices.");
     }
+
+    /// <summary>Checks the saved line without depending on its historical anchor coordinates.</summary>
+    internal static bool IsValidSavedLine(LineString geometry) =>
+        geometry.SRID == 4326 && !geometry.IsEmpty && geometry.NumPoints >= 2
+        && geometry.Coordinates.All(coordinate => coordinate.X is >= -180 and <= 180 && coordinate.Y is >= -90 and <= 90)
+        && geometry.IsValid;
 
     private static IReadOnlyList<Place> BuildAnchorChain(
         SegmentRouteProposal proposal,

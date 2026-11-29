@@ -49,6 +49,7 @@ public sealed partial class TripCloneCoordinator
                 if (!placeMap.TryAdd(sourcePlace.Id, place.Id))
                     throw new InvalidOperationException("A source Place identity was loaded more than once.");
                 place.DisplayOrder = region.Places.Count;
+                place.Region = region;
                 region.Places.Add(place);
             }
             foreach (var sourceArea in sourceRegion.Areas.OrderBy(a => a.DisplayOrder).ThenBy(a => a.Name).ThenBy(a => a.Id))
@@ -61,7 +62,11 @@ public sealed partial class TripCloneCoordinator
             clone.Regions.Add(region);
         }
 
+        var clonedPlaces = clone.Regions.SelectMany(region => region.Places).ToDictionary(place => place.Id);
         var sourcePlaces = source.Regions.SelectMany(r => r.Places).ToDictionary(p => p.Id);
+        foreach (var originalRegion in source.Regions)
+            foreach (var originalPlace in originalRegion.Places)
+                originalPlace.Region = originalRegion;
         foreach (var sourceSegment in source.Segments.OrderBy(segment => segment.DisplayOrder).ThenBy(segment => segment.Id))
         {
             sourceSegment.FromPlace = sourceSegment.FromPlaceId is { } from ? sourcePlaces.GetValueOrDefault(from) : null;
@@ -70,6 +75,10 @@ public sealed partial class TripCloneCoordinator
                 waypoint.Place = sourcePlaces.GetValueOrDefault(waypoint.PlaceId)!;
             ValidateCopyRoute(sourceSegment);
             var segment = CreateSegmentClone(sourceSegment, clone.Id, destinationUserId, placeMap);
+            segment.FromPlace = segment.FromPlaceId is { } clonedFrom ? clonedPlaces[clonedFrom] : null;
+            segment.ToPlace = segment.ToPlaceId is { } clonedTo ? clonedPlaces[clonedTo] : null;
+            foreach (var waypoint in segment.Waypoints) waypoint.Place = clonedPlaces[waypoint.PlaceId];
+            SegmentProviderDuration.Transfer(sourceSegment, segment, placeMap);
             segment.DisplayOrder = clone.Segments.Count;
             segment.Planning = keepPlanning ? WayfarerKmlAggregateMapper.CopyPlanning(sourceSegment.Planning, true) : null;
             identities?.Add(new("segment", sourceSegment.Id, segment.Id));

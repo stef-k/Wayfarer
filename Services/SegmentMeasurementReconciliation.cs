@@ -26,6 +26,9 @@ internal sealed record PreservedRouteMeasurements(
     double? DistanceKm, TimeSpan? Duration, EstimatedDurationSource Source, double? ManualDurationMinutes = null,
     bool RecalculateAutomaticDuration = false);
 
+/// <summary>Exact active duration and source selected independently of authoritative distance calculation.</summary>
+internal sealed record SegmentActiveDuration(TimeSpan? Value, EstimatedDurationSource Source);
+
 /// <summary>Measurement portion of the transaction-neutral locked Segment aggregate core.</summary>
 public static partial class SegmentRouteReconciler
 {
@@ -106,7 +109,9 @@ public static partial class SegmentRouteReconciler
             }
             ApplyTrackedState(dbContext, segment, proposal, placesById, geometry);
         }
-        ApplyMeasurements(segment, measurement!);
+        if (segment.Mode != measurement!.Mode || segment.TransportProfileId != measurement.TransportProfileId)
+            SegmentProviderDuration.Clear(segment);
+        ApplyMeasurements(segment, measurement);
         if (proposal.ApplyNotes) segment.Notes = proposal.NotesHtml ?? string.Empty;
         if (proposal.ApplyTitle) segment.Title = TripCreditCodec.Title(proposal.Title);
         return new(true, [], anchors);
@@ -177,7 +182,11 @@ public static partial class SegmentRouteReconciler
         TimeSpan? duration = null;
         try
         {
-            if (proposal.DurationSource == EstimatedDurationSource.Manual)
+            if (routeProposal.AuthoredDuration is { } authored)
+            {
+                duration = authored.Value;
+            }
+            else if (proposal.DurationSource == EstimatedDurationSource.Manual)
             {
                 if (!proposal.ManualDurationMinutes.HasValue)
                     errors.Add("Manual duration is required.");
@@ -216,14 +225,14 @@ public static partial class SegmentRouteReconciler
     /// <summary>Uses exact geometry and ordered anchor/index semantics to identify a retained route.</summary>
     internal static bool SameRouteIdentity(Segment segment, SegmentRouteProposal proposal) =>
         (segment.RouteGeometry == null && proposal.RouteGeometry == null
-            || segment.RouteGeometry != null && proposal.RouteGeometry != null && segment.RouteGeometry.EqualsExact(proposal.RouteGeometry))
+            || segment.RouteGeometry != null && proposal.RouteGeometry != null && segment.RouteGeometry.SRID == proposal.RouteGeometry.SRID && segment.RouteGeometry.EqualsExact(proposal.RouteGeometry))
         && segment.FromPlaceId == proposal.FromPlaceId && segment.ToPlaceId == proposal.ToPlaceId
         && segment.Waypoints.OrderBy(item => item.Position)
             .Select(item => new SegmentWaypointProposal(item.PlaceId, item.Position, item.RouteVertexIndex))
             .SequenceEqual(proposal.Waypoints);
 
     /// <summary>Preserves an unchanged Manual value, including valid historical precision, across unrelated mutations.</summary>
-    private static TimeSpan ManualDuration(Segment segment, double minutes) =>
+    internal static TimeSpan ManualDuration(Segment segment, double minutes) =>
         segment.EstimatedDurationSource == EstimatedDurationSource.Manual
         && segment.EstimatedDuration is { Ticks: >= 0 } duration && duration.TotalMinutes == minutes
             ? duration : SegmentMeasurementCalculator.NormalizeManualDuration(minutes);

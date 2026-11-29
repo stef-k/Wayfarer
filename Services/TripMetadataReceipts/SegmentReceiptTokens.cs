@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
@@ -25,7 +26,9 @@ internal sealed class SegmentReceiptTokens(IDataProtectionProvider provider, Tim
             Utf8(SegmentAggregateTokenService.RouteFingerprint(segment)),
             Utf8(SegmentReceiptEffects.Text("title", segment.Title)),
             Utf8(SegmentReceiptEffects.Text("notes", RichNotes.Normalize(segment.Notes))),
-            Utf8(TripStructureDigests.Planning(segment.Planning) ?? ""));
+            Utf8(TripStructureDigests.Planning(segment.Planning) ?? ""),
+            Utf8(segment.ProviderAutomaticTicks?.ToString(CultureInfo.InvariantCulture) ?? ""),
+            Utf8(segment.ProviderRouteDigest ?? ""));
 
     /// <summary>Issues expiring consent for one preview and exact set of effects.</summary>
     internal SegmentReceiptConsent Issue(string purpose, string fingerprint)

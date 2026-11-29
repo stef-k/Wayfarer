@@ -116,7 +116,7 @@ public sealed class ExternalRouteProposalSaveValidator(
             || binding.DurationSeconds is { } seconds && (!double.IsFinite(seconds) || seconds < 0)) return false;
         try
         {
-            if (binding.DurationSeconds.HasValue) _ = TimeSpan.FromSeconds(binding.DurationSeconds.Value);
+            if (binding.DurationSeconds.HasValue) _ = SegmentProviderDuration.NormalizeTicks(binding.DurationSeconds.Value);
             return true;
         }
         catch (OverflowException) { return false; }

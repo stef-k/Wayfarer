@@ -15,16 +15,16 @@ internal static class SegmentReceiptBodies
     {
         Require(payload, ["expected", "value"]);
         var expected = payload.GetProperty("expected");
-        Require(expected, create ? ["anchors", "segmentOrder"] : ["anchors"]);
+        Require(expected, create ? ["anchors", "segmentOrder"] : ["anchors"], create ? null : ["durationToken"]);
         var value = payload.GetProperty("value");
         if (value.ValueKind != JsonValueKind.Object) throw Invalid();
         if (value.TryGetProperty("contract", out _))
         {
             if (create) throw Invalid();
-            Require(value, [.. RouteFields, "contract", "originalRouteToken"], ["expected", "changes", "proposal"]);
+            Require(value, [.. RouteFields, "contract", "originalRouteToken"], ["expected", "changes", "proposal", "durationChange"]);
             CheckScalars(value);
         }
-        else Require(value, [.. RouteFields, "aggregateConcurrencyToken", "notesHtml"], ["title", "proposal"]);
+        else Require(value, [.. RouteFields, "aggregateConcurrencyToken", "notesHtml"], ["title", "proposal", "durationChange"]);
 
         if (value.GetProperty("estimatedDurationSource").ValueKind != JsonValueKind.String
             || value.GetProperty("estimatedDurationSource").GetString() is not ("Automatic" or "Manual")) throw Invalid();
@@ -39,14 +39,29 @@ internal static class SegmentReceiptBodies
         var line = value.GetProperty("route");
         if (line.ValueKind != JsonValueKind.Null) Require(line, ["type", "coordinates"]);
 
-        if (!EditorSegmentRequestParser.TryParseSave(value, out var draft, out _)
+        CheckLegacyEstimate(value.GetProperty("estimatedDistanceKm"));
+        CheckLegacyEstimate(value.GetProperty("estimatedDurationMinutes"));
+        var duration = value.TryGetProperty("durationChange", out var rawChange) ? SegmentDuration.Parse(rawChange) : null;
+        var durationToken = expected.TryGetProperty("durationToken", out var rawToken) ? Opaque(rawToken) : null;
+        if (create ? duration is { Minutes: null } : (duration == null) != (durationToken == null)) throw Invalid();
+        var incumbent = JsonSerializer.SerializeToElement(value.EnumerateObject().Where(field => field.Name != "durationChange")
+            .ToDictionary(field => field.Name, field => field.Name == "estimatedDurationSource"
+                ? JsonSerializer.SerializeToElement("Automatic") : field.Value));
+        if (!EditorSegmentRequestParser.TryParseSave(incumbent, out var draft, out _)
             || create && (draft.AggregateConcurrencyToken != null || draft.Proposal != null)
             || !create && !draft.IndependentRoute && string.IsNullOrWhiteSpace(draft.AggregateConcurrencyToken))
             throw Invalid();
 
         var anchors = Array(expected.GetProperty("anchors")).Select(Anchor).ToArray();
         if (!StrictlyAscending(anchors.Select(item => item.PlaceId))) throw Invalid();
-        return new(draft, anchors, create ? Order(expected.GetProperty("segmentOrder")) : null);
+        return new(draft, anchors, create ? Order(expected.GetProperty("segmentOrder")) : null, duration, durationToken);
+    }
+
+    /// <summary>Checks historical slots for shape only. The explicit intent owns measurement authority.</summary>
+    private static void CheckLegacyEstimate(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Null && (value.ValueKind != JsonValueKind.Number
+            || !value.TryGetDouble(out var number) || !double.IsFinite(number))) throw Invalid();
     }
 
     /// <summary>Reads complete, canonically sorted stored positions.</summary>
@@ -134,7 +149,8 @@ internal static class SegmentReceiptBodies
 }
 
 /// <summary>Parsed draft and additional anchor/order originals.</summary>
-internal sealed record SegmentReceiptDraft(EditorSegmentSaveRequest Value, SegmentReceiptAnchor[] Anchors, SegmentReceiptPosition[]? Order);
+internal sealed record SegmentReceiptDraft(EditorSegmentSaveRequest Value, SegmentReceiptAnchor[] Anchors,
+    SegmentReceiptPosition[]? Order, SegmentDurationChange? Duration, string? DurationToken);
 
 /// <summary>Exact stored Segment position before or after a transaction.</summary>
 internal sealed record SegmentReceiptPosition(Guid Id, int DisplayOrder);

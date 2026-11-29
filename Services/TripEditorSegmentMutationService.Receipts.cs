@@ -31,14 +31,26 @@ public sealed partial class TripEditorSegmentMutationService
         var id = _segmentIdFactory();
         var prior = order.LastOrDefault()?.DisplayOrder ?? 0;
         if (prior == int.MaxValue) throw Invalid();
-        var route = BuildProposal(id, request, mode);
+        var route = BuildProposal(id, request, mode) with
+        {
+            Measurement = new(mode.Key, mode.ProfileId, EstimatedDurationSource.Automatic, null, AllowUnavailableAutomatic: true)
+        };
         await RequireUsableInputsAsync(route, write.Token);
         var creation = new SegmentCreation(id, write.Subject, trip.Id, prior + 1);
         var result = await SegmentRouteReconciler.ReconcileNewLockedAsync(_dbContext, creation, route, write.Token);
         if (!result.Succeeded) throw Invalid();
         await _dbContext.SaveChangesAsync(write.Token);
-        await StampAsync(_dbContext, trip, write.Token);
         var saved = await SegmentReceiptEffects.ReadAsync(_dbContext, id, write.Token);
+        if (draft.Duration is { } change)
+        {
+            var (duration, source) = SegmentDuration.Select(saved, change);
+            var tracked = _dbContext.Segments.Local.Single(row => row.Id == id);
+            tracked.EstimatedDuration = duration;
+            tracked.EstimatedDurationSource = source;
+            await _dbContext.SaveChangesAsync(write.Token);
+            saved = await SegmentReceiptEffects.ReadAsync(_dbContext, id, write.Token);
+        }
+        await StampAsync(_dbContext, trip, write.Token);
         return new(true, new
         {
             segment = SegmentReceiptEffects.Project(saved), fieldDigests = SegmentReceiptEffects.Fields(saved, true, true),
@@ -51,7 +63,7 @@ public sealed partial class TripEditorSegmentMutationService
     {
         var write = incoming with { Payload = ReadWrite(incoming.FrozenBody!, SegmentVersion) };
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, write.Token);
-        var plan = await PrepareSaveAsync(write);
+        var plan = await PrepareSaveAsync(write, tokens);
         await ValidateOrApplyAsync(plan, validateOnly: true, write.Token);
         var confirmation = plan.ClearRequired ? tokens.Issue("clear", ClearFingerprint(write, plan)) : null;
         return new { contract = SegmentVersion, write.TripId, segmentId = write.TargetId, requiresConfirmation = plan.ClearRequired, confirmation };
@@ -60,20 +72,14 @@ public sealed partial class TripEditorSegmentMutationService
     /// <summary>Checks consent, saves the selected aggregate effects and captures exact committed material.</summary>
     internal async Task<TripStructureResult> SaveWithReceiptAsync(TripStructureWrite write, SegmentReceiptTokens tokens)
     {
-        var plan = await PrepareSaveAsync(write);
+        var plan = await PrepareSaveAsync(write, tokens);
         var fingerprint = plan.ClearRequired ? ClearFingerprint(write, plan) : null;
         if (plan.ClearRequired && write.ClearHeader == null) throw Stale("mutation-review-required");
         if (write.ClearHeader != null && (fingerprint == null || !tokens.Matches("clear", write.ClearHeader, fingerprint)))
             throw Stale("segment-route-clear-confirmation-stale");
 
-        var routeChanged = !SegmentRouteReconciler.SameRouteIdentity(plan.Original, plan.Route);
         await ValidateOrApplyAsync(plan, validateOnly: false, write.Token);
-        if (plan.Binding != null)
-        {
-            var tracked = _dbContext.Segments.Local.Single(row => row.Id == write.TargetId);
-            ApplyProposalProvenance(tracked, plan.Binding);
-        }
-        var applied = routeChanged || _dbContext.ChangeTracker.HasChanges();
+        var applied = !SegmentRouteReconciler.SameRouteIdentity(plan.Original, plan.Route) || _dbContext.ChangeTracker.HasChanges();
         if (applied)
         {
             await _dbContext.SaveChangesAsync(write.Token);
@@ -100,7 +106,7 @@ public sealed partial class TripEditorSegmentMutationService
     }
 
     /// <summary>Samples and locks authority, profiles, target, anchors and Trip before comparing exact originals.</summary>
-    private async Task<SegmentReceiptSavePlan> PrepareSaveAsync(TripStructureWrite write)
+    private async Task<SegmentReceiptSavePlan> PrepareSaveAsync(TripStructureWrite write, SegmentReceiptTokens tokens)
     {
         var draft = SegmentReceiptBodies.Draft(write.Payload, create: false);
         var request = draft.Value;
@@ -122,7 +128,7 @@ public sealed partial class TripEditorSegmentMutationService
         await SegmentRouteReconciler.LockPlacesAndRegionsAsync(_dbContext, anchors, write.Token);
         var trip = await LockTripAsync(_dbContext, write);
         current = await OwnedRouteAsync(_dbContext, write);
-        await CompareAnchorsAsync(write, anchors, draft.Anchors);
+        var places = await CompareAnchorsAsync(write, anchors, draft.Anchors);
         RequireOriginal(write, request, current);
         if (current.TransportProfileId != original.TransportProfileId
             || (await ResolveModeAsync(request.Mode, current, write.Token)) != mode) throw Stale();
@@ -138,7 +144,12 @@ public sealed partial class TripEditorSegmentMutationService
         {
             Route = null, WaypointRouteVertexIndices = request.WaypointRouteVertexIndices.Select(_ => (int?)null).ToArray()
         } : request;
-        return new(trip, current, request, BuildSavedRoute(current, final, mode, binding), clear, binding);
+        if (draft.DurationToken is { } durationToken) SegmentDuration.RequireOriginal(durationToken, current, tokens);
+
+        var route = BuildProposal(current.Id, final, mode);
+        var sameRoute = !clear && binding == null && HasSameSavedInputs(current, route);
+        route = await PrepareProtectedMeasurementsAsync(current, route, places, binding, draft.Duration, sameRoute, write.Token);
+        return new(trip, current, request, route, clear, binding, sameRoute);
     }
 
     /// <summary>Checks both dialects and independent authored scalar originals against locked storage.</summary>
@@ -156,23 +167,36 @@ public sealed partial class TripEditorSegmentMutationService
     /// <summary>Uses the same locked reconciliation for preview and Save without rewriting identical waypoint rows.</summary>
     private async Task ValidateOrApplyAsync(SegmentReceiptSavePlan plan, bool validateOnly, CancellationToken token)
     {
+        if (plan.UseSavedInputs)
+        {
+            if (!validateOnly) await ApplyUnchangedProtectedRouteAsync(plan, token);
+            return;
+        }
         await RequireUsableInputsAsync(plan.Route, token);
         var result = await SegmentRouteReconciler.ReconcileLockedAsync(_dbContext, plan.Route,
             refreshCanonicalState: false, token, validateOnly, keepIdenticalRoute: true);
         if (!result.Succeeded) throw Invalid();
+        if (!validateOnly && plan.Binding is { } binding)
+        {
+            var tracked = _dbContext.Segments.Local.Single(row => row.Id == plan.Original.Id);
+            ApplyProposalProvenance(tracked, binding);
+            var ticks = binding.DurationSeconds is { } seconds ? SegmentProviderDuration.NormalizeTicks(seconds) : (long?)null;
+            SegmentProviderDuration.Assign(tracked, ticks);
+        }
     }
 
     /// <summary>Compares the required exact anchor union against the currently locked owned chains.</summary>
-    private async Task CompareAnchorsAsync(TripStructureWrite write, Guid[] ids, SegmentReceiptAnchor[] original)
+    private async Task<Dictionary<Guid, Place>> CompareAnchorsAsync(TripStructureWrite write, Guid[] ids, SegmentReceiptAnchor[] original)
     {
         var current = await _dbContext.Places.AsNoTracking()
-            .Where(row => ids.Contains(row.Id) && row.UserId == write.Subject && row.Region.UserId == write.Subject && row.Region.TripId == write.TripId)
+            .Include(row => row.Region).Where(row => ids.Contains(row.Id) && row.UserId == write.Subject && row.Region.UserId == write.Subject && row.Region.TripId == write.TripId)
             .OrderBy(row => row.Id).ToArrayAsync(write.Token);
         if (ids.Length != current.Length || current.Length != original.Length)
             throw Stale("mutation-dependency-stale");
         if (current.Select(SegmentReceiptEffects.Anchor).Zip(original).Any(pair => pair.First.PlaceId != pair.Second.PlaceId
             || pair.First.RegionId != pair.Second.RegionId || !JsonElement.DeepEquals(pair.First.Location, pair.Second.Location)))
             throw Stale("mutation-dependency-stale");
+        return current.ToDictionary(place => place.Id);
     }
 
     /// <summary>Refuses unusable geography only when the final route or its recalculation depends on it.</summary>
@@ -207,5 +231,5 @@ public sealed partial class TripEditorSegmentMutationService
 
     /// <summary>Canonical Save and its chosen final route consequence after all locks and comparisons.</summary>
     private sealed record SegmentReceiptSavePlan(Trip Trip, Segment Original, EditorSegmentSaveRequest Request,
-        SegmentRouteProposal Route, bool ClearRequired, ExternalRouteProposalBinding? Binding);
+        SegmentRouteProposal Route, bool ClearRequired, ExternalRouteProposalBinding? Binding, bool UseSavedInputs);
 }

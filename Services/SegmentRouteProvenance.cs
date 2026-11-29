@@ -70,6 +70,7 @@ public sealed record SegmentRouteProvenance(
     /// <summary>Clears source claims atomically when the accepted route or its anchors change.</summary>
     public static void Clear(Segment segment)
     {
+        SegmentProviderDuration.Clear(segment);
         segment.RouteProvider = null;
         segment.RouteStorageMode = null;
         segment.RouteMappingMode = null;

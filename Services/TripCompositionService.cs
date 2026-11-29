@@ -59,6 +59,8 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
                     SourceAId = a.Id, SourceBId = b.Id,
                     SnapshotA = TripCompositionSnapshot.Capture(a, true),
                     SnapshotB = TripCompositionSnapshot.Capture(b, b.UserId == owner, mediaOmitted),
+                    ProviderDurationA = TripCompositionProviderDuration.Capture(a),
+                    ProviderDurationB = TripCompositionProviderDuration.Capture(b),
                     Mappings = JsonSerializer.Serialize(mappings, TripCompositionSnapshot.Json)
                 });
             }
@@ -148,7 +150,8 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
             if (workspace.FinishedAt != null) throw Closed();
             await db.Set<TripComposition>().Where(w => w.Id == id).ExecuteUpdateAsync(s => s
                 .SetProperty(w => w.FinishedAt, DateTime.UtcNow).SetProperty(w => w.SnapshotA, (string?)null)
-                .SetProperty(w => w.SnapshotB, (string?)null).SetProperty(w => w.Mappings, (string?)null)
+                .SetProperty(w => w.SnapshotB, (string?)null)
+                .SetProperty(w => w.ProviderDurationA, (string?)null).SetProperty(w => w.ProviderDurationB, (string?)null).SetProperty(w => w.Mappings, (string?)null)
                 .SetProperty(w => w.SourceAId, (Guid?)null).SetProperty(w => w.SourceBId, (Guid?)null), token);
             committing = true;
             await transaction!.CommitAsync(token);

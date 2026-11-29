@@ -58,19 +58,19 @@ internal static class TripStructureSegmentEffects
     }
 
     /// <summary>Retains the nine provenance comparison values solely as typed field digests.</summary>
-    internal static object Provenance(Segment segment, Func<string, string?, string> Hash)
+    internal static Dictionary<string, string> Provenance(Segment segment, Func<string, string?, string> Hash)
     {
-        return new
+        return new()
         {
-            routeInstructionsJson = Hash("routeInstructionsJson", segment.RouteInstructionsJson),
-            routeProvider = Hash("routeProvider", segment.RouteProvider),
-            routeProviderConfigurationId = Hash("routeProviderConfigurationId", segment.RouteProviderConfigurationId?.ToString("D")),
-            routeProviderConfigurationVersion = Hash("routeProviderConfigurationVersion", segment.RouteProviderConfigurationVersion?.ToString(CultureInfo.InvariantCulture)),
-            routeTransportProfileId = Hash("routeTransportProfileId", segment.RouteTransportProfileId?.ToString("D")),
-            routeMappingMode = Hash("routeMappingMode", segment.RouteMappingMode),
-            routeGeneratedAt = Hash("routeGeneratedAt", segment.RouteGeneratedAt?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture)),
-            routeAttribution = Hash("routeAttribution", segment.RouteAttribution),
-            routeStorageMode = Hash("routeStorageMode", segment.RouteStorageMode)
+            ["routeInstructionsJson"] = Hash("routeInstructionsJson", segment.RouteInstructionsJson),
+            ["routeProvider"] = Hash("routeProvider", segment.RouteProvider),
+            ["routeProviderConfigurationId"] = Hash("routeProviderConfigurationId", segment.RouteProviderConfigurationId?.ToString("D")),
+            ["routeProviderConfigurationVersion"] = Hash("routeProviderConfigurationVersion", segment.RouteProviderConfigurationVersion?.ToString(CultureInfo.InvariantCulture)),
+            ["routeTransportProfileId"] = Hash("routeTransportProfileId", segment.RouteTransportProfileId?.ToString("D")),
+            ["routeMappingMode"] = Hash("routeMappingMode", segment.RouteMappingMode),
+            ["routeGeneratedAt"] = Hash("routeGeneratedAt", segment.RouteGeneratedAt?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture)),
+            ["routeAttribution"] = Hash("routeAttribution", segment.RouteAttribution),
+            ["routeStorageMode"] = Hash("routeStorageMode", segment.RouteStorageMode)
         };
     }
 
