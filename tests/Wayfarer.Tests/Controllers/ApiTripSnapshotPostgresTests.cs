@@ -41,7 +41,8 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
         {
             await gate.Reached.Task.WaitAsync(TimeSpan.FromSeconds(15));
             using var moved = await WriteCheckedPlaceAsync(writer, trip, "After", true);
-            Assert.True(moved.StatusCode == HttpStatusCode.OK, gate.Failure?.ToString() ?? await moved.Content.ReadAsStringAsync());
+            var receipt = await TripMetadataReceiptHttp.StructureResultAsync(moved);
+            Assert.Equal(trip.Regions.OrderBy(region => region.DisplayOrder).Last().Id, receipt.GetProperty("regionId").GetGuid());
             gate.Release.TrySetResult();
             using var before = await pending.WaitAsync(TimeSpan.FromSeconds(15));
             using var oldJson = await ReadJsonAsync(before);
@@ -98,7 +99,7 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
             using var hidden = await privacy.DispatchAsync(writer, await privacy.PermitAsync(writer, trip));
             Assert.True(hidden.StatusCode == HttpStatusCode.OK, gate.Failure?.ToString() ?? await hidden.Content.ReadAsStringAsync());
             using var edited = await WriteCheckedPlaceAsync(writer, trip, "PRIVATE-SENTINEL-852", false);
-            Assert.True(edited.StatusCode == HttpStatusCode.OK, gate.Failure?.ToString() ?? await edited.Content.ReadAsStringAsync());
+            Assert.Equal(Place(trip).Id, (await TripMetadataReceiptHttp.StructureResultAsync(edited)).GetProperty("id").GetGuid());
             gate.Release.TrySetResult();
             using var before = await pending.WaitAsync(TimeSpan.FromSeconds(15));
             using var json = await ReadJsonAsync(before);
@@ -296,7 +297,7 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
     /// <summary>Returns the seeded mutable anchor.</summary>
     private static Place Place(Trip trip) => trip.Regions.OrderBy(region => region.DisplayOrder).First().Places.Single();
 
-    /// <summary>Uses the supported prepared atomic writer so snapshot evidence still crosses a real membership/route transaction.</summary>
+    /// <summary>Uses the prepared Place Save receipt so the concurrent snapshot crosses a real membership and route transaction.</summary>
     private async Task<HttpResponseMessage> WriteCheckedPlaceAsync(HttpClient writer, Trip trip, string name, bool move)
     {
         var place = Place(trip);
@@ -319,8 +320,10 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
         var path = $"/api/trips/{trip.Id}/editor/places/{place.Id}";
         using var prepare = await writer.PostAsJsonAsync(path + "/prepare", request);
         Assert.True(prepare.IsSuccessStatusCode, await prepare.Content.ReadAsStringAsync());
-        request["conditionToken"] = (await prepare.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("conditionToken").GetString(); request["reviewed"] = true;
-        return await writer.PutAsJsonAsync(path, request);
+        request["conditionToken"] = (await prepare.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("conditionToken").GetString();
+        request["reviewed"] = true;
+        return await TripMetadataReceiptHttp.DispatchWebStructureAsync(writer, trip.UserId, trip.Id,
+            new("place", place.Id), "place-save", HttpMethod.Put, path + "/receipt", request);
     }
 
     /// <summary>Parses actual HTTP wire JSON only after checking the successful response.</summary>

@@ -164,6 +164,7 @@ public sealed class StableIdentityCryptographyTests
             "Wayfarer.PlaceOrder.Conditions.v1",
             "Wayfarer.PlaceRegionLifecycle.DependencyConfirmation.v1",
             "Wayfarer.RegionDeletion.Content.v1",
+            "Wayfarer.RegionDeletion.Content.v2",
             "Wayfarer.RegionOrder.Conditions.v1",
             "Wayfarer.TripEditor.SegmentAggregate.v1",
             // Transient C4 route evidence binds user/Trip/Segment independently of Notes and xmin.
@@ -171,7 +172,9 @@ public sealed class StableIdentityCryptographyTests
             "Wayfarer.TripEditor.SegmentRouteClear.v1",
             // Transient Trip permits bind the operation to the issuing authority and version.
             "Wayfarer.TripMetadata.Permit.v1",
-            "Wayfarer.TripMetadata.Permit.v2"
+            "Wayfarer.TripMetadata.Permit.v2",
+            "Wayfarer.TripStructure.AreaDeletion.v1",
+            "Wayfarer.TripStructure.Permit.v1"
         }, purposes);
     }
 

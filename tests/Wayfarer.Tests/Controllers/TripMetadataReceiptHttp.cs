@@ -74,6 +74,27 @@ internal static class TripMetadataReceiptHttp
             return await SendAsync(client, method, route, await issuance.Content.ReadFromJsonAsync<JsonElement>(), body);
     }
 
+    /// <summary>Dispatches the current cookie route with its exact typed target and original JSON.</summary>
+    internal static Task<HttpResponseMessage> DispatchWebStructureAsync(HttpClient client, string userId, Guid tripId,
+        TripReceiptTarget target, string kind, HttpMethod method, string route, object payload) =>
+        DispatchTypedAsync(client, new(TripMetadataIdentity.StructureVersion, userId, "web", kind, tripId, "", Guid.Empty, default)
+            { Target = target }, method, route, JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
+
+    /// <summary>Reads a typed result or refusal and checks that the response came from the receipt owner.</summary>
+    internal static async Task<JsonElement> ReadStructureEvidenceAsync(HttpResponseMessage response, HttpStatusCode status, string state)
+    {
+        Assert.True(response.StatusCode == status, $"Expected {status}, received {response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        Assert.True(response.Headers.CacheControl is { Private: true, NoStore: true });
+        var receipt = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(TripMetadataIdentity.StructureVersion, receipt.GetProperty("contract").GetString());
+        Assert.Equal(state, receipt.GetProperty("state").GetString());
+        return receipt;
+    }
+
+    /// <summary>Reads the committed effect projection of an applied typed write.</summary>
+    internal static async Task<JsonElement> StructureResultAsync(HttpResponseMessage response) =>
+        (await ReadStructureEvidenceAsync(response, HttpStatusCode.OK, "applied")).GetProperty("result");
+
     /// <summary>Confirms a protected Web Region deletion using only the reviewed choices and token.</summary>
     internal static Task<HttpResponseMessage> DispatchRegionDeletionAsync(HttpClient client, string userId, Guid tripId, Guid regionId, object choices)
     {

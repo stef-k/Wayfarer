@@ -13,6 +13,54 @@ namespace Wayfarer.Tests.Controllers;
 
 public sealed partial class PlaceConditionalPostgresTests
 {
+    /// <summary>The routed Place Save receipt attests to the committed Address and cleared enrichment tuple.</summary>
+    [PostgresFact]
+    public async Task RoutedEditorPutReturnsCommittedAddressReceipt()
+    {
+        var place = await SeedAsync();
+        await using var db = fixture.CreateContext();
+        db.Attach(place);
+        place.ResolvedFeatureName = "Old feature";
+        place.ResolvedFeatureType = "building";
+        place.AddressEnrichmentProvider = "geoapify";
+        place.AddressEnrichmentStorageMode = "persistent";
+        place.AddressEnrichedAt = new DateTimeOffset(2026, 8, 28, 12, 0, 0, TimeSpan.Zero);
+        await db.SaveChangesAsync();
+        await using var app = await StartAsync(db);
+        using var web = await WebAsync(app, place.UserId);
+        var tripId = place.Region.TripId;
+        var path = $"/api/trips/{tripId}/editor/places/{place.Id}";
+        var request = new
+        {
+            expected = new { regionId = place.RegionId, address = place.Address },
+            changes = new { address = "Changed" }
+        };
+        using var prepare = await web.PostAsJsonAsync(path + "/prepare", request);
+        Assert.True(prepare.IsSuccessStatusCode, await prepare.Content.ReadAsStringAsync());
+        var approval = await prepare.Content.ReadFromJsonAsync<JsonElement>();
+        using var reply = await TripMetadataReceiptHttp.DispatchWebStructureAsync(web, place.UserId, tripId,
+            new("place", place.Id), "place-save", HttpMethod.Put, path + "/receipt",
+            new { request.expected, request.changes, conditionToken = approval.GetProperty("conditionToken").GetString(), reviewed = true });
+
+        var result = await TripMetadataReceiptHttp.StructureResultAsync(reply);
+        var addressEffect = result.GetProperty("addressEffect");
+        Assert.Equal("cleared", addressEffect.GetProperty("tupleState").GetString());
+        Assert.Empty(addressEffect.GetProperty("warningCodes").EnumerateArray());
+        var stored = await db.Places.AsNoTracking().SingleAsync(item => item.Id == place.Id);
+        Assert.Equal("Changed", stored.Address);
+        Assert.Null(stored.ResolvedFeatureName);
+        Assert.Null(stored.ResolvedFeatureType);
+        Assert.Null(stored.AddressEnrichmentProvider);
+        Assert.Null(stored.AddressEnrichmentStorageMode);
+        Assert.Null(stored.AddressEnrichedAt);
+        Assert.Equal(TripStructureDigests.Place(stored, "address"), result.GetProperty("fieldDigests").GetProperty("address").GetString());
+        var editor = await web.GetFromJsonAsync<JsonElement>($"/api/trips/{tripId}/editor");
+        var projected = editor.GetProperty("placesById").GetProperty(place.Id.ToString());
+        Assert.Equal("Changed", projected.GetProperty("address").GetString());
+        Assert.Equal(JsonValueKind.Null, projected.GetProperty("resolvedFeatureName").ValueKind);
+        Assert.Equal(JsonValueKind.Null, projected.GetProperty("resolvedFeatureType").ValueKind);
+    }
+
     /// <summary>Strict wire intent rejects malformed, duplicate, unknown, nested and forbidden fields without effects.</summary>
     [PostgresTheory]
     [InlineData(false, """{}""")]
