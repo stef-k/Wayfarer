@@ -163,8 +163,59 @@ public sealed class CaddyReplacementTests
         Assert.DoesNotContain(calls, args => args.Contains("up") || args[0] == "start");
     }
 
-    /// <summary>Represents a retained proxy using the original bundle configuration and named TLS volumes.</summary>
-    private static JsonElement InspectedProxy(Deployment config, string payload, bool running = false) =>
+    /// <summary>Creating a missing retained proxy preserves dependencies and verifies ingress before starting the writer.</summary>
+    [Theory]
+    [InlineData("start")]
+    [InlineData("restart")]
+    [Trait("Category", "RequiresRoot")]
+    public async Task RetainedLifecycleCreatesMissingProxyBeforeStartingWriter(string operation)
+    {
+        using var fixture = new TestDirectory();
+        var root = fixture.Path;
+        var policy = Path.Combine(root, "trip-dispatch-closed.Caddyfile");
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-minimum"), "4\n");
+        ProtectedFiles.Create(policy, TripDispatchIngress.Render(capable: false));
+        ProtectedFiles.Create(Path.Combine(root, "trip-dispatch-v4.Caddyfile"), TripDispatchIngress.Render(capable: true));
+        var config = new Deployment { Bundle = Path.Combine(root, "v3-bundle"), Hostname = "wayfarer.example.org" };
+        var overlay = Path.ChangeExtension(policy, ".yaml");
+        var lookup = config.Compose(root, "-f", overlay, "ps", "-aq", "caddy");
+        var payload = "sha256:" + new string('a', 64);
+        var proxy = InspectedProxy(config, payload, policy: policy);
+        var image = "caddy@" + config.CaddyDigest;
+        var steps = new Queue<(string[] Command, string Output)>();
+        if (operation == "restart")
+            steps.Enqueue((config.Compose(root, "stop", "--timeout", "70"), ""));
+        steps.Enqueue((lookup, ""));
+        steps.Enqueue((config.Compose(root, "-f", overlay, "create", "--no-recreate", "--pull", "never", "caddy"), ""));
+        steps.Enqueue((lookup, "proxy"));
+        steps.Enqueue((["inspect", "proxy"], "[" + proxy.GetRawText() + "]"));
+        steps.Enqueue((["image", "inspect", image], JsonSerializer.Serialize(new[]
+        {
+            new { Id = payload, Os = "linux", Architecture = config.RuntimePlatform.Split('/')[1], RepoDigests = new[] { image } }
+        })));
+        steps.Enqueue((config.Compose(root, "up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", "wayfarer"), ""));
+        steps.Enqueue((["start", "proxy"], ""));
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(process => process.RunAsync(It.IsAny<string[]>(), null, It.IsAny<CancellationToken>(), null))
+            .ReturnsAsync((string[] args, string? _, CancellationToken _, Action<string>? _) =>
+            {
+                var (expected, output) = steps.Dequeue();
+                Assert.Equal(expected, args);
+                return new ProcessResult(0, output);
+            });
+        var terminal = new Mock<ITerminal>();
+        var diagnostics = new InvalidOperationException("Reached live diagnostics.");
+        terminal.Setup(value => value.Write(It.Is<string>(message => message.StartsWith("Deployment:")))).Throws(diagnostics);
+
+        var result = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new DeploymentLifecycle(runner.Object, terminal.Object).RunAsync(root, config, operation, default));
+
+        Assert.Same(diagnostics, result);
+        Assert.Empty(steps);
+    }
+
+    /// <summary>Represents a retained proxy with its selected configuration and named TLS volumes.</summary>
+    private static JsonElement InspectedProxy(Deployment config, string payload, bool running = false, string? policy = null) =>
         JsonSerializer.SerializeToElement(new
         {
             Image = payload,
@@ -175,13 +226,14 @@ public sealed class CaddyReplacementTests
                 Env = new[] { "PUBLIC_HOST=" + config.Hostname },
                 Labels = new Dictionary<string, string> { ["com.docker.compose.project"] = config.Project,
                     ["com.docker.compose.service"] = "caddy", ["com.docker.compose.project.working_dir"] = config.Bundle,
-                    ["com.docker.compose.project.config_files"] = Path.Combine(config.Bundle, "compose.yaml") }
+                    ["com.docker.compose.project.config_files"] = Path.Combine(config.Bundle, "compose.yaml") +
+                        (policy is null ? "" : "," + Path.ChangeExtension(policy, ".yaml")) }
             },
             State = new { Running = running },
             Mounts = new object[] {
                 new { Type = "volume", Name = config.Project + "_caddy-data", Destination = "/data", RW = true },
                 new { Type = "volume", Name = config.Project + "_caddy-config", Destination = "/config", RW = true },
-                new { Type = "bind", Source = Path.Combine(config.Bundle, "caddy/Caddyfile"), Destination = "/etc/caddy/Caddyfile", RW = false } },
+                new { Type = "bind", Source = policy ?? Path.Combine(config.Bundle, "caddy/Caddyfile"), Destination = "/etc/caddy/Caddyfile", RW = false } },
             NetworkSettings = new { Networks = new Dictionary<string, object> { [config.Project + "_edge"] = new { } } }
         });
 

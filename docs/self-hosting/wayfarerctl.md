@@ -544,6 +544,9 @@ sudo /etc/wayfarer/releases/vX.Y.Z/wayfarerctl update --bundle /etc/wayfarer/rel
 sudo /etc/wayfarer/releases/vX.Y.Z/wayfarerctl update --accept-plan <printed-sha256>
 ```
 
+The first same-proxy v4 upgrade uses update receipt schema **3**. A joined
+restore uses restore receipt schema **3** under that same target operator.
+
 For the published v1.9.22 predecessor with Caddy 2.11.4, follow the explicit
 Caddy replacement procedure below. Both paths require the target's declared
 exact source fingerprint. Keep the target operator available for
@@ -579,16 +582,17 @@ sudo /root/corrected-bootstrap/wayfarerctl --deployment-root /etc/wayfarer \
 ```
 
 Alternatively, invoke that target's retained operator directly for acceptance.
-Ordinary planning still belongs to the installed operator. Replacement planning is
-explicit and must invoke the target directly; ordinary installed dispatch cannot
-introduce the new command into an immutable historical operator.
+Invoke the exact target operator directly to plan a replacement or a first
+same-proxy v4 upgrade. Outside these transitions, the installed operator owns
+ordinary planning.
 
 Update protocol/receipt schema **2** binds source, target and the target's exact
-executable before fencing. A joined recovery uses restore receipt schema **2**;
-ordinary updates and restores keep schema **1**. Pending schema-2 intent occupies
-the normal active receipt location so historical operators refuse it. Terminal
-schema-2 receipts are durably archived under `recovery-control/update-history/`
-and `restore-history/` before clearing their active pointer. For pre-v4 targets,
+executable before fencing. A joined replacement restore uses restore receipt
+schema **2**. Outside these two transitions, updates and restores keep schema **1**.
+Pending schema-2 intent occupies the normal active receipt location so
+historical operators refuse it. Terminal schema-2 receipts are durably archived
+under `recovery-control/update-history/` and `restore-history/` before clearing
+their active pointer. For pre-v4 targets,
 this allows the genuine old operator to work again after recovery. Retained receipt
 UUIDs remain selectable by the new bootstrap. Never delete these files or manually
 change the release pointer.

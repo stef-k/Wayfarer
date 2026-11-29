@@ -41,7 +41,8 @@ internal sealed class DeploymentLifecycle(IProcessRunner runner, ITerminal termi
         var id = (await owner.Required(Compose("ps", "-aq", "caddy"), token)).Trim();
         if (id.Length == 0)
         {
-            await owner.Required(Compose("create", "--no-deps", "--pull", "never", "caddy"), token);
+            // Compose 2.24.4 preserves existing dependency containers with --no-recreate.
+            await owner.Required(Compose("create", "--no-recreate", "--pull", "never", "caddy"), token);
             id = (await owner.Required(Compose("ps", "-aq", "caddy"), token)).Trim();
         }
         if (id.Length == 0 || id.Any(char.IsWhiteSpace)) throw new IOException("Ambiguous retained proxy identity.");
