@@ -229,10 +229,11 @@ public sealed partial class SegmentConditionalPostgresTests
         if (invalid == "legacy") draft["notesHtml"] = "Unconditional";
         if (invalid == "unknown") draft["changes"]!["route"] = null;
         var json = request.ToJsonString();
-        if (invalid == "duplicate") json = json.Insert(json.IndexOf("\"value\":{", StringComparison.Ordinal) + 9, "\"contract\":\"segment-route-notes-1\",");
+        if (invalid == "duplicate")
+            json = json.Replace("\"contract\":", "\"contract\":\"segment-route-notes-1\",\"contract\":", StringComparison.Ordinal);
         var before = await SnapshotAsync(seed);
         using var rejected = await SaveAsync(web, seed, json);
-        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Equal(before, await SnapshotAsync(seed));
+        Assert.True(rejected.StatusCode == HttpStatusCode.BadRequest, await rejected.Content.ReadAsStringAsync());
     }
 }

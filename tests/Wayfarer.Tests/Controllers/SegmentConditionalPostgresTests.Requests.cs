@@ -76,6 +76,7 @@ public sealed partial class SegmentConditionalPostgresTests
         Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         var receipt = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(applied ? "applied" : "checkedNoOp", receipt.GetProperty("state").GetString());
+        Assert.False(receipt.GetProperty("result").TryGetProperty("segmentOrder", out _));
         var saved = await PublishedAsync(app, seed);
         Assert.Equal(RichNotes.Normalize(desired), saved.NotesHtml);
         Assert.Equal(RichNotes.Normalize(desired), saved.OriginalValues!.NotesHtml);
@@ -88,9 +89,13 @@ public sealed partial class SegmentConditionalPostgresTests
         Assert.Equal(after["version"]!.ToString(), savedVersion.ToString());
         before["notes"] = after["notes"]?.DeepClone();
         before["version"] = after["version"]!.DeepClone();
-        Assert.True(JsonNode.DeepEquals(before, after), "All other Segment scalars/provenance, waypoints/xmin and Trip metadata/future timestamp must be identical.");
         Assert.Equal(applied ? 2 : 0, probe.Updates.Count);
         Assert.Empty(_warmup.Invocations);
+        var originalStamp = before["trip"]!["UpdatedAt"]!.ToString();
+        var savedStamp = after["trip"]!["UpdatedAt"]!;
+        before["trip"]!["UpdatedAt"] = savedStamp.DeepClone();
+        Assert.True(JsonNode.DeepEquals(before, after), "All other Segment scalars/provenance, waypoints/xmin and Trip metadata must be identical.");
+        Assert.Equal(originalStamp, savedStamp.ToString());
         foreach (var sql in probe.Updates) output.WriteLine(sql);
     }
 
@@ -123,11 +128,15 @@ public sealed partial class SegmentConditionalPostgresTests
         using var bearer = Bearer(app, seed.UserId);
         using var cookieToBearer = await PatchAsync(cookie, seed, false, "original notes", "Mine");
         Assert.Equal(HttpStatusCode.Unauthorized, cookieToBearer.StatusCode);
-        using var bearerToCookie = await PatchAsync(bearer, seed, true, "original notes", "Mine");
+        var id = seed.SegmentId!.Value;
+        var route = WebUrl(seed.TripId, id) + "/conditional/receipt";
+        var body = TripMetadataReceiptHttp.MarkTypedBody(TripMetadataIdentity.SegmentVersion, NotesPayload(true, "original notes", "Mine"));
+        var permit = await TripMetadataReceiptHttp.IssueTypedAsync(cookie, WebIdentity(seed.UserId, seed.TripId, id, "segment-fields"), route, body);
+        using var bearerToCookie = await TripMetadataReceiptHttp.SendAsync(bearer, HttpMethod.Patch, route, permit, body);
         Assert.NotEqual(HttpStatusCode.OK, bearerToCookie.StatusCode);
         using var noAnti = app.GetTestClient();
         UserConnectionTokenHttpTests.Cookie(noAnti, app.Services, seed.UserId);
-        using var rejected = await PatchAsync(noAnti, seed, true, "original notes", "Mine");
+        using var rejected = await TripMetadataReceiptHttp.SendAsync(noAnti, HttpMethod.Patch, route, permit, body);
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
         using var wrong = await PatchAsync(bearer, foreign, false, "original notes", "Mine");
         using var missing = await PatchAsync(bearer, seed with { SegmentId = Guid.NewGuid() }, false, "original notes", "Mine");
@@ -162,7 +171,7 @@ public sealed partial class SegmentConditionalPostgresTests
         Assert.Equal(2, probe.Updates.Count);
         var reviewed = await PublishedStateAsync(app, seed);
         using var retry = await SaveAsync(web, seed, RouteRequest(reviewed, id, mixed ? "Reviewed mixed" : null, 123, aggregate: true).ToJsonString());
-        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        Assert.True(retry.StatusCode == HttpStatusCode.OK, await retry.Content.ReadAsStringAsync());
         await using var verify = fixture.CreateContext();
         var stored = await ReadAsync(verify, seed);
         Assert.Equal(mixed ? "Reviewed mixed" : "Mobile first", stored.Notes);

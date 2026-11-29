@@ -57,13 +57,14 @@ public sealed partial class SegmentConditionalPostgresTests
             if (drift == "token") await authority.ApiTokens.Where(t => t.UserId == seed.UserId).ExecuteDeleteAsync();
             await transaction.CommitAsync();
             using var response = await pending.WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.Equal(status, (int)response.StatusCode);
             Assert.Empty(probe.Updates);
             await using var verify = fixture.CreateContext();
             Assert.Equal(drift == "notes" ? "Other notes" : "original notes", (await ReadAsync(verify, seed)).Notes);
             Assert.Equal(before.UpdatedAt, (await verify.Trips.FindAsync(seed.TripId))!.UpdatedAt);
             Assert.Empty(_warmup.Invocations);
-            output.WriteLine($"Observed PostgreSQL {table} lock wait; web={web}; drift={drift}; {status}; zero operation SQL writes.");
+            output.WriteLine($"Observed PostgreSQL {table} lock wait; web={web}; drift={drift}; {(int)response.StatusCode}; zero operation SQL writes.");
+            Assert.True(status == (int)response.StatusCode,
+                $"Expected {status}, received {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         }
         finally { await transaction.DisposeAsync(); using var response = await pending.WaitAsync(TimeSpan.FromSeconds(10)); }
     }
@@ -100,7 +101,7 @@ public sealed partial class SegmentConditionalPostgresTests
             await transaction.CommitAsync();
             using var one = await first.WaitAsync(TimeSpan.FromSeconds(10));
             using var two = await second.WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.Equal(HttpStatusCode.OK, one.StatusCode);
+            Assert.True(one.StatusCode == HttpStatusCode.OK, await one.Content.ReadAsStringAsync());
             Assert.True(two.StatusCode == HttpStatusCode.OK, await two.Content.ReadAsStringAsync());
             await using var verify = fixture.CreateContext();
             var stored = await ReadAsync(verify, seed);

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -152,12 +153,13 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
         await using var db = fixture.CreateContext();
         db.ApiTokens.Add(new ApiToken { UserId = seed.UserId, User = null!, Name = "853 Slice 6", TokenHash = ApiTokenService.HashToken(seed.UserId) });
         await db.SaveChangesAsync();
-        await db.Segments.Where(s => s.Id == seed.SegmentId).ExecuteUpdateAsync(s => s
-            .SetProperty(s => s.RouteProvider, "geoapify").SetProperty(s => s.RouteMappingMode, "walk")
-            .SetProperty(s => s.RouteTransportProfileId, seed.FirstProfileId).SetProperty(s => s.RouteStorageMode, "retained")
-            .SetProperty(s => s.RouteInstructionsJson, "[]").SetProperty(s => s.RouteAttribution, "Provider attribution")
-            .SetProperty(s => s.RouteProviderConfigurationId, Guid.NewGuid()).SetProperty(s => s.RouteProviderConfigurationVersion, 3)
-            .SetProperty(s => s.RouteGeneratedAt, DateTimeOffset.UtcNow));
+        var segment = await SegmentReceiptEffects.WithRoute(db.Segments).AsTracking().SingleAsync(s => s.Id == seed.SegmentId);
+        new SegmentRouteProvenance("geoapify", "persistent", "walk", DateTimeOffset.UtcNow, "Provider attribution", "[]",
+            seed.FirstProfileId, Guid.NewGuid(), 3).ApplyTo(segment);
+        var providerTicks = SegmentProviderDuration.NormalizeTicks(5_600);
+        SegmentProviderDuration.Assign(segment, providerTicks);
+        Assert.Equal(providerTicks, SegmentProviderDuration.QualifiedTicks(segment));
+        await db.SaveChangesAsync();
         return seed;
     }
 
@@ -195,7 +197,7 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
     private static Task<HttpResponseMessage> PatchAsync(HttpClient client, SegmentSeed seed, bool web, string? original, string? desired)
     {
         var body = NotesPayload(web, original, desired);
-        if (!web) return client.PatchAsync(BearerPatchUrl(seed), new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+        if (!web) return client.PatchAsync(BearerPatchUrl(seed), new StringContent(body, Encoding.UTF8, "application/json"));
         var id = seed.SegmentId!.Value;
         return TripMetadataReceiptHttp.DispatchTypedAsync(client, WebIdentity(seed.UserId, seed.TripId, id, "segment-fields"),
             HttpMethod.Patch, WebUrl(seed.TripId, id) + "/conditional/receipt", body);
