@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using NetTopologySuite.Geometries;
 using Wayfarer.Models;
 using Wayfarer.Models.Planning;
+using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Infrastructure;
 using Wayfarer.Tests.Models;
 using Xunit;
@@ -51,6 +52,42 @@ public sealed partial class PlaceConditionalPostgresTests
         await using var verify = fixture.CreateContext(); var current = await verify.Places.SingleAsync(p => p.Id == place.Id);
         Assert.Equal(structuralFirst && operation == "move" ? place.Notes : "Opposite Notes", current.Notes);
         Assert.Equal(structuralFirst && operation == "move" ? graph.DestinationId!.Value : graph.SourceId, current.RegionId);
+    }
+
+    /// <summary>A Planning permit issued before an ordinary protected move cannot clear the moved Place's data.</summary>
+    [PostgresFact]
+    public async Task PlanningReceiptRejectsOriginalParentAfterProtectedMove()
+    {
+        var graph = await RegionDeletionTestGraph.SeedAsync(fixture);
+        await using var db = fixture.CreateContext();
+        var place = await db.Places.Include(row => row.Region).SingleAsync(row => row.Id == graph.PlaceIds[0]);
+        place.Planning = new(1, [new(Guid.NewGuid(), new("unknown"), Label: "Carried Planning")]);
+        await db.SaveChangesAsync();
+        await AddCredentialAsync(db, graph.UserId);
+        await using var app = await StartAsync(db);
+        using var bearer = Bearer(app, graph.UserId);
+
+        var identity = new TripMetadataIdentity(TripMetadataIdentity.PlanningVersion, graph.UserId, "bearer",
+            TripMetadataIdentity.PlanningKind, graph.TripId, "", Guid.Empty, default) { Target = new("place", place.Id) };
+        var path = $"/api/trips/{graph.TripId}/planning/place/{place.Id}/receipt";
+        var delayed = await TripMetadataReceiptHttp.PrepareTypedAsync(bearer, identity, HttpMethod.Patch, path,
+            JsonSerializer.Serialize(new { expected = new { parentId = place.RegionId, planning = place.Planning }, operation = "clear" }, JsonSerializerOptions.Web));
+        var request = await MoveRequestAsync(place, graph.DestinationId!.Value, false);
+        await PrepareStructureAsync(bearer, place, false, "move", request);
+        using var moved = await DispatchPlaceStructureAsync(bearer, place, false, "move", request);
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+
+        var preserved = await GraphStateAsync(graph.TripId);
+        using var refused = await delayed();
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        var evidence = await refused.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("terminalUnapplied", evidence.GetProperty("state").GetString());
+        Assert.Equal("mutation-scope-stale", evidence.GetProperty("code").GetString());
+        Assert.Equal(preserved, await GraphStateAsync(graph.TripId));
+        await using var verify = fixture.CreateContext();
+        var current = await verify.Places.AsNoTracking().SingleAsync(row => row.Id == place.Id);
+        Assert.Equal(graph.DestinationId, current.RegionId);
+        Assert.True(PlanningCodec.Equal(place.Planning, current.Planning));
     }
 
     /// <summary>Profile dependency changes committed during a real Segment wait cannot be used without their earlier-class lock.</summary>

@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
+using Wayfarer.Models.Dtos;
 using Wayfarer.Models.Planning;
 using Wayfarer.Services;
 using Wayfarer.Services.TripMetadataReceipts;
@@ -107,6 +109,33 @@ public sealed partial class PlanningPostgresTests
         using var changed = await TripMetadataReceiptHttp.SendAsync(client, HttpMethod.Patch, route, permit, body + "\n");
         Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
         Assert.DoesNotContain("planningDigest", await changed.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>Locks the matched wire bytes and canonical saved digest to the accepted cross-adapter vectors.</summary>
+    [Theory]
+    [InlineData("web",
+        "52e8f39cb6807fb29e88cbcf925a6917b63bd7a0791f100021b248a97c3af411",
+        "99b2b24eae4c8d7cabc1634b00ff0f7a5a408f72c5f605ce2d8c8de85ce7c938",
+        "82a59b78be2011ee502815f7746b49448620a7cc803e94ec996f864f5422e993")]
+    [InlineData("bearer",
+        "045dd0e84a6e9aab9f584d67fabd4132df895899ee0bef7161401a2c73c2bb22",
+        "6e4314f1e5bd61175777c2f8fd4d2ff5a40d85b24e29eae956935d6129968a60",
+        "eb5d7ba493312c23d607f1eb93be2dcd20227741d15a03e42099fdfd8c301033")]
+    public void AcceptedPlanningVectors(string adapter, string setHash, string clearHash, string lineFeedHash)
+    {
+        const string set = """{"receiptContract":"trip-planning-receipt-1","expected":{"parentId":"44444444-4444-4444-8444-444444444444","planning":null},"operation":"set","value":{"format":1,"entries":[{"id":"11111111-1111-4111-8111-111111111111","when":{"form":"at","value":{"precision":"dateTime","local":"2027-10-31T03:30","zone":"Europe/Athens","selectedOffsetSeconds":10800}},"label":"Αθήνα","kind":"presence","allocationMinutes":0},{"id":"55555555-5555-4555-8555-555555555555","when":{"form":"period","start":{"state":"unknown"},"end":{"state":"known","value":{"precision":"month","local":"2027-11"}}}}]}}""";
+        const string clear = """{"receiptContract":"trip-planning-receipt-1","expected":{"parentId":"44444444-4444-4444-8444-444444444444","planning":{"format":1,"entries":[{"id":"11111111-1111-4111-8111-111111111111","when":{"form":"at","value":{"precision":"dateTime","local":"2027-10-31T03:30","zone":"Europe/Athens","selectedOffsetSeconds":10800}},"label":"Αθήνα","kind":"presence","allocationMinutes":0},{"id":"55555555-5555-4555-8555-555555555555","when":{"form":"period","start":{"state":"unknown"},"end":{"state":"known","value":{"precision":"month","local":"2027-11"}}}}]}},"operation":"clear"}""";
+        var identity = new TripMetadataIdentity(TripMetadataIdentity.PlanningVersion, "planning-vector-owner", adapter,
+            TripMetadataIdentity.PlanningKind, Guid.Parse("22222222-2222-4222-8222-222222222222"), "", Guid.Empty, default)
+        { Target = new("place", Guid.Parse("33333333-3333-4333-8333-333333333333")) };
+
+        var bytes = Encoding.UTF8.GetBytes(set);
+        Assert.Equal("sha256:" + setHash, identity.StructureDigest(bytes));
+        Assert.Equal("sha256:" + clearHash, identity.StructureDigest(Encoding.UTF8.GetBytes(clear)));
+        Assert.Equal("sha256:" + lineFeedHash, identity.StructureDigest(Encoding.UTF8.GetBytes(clear + "\n")));
+        var request = PlanningMutationRequest.Read(TripStructureBodies.ReadWrite(bytes, identity.Contract));
+        Assert.Equal("sha256:b993ff5e6aec0ff4335d5ae1c13cad849418f8226dbf320fe1f471d53e0c1b5b",
+            TripStructureDigests.Planning(request.Value));
     }
 
     /// <summary>Freezes the actual bytes consumed by the typed Planning writer.</summary>

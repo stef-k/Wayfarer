@@ -4,7 +4,7 @@ using WayfarerRecovery;
 namespace WayfarerCtl;
 
 /// <summary>Retains the Segment and Planning ingress floor outside application releases and restored database state.</summary>
-internal static class TripDispatchIngress
+internal static partial class TripDispatchIngress
 {
     internal const string BasisMigration = "20261129120000_SegmentProviderDurationBasis";
     internal const string MinimumOperator = "1.9.23";
@@ -27,11 +27,13 @@ internal static class TripDispatchIngress
     /// <summary>Partial or invalid policy residue also forbids falling back to the release's original proxy.</summary>
     internal static bool Retained(string root) => new[] { FloorName, CapableName, ClosedName,
         Path.ChangeExtension(CapableName, ".yaml"), Path.ChangeExtension(ClosedName, ".yaml") }
-        .Any(name => Exists(Path.Combine(root, name)));
+        .Any(name => Exists(Path.Combine(root, name))) || HasPlanningStaging(root);
 
     /// <summary>Only a capable forward release may own a deployment after this origin installed its floor.</summary>
     internal static void RequireForwardTarget(string root, Deployment current, ReleaseManifest target)
     {
+        if (HasPlanningFloor(root) && !PlanningIngressPolicy.Supports(target))
+            throw new UsageException("This origin requires a Planning receipt target release.");
         if ((current.IngressOperator is not null || Retained(root)) && !Capable(target))
             throw new UsageException("This origin requires a Trip dispatch v4 target release.");
     }
@@ -40,7 +42,8 @@ internal static class TripDispatchIngress
     internal static string[] RetainedFiles(string root)
     {
         if (!Retained(root)) return [];
-        Check(Path.Combine(root, FloorName), "4\n");
+        var planning = HasPlanningFloor(root);
+        if (!planning) Check(Path.Combine(root, FloorName), "4\n");
         var retained = new List<string> { FloorName };
         foreach (var name in new[] { ClosedName, CapableName })
         {
@@ -55,16 +58,38 @@ internal static class TripDispatchIngress
                 retained.Add(overlay);
             }
         }
+        if (planning)
+        {
+            _ = PlanningOwner(root);
+            retained.Add(PlanningOwnerName);
+            foreach (var mode in PlanningIngressPolicy.Modes)
+                RetainPlanningPolicy(root, mode, retained);
+        }
+        else if (HasPlanningStaging(root))
+            throw new IOException("Incomplete Planning ingress promotion.");
         return retained.ToArray();
     }
 
     /// <summary>Verifies the protected floor before public exposure. Only activation may initialize a new floor.</summary>
     internal static async Task<string?> PrepareAsync(string root, Deployment config, CancellationToken token, bool initialize = true)
     {
-        var capable = config.Release is { } release && Capable(ReleaseStore.Select(root, release).Manifest);
+        var manifest = config.Release is { } release ? ReleaseStore.Select(root, release).Manifest : null;
+        if (HasPlanningFloor(root))
+            return await PreparePlanningAsync(root, config, manifest, token);
+        if (HasPlanningStaging(root))
+            throw new IOException("Interrupted Planning ingress staging requires the target operator.");
+        var capable = manifest is not null && Capable(manifest);
         if (!capable && config.IngressOperator is null && !Retained(root)) return null;
 
         var floor = Path.Combine(root, FloorName);
+        if (manifest is not null && PlanningIngressPolicy.Supports(manifest))
+        {
+            if (!initialize || Retained(root)) throw new IOException("Planning writer requires a completed floor-five promotion.");
+            var bundle = ReleaseStore.Select(root, config.Release!);
+            ReleaseDispatch.RequireExecutable(bundle);
+            await PromotePlanningAsync(root, config, bundle, token);
+            return await PreparePlanningAsync(root, config, manifest, token);
+        }
         if (!initialize || Exists(floor)) Check(floor, "4\n");
         string? policy = null;
         if (config.Mode == "managed")
@@ -101,9 +126,18 @@ internal static class TripDispatchIngress
             var overlay = Path.ChangeExtension(name, ".yaml");
             if (suffix != "," + Path.Combine(root, overlay)) continue;
             var policy = Path.Combine(root, name);
-            Check(Path.Combine(root, FloorName), "4\n");
+            if (!HasPlanningFloor(root)) Check(Path.Combine(root, FloorName), "4\n");
             Check(policy, Render(capable));
             Check(Path.Combine(root, overlay), "services:\n  caddy:\n" + OverlayMount(policy));
+            return true;
+        }
+        foreach (var mode in PlanningIngressPolicy.Modes)
+        {
+            var overlay = Path.Combine(root, mode + ".yaml");
+            if (suffix != "," + overlay) continue;
+            var policy = PlanningPolicyPath(root, mode);
+            if (!IsRetainedConfig(root, policy)) return false;
+            Check(overlay, "services:\n  caddy:\n" + OverlayMount(policy));
             return true;
         }
         return false;
@@ -113,8 +147,9 @@ internal static class TripDispatchIngress
     internal static bool IsRetainedConfig(string root, string? source)
     {
         var capable = source == Path.Combine(root, CapableName);
-        if (!capable && source != Path.Combine(root, ClosedName)) return false;
-        Check(Path.Combine(root, FloorName), "4\n");
+        if (!capable && source != Path.Combine(root, ClosedName))
+            return HasPlanningFloor(root) && IsPlanningConfig(root, source);
+        if (!HasPlanningFloor(root)) Check(Path.Combine(root, FloorName), "4\n");
         Check(source!, Render(capable));
         return true;
     }

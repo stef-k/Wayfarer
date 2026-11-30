@@ -35,7 +35,7 @@ export async function requirePlanningPreflight(account, scopes, current) {
                 request.onsuccess = () => {
                     const structure = request.result?.structure;
                     const holds = [...(structure?.attempts ?? []), ...(structure?.dependents ?? [])];
-                    if (!current() || holds.some(hold => planningEffectsOverlap(effects, hold.footprint.effects))) {
+                    if (!current() || holds.some(hold => !Array.isArray(hold.footprint?.effects) || planningEffectsOverlap(effects, hold.footprint.effects))) {
                         transaction.abort();
                     }
                 };

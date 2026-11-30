@@ -134,6 +134,11 @@ public sealed class Setup(IProcessRunner runner, ITerminal terminal,
         using var operationLock = Lock(root);
         // Recheck after taking the lock: another setup may have completed during preflight/password input.
         if (bundle is not null) TripDispatchIngress.RequireForwardTarget(root, config, bundle.Manifest);
+        if (TripDispatchIngress.PlanningOwner(root) is { } retainedOwner)
+        {
+            ReleaseDispatch.RequireExecutable(ReleaseStore.Select(root, retainedOwner));
+            config = config with { IngressOperator = retainedOwner };
+        }
         if (purged is not null) UninstallPurgeTombstone.Consume(root, purged);
         RequireFreshState(root);
         Stage("Preparing installation files");

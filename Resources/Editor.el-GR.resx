@@ -4852,4 +4852,31 @@
   <data name="Editor.StructurePlaceOrder" xml:space="preserve"><value>Αποθηκευμένη σειρά τοποθεσιών</value></data>
   <data name="Editor.StructureAreaOrder" xml:space="preserve"><value>Αποθηκευμένη σειρά ζωνών</value></data>
   <data name="Editor.StructureCurrentRegion" xml:space="preserve"><value>Τρέχουσα περιοχή</value></data>
+  <data name="Editor.PlanningPreflightHeld" xml:space="preserve">
+    <value>Ελέγξτε στον διακομιστή την προηγούμενη αποθήκευση προγραμματισμού και επιβεβαιώστε το τρέχον Ταξίδι πριν δοκιμάσετε ξανά.</value>
+  </data>
+  <data name="Editor.PlanningLocalStale" xml:space="preserve">
+    <value>Το πρόχειρο ή ο χώρος εργασίας άλλαξε. Ελέγξτε τον τρέχοντα προγραμματισμό στον διακομιστή.</value>
+  </data>
+  <data name="Editor.PlanningHeld" xml:space="preserve">
+    <value>Η αποθήκευση προγραμματισμού δεν επιβεβαιώθηκε. Ελέγξτε τον διακομιστή πριν στείλετε σχετικές αλλαγές.</value>
+  </data>
+  <data name="Editor.PlanningComparisonRequired" xml:space="preserve">
+    <value>Ελέγξτε τον διακομιστή και εξετάστε τον τρέχοντα προγραμματισμό πριν την αποθήκευση.</value>
+  </data>
+  <data name="Editor.PlanningCurrentParent" xml:space="preserve">
+    <value>Τρέχον γονικό στοιχείο · {0}</value>
+  </data>
+  <data name="Editor.PlanningRetainedDraft" xml:space="preserve">
+    <value>Το πρόχειρο προγραμματισμού διατηρήθηκε.</value>
+  </data>
+  <data name="Editor.PlanningAuthoredChanges" xml:space="preserve">
+    <value>Οι δικές σας αλλαγές προγραμματισμού</value>
+  </data>
+  <data name="Editor.PlanningRecovery" xml:space="preserve">
+    <value>Ανάκτηση προγραμματισμού</value>
+  </data>
+  <data name="Editor.PlanningEarlierUnconfirmed" xml:space="preserve">
+    <value>Το αποτέλεσμα του προηγούμενου προγραμματισμού είναι άγνωστο. Το αποσυρμένο αίτημα δεν μπορεί πλέον να αλλάξει τον αποθηκευμένο προγραμματισμό.</value>
+  </data>
 </root>

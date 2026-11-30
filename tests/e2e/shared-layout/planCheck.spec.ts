@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test';
+import { planningIngress, seedPlanning } from './planningIngress';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** One actual-control smoke: partial results, explicit context, dismissal/recheck and saved-version draft choice. */
-test('optional Check plan keeps known findings beside Unknown and never silently saves drafts', async ({ page }, testInfo) => {
+test('optional Check plan keeps known findings beside Unknown and never silently saves drafts', async ({ page, context }, testInfo) => {
   const config = loadSharedLayoutConfig();
   const tripId = process.env.WAYFARER_E2E_TRIP_ID!;
+  await planningIngress(context, tripId);
   await page.setViewportSize({ width: 1440, height: 1100 });
   await page.goto('/Identity/Account/Login');
   await page.getByLabel('Username').fill(config.username);
@@ -13,24 +15,23 @@ test('optional Check plan keeps known findings beside Unknown and never silently
   await page.goto(`/User/Trip/Edit/${tripId}`);
   await expect(page.locator('.trip-editor-workspace')).toBeVisible();
   // Seed only the supervisor's owned graph through protected production saves; interaction itself uses actual controls.
-  const statuses = await page.evaluate(async trip => {
-    const token = (document.querySelector('#trip-editor-antiforgery input[name=__RequestVerificationToken]') as HTMLInputElement).value;
+  const targets = await page.evaluate(async trip => {
     const graph = await (await fetch(`/api/trips/${trip}/editor`)).json();
-    const region = Object.values(graph.regionsById).find((r: any) => !r.isShadow) as any;
-    const place = Object.values(graph.placesById)[0] as any;
-    const period = (start: string, end: string, kind: string, label: string) => ({ format: 1, entries: [{ id: crypto.randomUUID(), kind, label,
-      when: { form: 'period', start: { state: 'known', value: { precision: 'dateTime', local: `2027-03-02T${start}`, zone: 'UTC' } },
-        end: { state: 'known', value: { precision: 'dateTime', local: `2027-03-02T${end}`, zone: 'UTC' } } } }] });
-    const statuses = [];
-    for (const [kind, id, parent, value] of [
-      ['trip', trip, trip, { format: 1, entries: [{ id: crypto.randomUUID(), when: { form: 'at', value: { precision: 'month', local: '2027-03' } } }] }],
-      ['region', region.id, trip, period('10:00', '11:00', 'window', 'Selected context')],
-      ['place', place.id, region.id, period('10:30', '11:30', 'presence', 'Required visit')]
-    ] as const) statuses.push((await fetch(`/api/trips/${trip}/editor/planning/${kind}/${id}`, { method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', RequestVerificationToken: token },
-      body: JSON.stringify({ expected: { parentId: parent, planning: null }, operation: 'set', value }) })).status);
-    return statuses;
+    const region = Object.values(graph.regionsById).find((item: any) => !item.isShadow) as { id: string };
+    const place = Object.values(graph.placesById)[0] as { id: string; regionId: string };
+    return { region, place };
   }, tripId);
+  const period = (start: string, end: string, kind: string, label: string) => ({ format: 1, entries: [{ id: crypto.randomUUID(), kind, label,
+    when: { form: 'period', start: { state: 'known', value: { precision: 'dateTime', local: `2027-03-02T${start}`, zone: 'UTC' } },
+      end: { state: 'known', value: { precision: 'dateTime', local: `2027-03-02T${end}`, zone: 'UTC' } } } }] });
+  const inputs = [
+    { target: { type: 'trip', id: tripId }, parentId: tripId,
+      value: { format: 1, entries: [{ id: crypto.randomUUID(), when: { form: 'at', value: { precision: 'month', local: '2027-03' } } }] } },
+    { target: { type: 'region', id: targets.region.id }, parentId: tripId, value: period('10:00', '11:00', 'window', 'Selected context') },
+    { target: { type: 'place', id: targets.place.id }, parentId: targets.place.regionId, value: period('10:30', '11:30', 'presence', 'Required visit') }
+  ];
+  const statuses = [];
+  for (const input of inputs) statuses.push(await seedPlanning(page, { trip: tripId, ...input }));
   expect(statuses).toEqual([200, 200, 200]);
   await page.reload();
   const check = page.getByRole('region', { name: 'Check plan', exact: true });

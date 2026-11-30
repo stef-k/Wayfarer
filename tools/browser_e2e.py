@@ -66,6 +66,9 @@ def child_environment(inherited, root, profile):
                DataProtection__KeyRingPath=str(root.path / 'keys'),
                CacheSettings__TileCacheDirectory=str(root.path / 'legacy-tiles'),
                CacheSettings__ImageCacheDirectory=str(root.path / 'legacy-images'))
+    if profile == 'shared-layout':
+        # Ingress contract tests drive the trusted HTTPS peer on the supervisor's private listener.
+        env.setdefault('TrustedProxy__Addresses__0', '127.0.0.1')
     # Reusable Chromium remains outside this disposable root (Playwright owns installation).
     env.setdefault('PLAYWRIGHT_BROWSERS_PATH', str(Path.home() / '.cache' / 'ms-playwright')
                    if os.name != 'nt' else str(Path(os.environ['LOCALAPPDATA']) / 'ms-playwright'))

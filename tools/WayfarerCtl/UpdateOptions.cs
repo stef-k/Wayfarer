@@ -2,14 +2,19 @@ namespace WayfarerCtl;
 
 /// <summary>Exact update grammar has no bypass or implicit non-interactive authorization.</summary>
 public sealed record UpdateOptions(string? Bundle = null, bool Plan = false, string? Accept = null,
-    Guid? Resume = null, Guid? Abort = null, Guid? Restore = null, string? PublicVersion = null, bool ReplaceRelease = false)
+    Guid? Resume = null, Guid? Abort = null, Guid? Restore = null, string? PublicVersion = null, bool ReplaceRelease = false, bool PromotePlanning = false)
 {
     public static UpdateOptions Parse(string[] args)
     {
+        if (args is ["--promote-planning", "--bundle", var target, "--plan"])
+        {
+            BackupPolicy.LiteralPath(target);
+            return new(Bundle: target, Plan: true, PromotePlanning: true);
+        }
         if (args is ["--replace-release", .. var replacement])
         {
             var parsed = Parse(replacement);
-            if (!parsed.Plan || parsed.ReplaceRelease) throw new UsageException("Replacement mode is one explicit planning choice only.");
+            if (!parsed.Plan || parsed.ReplaceRelease || parsed.PromotePlanning) throw new UsageException("Replacement mode is one explicit planning choice only.");
             return parsed with { ReplaceRelease = true };
         }
         if (args is ["--plan"]) return new(Plan: true, PublicVersion: "latest");
@@ -32,7 +37,7 @@ public sealed record UpdateOptions(string? Bundle = null, bool Plan = false, str
                 "--restore" => new(Restore: operation),
                 _ => throw new UsageException("Unknown update recovery action.")
             };
-        throw new UsageException("Use update [X.Y.Z] --plan, [--replace-release] --bundle /trusted/bundle --plan, --accept-plan SHA256, or --resume|--abort|--restore OPERATION.");
+        throw new UsageException("Use update [X.Y.Z] --plan, [--replace-release|--promote-planning] --bundle /trusted/bundle --plan, --accept-plan SHA256, or --resume|--abort|--restore OPERATION.");
     }
 
     /// <summary>Candidate execution exists only in explicitly compiled disposable qualification operators.</summary>
@@ -64,6 +69,7 @@ public sealed record UpdateOptions(string? Bundle = null, bool Plan = false, str
             throw new UsageException("Unsupported migration prefix or reference seeding boundary.");
         ReleaseContract.RequireUse(next, ReleaseCommands.OperatorVersion);
         var protocol = Protocol(source, next, replacement);
+        if (PlanningIngressPolicy.Supports(next)) TripDispatchIngress.RequirePlanningOperator(next);
         if (TripDispatchIngress.Capable(next)) TripDispatchIngress.RequireOperator(next);
         if (TripDispatchIngress.Capable(source) && !TripDispatchIngress.Capable(next))
             throw new UsageException("Update would lose the Trip dispatch floor.");
@@ -72,9 +78,22 @@ public sealed record UpdateOptions(string? Bundle = null, bool Plan = false, str
         return boundary;
     }
 
-    /// <summary>The first v4 writer requires a target-owned ordinary receipt. Caddy replacement keeps protocol two.</summary>
+    /// <summary>Both ingress promotions require the target-owned protocol and exact target executable.</summary>
     internal static int Protocol(ReleaseManifest source, ReleaseManifest target, bool replacement) =>
-        replacement ? 2 : TripDispatchIngress.Capable(target) && !TripDispatchIngress.Capable(source) ? 3 : 1;
+        replacement ? 2 : IsPlanningPromotion(source, target) || TripDispatchIngress.Capable(target) && !TripDispatchIngress.Capable(source) ? 3 : 1;
+
+    /// <summary>Floor five starts at the exact declared v4 predecessor and the first Planning release.</summary>
+    internal static bool IsPlanningPromotion(ReleaseManifest source, ReleaseManifest target) =>
+        !PlanningIngressPolicy.Supports(source) && PlanningIngressPolicy.Supports(target);
+
+    /// <summary>Promotion is explicit and independently pinned from the ordinary installed-operator path.</summary>
+    internal static void RequirePlanningBoundary(ReleaseManifest source, ReleaseManifest target, bool promotion, bool replacement)
+    {
+        if (promotion != IsPlanningPromotion(source, target) ||
+            promotion && (replacement || source.Application.CompiledVersion != TripDispatchIngress.MinimumOperator ||
+                target.Application.CompiledVersion != PlanningIngressPolicy.Minimum || !TripDispatchIngress.Capable(source)))
+            throw new UsageException("Planning promotion requires the exact v1.9.23 source and v1.9.24 target with --promote-planning.");
+    }
 
     /// <summary>Exact ownership follows the authorized update protocol, including a retained operator after restore.</summary>
     internal static void RequireOwner(UpdatePlan plan)

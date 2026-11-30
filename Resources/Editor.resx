@@ -4852,4 +4852,31 @@
   <data name="Editor.StructurePlaceOrder" xml:space="preserve"><value>Saved Place order</value></data>
   <data name="Editor.StructureAreaOrder" xml:space="preserve"><value>Saved Area order</value></data>
   <data name="Editor.StructureCurrentRegion" xml:space="preserve"><value>Current Region</value></data>
+  <data name="Editor.PlanningPreflightHeld" xml:space="preserve">
+    <value>Check server for the earlier Planning save and verify your current Trip before trying again.</value>
+  </data>
+  <data name="Editor.PlanningLocalStale" xml:space="preserve">
+    <value>This draft or workspace changed. Check server for current Planning.</value>
+  </data>
+  <data name="Editor.PlanningHeld" xml:space="preserve">
+    <value>Planning save unconfirmed. Check server before sending overlapping changes.</value>
+  </data>
+  <data name="Editor.PlanningComparisonRequired" xml:space="preserve">
+    <value>Check server and review current Planning before saving.</value>
+  </data>
+  <data name="Editor.PlanningCurrentParent" xml:space="preserve">
+    <value>Current parent · {0}</value>
+  </data>
+  <data name="Editor.PlanningRetainedDraft" xml:space="preserve">
+    <value>Planning draft retained.</value>
+  </data>
+  <data name="Editor.PlanningAuthoredChanges" xml:space="preserve">
+    <value>Your Planning changes</value>
+  </data>
+  <data name="Editor.PlanningRecovery" xml:space="preserve">
+    <value>Planning recovery</value>
+  </data>
+  <data name="Editor.PlanningEarlierUnconfirmed" xml:space="preserve">
+    <value>Earlier Planning outcome unknown. The retired request can no longer change saved Planning.</value>
+  </data>
 </root>

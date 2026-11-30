@@ -99,7 +99,8 @@ export function releaseUnsentStructure(scope: Scope, invocation: StructureAttemp
     const custody = state(row);
     custody.attempts = custody.attempts.filter(attempt => {
       if (attempt.permit.operationId !== invocation.permit.operationId || attempt.generation !== invocation.generation ||
-          attempt.key !== invocation.key) return true;
+          attempt.key !== invocation.key || attempt.body !== invocation.body || attempt.permit.proof !== invocation.permit.proof)
+        return true;
       touchPlanning(row, attempt.footprint);
       return false;
     });

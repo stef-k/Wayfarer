@@ -289,7 +289,7 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
   };
   const dispose = () => { mounted = false; monitoring.forEach(stop => stop()); monitoring.clear(); };
   return { open, save, review, adopt, discard, dirty, drafts, diagnostics, reconcileDeleted, status, capturePublication, publishPlanning, isDeleted,
-    dispose, hasChanges: computed(() => Object.values(drafts).some(dirty)) };
+    dispose, partition, hasChanges: computed(() => Object.values(drafts).some(dirty)) };
 };
 
 /** Component injection stays scoped to the mounted owner/Trip workspace. */

@@ -22,7 +22,7 @@ public static class ReleaseDispatch
             tombstone.RequireMatch(root, null);
             owner = tombstone.OperatorOwner;
         }
-        else owner = Deployment.Load(root).OperatorAuthority ?? throw new UsageException("Installation has not adopted a local release.");
+        else owner = TripDispatchIngress.PlanningOwner(root) ?? Deployment.Load(root).OperatorAuthority ?? throw new UsageException("Installation has not adopted a local release.");
         var bundle = ReleaseStore.Select(root, owner);
         ReleaseContract.RequireUse(bundle.Manifest, bundle.Manifest.Operator.Version);
         return bundle;
@@ -33,7 +33,7 @@ public static class ReleaseDispatch
     {
         if (args.Length == 0 || args[0] == "dispatch") throw new UsageException("dispatch requires one ordinary command.");
         var resume = args is ["restore", "--resume" or "--abort", ..];
-        if (args is ["update", "--replace-release", ..])
+        if (args is ["update", "--replace-release" or "--promote-planning", ..])
             throw new UsageException("Invoke replacement planning directly with the trusted target operator; do not dispatch through the installed operator.");
         if (resume && Guid.TryParse(args.ElementAtOrDefault(2), out var restoreOperation))
         {
@@ -73,6 +73,9 @@ public static class ReleaseDispatch
     /// <summary>Use the same retained authority for hosted tests with a protected executable fixture.</summary>
     internal static ReleaseAuthority? CurrentOwner(string root, Deployment config, string? executable)
     {
+        var retained = TripDispatchIngress.PlanningOwner(root);
+        if (retained != null && config.OperatorAuthority != retained)
+            throw new IOException("Deployment does not retain the Planning ingress owner.");
         if (config.OperatorAuthority is not { } owner) return null;
         var bundle = ReleaseStore.Select(root, owner);
         RequireExecutable(bundle, executable);
@@ -95,6 +98,9 @@ public static class ReleaseDispatch
     /// <summary>New receipts cannot be resumed by an unrelated executable, even through a direct invocation.</summary>
     public static void RequireOwner(string root, RestorePlan plan)
     {
+        var retained = TripDispatchIngress.PlanningOwner(root);
+        if (retained != null && plan.OperatorOwner != retained)
+            throw new IOException("Restore cannot change the retained Planning ingress owner.");
         if (plan.OperatorOwner is not { } owner) return; // Existing receipts retain their explicit recovery path.
         var bundle = ReleaseStore.Select(root, owner);
         var schema = plan.FromUpdate is { } operation ? UpdateReceipt.Find(root, operation)?.Plan.UpdateProtocol : 1;

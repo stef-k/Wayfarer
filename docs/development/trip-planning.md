@@ -355,3 +355,22 @@ also project by identity. Stored orders and public freshness remain unchanged.
 Waypoint positions already require a unique complete sequence at the strict read
 boundary. Exact public bytes are compared across private writes without sorting or
 normalizing responses in the assertion.
+
+## Planning receipt recovery
+
+Cookie and bearer clients can use `trip-planning-receipt-1` for Trip, Region,
+Place, Area and Segment. Read the complete value and direct parent from one
+owner snapshot. Issue with POST on the target's `/receipt/operations` route,
+then PATCH `/receipt` with the proof and the exact marked request bytes. Set
+supplies a complete aggregate. Clear omits `value`. Both supply the original
+parent and aggregate, including an explicit null original when appropriate.
+
+Lookup uses GET on the original `/receipt/operations/{operationId}` route
+with the same proof. It can recover the historical result after target
+deletion. Receipt results contain the locked parent and a nullable Planning
+digest. Planning writes preserve Trip freshness and the public projection.
+
+Editor and My Trips Check server records historical evidence and reads a fresh
+owner comparison before cleaning a submitted generation. Later local edits
+keep their own original until explicit adoption. When the owner comparison
+is unavailable, the recovery view exposes only attributed local changes.

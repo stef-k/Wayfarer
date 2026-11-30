@@ -56,11 +56,7 @@ public sealed class Cli(IProcessRunner runner, ITerminal terminal)
             return 0;
         }
         ValidateCommand(args);
-        if (args is ["ingress-policy", var mode])
-        {
-            terminal.Write(TripDispatchIngress.Render(mode == "capable", external: true));
-            return 0;
-        }
+        if (args is ["ingress-policy", var mode]) return RenderIngress(mode);
         if (args[0] == "uninstall") UninstallOptions.Parse(args[1..]).CheckInteraction(terminal.Interactive);
         if (args[0] != "dispatch" && UninstallReceipt.State(root) == UninstallState.Purged)
         {
@@ -147,10 +143,23 @@ public sealed class Cli(IProcessRunner runner, ITerminal terminal)
         return unresolved;
     }
 
+    /// <summary>Prints the exact retained policy for an administrator-operated ingress.</summary>
+    private int RenderIngress(string mode)
+    {
+        terminal.Write((mode switch
+        {
+            "planning" => PlanningIngressPolicy.Render(PlanningIngressPolicy.Capable, external: true),
+            "segment-only" => PlanningIngressPolicy.Render(PlanningIngressPolicy.SegmentOnly, external: true),
+            "planning-closed" => PlanningIngressPolicy.Render(PlanningIngressPolicy.Closed, external: true),
+            _ => TripDispatchIngress.Render(mode == "capable", external: true)
+        }).TrimEnd());
+        return 0;
+    }
+
     /// <summary>Validate all direct argument forms before touching deployment state.</summary>
     public static void ValidateCommand(string[] args)
     {
-        if (args is ["version"] or ["release", "protocol"] or ["help"] or ["ingress-policy", "capable" or "closed"]) return;
+        if (args is ["version"] or ["release", "protocol"] or ["help"] or ["ingress-policy", "capable" or "closed" or "planning" or "segment-only" or "planning-closed"]) return;
         if (args is ["dispatch", ..] && args.Length > 1 && args[1] != "dispatch") { ValidateCommand(args[1..]); return; }
         if (args is ["release", ..]) { ReleaseCommands.Validate(args[1..]); return; }
         if (args is ["update", ..]) { UpdateOptions.Parse(args[1..]); return; }

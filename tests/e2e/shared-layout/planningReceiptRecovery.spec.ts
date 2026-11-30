@@ -58,7 +58,9 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
     await release.promise;
     await request.abort();
   }, { times: 1 });
+  const issuance = page.waitForResponse(response => response.url().endsWith(route + '/operations'), { timeout: 10_000 });
   await form.getByRole('button', { name: 'Save planning', exact: true }).click();
+  expect((await issuance).status()).toBe(200);
   await committed.promise;
   const submitted = await planningCustody(page, trip);
   expect(submitted.attempts).toBe(1);

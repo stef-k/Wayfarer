@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { planningIngress, seedPlanning } from './planningIngress';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** Uses only the supervisor's run-owned authenticated Trip and the actual export/import controls. */
@@ -11,17 +12,13 @@ const login = async (page: Page) => {
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
 };
 
-test('Greek My Trips native review and language switching retain recoverable intent', async ({ page }, testInfo) => {
+test('Greek My Trips native review and language switching retain recoverable intent', async ({ page, context }, testInfo) => {
   const id = process.env.WAYFARER_E2E_TRIP_ID!;
+  await planningIngress(context, id);
   await login(page);
   await page.goto('/User/Trip');
-  const saved = await page.evaluate(async trip => {
-    const token = (document.querySelector('input[name=__RequestVerificationToken]') as HTMLInputElement).value;
-    return (await fetch(`/api/trips/${trip}/editor/planning/trip/${trip}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', RequestVerificationToken: token },
-      body: JSON.stringify({ expected: { parentId: trip, planning: null }, operation: 'set', value: { format: 1, entries: [
-        { id: crypto.randomUUID(), when: { form: 'at', value: { precision: 'month', local: '2027-03' } }, label: 'Spring visit' }
-      ] } }) })).status;
-  }, id);
+  const saved = await seedPlanning(page, { trip: id, target: { type: 'trip', id }, parentId: id,
+    value: { format: 1, entries: [{ id: crypto.randomUUID(), when: { form: 'at', value: { precision: 'month', local: '2027-03' } }, label: 'Spring visit' }] } });
   expect(saved).toBe(200);
   await page.goto(`/User/Trip/View/${id}`);
   const openExport = async () => { await page.locator('#btn-more-actions').click(); await page.locator('#personal-native-export').click(); };

@@ -14,7 +14,7 @@ export async function verifiedPlanningFloor(): Promise<typeof modes[number] | nu
     const reply = await fetch('/.well-known/wayfarer-trip-dispatch', {
       cache: 'no-store', redirect: 'error', credentials: 'omit'
     });
-    if (reply.status !== 200 || reply.redirected || !reply.headers.get('Cache-Control')?.split(',').some(value => value.trim() === 'no-store'))
+    if (reply.status !== 200 || reply.redirected || reply.headers.get('Cache-Control') !== 'no-store')
       return null;
     const mode = await reply.text();
     return modes.find(value => mode === value) ?? null;

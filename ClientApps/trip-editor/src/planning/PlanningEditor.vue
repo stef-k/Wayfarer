@@ -11,7 +11,7 @@ import PlanningAuthoredChanges from './PlanningAuthoredChanges.vue';
 const props = defineProps<{ target: EditorTarget }>();
 const workspace = inject(planningWorkspaceKey, null);
 const draft = shallowRef<PlanningDraft | null>(null);
-watch(() => props.target.identity, () => { draft.value = workspace?.open(props.target) ?? null; }, { immediate: true });
+watch(() => [props.target.identity, workspace?.partition()], () => { draft.value = workspace?.open(props.target) ?? null; }, { immediate: true });
 const summary = computed(() => draft.value?.original?.entries.map(entry => `${entry.label ? `${entry.label}: ` : ''}${describe(entry.when)}`).join('; '));
 // Warn with the previously saved zone and the unchanged civil value.
 const boundLabel = (key: string): string => key === 'start' ? localize('Editor.PlanningStart', 'Start')
@@ -46,7 +46,7 @@ const setForm = async (entry: PlanningEntry, form: PlanningTiming['form']): Prom
 };
 /** An invocation from a former target cannot publish into the reopened form. */
 let invocation = 0;
-watch(() => props.target.identity, () => { invocation++; }, { flush: 'sync' });
+watch(() => [props.target.identity, workspace?.partition()], () => { invocation++; }, { flush: 'sync' });
 onUnmounted(() => { invocation++; });
 const live = () => {
   const selected = invocation;
