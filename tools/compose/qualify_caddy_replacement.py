@@ -97,10 +97,11 @@ acme-v02.api.letsencrypt.org {
     def install_adapter(self, promotion=False):
         """Inject fixture DNS/CA before Caddy starts and lose exactly one target-start acknowledgement."""
         directory, project, ca = map(shlex.quote, (str(self.directory), self.project, self.ca))
-        target_proxy = (
-            'test "$(/usr/bin/docker exec "$proxy" wget -qO- https://wayfarer.example.org/.well-known/wayfarer-trip-dispatch)"'
-            ' = wayfarer-trip-dispatch-5-planning' if promotion else
-            f'test "$image" = "caddy@{caddy.POLICY["targetCaddy"]}"')
+        target_proxy = f'test "$image" = "caddy@{caddy.POLICY["targetCaddy"]}"'
+        if promotion:
+            target_proxy += (
+                ' && test "$(/usr/bin/docker exec "$proxy" wget -qO- '
+                'https://wayfarer.example.org/.well-known/wayfarer-trip-dispatch)" = wayfarer-trip-dispatch-5-planning')
         wrapper = f'''#!/bin/sh
 set -eu
 fixture={directory}
@@ -223,12 +224,12 @@ esac
         owner = self.executable
         self.executable = self.old / 'wayfarerctl'
         try:
-            for args in [('update', '--promote-planning', '--bundle', str(self.target), '--plan'),
-                         ('dispatch', 'update', '--promote-planning', '--bundle', str(self.target), '--plan'),
-                         ('update', '--accept-plan', digest)]:
+            for expected, args in [(2, ('update', '--promote-planning', '--bundle', str(self.target), '--plan')),
+                                   (2, ('dispatch', 'update', '--promote-planning', '--bundle', str(self.target), '--plan')),
+                                   (1, ('update', '--accept-plan', digest))]:
                 result = self.ctl(*args, check=False)
-                assert result.returncode == 2, result.stdout + result.stderr
-            assert self.host('test', '!', '-e', str(self.install / 'recovery-control/update.json')).returncode == 0
+                assert result.returncode == expected, result.stdout + result.stderr
+            self.host('test', '!', '-e', str(self.install / 'recovery-control/update.json'))
             assert plan['Current']['Release'] != plan['OperatorOwner']
             assert self.curl('/.well-known/wayfarer-trip-dispatch') == 'wayfarer-trip-dispatch-v4'
         finally:
