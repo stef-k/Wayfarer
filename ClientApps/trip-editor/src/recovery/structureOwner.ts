@@ -8,7 +8,7 @@ import { dispatchHeader, dispatchVersion, isId } from './structureRoutes';
 export class StructureOwnerUnavailable extends Error {}
 
 /** Reads exact current owner state, rejecting log-in redirects and attributed or incomplete snapshots. */
-export async function readStructureOwner(endpoint: string, account: string, tripId: string, requireSegment = false): Promise<EditorTripState> {
+export async function readStructureOwner(endpoint: string, account: string, tripId: string, requireSegment = false, retireLegacy = true): Promise<EditorTripState> {
   const reply = await fetch(endpoint, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
   if (reply.redirected || [401, 403, 404].includes(reply.status)) throw new StructureOwnerUnavailable();
   const version = reply.headers.get(dispatchHeader);
@@ -22,7 +22,7 @@ export async function readStructureOwner(endpoint: string, account: string, trip
   const state = graph as unknown as EditorTripState;
   if (version === dispatchVersion) {
     if (!validSegmentOwner(state)) throw new Error('Current Segment comparisons are incomplete');
-    await retireEarlierDispatch({ account, tripId });
+    if (retireLegacy) await retireEarlierDispatch({ account, tripId });
   }
   return state;
 }

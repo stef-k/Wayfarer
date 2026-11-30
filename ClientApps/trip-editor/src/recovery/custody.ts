@@ -1,6 +1,8 @@
+import { openCustody } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
 import type { EditorMetadataOriginalValues, EditorTag, EditorTripMetadata } from '../types';
 import type { MetadataDraft } from '../components/metadataDraft';
 import type { Attempt, Evidence, Permit, TerminalState } from './receiptApi';
+import type { PlanningCustody } from './planningDraft';
 import type { StructureCustody } from './structureCustody';
 
 export type SettingsField = keyof EditorMetadataOriginalValues | 'tags' | 'shareProgressEnabled';
@@ -18,6 +20,7 @@ export type Custody = {
   outcomes: Record<string, Settlement>;
   review: SettingsField[];
   structure?: StructureCustody;
+  planning?: PlanningCustody;
 };
 
 type Change<T> = { next: Custody; value: T };
@@ -60,29 +63,6 @@ export async function access<T>(account: string, tripId: string, update: (row: C
   } finally {
     db.close();
   }
-}
-
-/** Upgrades the existing store in one transaction. Existing v1 and v2 records keep their frozen wire identities and generations. */
-function openCustody(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('wayfarer-trip-metadata', 4);
-    let blocked = false;
-    request.onupgradeneeded = event => {
-      if (event.oldVersion !== 0) return;
-      const store = request.result.createObjectStore('drafts', { keyPath: ['account', 'tripId'] });
-      store.createIndex('account', 'account');
-    };
-    request.onsuccess = () => {
-      request.result.onversionchange = () => request.result.close();
-      if (blocked) request.result.close();
-      else resolve(request.result);
-    };
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => {
-      blocked = true;
-      reject(new Error('Trip draft storage is blocked'));
-    };
-  });
 }
 
 /** A stale tab cannot replace or clear another tab's generation. */
@@ -131,7 +111,8 @@ export async function listCustody(account: string): Promise<Custody[]> {
       const query = db.transaction('drafts').objectStore('drafts').index('account').getAll(account);
       query.onsuccess = () => resolve((query.result as Custody[]).filter(row =>
         row.attempts.length > 0 || Object.keys(row.fields).length > 0 ||
-        !!row.structure && (row.structure.attempts.length > 0 || row.structure.dependents.length > 0 ||
+        !!row.planning && (Object.keys(row.planning.drafts).length > 0 || Object.keys(row.planning.outcomes).length > 0) ||
+        !!row.structure && (row.structure.attempts.length > 0 || row.structure.dependents.length > 0 || (row.structure.earlierUnconfirmed?.length ?? 0) > 0 ||
           Object.keys(row.structure.drafts).length > 0)));
       query.onerror = () => reject(query.error);
     });

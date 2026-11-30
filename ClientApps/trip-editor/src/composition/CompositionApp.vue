@@ -9,6 +9,7 @@ import FieldChoices from './FieldChoices.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { confirm, disposeConfirmDialogHost } from '../composables/useConfirmDialog';
 import { CompositionError, compositionApi, editorUrl } from './compositionApi';
+import { checkCompositionPlanning, CompositionPlanningHeld } from './compositionPlanning';
 import { createCompositionState, draftKey, viewKey } from './compositionState';
 import { buildAction, copy, find, foldChildren, newChoice, newReview, regionChildren, reviewAgainstCurrent, sourceSnapshot } from './compositionModel';
 import { displayLabel, tripKind } from './compositionPresentation';
@@ -124,7 +125,16 @@ async function apply(): Promise<void> {
   let action;
   try { action = buildAction(state.workspace, copy(retained)); }
   catch (error) { state.error = error instanceof Error ? error.message : tr('Editor.CompositionReviewYourSelectedFieldsAndDestination', 'Review your selected fields and destination.'); return; }
-  await store.submit(retained, action, frozen => api.apply(props.compositionId, frozen), () => {
+  const { account, compositionId } = props;
+  const trip = state.workspace.tripId;
+  const root = document.getElementById('trip-composition-app');
+  const live = () => !disposed && props.account === account && props.compositionId === compositionId &&
+    root?.isConnected === true && root.dataset.accountId === account && state.workspace?.tripId === trip;
+  await store.submit(retained, action, async frozen => {
+    await checkCompositionPlanning(account, trip, frozen, live);
+    if (!live()) throw new CompositionPlanningHeld();
+    return api.apply(compositionId, frozen);
+  }, () => {
     if (state.view.blockMode) { state.view.block = null; state.view.blockMode = false; return; }
     const selection = state.view.selection;
     if (selection && state.workspace) {

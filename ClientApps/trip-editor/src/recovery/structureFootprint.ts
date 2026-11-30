@@ -27,6 +27,7 @@ export function structureFootprint(route: StructureRoute, request: unknown): Foo
   const leaf = `${target.type}/${target.id}`;
   const effects = new Set<string>();
   switch (kind) {
+    case 'planning-save': effects.add(`planning-${leaf}`); break;
     case 'region-fields': effects.add(leaf); break;
     case 'region-create': effects.add('region-list/*'); break;
     case 'region-order':

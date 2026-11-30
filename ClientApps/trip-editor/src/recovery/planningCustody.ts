@@ -1,0 +1,209 @@
+import { access, CustodyRefusal, readCustody, type Custody } from './custody';
+import { emptyStructure, releaseUnsentStructure } from './structureCustody';
+import { dependentFootprint, footprintsOverlap } from './structureFootprint';
+import { isId, planningContract, structureRoute, type Target } from './structureRoutes';
+import { issueStructure, KnownUnsentStructure, lookupStructure, sendStructure, type StructureDispatch } from './receiptStructure';
+import type { Evidence } from './receiptApi';
+import { detached, equalPlanning, planningKey, type PlanningAttempt, type PlanningBase, type PlanningDraftRecord,
+  type PlanningHistory } from './planningDraft';
+import { planningOverlap, planningState, touchPlanning } from './planningOverlap';
+import { verifiedPlanningFloor, retireLegacyPlanning } from './planningFloor';
+import { readStructureOwner } from './structureOwner';
+import type { EditorTripState } from '../types';
+
+export type PlanningScope = { account: string; tripId: string; endpoint: string; current: () => boolean };
+export type PlanningSlot = { generation: number | undefined; rowGeneration: number };
+export type PlanningComparison = { base: PlanningBase; slot: PlanningSlot; overlap: string };
+export type PlanningRecovery = { row: Custody; comparison: PlanningComparison | null };
+
+const saved = (history: PlanningHistory) => history.state === 'applied' || history.state === 'checkedNoOp';
+export const planningAttempts = (row: Custody, key?: string): PlanningAttempt[] => (row.structure?.attempts ?? [])
+  .filter(attempt => attempt.permit.contract === planningContract && (key === undefined || attempt.key === key));
+
+/** Captures both the selected slot and the row generation if it was empty. */
+export function planningSlot(row: Custody, key: string): PlanningSlot {
+  return { generation: row.planning?.drafts[key]?.generation, rowGeneration: row.generation };
+}
+
+/** Checks the live mounted partition alongside the captured draft slot. */
+function requireSlot(row: Custody, key: string, slot: PlanningSlot, scope: PlanningScope): void {
+  if (!scope.current() || row.account !== scope.account || row.tripId !== scope.tripId ||
+      row.planning?.drafts[key]?.generation !== slot.generation ||
+      slot.generation === undefined && row.generation !== slot.rowGeneration)
+    throw new CustodyRefusal('stale');
+}
+
+/** Writes the exact authored generation, preserving a review requirement across additional typing. */
+export function persistPlanning(scope: PlanningScope, slot: PlanningSlot, input: Omit<PlanningDraftRecord, 'generation'>): Promise<Custody> {
+  const intent = detached(input);
+  const key = planningKey(intent.target);
+  return access(scope.account, scope.tripId, row => {
+    requireSlot(row, key, slot, scope);
+    const drafts = planningState(row).drafts;
+    const prior = drafts[key];
+    if (!prior || !equalPlanning(prior.request, intent.request) || !equalPlanning(prior.authored, intent.authored))
+      drafts[key] = { ...intent, review: prior?.review, generation: ++row.generation };
+    return { next: row, value: row };
+  });
+}
+
+/** Deliberate discard leaves every frozen attempt and history intact. */
+export function discardPlanning(scope: PlanningScope, target: Target, slot: PlanningSlot): Promise<Custody> {
+  return access(scope.account, scope.tripId, row => {
+    const key = planningKey(target);
+    requireSlot(row, key, slot, scope);
+    if (slot.generation !== undefined) {
+      delete planningState(row).drafts[key];
+      row.generation++;
+    }
+    return { next: row, value: row };
+  });
+}
+
+/** Freezes the marked bytes in the existing structure attempts list used by v4 overlap checks. */
+function reservePlanning(scope: PlanningScope, key: string, slot: PlanningSlot, dispatch: StructureDispatch): Promise<PlanningAttempt> {
+  return access(scope.account, scope.tripId, row => {
+    requireSlot(row, key, slot, scope);
+    const draft = row.planning?.drafts[key];
+    if (!draft || draft.review) throw new CustodyRefusal('review');
+    const footprint = dependentFootprint(draft.target, true);
+    const structure = row.structure ??= emptyStructure();
+    if ([...structure.attempts, ...structure.dependents].some(hold => footprintsOverlap(footprint, hold.footprint)))
+      throw new CustodyRefusal('held');
+    const attempt = { ...dispatch, key, generation: draft.generation, footprint, authored: draft.authored };
+    structure.attempts.push(attempt);
+    touchPlanning(row, footprint);
+    return { next: row, value: attempt };
+  });
+}
+
+/** Dispatches only on the completed capable floor and releases only a known-unsent reservation. */
+export async function submitPlanning(scope: PlanningScope, captured: Custody, target: Target, token: string): Promise<void> {
+  const key = planningKey(target);
+  const draft = captured.planning?.drafts[key];
+  if (!draft || draft.review) throw new CustodyRefusal('review');
+  const floor = await verifiedPlanningFloor();
+  if (!scope.current() || !floor) throw new CustodyRefusal('stale');
+  await retireLegacyPlanning(scope);
+  if (floor !== 'wayfarer-trip-dispatch-5-planning') throw new CustodyRefusal('review');
+
+  const route = structureRoute(scope.endpoint, scope.tripId, 'planning-save', target);
+  const dispatch = await issueStructure(route, scope.account, scope.tripId, token, draft.request);
+  const attempt = await reservePlanning(scope, key, planningSlot(captured, key), dispatch);
+  try {
+    const evidence = await sendStructure(scope.endpoint, token, attempt, scope.current);
+    await rememberPlanning(scope, attempt, evidence);
+  } catch (error) {
+    if (error instanceof KnownUnsentStructure) {
+      await releaseUnsentStructure(scope, attempt);
+      throw new CustodyRefusal('stale');
+    }
+    throw new CustodyRefusal('held');
+  }
+}
+
+function matches(a: PlanningAttempt, b: PlanningAttempt): boolean {
+  return a.permit.operationId === b.permit.operationId && a.key === b.key &&
+    a.generation === b.generation && a.body === b.body && a.permit.proof === b.permit.proof;
+}
+
+/** Saves bounded history regardless of whether the reviewed generation still exists. */
+async function rememberPlanning(scope: PlanningScope, attempt: PlanningAttempt, evidence: Evidence): Promise<void> {
+  const state = evidence.state;
+  if (state !== 'applied' && state !== 'checkedNoOp' && state !== 'terminalUnapplied' && state !== 'retired') return;
+  const time = state === 'retired' ? evidence.observedAtUtc : evidence.completedAtUtc;
+  if (typeof time !== 'string') return;
+  await access(scope.account, scope.tripId, row => {
+    const id = attempt.permit.operationId;
+    const outcomes = planningState(row).outcomes;
+    if (!outcomes[id] && planningAttempts(row, attempt.key).some(candidate => matches(candidate, attempt))) {
+      outcomes[id] = { key: attempt.key, generation: attempt.generation, state, time,
+        ...(typeof evidence.code === 'string' ? { code: evidence.code } : {}) };
+      touchPlanning(row, attempt.footprint);
+    }
+    return { next: row, value: undefined };
+  });
+}
+
+/** Checks retained proofs using GET, then binds publication to the slot and overlap observed around the owner read. */
+export async function recoverPlanning(scope: PlanningScope, target: Target, captured: Custody): Promise<PlanningRecovery> {
+  const key = planningKey(target);
+  const slot = planningSlot(captured, key);
+  const initial = await readCustody(scope.account, scope.tripId);
+  requireSlot(initial, key, slot, scope);
+  for (const attempt of planningAttempts(initial, key)) {
+    if (!scope.current()) break;
+    if (initial.planning?.outcomes[attempt.permit.operationId]) continue;
+    const evidence = await lookupStructure(scope.endpoint, attempt).catch(() => null);
+    if (evidence) await rememberPlanning(scope, attempt, evidence);
+  }
+
+  const floor = scope.current() ? await verifiedPlanningFloor() : null;
+  if (floor && scope.current()) await retireLegacyPlanning(scope);
+  const footprint = dependentFootprint(target, true);
+  const { selected, ids, overlap } = await access(scope.account, scope.tripId, before => {
+    requireSlot(before, key, slot, scope);
+    const selected = planningAttempts(initial, key).filter(attempt => before.planning?.outcomes[attempt.permit.operationId]);
+    const ids = new Set(selected.map(attempt => attempt.permit.operationId));
+    return { next: before, value: { selected, ids, overlap: planningOverlap(before, footprint, ids) } };
+  });
+  const current = floor && !overlap.blocked ? await readStructureOwner(scope.endpoint, scope.account, scope.tripId, false, false)
+    .then(graph => ownerPlanningBase(graph, target)).catch(() => null) : null;
+  return access(scope.account, scope.tripId, row => {
+    requireSlot(row, key, slot, scope);
+    const latest = planningOverlap(row, footprint, ids);
+    if (latest.signature !== overlap.signature) return { next: row, value: { row, comparison: null } };
+    const available = latest.blocked ? null : current;
+    settlePlanning(row, key, selected, available);
+    const comparison = available ? { base: available, slot: planningSlot(row, key),
+      overlap: planningOverlap(row, footprint, new Set()).signature } : null;
+    return { next: row, value: { row, comparison } };
+  });
+}
+
+/** Releases only matched terminal holds and retains newer originals until explicitly adopted. */
+function settlePlanning(row: Custody, key: string, selected: PlanningAttempt[], current: PlanningBase | null): void {
+  const planning = planningState(row);
+  const draft = planning.drafts[key];
+  let requireReview = !!draft && (draft.review || !current || !equalPlanning(draft.request.expected, current));
+  if (row.structure) row.structure.attempts = row.structure.attempts.filter(attempt => {
+    if (attempt.permit.contract !== planningContract || !selected.some(candidate => matches(candidate, attempt))) return true;
+    const history = planning.outcomes[attempt.permit.operationId];
+    if (!history) return true;
+    if (current && saved(history) && draft?.generation === attempt.generation) {
+      delete planning.drafts[key];
+      row.generation++;
+    } else requireReview = true;
+    touchPlanning(row, attempt.footprint);
+    return false;
+  });
+  if (requireReview && planning.drafts[key]) planning.drafts[key].review = true;
+}
+
+/** Adoption requires the same scope, draft and overlap as the explicitly reviewed owner comparison. */
+export function adoptPlanning(scope: PlanningScope, target: Target, comparison: PlanningComparison,
+  authored?: PlanningDraftRecord['authored']): Promise<Custody> {
+  return access(scope.account, scope.tripId, row => {
+    const key = planningKey(target);
+    requireSlot(row, key, comparison.slot, scope);
+    const overlap = planningOverlap(row, dependentFootprint(target, true), new Set());
+    const draft = row.planning?.drafts[key];
+    if (overlap.blocked || overlap.signature !== comparison.overlap || !draft)
+      throw new CustodyRefusal('stale');
+    draft.request.expected = detached(comparison.base);
+    if (authored !== undefined) draft.authored = detached(authored);
+    draft.generation = ++row.generation;
+    delete draft.review;
+    return { next: row, value: row };
+  });
+}
+
+/** Extracts the complete typed value and its parent from one qualified owner graph. */
+export function ownerPlanningBase(graph: EditorTripState, target: Target): PlanningBase | null {
+  const { type, id } = target;
+  const entity = type === 'trip' ? graph.metadata : type === 'region' ? graph.regionsById[id]
+    : type === 'place' ? graph.placesById[id] : type === 'area' ? graph.areasById[id] : graph.segmentsById[id];
+  if (entity?.id !== id || !Object.hasOwn(entity, 'planning') || entity.planning === undefined) return null;
+  const parentId = 'regionId' in entity ? entity.regionId : graph.tripId;
+  return isId(parentId) ? { parentId, planning: detached(entity.planning) } : null;
+}

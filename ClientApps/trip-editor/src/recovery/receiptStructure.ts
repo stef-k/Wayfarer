@@ -1,6 +1,6 @@
 import type { Evidence } from './receiptApi';
 import { keysAre, rejectDuplicateMembers } from './receiptV2';
-import { object, utc, validStructureResult } from './receiptStructureResults';
+import { digest, object, utc, validStructureResult } from './receiptStructureResults';
 import { clearRouteHeader, contractOf, isId, segmentContract, structureRoute, type StructureRoute, type Target } from './structureRoutes';
 
 const fields = ['contract', 'subjectId', 'adapter', 'kind', 'tripId', 'target', 'requestDigest', 'operationId', 'executeBeforeUtc'] as const;
@@ -9,7 +9,7 @@ export type StructurePermit = Omit<Record<typeof fields[number], string>, 'targe
 export type StructureDispatch = { permit: StructurePermit; route: StructureRoute; body: string; clearHeader?: string };
 
 const refusals: Readonly<Record<string, number>> = {
-  'mutation-request-invalid': 400, 'region-deletion-request-invalid': 400, 'place-deletion-request-invalid': 400,
+  'planning-request-invalid': 400, 'planning-value-invalid': 400, 'mutation-request-invalid': 400, 'region-deletion-request-invalid': 400, 'place-deletion-request-invalid': 400,
   'mutation-region-protected': 403, 'mutation-operation-forbidden': 403, 'mutation-scope-unavailable': 404,
   'mutation-base-stale': 409, 'mutation-scope-stale': 409, 'mutation-dependency-stale': 409,
   'mutation-contention': 409, 'mutation-review-required': 409, 'region-deletion-preview-stale': 409,
@@ -61,7 +61,7 @@ export async function issueStructure(route: StructureRoute, account: string, tri
     throw new Error('Invalid route clear confirmation.');
   const body = JSON.stringify({ receiptContract: contract, ...payload });
   const digest = await requestDigest(account, tripId, route, body, clearHeader);
-  const response = await fetch(route.path + '/operations', { method: 'POST', credentials: 'same-origin',
+  const response = await fetch(route.path + '/operations', { method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
     headers: headers(token), body: JSON.stringify({ contract, requestDigest: digest }) });
   if (response.status !== 200 || response.redirected) throw new Error('Protected Trip save is unavailable. Keep your draft and reload.');
   const permit = await read(response);
@@ -92,7 +92,7 @@ export async function sendStructure(endpoint: string, token: string, dispatch: S
   const { path, method } = verifyRoute(endpoint, dispatch);
   const requestHeaders: Record<string, string> = { ...headers(token), [header]: dispatch.permit.proof };
   if (dispatch.clearHeader !== undefined) requestHeaders[clearRouteHeader] = dispatch.clearHeader;
-  const init: RequestInit = { method, credentials: 'same-origin', cache: 'no-store', headers: requestHeaders, body: dispatch.body };
+  const init: RequestInit = { method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: requestHeaders, body: dispatch.body };
   if (!current()) throw new KnownUnsentStructure();
   const response = await fetch(path, init);
   return readEvidence(response, dispatch, false);
@@ -102,7 +102,7 @@ export async function sendStructure(endpoint: string, token: string, dispatch: S
 export async function lookupStructure(endpoint: string, dispatch: StructureDispatch): Promise<Evidence> {
   const { path } = verifyRoute(endpoint, dispatch);
   const response = await fetch(`${path}/operations/${dispatch.permit.operationId}`, {
-    credentials: 'same-origin', cache: 'no-store', headers: { [header]: dispatch.permit.proof }
+    credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { [header]: dispatch.permit.proof }
   });
   return readEvidence(response, dispatch, true);
 }
@@ -120,8 +120,7 @@ async function readEvidence(response: Response, dispatch: StructureDispatch, loo
   const retention = utc(value.completedAtUtc) && utc(value.receiptRetainUntilUtc) &&
     Date.parse(value.receiptRetainUntilUtc) - Math.max(Date.parse(value.completedAtUtc), Date.parse(permit.executeBeforeUtc)) >= 30 * 86400000;
   if ((state === 'applied' || state === 'checkedNoOp') && response.status === 200 && historicalOutcome === state &&
-      futureEffects === false && retention && keysAre(value, [...terminal, 'updatedAtUtc', 'result']) &&
-      utc(value.updatedAtUtc) && validStructureResult(value.result, route, JSON.parse(body), dispatch.clearHeader)) return { ...value, state };
+      futureEffects === false && retention && qualifiedResult(value, terminal, route, JSON.parse(body), dispatch.clearHeader)) return { ...value, state };
   if (state === 'terminalUnapplied' && historicalOutcome === 'unapplied' && futureEffects === false && retention &&
       typeof code === 'string' && allowedRefusal(route, code) && Object.hasOwn(refusals, code) && (lookup || response.status === refusals[code]) &&
       keysAre(value, [...terminal, 'code'])) return { ...value, state };
@@ -129,10 +128,24 @@ async function readEvidence(response: Response, dispatch: StructureDispatch, loo
   throw new Error('Trip save evidence is unavailable. Use Check server.');
 }
 
-/** Restricts Segment history to the refusal grammar supported by each operation. */
+/** Planning success carries only the locked parent and a nullable digest. */
+function qualifiedResult(value: Record<string, unknown>, terminal: string[], route: StructureRoute,
+  request: unknown, clearHeader?: string): boolean {
+  if (route.kind !== 'planning-save')
+    return keysAre(value, [...terminal, 'updatedAtUtc', 'result']) && utc(value.updatedAtUtc) &&
+      object(request) && validStructureResult(value.result, route, request, clearHeader);
+  const result = value.result;
+  return keysAre(value, [...terminal, 'result']) && object(result) && keysAre(result, ['parentId', 'planningDigest']) &&
+    object(request) && object(request.expected) && isId(result.parentId) && result.parentId === request.expected.parentId &&
+    (request.operation === 'set' ? digest(result.planningDigest) : request.operation === 'clear' && result.planningDigest === null);
+}
+
+/** Restricts typed history to the refusal grammar supported by each operation. */
 function allowedRefusal(route: StructureRoute, code: string): boolean {
+  if (route.kind === 'planning-save') return ['planning-request-invalid', 'planning-value-invalid', 'mutation-request-invalid',
+    'mutation-scope-unavailable', 'mutation-scope-stale', 'mutation-base-stale', 'mutation-contention'].includes(code);
   if (contractOf(route) !== segmentContract)
-    return !/^(segment-|route-proposal-)/u.test(code);
+    return !/^(segment-|route-proposal-|planning-)/u.test(code);
   if (['mutation-request-invalid', 'mutation-scope-unavailable', 'mutation-base-stale',
     'mutation-dependency-stale', 'mutation-contention'].includes(code)) return true;
   if (route.kind === 'segment-delete') return code === 'segment-deletion-preview-stale';

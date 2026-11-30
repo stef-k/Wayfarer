@@ -207,3 +207,46 @@ for (const [payload, status] of [
     await importer.upload(file); assert.equal(importer.state.uncertain, true);
     await importer.createCopy(); assert.equal(observed.calls.length, 1);
 });
+
+/** The same confirmed file crosses the readonly Planning preflight before any session marker. */
+test('replacement blocked by Planning preserves review; a deliberate retry retains the dispatched marker on reload', async () => {
+    const { tripCustodyFixture } = await import('./tripCustodyFixture.mjs');
+    const db = tripCustodyFixture();
+    globalThis.indexedDB = db.indexedDB;
+    const storage = store();
+    const owner = 'owner';
+    const key = `wayfarer:native-import-pending:${owner}`;
+    const seed = attempts => db.seed({ account: owner, tripId: id, structure: { attempts, dependents: [] } });
+    seed([{ footprint: { effects: [`planning-spot/unrelated`, `planning-trip/${id}`] } }]);
+    const { importer, observed } = mount((url, init, n) => {
+        if (n === 1) return duplicate();
+        if (n === 2) return review();
+        assert.match(storage.getItem(key), /^pending:/);
+        throw new Error('dispatched reply lost');
+    }, { storage, owner, scopeCurrent: () => true });
+    await importer.upload(file);
+    await importer.update();
+    importer.choose('trip/root', 'use');
+    const captured = importer.state.review;
+    await importer.apply();
+    assert.equal(observed.calls.length, 2);
+    assert.equal(storage.getItem(key), undefined);
+    assert.equal(importer.state.file, file);
+    assert.equal(importer.state.review, captured);
+    assert.equal(importer.state.choices.get('trip/root'), 'use');
+    assert.equal(db.writes, 0);
+
+    seed([]);
+    assert.equal(observed.calls.length, 2);
+    await importer.apply();
+    assert.equal(observed.calls.length, 3);
+    const marker = storage.getItem(key);
+    assert.match(marker, /^pending:/);
+    const restored = mount(() => duplicate(), { storage, owner, scopeCurrent: () => true });
+    await restored.importer.upload(file);
+    assert.equal(restored.importer.state.uncertain, true);
+    assert.equal(storage.getItem(key), marker);
+    assert.equal(restored.observed.calls.length, 0);
+    assert.equal(db.writes, 0);
+    assert.equal(db.transactions, 2);
+});

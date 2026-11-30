@@ -2,7 +2,8 @@ import { access, CustodyRefusal, readCustody, requireGeneration, type Custody } 
 import type { Evidence, TerminalState } from './receiptApi';
 import { lookupStructure, type StructureDispatch } from './receiptStructure';
 import { footprintsOverlap, structureFootprint, type Footprint } from './structureFootprint';
-import { segmentContract, type StructureRoute } from './structureRoutes';
+import { planningReviewHeld, touchPlanning } from './planningOverlap';
+import { planningContract, segmentContract, type StructureRoute } from './structureRoutes';
 import { object } from './receiptStructureResults';
 import type { EditorTripState } from '../types';
 
@@ -85,7 +86,9 @@ export function reserveStructure(view: Custody, key: string, frozen: StructureDi
     const footprint = structureFootprint(route, draft.payload);
     if (possible(custody).some(prior => footprintsOverlap(footprint, prior))) throw new CustodyRefusal('held');
     const attempt = { ...frozen, key, generation: draft.generation, footprint };
+    if (planningReviewHeld(row, footprint)) throw new CustodyRefusal('review');
     custody.attempts.push(attempt);
+    touchPlanning(row, footprint);
     return { next: row, value: attempt };
   });
 }
@@ -94,8 +97,12 @@ export function reserveStructure(view: Custody, key: string, frozen: StructureDi
 export function releaseUnsentStructure(scope: Scope, invocation: StructureAttempt): Promise<void> {
   return access(scope.account, scope.tripId, row => {
     const custody = state(row);
-    custody.attempts = custody.attempts.filter(attempt => attempt.permit.operationId !== invocation.permit.operationId
-      || attempt.generation !== invocation.generation || attempt.key !== invocation.key);
+    custody.attempts = custody.attempts.filter(attempt => {
+      if (attempt.permit.operationId !== invocation.permit.operationId || attempt.generation !== invocation.generation ||
+          attempt.key !== invocation.key) return true;
+      touchPlanning(row, attempt.footprint);
+      return false;
+    });
     return { next: row, value: undefined };
   });
 }
@@ -104,9 +111,11 @@ export function releaseUnsentStructure(scope: Scope, invocation: StructureAttemp
 export function retireEarlierDispatch(scope: Scope): Promise<void> {
   return access(scope.account, scope.tripId, row => {
     const custody = state(row);
-    const earlier = custody.dependents.filter(attempt => (attempt.version ?? 3) === 3);
-    custody.dependents = custody.dependents.filter(attempt => attempt.version === 4);
+    const earlier = custody.dependents.filter(attempt => (attempt.version ?? 3) === 3 &&
+      !attempt.footprint.effects.some(effect => effect.startsWith('planning-')));
+    custody.dependents = custody.dependents.filter(attempt => !earlier.includes(attempt));
     if (earlier.length) {
+      earlier.forEach(attempt => touchPlanning(row, attempt.footprint));
       custody.earlierUnconfirmed = [...(custody.earlierUnconfirmed ?? []),
         ...earlier.map(attempt => ({ ...attempt, version: 3 as const }))];
       for (const draft of Object.values(custody.drafts)) {
@@ -124,7 +133,9 @@ export function reserveDependent(scope: Scope, reservation: DependentReservation
     if (!scopeCurrent() || row.account !== scope.account || row.tripId !== scope.tripId) throw new CustodyRefusal('stale');
     const custody = state(row);
     if (possible(custody).some(prior => footprintsOverlap(reservation.footprint, prior))) throw new CustodyRefusal('held');
+    if (planningReviewHeld(row, reservation.footprint)) throw new CustodyRefusal('review');
     custody.dependents.push(reservation);
+    touchPlanning(row, reservation.footprint);
     return { next: row, value: undefined };
   });
 }
@@ -133,7 +144,11 @@ export function reserveDependent(scope: Scope, reservation: DependentReservation
 export function releaseDependent(scope: Scope, id: string): Promise<void> {
   return access(scope.account, scope.tripId, row => {
     const custody = state(row);
-    custody.dependents = custody.dependents.filter(item => item.id !== id);
+    custody.dependents = custody.dependents.filter(item => {
+      if (item.id !== id) return true;
+      touchPlanning(row, item.footprint);
+      return false;
+    });
     return { next: row, value: undefined };
   });
 }
@@ -143,9 +158,11 @@ export function rememberStructure(scope: Scope, attempt: StructureAttempt, evide
   return access(scope.account, scope.tripId, row => {
     const custody = state(row);
     const id = attempt.permit.operationId;
-    if (!Object.hasOwn(custody.outcomes, id) && terminal(evidence) &&
-        custody.attempts.some(candidate => candidate.permit.operationId === id))
+    if (attempt.permit.contract !== planningContract && !Object.hasOwn(custody.outcomes, id) && terminal(evidence) &&
+        custody.attempts.some(candidate => candidate.permit.operationId === id)) {
       custody.outcomes[id] = evidence;
+      touchPlanning(row, attempt.footprint);
+    }
     return { next: row, value: row };
   });
 }
@@ -153,7 +170,7 @@ export function rememberStructure(scope: Scope, attempt: StructureAttempt, evide
 /** Reads only the version-bound historical attempt routes. */
 export async function observeStructure(row: Custody, endpoint: string): Promise<Custody> {
   for (const attempt of row.structure?.attempts ?? []) {
-    if (row.structure?.outcomes[attempt.permit.operationId]) continue;
+    if (attempt.permit.contract === planningContract || row.structure?.outcomes[attempt.permit.operationId]) continue;
     const evidence = await lookupStructure(endpoint, attempt).catch(() => null);
     if (evidence) row = await rememberStructure(row, attempt, evidence);
   }
@@ -169,7 +186,7 @@ export function settleStructure(view: Custody, graph: EditorTripState, scopeCurr
     custody.attempts = custody.attempts.filter(attempt => {
       const id = attempt.permit.operationId;
       const result = view.structure?.outcomes[id];
-      if (!result) return true;
+      if (attempt.permit.contract === planningContract || !result) return true;
       const saved = result.state === 'applied' || result.state === 'checkedNoOp';
       const draft = custody.drafts[attempt.key];
       if (saved && createdTargetUnavailable(attempt, result, graph)) return true;
@@ -178,6 +195,7 @@ export function settleStructure(view: Custody, graph: EditorTripState, scopeCurr
         else draft.review = true;
         row.generation++;
       }
+      touchPlanning(row, attempt.footprint);
       return false;
     });
     return { next: row, value: row };

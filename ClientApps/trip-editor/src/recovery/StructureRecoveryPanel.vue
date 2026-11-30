@@ -7,7 +7,7 @@ import { discardStructure, emptyStructure, observeStructure, settleStructure, ta
 import { legacyRegionHold, legacyRegionHoldKey, structureCustodyChanged, structureCustodyChannel, structureOwnerLost } from './structureMutation';
 import { readStructureOwner, StructureOwnerUnavailable } from './structureOwner';
 import { object } from './receiptStructureResults';
-import { isId, segmentContract } from './structureRoutes';
+import { isId, planningContract, segmentContract } from './structureRoutes';
 import type { EditorTripState } from '../types';
 import type { Evidence, TerminalState } from './receiptApi';
 
@@ -21,7 +21,10 @@ const busy = ref(false);
 let mounted = true;
 let custodyChannel: BroadcastChannel | null = null;
 
-const custody = computed(() => row.value?.structure ?? emptyStructure());
+const custody = computed(() => {
+  const state = row.value?.structure ?? emptyStructure();
+  return { ...state, attempts: state.attempts.filter(attempt => attempt.permit.contract !== planningContract) };
+});
 const histories = computed(() => Object.entries(custody.value.outcomes)
   .filter(([id]) => custody.value.attempts.some(attempt => attempt.permit.operationId === id) || graph.value !== null));
 /** Drops stale display state immediately when the containing page changes owner or Trip. */

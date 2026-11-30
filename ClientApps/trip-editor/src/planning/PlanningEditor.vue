@@ -1,14 +1,12 @@
 <script setup lang="ts">
-import { locale, message as localize, number } from '../../../../wwwroot/js/localization/messages.js';
-import { computed, inject, ref, shallowRef, watch } from 'vue';
+import { message as localize, number } from '../../../../wwwroot/js/localization/messages.js';
+import { computed, inject, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { EditorTarget } from '../composables/useEditorSurface';
 import { confirm } from '../composables/useConfirmDialog';
 import { planningWorkspaceKey, type PlanningDraft } from './planningState';
 import { describePlanningTiming as describe, planningFormText, type PlanningEntry, type PlanningTiming } from './planningTypes';
 import PlanningValueInput from './PlanningValueInput.vue';
-
-const deletedTargetName = (kind: string): string => locale === 'en-US' ? kind : localize(
-  `Editor.Entity${kind[0].toUpperCase()}${kind.slice(1)}`, kind);
+import PlanningAuthoredChanges from './PlanningAuthoredChanges.vue';
 
 const props = defineProps<{ target: EditorTarget }>();
 const workspace = inject(planningWorkspaceKey, null);
@@ -46,40 +44,58 @@ const setForm = async (entry: PlanningEntry, form: PlanningTiming['form']): Prom
     confirmLabel: localize('Editor.PlanningChangeTiming', 'Change timing'), cancelLabel: localize('Editor.PlanningKeepTiming', 'Keep timing'), variant: 'warning' })) return;
   entry.when = form === 'at' ? { form, value: { precision: 'date', local: '' } } : { form };
 };
-const review = async (): Promise<void> => {
-  if (!draft.value || !workspace) return;
-  if (!await confirm({ title: localize('Editor.PlanningReviewQuestion', 'Review current comparison?'),
-    message: localize('Editor.PlanningReviewExplain', 'Load current owner planning as the new comparison while keeping your complete draft. Saving afterward replaces that entire aggregate.'),
-    confirmLabel: localize('Editor.PlanningUseComparison', 'Use current comparison'), cancelLabel: localize('Editor.PlanningKeepComparison', 'Keep original comparison'), variant: 'warning' })) return;
-  try { await workspace.review(draft.value); reviewError.value = null; }
-  catch { reviewError.value = localize('Editor.PlanningReviewUnavailable', 'Current planning could not be loaded. Keep the draft and try Review current comparison again.'); }
-};
-/** Deleted-target drafts remain individually recoverable; unresolved attempts cannot be discarded. */
-const discardDeletedPlanning = async (draft: PlanningDraft): Promise<void> => {
-  if (draft.pending || draft.uncertain) return;
-  if (await confirm({ title: localize('Editor.PlanningDiscardDeletedQuestion', 'Discard deleted target planning?'),
-    message: localize('Editor.PlanningDiscardDeletedExplain', 'Discard only this retained Planning draft? Copy its contents first if you need them. Other drafts stay.'),
-    confirmLabel: localize('Editor.PlanningDiscardDraft', 'Discard this draft'), cancelLabel: localize('Editor.PlanningKeepDraft', 'Keep draft'), variant: 'warning' })) workspace?.discardDeleted(draft);
+/** An invocation from a former target cannot publish into the reopened form. */
+let invocation = 0;
+watch(() => props.target.identity, () => { invocation++; }, { flush: 'sync' });
+onUnmounted(() => { invocation++; });
+const live = () => {
+  const selected = invocation;
+  return () => selected === invocation;
 };
 
+const review = async (): Promise<void> => {
+  if (!draft.value || !workspace) return;
+  const current = live();
+  const selected = draft.value;
+  reviewError.value = null;
+  try { await workspace.review(selected, current); }
+  catch {
+    if (current()) {
+      selected.restricted = true;
+      selected.comparison = undefined;
+      reviewError.value = localize('Editor.PlanningReviewUnavailable', 'Current planning could not be loaded. Keep the draft and check server again.');
+    }
+  }
+};
+
+const adopt = () => {
+  if (draft.value && workspace) void workspace.adopt(draft.value, live());
+};
+
+const save = () => {
+  if (draft.value && workspace) void workspace.save(draft.value, live());
+};
+
+const discard = async (): Promise<void> => {
+  const selected = draft.value;
+  if (!selected || !workspace) return;
+  const current = live();
+  if (await confirm({ title: localize('Editor.PlanningDiscardDeletedQuestion', 'Discard retained Planning?'),
+    message: localize('Editor.PlanningDiscardDeletedExplain', 'Discard this local Planning draft?'),
+    confirmLabel: localize('Editor.PlanningDiscardDraft', 'Discard this draft'), cancelLabel: localize('Editor.PlanningKeepDraft', 'Keep draft'), variant: 'warning' }))
+    await workspace.discard(selected, current);
+};
 // Keep known rejection text visible while editing; the workspace owns drafts across remounts.
 watch(() => props.target.identity, () => { reviewError.value = null; });
 </script>
 
 <template>
-  <section v-for="draft in workspace?.deletedDrafts.value" :key="`${draft.kind}/${draft.id}`" class="trip-editor-panel" :aria-label="localize('Editor.DeletedTargetPlanningRecovery', 'Deleted target Planning recovery')">
-    <p role="status">{{ localize('Editor.PlanningDeletedCopy', 'This {0} was deleted. Its Planning draft is retained below for copying.', deletedTargetName(draft.kind)) }}
-      {{ draft.pending || draft.uncertain ? localize('Editor.PlanningDeletedUnconfirmed', 'The earlier save may still finish; its outcome remains unconfirmed.')
-        : draft.confirmed ? localize('Editor.PlanningDeletedConfirmed', 'The earlier Planning save succeeded; this target remains deleted.') : '' }}
-      {{ !draft.pending && !draft.uncertain ? localize('Editor.PlanningDiscardWhenDone', 'Discard this recovery when you no longer need it.') : '' }}</p>
-    <label>{{ localize('Editor.PlanningRetainedLabel', 'Retained Planning ({0})', draft.id) }}
-      <textarea readonly :value="JSON.stringify(draft.entries, null, 2)"></textarea>
-    </label>
-    <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="draft.pending || draft.uncertain" @click="discardDeletedPlanning(draft)">{{ localize("Editor.DiscardThisPlanningDraft", "Discard this Planning draft") }}</button>
-  </section>
-
   <details v-if="draft" class="trip-editor-panel" data-planning>
-    <summary>{{ localize("Editor.Planning", "Planning") }} <span v-if="summary">· {{ summary }}</span></summary>
+    <summary>{{ localize("Editor.Planning", "Planning") }} <span v-if="summary && !draft.restricted">· {{ summary }}</span></summary>
+    <p v-if="draft.error" role="alert">{{ draft.error }}</p>
+    <p v-if="reviewError" role="alert">{{ reviewError }}</p>
+    <PlanningAuthoredChanges v-if="draft.restricted && workspace?.dirty(draft)" :changes="draft.authored" />
+    <template v-if="draft.loaded && !draft.restricted">
     <p>{{ localize("Editor.SavePlanningSavesOnlyThisObjectS", "Save Planning saves only this object’s Planning. Trip settings, Notes and routes use their own save actions.") }}</p>
     <p v-for="message in workspace?.diagnostics(target)" :key="message" role="status">{{ message }} {{ localize("Editor.StoredPlanningIsRetainedReviewExplicitlyBefore", "Stored planning is retained; review explicitly before changing it.") }}</p>
     <p v-if="draft.error" role="alert">{{ draft.error }}</p>
@@ -119,7 +135,14 @@ watch(() => props.target.identity, () => { reviewError.value = null; });
       <button type="button" class="btn btn-outline-danger btn-sm" @click="draft.entries.splice(index, 1)">{{ localize("Editor.RemoveEntry", "Remove entry") }}</button>
     </fieldset>
     <button type="button" class="btn btn-outline-light btn-sm" :disabled="draft.entries.length >= 128" @click="add">{{ draft.entries.length ? localize('Editor.PlanningAddAnother', 'Add another date') : localize('Editor.PlanningAddDate', 'Add date') }}</button>
-    <button type="button" class="btn btn-primary btn-sm" :disabled="draft.pending || draft.uncertain || !workspace?.dirty(draft)" @click="workspace?.save(draft)">{{ localize("Editor.SavePlanning", "Save planning") }}</button>
-    <button v-if="draft.error && !draft.uncertain" type="button" class="btn btn-outline-secondary btn-sm" @click="review">{{ localize("Editor.ReviewCurrentComparison", "Review current comparison") }}</button>
+    <button type="button" class="btn btn-primary btn-sm" :disabled="draft.pending || draft.uncertain || draft.needsReview || !workspace?.dirty(draft)" @click="save">{{ localize("Editor.SavePlanning", "Save planning") }}</button>
+    </template>
+    <button v-if="draft.slot?.generation !== undefined || draft.uncertain" type="button" class="btn btn-outline-secondary btn-sm" :disabled="draft.pending" @click="review">{{ localize('Editor.CheckServer', 'Check server') }}</button>
+    <div v-if="draft.needsReview && draft.comparison">
+      <p>{{ localize('Editor.PlanningCurrentParent', 'Current parent · {0}', draft.comparison.base.parentId) }}</p>
+      <pre class="text-wrap">{{ JSON.stringify(draft.comparison.base.planning, null, 2) }}</pre>
+      <button type="button" @click="adopt">{{ localize('Editor.PlanningUseComparison', 'Use current comparison') }}</button>
+    </div>
+    <button v-if="draft.slot?.generation !== undefined" type="button" class="btn btn-outline-secondary btn-sm" :disabled="draft.pending" @click="discard">{{ localize('Editor.PlanningDiscardDraft', 'Discard this draft') }}</button>
   </details>
 </template>

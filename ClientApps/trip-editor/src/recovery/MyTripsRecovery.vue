@@ -7,6 +7,7 @@ import { receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata
 import { custodyMessage } from './useMetadataCustody';
 import ReceiptComparison from './ReceiptComparison.vue';
 import StructureRecoveryPanel from './StructureRecoveryPanel.vue';
+import PlanningRecoveryPanel from './PlanningRecoveryPanel.vue';
 import { legacyRegionHoldKey } from './structureMutation';
 import { isId } from './structureRoutes';
 
@@ -75,6 +76,7 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
       <ReceiptComparison v-if="entry.current" :current="entry.current" :fields="entry.row.review"
         :disabled="!!busy" @adopt="field => adopt(entry, field)" />
       <StructureRecoveryPanel :account="account" :trip-id="entry.row.tripId" :endpoint="endpoint(entry.row.tripId)" standalone />
+      <PlanningRecoveryPanel :account="account" :trip-id="entry.row.tripId" :endpoint="endpoint(entry.row.tripId)" standalone />
       <button v-if="entry.row.attempts.length || Object.keys(entry.row.fields).length" class="btn btn-outline-secondary btn-sm me-2" type="button" :disabled="!!busy" @click="recover(entry.row.tripId)">
         {{ localize('Editor.ReceiptRecover', 'Recover Trip save') }}
       </button>
