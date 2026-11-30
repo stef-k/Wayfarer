@@ -27,7 +27,7 @@ namespace Wayfarer.Tests.Controllers;
 
 /// <summary>Real routed PostgreSQL planning authority, isolation, protected writes and writer preservation.</summary>
 [Collection(PostgresImportTestCollection.Name)]
-public sealed class PlanningPostgresTests(PostgresImportTestFixture fixture) : TestBase
+public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixture) : TestBase
 {
     private readonly TestLogProvider logs = new();
 
@@ -225,15 +225,19 @@ public sealed class PlanningPostgresTests(PostgresImportTestFixture fixture) : T
         var plan = Plan();
         var request = new { expected = new { parentId = region.Id, planning = (object?)null }, operation = "set", value = plan };
         IdentityRouteHost.UseTripDispatchV4(client);
-        using var csrf = await client.PatchAsJsonAsync($"{path}/planning/place/{place.Id}", request);
+        using var retired = await client.PatchAsJsonAsync($"{path}/planning/place/{place.Id}", request);
+        Assert.Equal(HttpStatusCode.Conflict, retired.StatusCode);
+        using var csrf = await client.PostAsJsonAsync($"{path}/planning/place/{place.Id}/receipt/operations", new { });
         Assert.Equal(HttpStatusCode.BadRequest, csrf.StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Wayfarer-Verified-Trip-Ingress");
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "5");
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
         var previewPath = $"{path}/regions/{region.Id}/deletion-preview?contract={TripMetadataIdentity.StructureVersion}";
         using var preview = await client.PostAsJsonAsync(previewPath, new { places = "keep", areas = "keep" });
         Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
         var original = (await preview.Content.ReadFromJsonAsync<RegionDeletionPreviewDto>())!;
-        using var saved = await client.PatchAsJsonAsync($"{path}/planning/place/{place.Id}", request);
-        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        using var saved = await SendPlanningAsync(client, trip, true, "place", place.Id, request);
+        await ReadPlanningReceiptAsync(saved, HttpStatusCode.OK, "applied");
 
         Task<HttpResponseMessage> DeleteRegionAsync(string confirmationToken) =>
             TripMetadataReceiptHttp.DispatchRegionDeletionAsync(client, trip.UserId, trip.Id, region.Id,
@@ -262,7 +266,7 @@ public sealed class PlanningPostgresTests(PostgresImportTestFixture fixture) : T
     private static async Task DeleteAreaWithPlanningConsentAsync(HttpClient client, Trip trip, Area area, PlanningAggregate plan)
     {
         var path = $"/api/trips/{trip.Id}/editor";
-        using var areaPlan = await client.PatchAsJsonAsync($"{path}/planning/area/{area.Id}",
+        using var areaPlan = await SendPlanningAsync(client, trip, true, "area", area.Id,
             new { expected = new { parentId = area.RegionId, planning = (object?)null }, operation = "set", value = plan });
         Assert.Equal(HttpStatusCode.OK, areaPlan.StatusCode);
         var areaPath = $"{path}/areas/{area.Id}";

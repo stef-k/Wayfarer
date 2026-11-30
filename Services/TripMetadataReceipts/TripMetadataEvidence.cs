@@ -14,6 +14,8 @@ internal sealed record TripMetadataIdentity(string Contract, string SubjectId, s
     internal const string Version2 = "trip-metadata-receipt-2";
     internal const string StructureVersion = Models.Dtos.TripStructureOwnerSnapshot.Contract;
     internal const string SegmentVersion = "trip-segment-receipt-1";
+    internal const string PlanningVersion = "trip-planning-receipt-1";
+    internal const string PlanningKind = "planning-save";
     internal const string OperationKind = "metadata";
     internal const string ProofHeader = "X-Wayfarer-Trip-Attempt";
 

@@ -71,6 +71,6 @@ public partial class TripsController
         var routes = new TripStructureReceiptRoutes(Request, _dbContext, user.Id, false,
             (_, ct) => authority.RevalidateMutationAsync(HttpContext, user.Id, ct));
         return await routes.DispatchAsync(tripId, target, kind, method, operationId, apply,
-            kind == "place-create" || kind.StartsWith("segment-", StringComparison.Ordinal) ? null : () => _warmupScheduler.ScheduleWarmupAsync(tripId), token, serializable);
+            kind is "place-create" or TripMetadataIdentity.PlanningKind || kind.StartsWith("segment-", StringComparison.Ordinal) ? null : () => _warmupScheduler.ScheduleWarmupAsync(tripId), token, serializable);
     }
 }

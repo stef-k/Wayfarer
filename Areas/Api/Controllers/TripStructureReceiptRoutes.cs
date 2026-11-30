@@ -21,9 +21,10 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
         try
         {
             if (tripId == Guid.Empty || target.Id == Guid.Empty || operationId == Guid.Empty) throw TripStructureBodies.Invalid();
+            var planning = kind == TripMetadataIdentity.PlanningKind;
             var segment = kind.StartsWith("segment-", StringComparison.Ordinal);
-            var clearHeader = segment ? ReadClearHeader(kind == "segment-save" && request.Method == writeMethod) : null;
-            if (segment) RequireCanonicalRoute(tripId, target.Id, operationId);
+            var clearHeader = segment || planning ? ReadClearHeader(kind == "segment-save" && request.Method == writeMethod) : null;
+            if (segment || planning) RequireCanonicalRoute(tripId, target.Id, operationId);
             var proofs = request.HttpContext.RequestServices.GetRequiredService<TripMetadataProofs>();
             var operations = new TripMetadataOperations(db, proofs, subject, web, credential, kind, target);
             if (operationId is { } id)
@@ -36,10 +37,12 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
                 return new OkObjectResult(await operations.LookupAsync(tripId, id, ReadProof(), token));
             }
 
-            var body = await ReadBodyAsync(token);
+            var body = await ReadBodyAsync(token, planning ? 262144 : null);
+            if (planning) _ = TripStructureBodies.ReadObject(body);
             if (writeMethod != request.Method || request.Path.Value!.TrimEnd('/').EndsWith("/operations", StringComparison.OrdinalIgnoreCase))
             {
-                _ = TripStructureBodies.ReadObject(body);
+                if (!planning) _ = TripStructureBodies.ReadObject(body);
+                if (planning && request.Headers.ContainsKey(TripMetadataIdentity.ProofHeader)) throw TripStructureBodies.Invalid();
                 using var input = new MemoryStream(body);
                 return new OkObjectResult(await operations.IssueAsync(tripId, input, token,
                     requireEligibility: ct => TripStructureEligibility.RequireAsync(db, subject, tripId, target, kind, web, ct)));
@@ -92,7 +95,7 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
     }
 
     /// <summary>Requires an unencoded JSON request with no effect-bearing query alternatives.</summary>
-    private async Task<byte[]> ReadBodyAsync(CancellationToken token)
+    private async Task<byte[]> ReadBodyAsync(CancellationToken token, int? limit = null)
     {
         if (request.QueryString.HasValue || request.Headers.ContainsKey("Content-Encoding")
             || !MediaTypeHeaderValue.TryParse(request.ContentType, out var content)
@@ -103,6 +106,13 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
             throw TripStructureBodies.Invalid();
 
         using var stream = new MemoryStream();
+        if (limit is { } length)
+        {
+            var bytes = new byte[length + 1];
+            var read = await request.Body.ReadAtLeastAsync(bytes, bytes.Length, false, token);
+            if (read > length) throw TripStructureBodies.Invalid();
+            return bytes[..read];
+        }
         await request.Body.CopyToAsync(stream, token);
         return stream.ToArray();
     }
@@ -134,6 +144,8 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
     private string ReadProof()
     {
         var values = request.Headers[TripMetadataIdentity.ProofHeader];
-        return values.Count == 1 && values[0] is { Length: > 0 and <= 4096 } proof ? proof : throw TripStructureBodies.Invalid();
+        return values.Count == 1 && values[0] is { Length: > 0 and <= 4096 } proof
+            && !proof.AsSpan().ContainsAnyExcept("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+            ? proof : throw TripStructureBodies.Invalid();
     }
 }

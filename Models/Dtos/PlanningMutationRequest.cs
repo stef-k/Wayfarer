@@ -13,17 +13,35 @@ internal sealed record PlanningMutationRequest(Guid ParentId, PlanningAggregate?
         try
         {
             using var document = await JsonDocument.ParseAsync(body, new JsonDocumentOptions { MaxDepth = 16 }, token);
-            var fields = PlaceStructuralRequest.Fields(document.RootElement, "expected", "operation", "value");
-            var expected = PlaceStructuralRequest.Fields(fields.GetValueOrDefault("expected"), "parentId", "planning");
-            if (expected.Count != 2 || !expected["parentId"].TryGetGuid(out var parent) || parent == Guid.Empty) throw Invalid();
-            var original = expected["planning"].ValueKind == JsonValueKind.Null ? null : PlanningCodec.Read(expected["planning"].GetRawText());
-            var operation = fields.GetValueOrDefault("operation").GetString();
-            if (operation == "clear" && !fields.ContainsKey("value")) return new(parent, original, null);
-            if (operation != "set" || !fields.TryGetValue("value", out var value) || value.ValueKind != JsonValueKind.Object) throw Invalid();
-            return new(parent, original, PlanningCodec.Read(value.GetRawText()));
+            return Parse(document.RootElement);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException)
         { throw Invalid(); }
+    }
+
+    /// <summary>Applies the Planning parser and depth limit to the body after removal of the receipt marker.</summary>
+    internal static PlanningMutationRequest Read(JsonElement payload)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payload.GetRawText(), new JsonDocumentOptions { MaxDepth = 16 });
+            return Parse(document.RootElement);
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException)
+        { throw Invalid(); }
+    }
+
+    /// <summary>Binds the original and desired values consistently for both Planning routes.</summary>
+    private static PlanningMutationRequest Parse(JsonElement payload)
+    {
+        var fields = PlaceStructuralRequest.Fields(payload, "expected", "operation", "value");
+        var expected = PlaceStructuralRequest.Fields(fields.GetValueOrDefault("expected"), "parentId", "planning");
+        if (expected.Count != 2 || !expected["parentId"].TryGetGuid(out var parent) || parent == Guid.Empty) throw Invalid();
+        var original = expected["planning"].ValueKind == JsonValueKind.Null ? null : PlanningCodec.Read(expected["planning"].GetRawText());
+        var operation = fields.GetValueOrDefault("operation").GetString();
+        if (operation == "clear" && !fields.ContainsKey("value")) return new(parent, original, null);
+        if (operation != "set" || !fields.TryGetValue("value", out var value) || value.ValueKind != JsonValueKind.Object) throw Invalid();
+        return new(parent, original, PlanningCodec.Read(value.GetRawText()));
     }
 
     /// <summary>Safe known-unapplied error, without submitted or current private content.</summary>
