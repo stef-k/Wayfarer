@@ -388,9 +388,16 @@ public sealed partial class RegionConditionalPostgresTests
             "canonical" => ("region", graph.DestinationId!.Value, graph.TripId),
             _ => ("region", graph.SourceId, graph.TripId)
         };
-        IdentityRouteHost.UseTripDispatchV4(web);
-        using var saved = await web.PatchAsJsonAsync($"/api/trips/{graph.TripId}/editor/planning/{kind}/{id}", new { expected = new { parentId = parent, planning = (object?)null }, operation = "set", value = plan });
-        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        web.DefaultRequestHeaders.Add("X-Test-Peer", "192.0.2.10");
+        web.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "5");
+        var planningRoute = $"/api/trips/{graph.TripId}/editor/planning/{kind}/{id}/receipt";
+        var identity = new TripMetadataIdentity(TripMetadataIdentity.PlanningVersion, graph.UserId, "web",
+            TripMetadataIdentity.PlanningKind, graph.TripId, "", Guid.Empty, default) { Target = new(kind, id) };
+        var payload = new { expected = new { parentId = parent, planning = (object?)null }, operation = "set", value = plan };
+        var operation = await TripMetadataReceiptHttp.PrepareCorrelatedAsync(web, identity, HttpMethod.Patch, planningRoute,
+            JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
+        using var saved = await operation.Send();
+        await TripMetadataReceiptHttp.EvidenceAsync(saved, operation.Permit, "applied");
         using var reordered = await DispatchRegionOrderAsync(web, graph.UserId, graph.TripId, true, request);
         Assert.Equal(scope == "region" ? HttpStatusCode.Conflict : HttpStatusCode.OK, reordered.StatusCode);
     }

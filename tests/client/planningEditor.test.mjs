@@ -196,7 +196,7 @@ test('owner loss invalidates a pending Planning recovery and preserves local cus
   const owner = graphWith(original);
   const authored = [{ action: 'clear' }];
   const request = { expected: { parentId: parent, planning: original }, operation: 'clear' };
-  const draft = { target: placeTarget, generation: 1, request: request, authored, review: true };
+  const draft = { target: placeTarget, generation: 1, request, authored, review: true };
   const proof = permit({ contract, requestDigest: digest }, placeTarget);
   const history = { key, generation: 1, state: 'applied', time: '2026-11-30T10:00:00Z' };
   const attempt = { key, generation: 1, permit: proof, body: JSON.stringify(draft.request), authored,

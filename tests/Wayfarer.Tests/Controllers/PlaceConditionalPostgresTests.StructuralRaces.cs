@@ -294,6 +294,7 @@ public sealed partial class PlaceConditionalPostgresTests
         await using var verify = fixture.CreateContext();
         Assert.Equal(15, (await verify.Places.FindAsync(place.Id))!.Location!.Y);
     }
+
     /// <summary>Both proof-bound Planning adapters correlate request and value refusals without writing domain data.</summary>
     [PostgresTheory]
     [InlineData(false, true, "planning-request-invalid")]
