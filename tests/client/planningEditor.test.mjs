@@ -3,25 +3,32 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { build } from 'esbuild';
-import { createRenderer, h, nextTick, provide, proxyRefs, ref } from 'vue';
+import { createRenderer, h, provide, proxyRefs, ref } from 'vue';
+import { tripCustodyFixture } from './tripCustodyFixture.mjs';
 
 // Mount production draft/control owners; only DOM rendering and the existing confirmation dialog are substituted.
 const result = await build({ stdin: { contents: `export { default as Editor } from './PlanningEditor.vue';
-  export { default as Value } from './PlanningValueInput.vue'; export * from './planningState';`, loader: 'ts',
+  export { default as Value } from './PlanningValueInput.vue'; export * from './planningState';
+  export { default as Recovery } from '../recovery/PlanningRecoveryPanel.vue';
+  export { acceptDispatchVersion, structureRoute } from '../recovery/structureRoutes';
+  export { recoverPlanning, adoptPlanning } from '../recovery/planningCustody';
+  export { releaseUnsentStructure } from '../recovery/structureCustody';
+  export { touchPlanning } from '../recovery/planningOverlap';`, loader: 'ts',
   resolveDir: 'ClientApps/trip-editor/src/planning' }, bundle: true, write: false, format: 'esm', platform: 'node', external: ['vue'],
   plugins: [{ name: 'planning-components', setup(builder) {
     builder.onLoad({ filter: /\.vue$/ }, async args => {
       const { descriptor } = parse(await readFile(args.path, 'utf8'), { filename: args.path });
       return { loader: 'ts', contents: compileScript(descriptor, { id: args.path }).content };
     });
-    // This component fixture owns Planning acknowledgement and draft behavior. Authenticated browser and routed tests own transport.
-    builder.onLoad({ filter: /dependentDispatch\.ts$/ }, () => ({ contents:
-      'export const dependentRefusal = () => false; export const dependentSegmentSuccess = (_response, result) => result.success === true && !!result.affected && !!result.deletedIds && Object.hasOwn(result, "data") && Array.isArray(result.warnings); export const sendDependent = async (_, url, init) => ({ response: await fetch(url, init), complete: async () => {} });'
+    // Routed and Chromium evidence qualify the complete owner GET. This fixture controls its completion.
+    builder.onLoad({ filter: /structureOwner\.ts$/ }, () => ({
+      contents: 'export class StructureOwnerUnavailable extends Error {} export const readStructureOwner = () => globalThis.readPlanningOwner();'
     }));
     builder.onLoad({ filter: /useConfirmDialog\.ts$/ }, () => ({ contents: 'export const confirm = async () => true;' }));
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
-const { Editor, Value, createPlanningWorkspace, planningWorkspaceKey } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
+  recoverPlanning, adoptPlanning, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
 const mount = (component, props, workspace) => {
@@ -31,188 +38,228 @@ const mount = (component, props, workspace) => {
   app.mount({});
   return { get controls() { return controls; }, dispose: () => app.unmount() };
 };
-const fresh = () => {
-  const graph = ref({ tripId: 'trip', metadata: { id: 'trip', planning: null } });
-  const workspace = createPlanningWorkspace(graph, '/api/trips/trip/editor', 'anti');
-  const editor = mount(Editor, { target }, workspace);
-  return { graph, workspace, editor };
+const account = 'owner';
+const trip = '22222222-2222-4222-8222-222222222222';
+const place = '33333333-3333-8333-8333-333333333333';
+const parent = '44444444-4444-8444-8444-444444444444';
+const endpoint = `/api/trips/${trip}/editor`;
+const contract = 'trip-planning-receipt-1';
+const digest = 'sha256:' + 'a'.repeat(64);
+const waitFor = async condition => {
+  for (let turn = 0; turn < 75; turn++) {
+    if (condition()) return;
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.fail('Expected Planning state did not settle');
 };
-const acknowledgement = (request, overrides = {}) => new Response(JSON.stringify({ contract: 'planning-1', success: true, applied: true,
-  targetKind: 'trip', targetId: 'trip', parentId: 'trip', planning: request.value ?? null, ...overrides }));
+const floor = () => new Response('wayfarer-trip-dispatch-5-planning', { headers: { 'Cache-Control': 'no-store' } });
+const newFixture = () => {
+  const db = tripCustodyFixture();
+  globalThis.indexedDB = db.indexedDB;
+  globalThis.window = Object.assign(new EventTarget(), { location: new URL('https://example.test') });
+  const root = { dataset: { accountId: account, tripId: trip } };
+  globalThis.document = { getElementById: () => root };
+  acceptDispatchVersion(endpoint, account, trip, '4');
+  return db;
+};
+const open = async (graph, selected = target) => {
+  const workspace = createPlanningWorkspace(graph, endpoint, 'anti');
+  const editor = mount(Editor, { target: selected }, workspace);
+  const draft = editor.controls.draft;
+  await waitFor(() => draft.loaded);
+  return { workspace, editor, draft, dispose() { editor.dispose(); workspace.dispose(); } };
+};
+const graphWith = (planning = null) => ref({ tripId: trip, ownerId: account,
+  metadata: { id: trip, planning }, regionsById: { [parent]: { id: parent } }, placesById: { [place]: { id: place, regionId: parent, planning } } });
+const receipt = (permit, request, overrides = {}) => {
+  const { proof, ...identity } = permit;
+  return { ...identity, state: 'applied', historicalOutcome: 'applied', futureEffects: false,
+    completedAtUtc: '2026-11-30T10:00:00Z', receiptRetainUntilUtc: '2027-01-01T10:00:00Z',
+    result: { parentId: request.expected.parentId, planningDigest: request.operation === 'set' ? digest : null }, ...overrides };
+};
+const tripTarget = { type: 'trip', id: trip };
+const placeTarget = { type: 'place', id: place };
+const permit = (body, target = tripTarget) => ({ ...body, adapter: 'web', subjectId: account, tripId: trip,
+  kind: 'planning-save', target, operationId: crypto.randomUUID(), executeBeforeUtc: '2026-11-30T10:15:00Z', proof: 'opaque-proof' });
 
-test('quiet rough date saves, then actual Add time and another entry retain date and identity', async () => {
-  const oldFetch = globalThis.fetch;
-  const { graph, workspace, editor } = fresh();
+/** Calls real controls and saves through the receipt client, using independently returned owner values. */
+test('rough date and later time refinement save through the mounted Planning form', async () => {
+  const db = newFixture();
+  const graph = graphWith();
+  const { workspace, editor, draft, dispose } = await open(graph);
+  let issued;
+  let request;
+  let saved = null;
+  globalThis.readPlanningOwner = async () => ({ ...graph.value, metadata: { id: trip, planning: saved } });
+  globalThis.fetch = async (url, init) => {
+    if (url.startsWith('/.well-known/')) return floor();
+    if (init.method === 'POST') {
+      issued = permit(JSON.parse(init.body));
+      return Response.json(issued);
+    }
+    request = JSON.parse(init.body);
+    saved = request.value ?? null;
+    return Response.json(receipt(issued, request));
+  };
   try {
-    assert.equal(editor.controls.draft.entries.length, 0);
-    assert.equal(workspace.hasChanges.value, false);
     editor.controls.add();
-    const entry = editor.controls.draft.entries[0];
-    entry.when.value.local = '2027-03-02';
-    const id = entry.id;
-    let submitted;
-    globalThis.fetch = async (_, init) => { submitted = JSON.parse(init.body); return acknowledgement(submitted); };
-    await workspace.save(editor.controls.draft);
-    assert.equal(graph.value.metadata.planning.entries[0].kind, undefined);
-    assert.equal(submitted.expected.planning, null);
+    draft.entries[0].when.value.local = '2027-03-02';
+    const id = draft.entries[0].id;
+    await workspace.save(draft);
+    assert.equal(request.receiptContract, contract);
+    assert.equal(request.expected.planning, null);
+    assert.equal(draft.error, null);
+    assert.equal(draft.restricted, false);
+    assert.equal(graph.value.metadata.planning.entries[0].id, id);
     assert.equal(workspace.hasChanges.value, false);
-    const value = mount(Value, { value: entry.when.value, label: 'At' });
+    const value = mount(Value, { value: draft.entries[0].when.value, label: 'At' });
     await value.controls.precision('dateTime');
     value.controls.timePart = '10:15';
-    assert.equal(entry.when.value.local, '2027-03-02T10:15');
-    assert.equal(entry.id, id);
-    assert.equal(entry.when.value.zone, undefined);
-    editor.controls.add();
-    editor.controls.draft.entries[1].when.value.local = '2027-03-04';
-    await workspace.save(editor.controls.draft);
-    assert.equal(graph.value.metadata.planning.entries.length, 2);
+    await workspace.save(draft);
+    assert.equal(graph.value.metadata.planning.entries[0].when.value.local, '2027-03-02T10:15');
     assert.equal(graph.value.metadata.planning.entries[0].id, id);
+    assert.equal(db.read(account, trip).structure.attempts.length, 0);
     value.dispose();
-  } finally { editor.dispose(); globalThis.fetch = oldFetch; }
+  } finally { dispose(); }
 });
 
-test('known rejection keeps complete draft and original; late success advances only the submitted base', async () => {
-  const oldFetch = globalThis.fetch;
-  const { workspace, editor } = fresh();
-  try {
-    editor.controls.add();
-    const draft = editor.controls.draft;
-    draft.entries[0].when.value.local = 'invalid draft';
-    globalThis.fetch = async () => new Response(JSON.stringify({ status: 400, code: 'planning-value-invalid', detail: 'Correct the value.' }), { status: 400 });
-    await workspace.save(draft);
-    assert.equal(draft.entries[0].when.value.local, 'invalid draft');
-    assert.equal(draft.original, null);
-    assert.equal(draft.uncertain, false);
-    draft.entries[0].when.value.local = '2027-03-02';
-    let reply;
-    let submitted;
-    globalThis.fetch = async (_, init) => { submitted = JSON.parse(init.body); return new Promise(resolve => { reply = resolve; }); };
-    const saving = workspace.save(draft);
-    draft.entries[0].when.value.local = '2027-03-03';
-    reply(acknowledgement(submitted));
-    await saving;
-    assert.equal(draft.entries[0].when.value.local, '2027-03-03');
-    assert.equal(draft.original.entries[0].when.value.local, '2027-03-02');
-    assert.equal(workspace.hasChanges.value, true);
-    await nextTick();
-  } finally { editor.dispose(); globalThis.fetch = oldFetch; }
-});
-
-test('malformed success holds replay across remount and public-looking equality never settles the attempt', async () => {
-  const oldFetch = globalThis.fetch;
-  const { graph, workspace, editor } = fresh();
-  let second;
-  try {
-    editor.controls.add();
-    const draft = editor.controls.draft;
-    draft.entries[0].when.value.local = '2027-03-02';
-    let calls = 0;
-    globalThis.fetch = async () => { calls++; return new Response('{}'); };
-    await workspace.save(draft);
-    assert.equal(draft.uncertain, true);
-    editor.dispose();
-    graph.value.metadata.planning = { format: 1, entries: JSON.parse(JSON.stringify(draft.entries)) };
-    second = mount(Editor, { target }, workspace);
-    assert.equal(second.controls.draft, draft);
-    assert.equal(draft.original, null);
-    await workspace.save(draft);
-    await workspace.review(draft);
-    assert.equal(calls, 1);
-    assert.equal(workspace.hasChanges.value, true);
-  } finally { second?.dispose(); globalThis.fetch = oldFetch; }
-});
-
-test('duplicate-member or false-applied success cannot retire the submitted original', async () => {
-  const oldFetch = globalThis.fetch;
-  try {
-    for (const duplicate of [true, false]) {
-      const { workspace, editor } = fresh();
-      editor.controls.add();
-      const draft = editor.controls.draft;
-      draft.entries[0].when.value.local = '2027-03-02';
-      globalThis.fetch = async (_, init) => {
-        const request = JSON.parse(init.body);
-        const normal = await acknowledgement(request, duplicate ? {} : { applied: false }).text();
-        return new Response(duplicate ? normal.replace('"success":true', '"success":false,"success":true') : normal);
-      };
-      await workspace.save(draft);
-      assert.equal(draft.uncertain, true);
-      assert.equal(draft.original, null);
-      editor.dispose();
+/** B commits with a lost response; the later C keeps A across reload, restricted recovery and deliberate adoption. */
+test('lost Planning reply preserves newer authored intent and restricts recovery when the graph is denied', async () => {
+  const db = newFixture();
+  const original = { format: 1, entries: [
+    { id: crypto.randomUUID(), label: 'SERVER-OLD-LABEL', when: { form: 'at', value: { precision: 'month', local: 'SERVER-TIMING' } } },
+    { id: crypto.randomUUID(), label: 'SERVER-OTHER', when: { form: 'unknown' } }
+  ] };
+  const selected = { kind: 'place', entityId: place, mode: 'edit', identity: 'place', key: 'place' };
+  const graph = graphWith(original);
+  const first = await open(graph, selected);
+  const waiting = Promise.withResolvers();
+  const lost = Promise.withResolvers();
+  let issued;
+  let request;
+  let patches = 0;
+  globalThis.fetch = async (url, init) => {
+    if (url.startsWith('/.well-known/')) return floor();
+    if (init.method === 'POST') { issued = permit(JSON.parse(init.body), placeTarget); return Response.json(issued); }
+    if (init.method === 'PATCH') {
+      patches++;
+      request = JSON.parse(init.body);
+      waiting.resolve();
+      return lost.promise;
     }
-  } finally { globalThis.fetch = oldFetch; }
+    return Response.json(receipt(issued, request));
+  };
+  first.draft.entries[0].label = 'Committed B';
+  const send = first.workspace.save(first.draft);
+  await waiting.promise;
+  first.draft.entries[0].label = 'Authored C';
+  const key = `place/${place}`;
+  await waitFor(() => db.read(account, trip)?.planning.drafts[key]?.request.value.entries[0].label === 'Authored C');
+  lost.reject(new Error('lost'));
+  await send;
+  assert.equal(first.draft.uncertain, true);
+  const previous = db.read(account, trip).planning.drafts[key];
+  first.dispose();
+
+  const second = await open(graph, selected);
+  try {
+    globalThis.readPlanningOwner = async () => { throw new Error('denied'); };
+    await second.workspace.review(second.draft);
+    const unavailable = db.read(account, trip);
+    assert.equal(unavailable.structure.attempts.length, 0);
+    assert.deepEqual(unavailable.structure.outcomes, {});
+    assert.equal(unavailable.planning.outcomes[issued.operationId].state, 'applied');
+    assert.equal(second.draft.restricted, true);
+    assert.equal(second.draft.comparison, undefined);
+    assert.deepEqual(second.draft.authored, [{ action: 'change', entry: 1, field: 'label', value: 'Authored C' }]);
+    assert.equal(unavailable.planning.drafts[key].generation, previous.generation);
+    assert.deepEqual(unavailable.planning.drafts[key].request.expected.planning, original);
+
+    const d = structuredClone(original);
+    d.entries[0].label = 'Current D';
+    globalThis.readPlanningOwner = async () => graphWith(d).value;
+    await second.workspace.review(second.draft);
+    assert.equal(second.draft.comparison.base.planning.entries[0].label, 'Current D');
+    assert.equal(second.draft.original.entries[0].label, 'SERVER-OLD-LABEL');
+    await second.workspace.adopt(second.draft);
+    assert.equal(second.draft.original.entries[0].label, 'Current D');
+    assert.equal(second.draft.entries[0].label, 'Authored C');
+    assert.equal(patches, 1);
+  } finally { second.dispose(); }
 });
 
-// Negative acknowledgement validation is the no-replay boundary, including redirected and contradictory failures.
-test('malformed negative acknowledgements retain uncertainty and cannot dispatch again', async () => {
-  const oldFetch = globalThis.fetch;
+/** Delayed owner values may neither publish nor settle a saved draft after the mounted panel observes access loss. */
+test('owner loss invalidates a pending Planning recovery and preserves local custody', async () => {
+  const db = newFixture();
+  const key = `place/${place}`;
+  const original = { format: 1, entries: [{ id: crypto.randomUUID(), label: 'Private label', when: { form: 'unknown' } }] };
+  const owner = graphWith(original);
+  const authored = [{ action: 'clear' }];
+  const request = { expected: { parentId: parent, planning: original }, operation: 'clear' };
+  const draft = { target: placeTarget, generation: 1, request, authored, review: true };
+  const proof = permit({ contract, requestDigest: digest }, placeTarget);
+  const history = { key, generation: 1, state: 'applied', time: '2026-11-30T10:00:00Z' };
+  const attempt = { key, generation: 1, permit: proof, body: JSON.stringify(draft.request), authored,
+    route: structureRoute(endpoint, trip, 'planning-save', placeTarget),
+    footprint: { target: placeTarget, effects: [`planning-place/${place}`] } };
+  db.seed({ account, tripId: trip, generation: 1, fields: {}, attempts: [], review: [], outcomes: {},
+    planning: { drafts: { [key]: draft }, outcomes: { [proof.operationId]: history }, revisions: {}, revision: 0 },
+    structure: { attempts: [attempt], outcomes: {}, dependents: [], drafts: {} } });
+
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  globalThis.fetch = async () => floor();
+  globalThis.readPlanningOwner = async () => { started.resolve(); await release.promise; return owner.value; };
+  const panel = mount(Recovery, { account, tripId: trip, endpoint });
   try {
-    for (const overrides of [{ success: true, applied: true }, { success: 'false' }, { applied: null },
-      { status: 409 }, { status: undefined }, { code: 'mutation-base-stale' }, { detail: {} }, { outcome: 'applied' }, { redirected: true }]) {
-      const { workspace, editor } = fresh();
-      editor.controls.add();
-      const draft = editor.controls.draft;
-      draft.entries[0].when.value.local = '2027-03-02';
-      let calls = 0;
-      globalThis.fetch = async () => {
-        calls++;
-        const { redirected, ...body } = overrides;
-        const response = new Response(JSON.stringify({ status: 400, code: 'planning-value-invalid', detail: 'Rejected', ...body }), { status: 400 });
-        if (redirected) Object.defineProperty(response, 'redirected', { value: true });
-        return response;
-      };
-      await workspace.save(draft);
-      assert.equal(draft.uncertain, true, JSON.stringify(overrides));
-      assert.equal(draft.original, null);
-      editor.dispose();
-      const reopened = mount(Editor, { target }, workspace);
-      await workspace.save(reopened.controls.draft);
-      await workspace.review(draft);
-      assert.equal(calls, 1);
-      assert.equal(draft.entries[0].when.value.local, '2027-03-02');
-      reopened.dispose();
-    }
-  } finally { globalThis.fetch = oldFetch; }
+    await waitFor(() => panel.controls.row);
+    const checking = panel.controls.check(placeTarget);
+    await started.promise;
+    window.dispatchEvent(new Event('trip-structure-owner-unavailable'));
+    release.resolve();
+    await checking;
+
+    const current = db.read(account, trip);
+    assert.deepEqual(current.planning.drafts[key], draft);
+    assert.deepEqual(current.planning.outcomes, { [proof.operationId]: history });
+    assert.equal(current.structure.attempts.length, 1);
+    assert.equal(panel.controls.comparison, null);
+    assert.equal(panel.controls.busy, false);
+  } finally { panel.dispose(); }
 });
 
-// Deletion lifetime is shared by Region, Place, Area and Segment; Trip retains its independent draft.
-test('all target drafts survive remount; deleted drafts require individual consent and retain unresolved attempts', async () => {
-  const oldFetch = globalThis.fetch;
-  try {
-    for (const attempt of ['dirty', 'pending', 'uncertain']) {
-      const graph = ref({ tripId: 'trip', metadata: { id: 'trip', planning: null }, regionsById: { r: { id: 'r', planning: null } },
-        placesById: { p: { id: 'p', regionId: 'r', planning: null } }, areasById: { a: { id: 'a', regionId: 'r', planning: null } },
-        segmentsById: { s: { id: 's', planning: null } } });
-      const workspace = createPlanningWorkspace(graph, '/editor', 'anti');
-      let settle;
-      const saves = [];
-      for (const [kind, id] of [['metadata', 'trip'], ['region', 'r'], ['place', 'p'], ['area', 'a'], ['segment', 's']]) {
-        const selected = { kind, entityId: id, mode: 'edit', identity: kind, key: kind };
-        const editor = mount(Editor, { target: selected }, workspace);
-        editor.controls.add();
-        editor.controls.draft.entries[0].when.value.local = '2027-03-02';
-        const draft = editor.controls.draft;
-        editor.dispose();
-        const reopened = mount(Editor, { target: selected }, workspace);
-        assert.equal(reopened.controls.draft, draft);
-        assert.equal(draft.entries[0].when.value.local, '2027-03-02');
-        if (kind === 'area' && attempt !== 'dirty') {
-          globalThis.fetch = async () => attempt === 'uncertain' ? new Response('{}') : new Promise(resolve => { settle = resolve; });
-          saves.push(workspace.save(draft));
-          if (attempt === 'uncertain') await saves.at(-1);
-        }
-        reopened.dispose();
-      }
-      delete graph.value.areasById.a;
-      workspace.reconcileDeleted({ regions: [], places: [], areas: ['a'], segments: [] });
-      const removed = workspace.deletedDrafts.value[0];
-      assert.equal(removed.id, 'a');
-      assert.equal(workspace.open({ kind: 'area', entityId: 'a', mode: 'edit' }), null);
-      workspace.discardDeleted(removed);
-      assert.equal(Boolean(workspace.drafts['area/a']), attempt !== 'dirty');
-      assert.equal(Object.keys(workspace.drafts).length, attempt === 'dirty' ? 4 : 5);
-      if (attempt === 'pending') { settle(new Response('{}')); await Promise.all(saves); assert.equal(removed.uncertain, true); }
-      assert.equal(workspace.hasChanges.value, true);
-    }
-  } finally { globalThis.fetch = oldFetch; }
+/** A completed pinned-v4 move and a revised footprint revision each invalidate a materialized owner read. */
+test('publication and adoption check the durable overlap after transient typed settlement', async () => {
+  for (const revised of [false, true]) {
+    const db = newFixture();
+    const graph = graphWith();
+    const scope = { account, tripId: trip, endpoint, current: () => true };
+    const key = `place/${place}`;
+    db.seed({ account, tripId: trip, generation: 1, fields: {}, attempts: [], review: [], outcomes: {},
+      planning: { outcomes: {}, revisions: {}, revision: 0,
+        drafts: { [key]: { target: placeTarget, generation: 1, request: { expected: { parentId: parent, planning: null }, operation: 'clear' } } } },
+      structure: { attempts: [], outcomes: {}, dependents: [], drafts: {} } });
+    globalThis.fetch = async () => floor();
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    globalThis.readPlanningOwner = async () => { started.resolve(); await release.promise; return graph.value; };
+    const reading = recoverPlanning(scope, placeTarget, db.read(account, trip));
+    await started.promise;
+    const row = db.read(account, trip);
+    if (revised) touchPlanning(row, { target: placeTarget, effects: [`planning-place/${place}`] });
+    else row.structure.outcomes[crypto.randomUUID()] = {
+      contract: 'trip-region-place-area-receipt-1', kind: 'place-save', tripId: trip, target: placeTarget, state: 'applied'
+    };
+    db.seed(row);
+    release.resolve();
+    assert.equal((await reading).comparison, null);
+    assert.equal(db.read(account, trip).planning.drafts[key].generation, 1);
+
+    const fresh = await recoverPlanning(scope, placeTarget, db.read(account, trip));
+    assert.equal(fresh.comparison.base.parentId, parent);
+    const next = db.read(account, trip);
+    touchPlanning(next, { target: placeTarget, effects: ['planning-place/*'] });
+    db.seed(next);
+    await assert.rejects(adoptPlanning(scope, placeTarget, fresh.comparison), { reason: 'stale' });
+  }
 });

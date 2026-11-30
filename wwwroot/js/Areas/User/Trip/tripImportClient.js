@@ -1,3 +1,4 @@
+import { allPlanning, planningPreflightMessage, requirePlanningPreflight } from './planningPreflight.js';
 import { message as tr } from '../../../localization/messages.js';
 /** Safe local messages; file/exception text never becomes HTML or retry authority. */
 export const genericImportFailure = tr('Editor.TripsImportTheImportCouldNotBeApplied', 'The import could not be applied. Your file and choices are retained.');
@@ -61,7 +62,7 @@ export const submitTripImport = async (file, mode, handlers) => {
 };
 
 /** Owns the selected File, review and choices; a lost mutating reply holds every import action across reload. */
-export const createTripImporter = (handlers, { storage = null, owner = '' } = {}) => {
+export const createTripImporter = (handlers, { storage = null, owner = '', scopeCurrent = null } = {}) => {
     const holdKey = `wayfarer:native-import-pending:${owner}`;
     const state = { file: null, review: null, choices: new Map(), busy: false, reviewing: false, uncertain: false, cancelled: false, reviewStale: false, message: '' };
     let heldAttempt = null;
@@ -83,11 +84,23 @@ export const createTripImporter = (handlers, { storage = null, owner = '' } = {}
         state.busy = true;
         state.reviewing = reviewOnly;
         state.cancelled = false;
+        publish();
+        if (approval && scopeCurrent) {
+            try {
+                await requirePlanningPreflight(owner, [[state.review.tripId, allPlanning]], scopeCurrent);
+                if (!scopeCurrent()) throw new Error(planningPreflightMessage());
+            } catch {
+                state.busy = false;
+                state.message = planningPreflightMessage();
+                handlers.showError(state.message);
+                publish();
+                return;
+            }
+        }
         const requestHold = reviewOnly ? null : `pending:${crypto.randomUUID()}`;
         if (!reviewOnly && !setHold(requestHold)) {
             state.uncertain = true; state.busy = false; publish(); return;
         }
-        publish();
         const result = await requestTripImport(state.file, mode, handlers, approval, reviewOnly);
         try { if (!reviewOnly && !ownsHold(requestHold)) return; }
         catch { state.busy = false; state.uncertain = true; publish(); return; }

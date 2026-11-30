@@ -114,6 +114,9 @@ export const mountTripImport = () => {
         get('btnAbandonImport').disabled = state.busy;
         for (const id of ['importFile', 'importFileMyMaps']) document.getElementById(id).disabled = state.busy || state.uncertain;
     };
+    // The account and mounted importer must still match at the replacement handoff.
+    const owner = root.dataset.owner;
+    const scopeCurrent = () => root.isConnected && document.getElementById(root.id) === root && root.dataset.owner === owner;
     const importer = createTripImporter({ fetchImpl: fetch, onState: render,
         onRedirect: url => { window.location.href = url; }, onDuplicate: () => { root.hidden = false; },
         showError: () => { root.hidden = false; },
@@ -121,7 +124,7 @@ export const mountTripImport = () => {
             if (n.code === 'generic_route_simplified') wayfarer.showAlert('info', tr('Editor.TripsImport0RouteReducedFrom1To', '{0}: route reduced from {1} to {2} coordinates.', n.segmentName, number(n.originalCoordinateCount), number(n.resultingCoordinateCount)));
             else if (n.code === 'generic_routes_simplified_additional') wayfarer.showAlert('info', plural('Editor.TripsImportSimplifiedRoutes', n.additionalRouteCount, '{0} additional route was simplified.', '{0} additional routes were simplified.'));
         })
-    }, { storage: window.sessionStorage, owner: root.dataset.owner });
+    }, { storage: window.sessionStorage, owner, scopeCurrent });
     for (const id of ['importFile', 'importFileMyMaps']) document.getElementById(id)?.addEventListener('change', event => {
         const file = event.target.files?.[0];
         if (file) { root.hidden = false; void importer.upload(file); }

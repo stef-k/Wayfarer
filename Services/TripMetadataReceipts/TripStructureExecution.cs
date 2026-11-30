@@ -14,6 +14,9 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
     private readonly TripMetadataReceiptStore _store = new(db);
     private TripMetadataIdentity Identity => permit.Identity;
 
+    /// <summary>These writers share the account fence and elapsed-window observation rules.</summary>
+    private bool ObservesClosedWindow => Identity.Contract is TripMetadataIdentity.SegmentVersion or TripMetadataIdentity.PlanningVersion;
+
     /// <summary>Checks incoming authority and current database admission while the owner holds its domain locks.</summary>
     private async Task<bool> ReadmitAsync(CancellationToken token)
     {
@@ -42,7 +45,11 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
         catch (Exception error) when (independent != null && CheckedCreationService.IsUnappliedContention(error))
         {
             // PostgreSQL reported a definite abort. Observe any committed winner under a new fence.
-            return (await SettleCreationContentionAsync(nonce, token), false);
+            return (await SettleContentionAsync(nonce, token), false);
+        }
+        catch (PlanningTransactionAborted)
+        {
+            return (await SettleContentionAsync(null, token), false);
         }
     }
 
@@ -64,20 +71,33 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
             return (prior, false);
         }
 
-        if (Identity.Contract == TripMetadataIdentity.SegmentVersion)
-            await LocationDeletionFence.AcquireAsync(db, Identity.SubjectId, token);
-        await RequireClaimAsync(nonce, token);
-        var evidence = await ApplyAsync(transaction, body, apply, providerResult, token);
-        if (evidence.State is "retired" or "unresolved" or "unobserved")
+        try
         {
+            if (ObservesClosedWindow)
+                await LocationDeletionFence.AcquireAsync(db, Identity.SubjectId, token);
+            await RequireClaimAsync(nonce, token);
+            var evidence = await ApplyAsync(transaction, body, apply, providerResult, token);
+            if (evidence.State is "retired" or "unresolved" or "unobserved")
+            {
+                await transaction.CommitAsync(token);
+                return (evidence, false);
+            }
+            var stored = await RecordAsync(evidence, token);
+            if (nonce != null) await _claims.ConsumeAsync(permit, token);
             await transaction.CommitAsync(token);
-            return (evidence, false);
+            return (stored, evidence.State == "applied");
         }
-        var stored = await RecordAsync(evidence, token);
-        if (nonce != null) await _claims.ConsumeAsync(permit, token);
-        await transaction.CommitAsync(token);
-        return (stored, evidence.State == "applied");
+        catch (Exception error) when (Identity.Contract == TripMetadataIdentity.PlanningVersion
+            && error.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure })
+        {
+            try { await transaction.RollbackAsync(CancellationToken.None); }
+            catch (Exception rollback) { throw new AggregateException("Planning execution and rollback both failed.", error, rollback); }
+            throw new PlanningTransactionAborted(error);
+        }
     }
+
+    /// <summary>Carries only a definite SQL contention abort with confirmed rollback into re-settlement.</summary>
+    private sealed class PlanningTransactionAborted(Exception error) : Exception("Planning execution aborted.", error);
 
     /// <summary>Obtains committed evidence even if Serializable took a snapshot during the fence statement.</summary>
     private async Task<TripMetadataEvidence?> ReadPriorAsync(CancellationToken token)
@@ -112,7 +132,7 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
     }
 
     /// <summary>Settles a definitive creation abort after reading the fresh winner and checking current authority.</summary>
-    private async Task<TripMetadataEvidence> SettleCreationContentionAsync(byte[]? nonce, CancellationToken token)
+    private async Task<TripMetadataEvidence> SettleContentionAsync(byte[]? nonce, CancellationToken token)
     {
         db.ChangeTracker.Clear();
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
@@ -144,8 +164,8 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
         try
         {
             var result = await apply(TripStructureBodies.ReadWrite(body, Identity.Contract), ReadmitAsync, providerResult);
-            var freshness = await db.Trips.Where(trip => trip.Id == Identity.TripId)
-                .Select(trip => trip.UpdatedAt).SingleAsync(token);
+            DateTime? freshness = Identity.Contract == TripMetadataIdentity.PlanningVersion ? null
+                : await db.Trips.Where(trip => trip.Id == Identity.TripId).Select(trip => trip.UpdatedAt).SingleAsync(token);
             var state = result.Applied ? "applied" : "checkedNoOp";
             return new(state, state, false)
             {
@@ -153,10 +173,9 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
                 Result = JsonSerializer.SerializeToElement(result.Result, JsonSerializerOptions.Web)
             };
         }
-        catch (TripMetadataMutationRejected error) when (Identity.Contract == TripMetadataIdentity.SegmentVersion
-            && error.Code == "trip-attempt-window-closed")
+        catch (TripMetadataMutationRejected error) when (ObservesClosedWindow && error.Code == "trip-attempt-window-closed")
         {
-            await transaction.RollbackToSavepointAsync(savepoint, CancellationToken.None);
+            await RollbackEffectsAsync(transaction, savepoint, error);
             db.ChangeTracker.Clear();
             await TripMetadataOperations.RequireActiveAsync(db, Identity.SubjectId, credential, token);
             var sample = await ReadCurrentAdmissionAsync(token);
@@ -165,9 +184,9 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
         }
         catch (TripMetadataMutationRejected error) when (TerminalStatus(error.Code) != null)
         {
-            await transaction.RollbackToSavepointAsync(savepoint, CancellationToken.None);
+            await RollbackEffectsAsync(transaction, savepoint, error);
             db.ChangeTracker.Clear();
-            if (Identity.Contract == TripMetadataIdentity.SegmentVersion)
+            if (ObservesClosedWindow)
             {
                 await TripMetadataOperations.RequireActiveAsync(db, Identity.SubjectId, credential, token);
                 var sample = await ReadCurrentAdmissionAsync(token);
@@ -178,19 +197,26 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
             else await ReadmitAsync(token);
             return new("terminalUnapplied", "unapplied", false) { Code = error.Code };
         }
-        catch (Exception error) when (independent == null && error.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected })
+        catch (Exception error) when (Identity.Contract != TripMetadataIdentity.PlanningVersion && independent == null && error.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected })
         {
-            await transaction.RollbackToSavepointAsync(savepoint, CancellationToken.None);
+            await RollbackEffectsAsync(transaction, savepoint, error);
             db.ChangeTracker.Clear();
             await ReadmitAsync(token);
             return new("terminalUnapplied", "unapplied", false) { Code = "mutation-contention" };
         }
     }
 
+    /// <summary>Preserves the original failure when the savepoint cannot be restored.</summary>
+    private static async Task RollbackEffectsAsync(IDbContextTransaction transaction, string savepoint, Exception error)
+    {
+        try { await transaction.RollbackToSavepointAsync(savepoint, CancellationToken.None); }
+        catch (Exception rollback) { throw new AggregateException("Trip edit and savepoint rollback both failed.", error, rollback); }
+    }
+
     /// <summary>Limits terminal results to the typed receipt contract's public code and status pairs.</summary>
     internal static int? TerminalStatus(string? code) => code switch
     {
-        "mutation-request-invalid" or "region-deletion-request-invalid" or "place-deletion-request-invalid" => 400,
+        "mutation-request-invalid" or "planning-request-invalid" or "planning-value-invalid" or "region-deletion-request-invalid" or "place-deletion-request-invalid" => 400,
         "mutation-region-protected" or "mutation-operation-forbidden" => 403,
         "mutation-scope-unavailable" => 404,
         "mutation-base-stale" or "mutation-scope-stale" or "mutation-dependency-stale" or "mutation-contention"

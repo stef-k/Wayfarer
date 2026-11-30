@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test';
+import { planningIngress } from './planningIngress';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** One real-control smoke: quiet rough Trip date, refinement, repeated entry and persisted summary. */
-test('private planning rough date and later refinement use real editor controls', async ({ page }, testInfo) => {
+test('private planning rough date and later refinement use real editor controls', async ({ page, context }, testInfo) => {
   const config = loadSharedLayoutConfig();
   const tripId = process.env.WAYFARER_E2E_TRIP_ID!;
+  await planningIngress(context, tripId);
   await page.goto('/Identity/Account/Login');
   await page.getByLabel('Username').fill(config.username);
   await page.getByLabel('Password').fill(config.password);

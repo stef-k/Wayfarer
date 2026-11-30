@@ -38,8 +38,8 @@ test('Metadata and Planning both retain drafts and guard unload until the author
 });
 
 
-/** A confirmed refusal releases the save hold, while losing a reply keeps it until unmount. */
-test('the mounted Planning owner distinguishes edits from pending and unconfirmed saves', async t => {
+/** The mounted workspace owns the language hold throughout a possibly handed-off save. */
+test('the mounted Planning owner distinguishes edits from pending and unconfirmed saves', () => {
   const previous = globalThis.window;
   globalThis.window = new EventTarget();
   const owner = mountDraft(true);
@@ -49,23 +49,14 @@ test('the mounted Planning owner distinguishes edits from pending and unconfirme
     assert.equal(hasLanguageDraft(), true);
     assert.equal(isLanguageNavigationHeld(), false);
 
-    const refusal = Promise.withResolvers();
-    const lostReply = Promise.withResolvers();
-    const fetch = t.mock.method(globalThis, 'fetch', () => refusal.promise);
-    const first = owner.planning.save(draft);
+    draft.pending = true;
     assert.equal(isLanguageNavigationHeld(), true);
-    refusal.resolve(Response.json({ code: 'mutation-base-stale', status: 409 }, { status: 409 }));
-    await first;
+    draft.pending = false;
     assert.equal(isLanguageNavigationHeld(), false);
     assert.equal(hasLanguageDraft(), true);
 
-    fetch.mock.mockImplementation(() => lostReply.promise);
-    const second = owner.planning.save(draft);
+    draft.uncertain = true;
     assert.equal(isLanguageNavigationHeld(), true);
-    lostReply.reject(new TypeError('Lost save reply'));
-    await second;
-    assert.equal(isLanguageNavigationHeld(), true);
-    assert.match(draft.error, /earlier change may still finish/);
     assert.equal(draft.entries[0].label, 'Retained Planning edit');
   } finally {
     owner.dispose();

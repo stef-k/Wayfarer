@@ -667,7 +667,7 @@ jobs:
             ${{ runner.temp }}/release/candidate-*/release.json
           if-no-files-found: warn
 
-  # Only the missing proxy bridge: genuine old bytes, target owner, fixture ACME and one recovery.
+  # Qualify the historical proxy bridge and the separate same-proxy Planning promotion.
   caddy-replacement:
     needs: classify
     if: needs.classify.outputs.run_operator == 'true'
@@ -714,12 +714,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake nasm pkg-config
           bash deployment/check-trust.sh --rustup
           RUSTUP_USE_RUSTLS=1 rustup toolchain install 1.90.0 --profile minimal
-      - name: Prepare disposable corrected target without publication
-        run: python3 -B tools/compose/qualify_caddy_replacement.py prepare --output "$RUNNER_TEMP/caddy-inputs"
-      - name: Qualify managed proxy replacement and retained-owner recovery
+      - name: Prepare exact disposable release pairs
+        id: ingress-inputs
+        run: |
+          python3 -B tools/compose/qualify_caddy_replacement.py prepare --output "$RUNNER_TEMP/caddy-inputs"
+          python3 -c 'import json,sys; print("planning=" + str("planning" in json.load(open(sys.argv[1]))).lower())' \
+            "$RUNNER_TEMP/caddy-inputs/inputs.json" >> "$GITHUB_OUTPUT"
+      - name: Qualify v1.9.22 to v1.9.23 Caddy replacement
         run: |
           python3 -B tools/compose/qualify_caddy_replacement.py qualify --inputs "$RUNNER_TEMP/caddy-inputs/inputs.json" \
             --output "$RUNNER_TEMP/caddy-replacement-${{ matrix.arch }}.json"
+      - name: Qualify v1.9.23 to v1.9.24 Planning promotion
+        if: ${{ !cancelled() && steps.ingress-inputs.outputs.planning == 'true' }}
+        run: |
+          python3 -B tools/compose/qualify_caddy_replacement.py qualify --pair planning --inputs "$RUNNER_TEMP/caddy-inputs/inputs.json" \
+            --output "$RUNNER_TEMP/planning-promotion-${{ matrix.arch }}.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -727,9 +736,10 @@ jobs:
           path: |
             ${{ runner.temp }}/caddy-replacement-${{ matrix.arch }}.json
             ${{ runner.temp }}/caddy-replacement-${{ matrix.arch }}-operations
+            ${{ runner.temp }}/planning-promotion-${{ matrix.arch }}.json
+            ${{ runner.temp }}/planning-promotion-${{ matrix.arch }}-operations
             ${{ runner.temp }}/caddy-inputs/inputs.json
-            ${{ runner.temp }}/caddy-inputs/candidate-source-commit.txt
-            ${{ runner.temp }}/caddy-inputs/candidate-source.tar.gz
+            ${{ runner.temp }}/caddy-inputs/*-manifest.json
           if-no-files-found: warn
 
   # Stable required result: skipped unselected jobs are accepted only when classification says they are unselected.

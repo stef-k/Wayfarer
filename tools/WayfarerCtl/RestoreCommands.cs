@@ -49,6 +49,7 @@ public sealed class RestoreCommands(IProcessRunner runner, ITerminal terminal)
         {
             var config = options.Has("--new-install") ? NewTarget(root, options) : Deployment.Load(root);
             if (!options.Has("--new-install") && !InstallationCompletion.IsComplete(root)) throw new UsageException("Restore requires a completed installation.");
+            _ = ReleaseDispatch.CurrentOwner(root, config);
             config = WithRestoreIdentity(config, Guid.NewGuid());
             if (options.Has("--new-install"))
             {

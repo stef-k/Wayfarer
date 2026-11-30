@@ -8,6 +8,7 @@ import FieldChoices from './FieldChoices.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { confirm, disposeConfirmDialogHost } from '../composables/useConfirmDialog';
 import { compositionApi } from './compositionApi';
+import { checkCompositionPlanning, CompositionPlanningHeld } from './compositionPlanning';
 import { createCompositionState } from './compositionState';
 import { buildAction, copy, find, newChoice, newReview } from './compositionModel';
 import { displayLabel, tripKind } from './compositionPresentation';
@@ -115,12 +116,20 @@ async function apply(): Promise<void> {
   if (!draft.value?.items.length || !preview.value || !state.value.workspace || !pairMatches.value) return;
   const owned = store; const submittedPreview = copy(preview.value); const submittedDraft = draft.value;
   const workspace = state.value.workspace;
+  const account = props.account;
+  const root = document.getElementById('trip-composition-app');
+  const live = () => !disposed && props.account === account && root?.isConnected === true &&
+    root.dataset.accountId === account && store === owned && sourceId.value === submittedPreview.sourceTripId &&
+    destinationId.value === submittedPreview.tripId;
   try {
     const action = buildAction(workspace, submittedDraft);
     await owned.submit(submittedDraft, action, async frozen => {
       const selected = frozen.items.flatMap(i => [i, ...i.children ?? []]);
       const identities = new Set(selected.map(i => `${i.kind}/${i.sourceId}`).concat(selected.flatMap(i => (i.anchors ?? []).map(a => `place/${a.sourceId}`))));
       const originals = submittedPreview.originals.filter(o => identities.has(`${o.kind}/${o.id}`));
+      await checkCompositionPlanning(account, submittedPreview.tripId, frozen, live,
+        submittedPreview.source.planning ? submittedPreview.sourceTripId : undefined);
+      if (!live()) throw new CompositionPlanningHeld();
       const result = await api.request<{ tripId: string; compositionId: string; status: string; current: Workspace['current']; mappings: Workspace['mappings'] }>(
         '/api/trip-compositions/copy', { sourceTripId: submittedPreview.sourceTripId, destinationTripId: submittedPreview.tripId,
           context: submittedPreview.context, originals, items: frozen.items });

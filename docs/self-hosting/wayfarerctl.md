@@ -735,3 +735,33 @@ not substitutes for that set.
 
 [Self-hosting guide](index.md) · [Operations](operations.md) ·
 [Troubleshooting](troubleshooting.md)
+
+### First Planning receipt upgrade
+
+The same-proxy floor-five path pairs an exact v1.9.23 source with its
+authorized v1.9.24 target. Invoke the hash-verified executable from the
+target bundle directly.
+
+~~~sh
+/path/to/target/wayfarerctl update --promote-planning --bundle /path/to/target --plan
+~~~
+
+Use the target executable for acceptance and update recovery. The plan binds
+the installed source fingerprint, target release and target executable. The
+operator stops the source proxy and writers, disables restart and checks
+exclusive DB and application storage before private target activation. The
+floor and exact proxy policies live in protected installation storage.
+Restore retains the same target operator while selecting the appropriate
+policy for the restored writer.
+
+For administrator-operated ingress, generate the `planning`, `segment-only`
+or `planning-closed` Caddy policy with `wayfarerctl ingress-policy`. Close and
+drain old writers before serving the corresponding floor-five attestation.
+Keep the origin private until the operator verifies the public HTTPS
+attestation and real legacy refusal. Preserve the floor when release or
+database bytes are restored.
+
+The public sequence qualifies the published v1.9.23 predecessor first. Qualify
+failed activation, restore and a browser suspended before its first legacy
+Planning send against that exact predecessor before promoting a public
+installation.

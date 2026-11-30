@@ -1,3 +1,4 @@
+import { allPlanning, planningPreflightMessage, requirePlanningPreflight } from './planningPreflight.js';
 import { suggestionText, visitScanSummary } from './visitScanText.js';
 import { message as tr, date, number, plural } from '../../../localization/messages.js';
 /* trips.js Trip index view functionality */
@@ -284,6 +285,10 @@ import { copyWithFeedback, escapeEmbedAttribute, handleEmbedCopy } from '../../.
     const handleDeleteClick = (btn, e) => {
         if (e) e.preventDefault();
         const tripId = btn.dataset.tripId;
+        const root = document.getElementById('trip-metadata-recovery');
+        const account = root?.dataset.accountId;
+        const current = () => root?.isConnected && document.getElementById(root.id) === root
+            && root.dataset.accountId === account && btn.isConnected && btn.dataset.tripId === tripId;
 
         wayfarer.showConfirmationModal({
             title: tr('Editor.TripsDeleteTrip', 'Delete Trip'),
@@ -295,6 +300,13 @@ import { copyWithFeedback, escapeEmbedAttribute, handleEmbedCopy } from '../../.
                 fd.set('__RequestVerificationToken', token);
                 fd.set('id', tripId);
 
+                try {
+                    await requirePlanningPreflight(account, [[tripId, allPlanning]], current);
+                    if (!current()) throw new Error(planningPreflightMessage());
+                } catch {
+                    wayfarer.showAlert('danger', planningPreflightMessage());
+                    return;
+                }
                 const resp = await fetch('/User/Trip/Delete', {
                     method: 'POST', redirect: 'error',
                     headers: { Accept: 'application/json' }, body: fd

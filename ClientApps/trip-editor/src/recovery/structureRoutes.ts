@@ -4,6 +4,7 @@ export const structureContract = 'trip-region-place-area-receipt-1';
 export const dispatchHeader = 'X-Wayfarer-Trip-Dispatch';
 export const dispatchVersion = '4';
 export const segmentContract = 'trip-segment-receipt-1';
+export const planningContract = 'trip-planning-receipt-1';
 export const clearRouteHeader = 'X-Wayfarer-Clear-Route-Confirmation';
 export type Target = { type: 'trip' | 'region' | 'place' | 'area' | 'segment'; id: string };
 
@@ -32,7 +33,7 @@ const routes = {
   'segment-delete': ['segment', 'DELETE', 'segments/:id/deletion']
 } as const;
 
-export type StructureKind = keyof typeof routes;
+export type StructureKind = keyof typeof routes | 'planning-save';
 export type StructureRoute = { kind: StructureKind; target: Target; method: string; path: string };
 
 type EditorAuthority = { account: string; tripId: string; endpoint: string; advertised: boolean; version: string | null };
@@ -56,8 +57,11 @@ export function dispatchAuthority(endpoint: string): EditorAuthority {
 
 /** Maps protected writes to exact literal method/path pairs independently of the caller's route text. */
 export function structureRoute(endpoint: string, tripId: string, kind: string, target: Target): StructureRoute {
+  if (kind === 'planning-save' && isId(tripId) && isId(target.id) &&
+      ['trip', 'region', 'place', 'area', 'segment'].includes(target.type) && (target.type !== 'trip' || target.id === tripId))
+    return { kind, target, method: 'PATCH', path: `${endpoint}/planning/${target.type}/${target.id}/receipt` };
   if (!Object.hasOwn(routes, kind) || !isId(target.id)) throw new Error('Unknown protected Trip route');
-  const operation = kind as StructureKind;
+  const operation = kind as keyof typeof routes;
   const [type, method, suffix] = routes[operation];
   if (target.type !== type || type === 'trip' && target.id !== tripId) throw new Error('Uncorrelated protected Trip target');
   return { kind: operation, target, method, path: `${endpoint}/${suffix.replace(':id', target.id)}/receipt` };
@@ -65,7 +69,7 @@ export function structureRoute(endpoint: string, tripId: string, kind: string, t
 
 /** Retains earlier typed grammar and selects the Segment contract from the literal route. */
 export const contractOf = (route: StructureRoute): string =>
-  route.kind.startsWith('segment-') ? segmentContract : structureContract;
+  route.kind === 'planning-save' ? planningContract : route.kind.startsWith('segment-') ? segmentContract : structureContract;
 
 /** Identifies the existing control's operation without treating prepare and preview as writes. */
 export function findStructureRoute(endpoint: string, tripId: string, url: string, verb: string): StructureRoute | null {

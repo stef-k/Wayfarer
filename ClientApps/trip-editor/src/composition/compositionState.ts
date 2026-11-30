@@ -1,5 +1,6 @@
 import { message as tr } from '../../../../wwwroot/js/localization/messages.js';
 import { reactive } from 'vue';
+import { CompositionPlanningHeld } from './compositionPlanning';
 import { CompositionError } from './compositionApi';
 import { copy } from './compositionModel';
 import type { Action, ReviewDraft, Selection, Snapshot, Workspace } from './compositionTypes';
@@ -79,6 +80,11 @@ export const createCompositionState = (account: string, composition: string, des
         else state.status = tr('Editor.CompositionEarlierActionSavedTo0Newer', 'Earlier action saved to {0}. Newer choices remain unsaved; review current {1} before applying.', destination, destination);
       } catch (error) {
         if (!current()) return;
+        if (error instanceof CompositionPlanningHeld) {
+          state.error = error.message;
+          state.status = '';
+          return;
+        }
         if (!saveSubmitted) {
           // Preview transport and server errors use the preview message. Keep specific validation and access feedback.
           const requestUnavailable = error instanceof CompositionError && (error.status === 0 || error.status >= 500);

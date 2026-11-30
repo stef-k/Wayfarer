@@ -77,15 +77,17 @@ Set/Clear routes:
 
 | Audience | PATCH route |
 | --- | --- |
-| Bearer owner | `/api/trips/{tripId}/planning/{kind}/{targetId}` |
-| Cookie User + antiforgery | `/api/trips/{tripId}/editor/planning/{kind}/{targetId}` |
+| Protected bearer owner | `/api/trips/{tripId}/planning/{kind}/{targetId}/receipt` |
+| Cookie User + antiforgery | `/api/trips/{tripId}/editor/planning/{kind}/{targetId}/receipt` |
+| Unmarked bearer compatibility | `/api/trips/{tripId}/planning/{kind}/{targetId}` |
 
 `kind` is lowercase `trip`, `region`, `place`, `area` or `segment`. Parent is the
 Trip ID for Trip/Region/Segment, or the original Region ID for Place/Area. Requests
-are bounded to 256 KiB. A Set request is:
+are bounded to 256 KiB. A protected Set request is:
 
 ```json
 {
+  "receiptContract": "trip-planning-receipt-1",
   "expected": { "parentId": "22222222-2222-4222-8222-222222222222", "planning": null },
   "operation": "set",
   "value": { "format": 1, "entries": [{
@@ -107,13 +109,12 @@ one transaction. Concurrent disjoint Notes/route/coordinate writes preserve it.
 Planning-only writes do not update Trip `UpdatedAt`, public validators or events.
 The tracked SaveChanges freshness path also excludes planning-only modifications.
 
-Success contains `contract: "planning-1"`, `success`, `applied`, target kind/ID,
-parent ID and the complete acknowledged `planning` (null for Clear). This confirms
-that attempt, without a durable retry receipt. Stale original/scope returns 409;
-malformed values return safe 400 field errors. Commit/transport/server/malformed
-reply failures remain unknown. The Web retains original and desired content,
-advances only the submitted comparison on acknowledgement, and keeps newer typing.
-GET equality never settles a held attempt or authorizes replay.
+The compatibility bearer route accepts the Set/Clear grammar without the
+`receiptContract` marker or attempt proof. Its `planning-1` acknowledgement
+contains `success`, `applied`, target kind and ID, parent ID and the complete
+`planning` result, including null for Clear. Protected clients use the
+[receipt routes](#planning-receipt-recovery) throughout issuance, execution and
+recovery. The previous cookie PATCH path returns the fixed upgrade refusal.
 
 ## Privacy and other writers
 
@@ -336,18 +337,18 @@ before it. Pending/uncertain attempts keep their published snapshot. Later curre
 responses can refresh clean Planning on all five types, including clean open forms;
 dirty originals and later typing remain separate from the published server snapshot.
 Sidebar dirty status and shared exits include Planning, with separate save scope.
-Authoritative deleted IDs retain affected authored drafts in the workspace, exposed
-for copying and individually confirmed discard. Deleted identities stay absent for the
-mounted session, including after draft discard, so late affected replies cannot
-recreate them. New identities still publish normally. A valid delayed Planning
-acknowledgement records the earlier success and advances its comparison, but neither
-restores the target nor releases its recovery/exit hold. Explicit individual discard
-resolves that recovery; pending/uncertain attempts stay held. An explicit comparison
-review also checks deletion and intervening operations after its read returns.
-Negative receipts require a compatible HTTP/problem status, known code and no
-contradictory or malformed outcome fields; redirects remain uncertain. Equality on
-GET/remount never authorizes replay. WB2 replaces the earlier bounded import-loss refusal with the reviewed import
-controls and retains files/choices on recoverable failures.
+Authoritative deleted IDs retain the exact durable draft and frozen operation.
+Only attributed local changes are available to copy while current owner values
+are unavailable. Deleted identities stay absent for the mounted session, so late
+affected replies cannot recreate them. New identities still publish normally.
+Historical success remains available after the target disappears. An explicit
+comparison review checks the draft generation and intervening operations around
+its read. Qualified historical evidence can release its exact hold. Owner GET
+equality alone conveys no evidence about which operation committed.
+
+Native replacement checks shared Planning holds before writing its tab-session
+marker. A refused preflight keeps the same file, review and choices available
+for deliberate retry. A lost reply after fetch keeps the marker across reload.
 
 Public Region, Place, Area and Segment projections use identity as the tie-breaker
 for equal DisplayOrder, with existing null Place orders still first. Unordered Tags
@@ -355,3 +356,22 @@ also project by identity. Stored orders and public freshness remain unchanged.
 Waypoint positions already require a unique complete sequence at the strict read
 boundary. Exact public bytes are compared across private writes without sorting or
 normalizing responses in the assertion.
+
+## Planning receipt recovery
+
+Cookie and bearer clients can use `trip-planning-receipt-1` for Trip, Region,
+Place, Area and Segment. Read the complete value and direct parent from one
+owner snapshot. Issue with POST on the target's `/receipt/operations` route,
+then PATCH `/receipt` with the proof and the exact marked request bytes. Set
+supplies a complete aggregate. Clear omits `value`. Both supply the original
+parent and aggregate, including an explicit null original when appropriate.
+
+Lookup uses GET on the original `/receipt/operations/{operationId}` route
+with the same proof. It can recover the historical result after target
+deletion. Receipt results contain the locked parent and a nullable Planning
+digest. Planning writes preserve Trip freshness and the public projection.
+
+Editor and My Trips Check server records historical evidence and reads a fresh
+owner comparison before cleaning a submitted generation. Later local edits
+keep their own original until explicit adoption. When the owner comparison
+is unavailable, the recovery view exposes only attributed local changes.

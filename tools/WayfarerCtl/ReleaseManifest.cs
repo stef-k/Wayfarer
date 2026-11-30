@@ -58,7 +58,7 @@ public static class ReleaseContract
     public static string[] Folders(ReleaseManifest manifest) => manifest.LegacyCapture is null ? Directories : [.. Directories, "capture"];
 
     /// <summary>Independent protocol declaration emitted by the exact bundled operator.</summary>
-    public static ReleaseOperator CurrentOperator => new(ReleaseCommands.OperatorVersion, TripDispatchIngress.MinimumOperator, 1,
+    public static ReleaseOperator CurrentOperator => new(ReleaseCommands.OperatorVersion, PlanningIngressPolicy.Minimum, 1,
         [1], [1, 2, 3, 4], [1], [1, 2, 3], [1, 2, 3]);
 
     /// <summary>Reject duplicate JSON keys before strict required-constructor deserialization.</summary>

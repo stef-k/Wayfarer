@@ -20,6 +20,7 @@ internal sealed class DeploymentLifecycle(IProcessRunner runner, ITerminal termi
             var services = policy is null ? Array.Empty<string>() : ["wayfarer"];
             await Required(config.Compose(root, ["up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", .. services]), token);
             await StartPreparedProxyAsync(proxyToStart, token);
+            await TripDispatchIngress.VerifyActivePlanningAsync(root, config, token);
             if (config.Backup is { Enabled: true })
                 await Required(BackupCompose.Command(root, config, "up", "-d", "--no-deps", "--pull", "never", "backup-scheduler"), token);
             return await new Diagnostics(runner, terminal).RunAsync(root, config, true, token);

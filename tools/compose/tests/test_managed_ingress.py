@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from qualify import BUNDLE, Stack, managed_config, assert_tls_transition
-from qualify_caddy_replacement import ManagedJourney
+from qualify_caddy_replacement import ManagedJourney, caddy
 
 
 def tls_facts():
@@ -114,6 +114,43 @@ esac
             self.assertIn('native fixture facts', (Path(directory) / 'edge-network.json').read_text())
             self.assertNotIn('credential-MUST-NOT-APPEAR', ''.join(path.read_text() for path in Path(directory).iterdir()))
             self.assertEqual([call.args[0] for call in journey.ctl.call_args_list], ['status', 'doctor'])
+
+    def test_planning_fault_requires_the_capable_proxy_on_the_shared_image(self):
+        """The v4 source and restored fallback share the target image and keep their acknowledgements."""
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            journey = ManagedJourney.__new__(ManagedJourney)
+            journey.directory, journey.project, journey.ca = fixture, 'fixture-project', 'fixture-acme'
+            journey.host = Mock()
+            journey.install_adapter(promotion=True)
+            docker = fixture / 'docker'
+            docker.write_text(f'''#!/bin/sh
+case "$1" in
+ inspect)
+  case "$4" in migration) echo wayfarer@helper ;; *) echo caddy@{caddy.POLICY['targetCaddy']} ;; esac ;;
+ exec)
+  printf '%s\n' "$*" >> '{fixture}/requests'
+  case "$*" in
+   *wayfarer-trip-dispatch)
+    case "$2" in
+     planning) echo wayfarer-trip-dispatch-5-planning ;;
+     fallback) echo wayfarer-trip-dispatch-5-segment-only ;;
+     *) echo wayfarer-trip-dispatch-v4 ;;
+    esac ;;
+  esac ;;
+esac
+''')
+            docker.chmod(0o755)
+            script = fixture / 'adapter'
+            script.write_text(journey.host.call_args.kwargs['data'].replace('/usr/bin/docker', str(docker)))
+            (fixture / 'failure').write_text('target-proxy')
+            (fixture / 'failure.go').touch()
+            for container, expected in [('migration', 0), ('v4', 0), ('fallback', 0), ('planning', 137)]:
+                with self.subTest(container=container):
+                    result = subprocess.run(['sh', str(script), 'start', container], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertEqual((fixture / 'failure.ready').exists(), container == 'planning')
+            self.assertNotIn('migration', (fixture / 'requests').read_text())
 
     def test_automatic_acme_retains_shipped_site(self):
         """Only a global fixture preamble changes the client certificate issuer seam."""

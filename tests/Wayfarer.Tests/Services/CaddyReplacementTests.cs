@@ -77,6 +77,40 @@ public sealed class CaddyReplacementTests
         Assert.Throws<IOException>(() => UpdateOptions.RequireOwner(plan with { OperatorOwner = current.Release! }));
     }
 
+    /// <summary>The same-proxy Planning promotion uses the successor owner, with no direct pre-v4 or replacement shortcut.</summary>
+    [Fact]
+    public void PlanningPromotionRequiresPinnedPairAndTargetMinimum()
+    {
+        var (source, target) = Pair(NativePlatform.Current);
+        var v4 = source.Manifest with
+        {
+            Version = "1.9.23", Tag = "v1.9.23",
+            Images = source.Manifest.Images with { CaddyDigest = ReleaseContract.CaddyDigest },
+            Application = source.Manifest.Application with { CompiledVersion = "1.9.23",
+                Migrations = [TripDispatchIngress.BasisMigration], TerminalMigration = TripDispatchIngress.BasisMigration },
+            Operator = source.Manifest.Operator with { MinimumVersion = "1.9.23", Version = "1.9.23" }
+        };
+        var v5 = v4 with
+        {
+            Version = "1.9.24", Tag = "v1.9.24",
+            Application = v4.Application with { CompiledVersion = "1.9.24" },
+            Operator = ReleaseContract.CurrentOperator,
+            Images = v4.Images with { PlatformDigest = target.Manifest.Images.PlatformDigest },
+            Sources = [new("1.9.23", source.Fingerprint, TripDispatchIngress.BasisMigration, true, false, "manual-recovery", "held")]
+        };
+        var qualified = target with { Manifest = v5 };
+        source = source with { Manifest = v4 };
+        Assert.True(UpdateOptions.Parse(["--promote-planning", "--bundle", "/trusted/target", "--plan"]).PromotePlanning);
+        UpdateOptions.RequirePlanningBoundary(v4, v5, promotion: true, replacement: false);
+        Assert.Equal(source.Fingerprint, UpdateOptions.Boundary(source, qualified).Fingerprint);
+        Assert.Equal(3, UpdateOptions.Protocol(v4, v5, replacement: false));
+        Assert.Throws<IOException>(() => ReleaseContract.RequireUse(v5, v4.Operator.Version));
+        Assert.Throws<UsageException>(() => UpdateOptions.RequirePlanningBoundary(v4, v5, promotion: false, replacement: false));
+        Assert.Throws<UsageException>(() => UpdateOptions.RequirePlanningBoundary(v4, v5, promotion: true, replacement: true));
+        Assert.Throws<UsageException>(() => UpdateOptions.RequirePlanningBoundary(v4 with
+            { Application = v4.Application with { CompiledVersion = "1.9.22" } }, v5, promotion: true, replacement: false));
+    }
+
     /// <summary>Both native authorities are supported; no unrelated template change gains admission.</summary>
     [Theory]
     [InlineData("linux/amd64")]

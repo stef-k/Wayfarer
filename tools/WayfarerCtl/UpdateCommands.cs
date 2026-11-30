@@ -19,7 +19,7 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
             using var recovery = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock"));
             var path = options.Bundle ?? (await new PublicReleaseAcquisition(runner)
                 .AcquireAsync(root, options.PublicVersion!, token)).Directory;
-            var plan = await new UpdatePreparation(runner).PrepareAsync(root, path, token, options.ReplaceRelease);
+            var plan = await new UpdatePreparation(runner).PrepareAsync(root, path, token, options.ReplaceRelease, options.PromotePlanning);
             terminal.Write(JsonSerializer.Serialize(plan));
             terminal.Write("Plan SHA-256: " + plan.Hash());
             terminal.Write("MigrationStarted ends safe old-runtime activation. Recovery requires the held archive and managed restore.");
@@ -97,6 +97,10 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         var target = ReleaseStore.Select(root, receipt.Plan.Target.Release!);
         TripDispatchIngress.RequireForwardTarget(root, receipt.Plan.Current, target.Manifest);
         var replacement = receipt.Plan.UpdateProtocol == 2;
+        var promotion = UpdateOptions.IsPlanningPromotion(source.Manifest, target.Manifest);
+        UpdateOptions.RequirePlanningBoundary(source.Manifest, target.Manifest, promotion, replacement);
+        if (promotion && receipt.Plan.Target.IngressOperator != receipt.Plan.OperatorOwner)
+            throw new IOException("Planning promotion lost its accepted target authority.");
         UpdateOptions.Boundary(source, target, UpdateOptions.QualificationCandidates(root, receipt.Plan.Current.Project), replacement);
         if (receipt.Plan.UpdateProtocol != UpdateOptions.Protocol(source.Manifest, target.Manifest, replacement))
             throw new IOException("Update protocol differs from the verified release boundary.");

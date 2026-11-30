@@ -9,7 +9,7 @@ public sealed class UpdatePreparation(IProcessRunner runner)
     public static string DirectoryFor(string root, Guid operation) => Path.Combine(root, "update-plans", operation.ToString("N"));
 
     /// <summary>No service is stopped and no application state is written while preparing authorization.</summary>
-    public async Task<UpdatePlan> PrepareAsync(string root, string path, CancellationToken token, bool replacement = false)
+    public async Task<UpdatePlan> PrepareAsync(string root, string path, CancellationToken token, bool replacement = false, bool promotePlanning = false)
     {
         UpdateReceipt.RequireResolved(root);
         RestoreReceipt.RequireResolved(root);
@@ -23,12 +23,13 @@ public sealed class UpdatePreparation(IProcessRunner runner)
         var target = ReleaseStore.Import(root, path);
         var boundary = UpdateOptions.Boundary(source, target, UpdateOptions.QualificationCandidates(root, current.Project), replacement);
         TripDispatchIngress.RequireForwardTarget(root, current, target.Manifest);
+        UpdateOptions.RequirePlanningBoundary(source.Manifest, target.Manifest, promotePlanning, replacement);
         var protocol = UpdateOptions.Protocol(source.Manifest, target.Manifest, replacement);
         var owner = protocol == 1 ? ReleaseDispatch.CurrentOwner(root, current)! : ReleaseAuthority.From(target);
         if (protocol != 1) ReleaseDispatch.RequireExecutable(target);
         await VerifyAsync(root, current, source, token);
         if (!await new ReleaseImagesVerifier(runner).VerifyAsync(target, token)) throw new IOException("Target images unavailable locally.");
-        var next = current with { Bundle = target.Directory, AppDigest = target.Manifest.Images.PlatformDigest, Platform = target.Manifest.Platform, Release = ReleaseAuthority.From(target), IngressOperator = null };
+        var next = current with { Bundle = target.Directory, AppDigest = target.Manifest.Images.PlatformDigest, Platform = target.Manifest.Platform, Release = ReleaseAuthority.From(target), IngressOperator = promotePlanning ? owner : TripDispatchIngress.PlanningOwner(root) };
         await TopologyAsync(root, current, next, source, target, token);
         var operation = Guid.NewGuid();
         var facts = await InspectAsync(root, current, source, operation, token);

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Recover private Planning Set and Clear through the Editor and My Trips, with
+  typed receipts on cookie and bearer routes for all five Planning targets.
+  Preserve newer drafts and require a fresh comparison before adoption. The
+  floor-five ingress excludes legacy cookie Planning writes through restore,
+  while existing Segment receipts and unmarked bearer Planning remain available
+  (#1019).
+
 - Recover Segment create, edit, order and confirmed deletion after a lost
   reply. Web and bearer duration edits share saved-route eligibility and can
   reset to the original provider estimate without contacting the provider.
@@ -928,6 +935,12 @@
   Quill 2.0.2 (#786).
 - Give the shared external HTTPS qualification proxy its own project-scoped fixture label and cleanup selector, keeping it outside product Compose update ownership while preserving existing product/helper cleanup and HTTPS behavior (#748).
 
+
+
+## [1.9.24] - 2026-11-30
+
+### Changed
+- TODO: Add release notes before publishing.
 
 ## [1.9.23] - 2026-11-29
 

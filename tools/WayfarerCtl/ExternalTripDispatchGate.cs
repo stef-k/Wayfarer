@@ -3,7 +3,7 @@ using System.Net;
 namespace WayfarerCtl;
 
 /// <summary>Checks the administrator's standing proxy policy over the actual public HTTPS origin before publishing loopback.</summary>
-internal static class ExternalTripDispatchGate
+internal static partial class ExternalTripDispatchGate
 {
     internal const string ProbePath = "/.well-known/wayfarer-trip-dispatch";
     private const string EditorPath = "/api/trips/00000000-0000-0000-0000-000000000000/editor";

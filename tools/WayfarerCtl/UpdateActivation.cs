@@ -61,6 +61,10 @@ public sealed class UpdateActivation(IProcessRunner runner)
         }
         if (receipt.Phase == UpdatePhase.PostflightConfirmed)
         {
+            var source = ReleaseStore.Select(root, receipt.Plan.Current.Release!);
+            var next = ReleaseStore.Select(root, target.Release!);
+            if (UpdateOptions.IsPlanningPromotion(source.Manifest, next.Manifest))
+                await TripDispatchIngress.PromotePlanningAsync(root, target, next, token);
             var tripFence = await TripDispatchIngress.PrepareAsync(root, target, token);
             var exposure = Overlay(directory, target, true, tripFence);
             await owner.Required(target.Compose(root, "-f", exposure, "up", "-d", "--force-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", "wayfarer"), token);
@@ -73,6 +77,7 @@ public sealed class UpdateActivation(IProcessRunner runner)
                 await CaddyReplacement.VerifyImageAsync(runner, target, proxy.RootElement[0], token);
                 await owner.Required(["start", id], token);
             }
+            await TripDispatchIngress.VerifyActivePlanningAsync(root, target, token);
             await Diagnostics.EndpointAsync(target, token, ReleaseStore.Select(root, target.Release!).Manifest.Version);
             BackupCompose.Check(root, target);
             await owner.Required(BackupCompose.Command(root, target, "up", "-d", "--force-recreate", "--pull", "never", "backup-scheduler"), token);

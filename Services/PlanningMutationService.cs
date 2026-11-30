@@ -4,6 +4,7 @@ using Npgsql;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
 using Wayfarer.Models.Planning;
+using Wayfarer.Services.TripMetadataReceipts;
 
 namespace Wayfarer.Services;
 
@@ -19,27 +20,13 @@ internal sealed class PlanningMutationService(ApplicationDbContext db)
         var committing = false;
         try
         {
-            var (target, parent) = await LockTargetAsync(tripId, kind, targetId, userId, token);
-            var trip = await LockAsync<Trip>(tripId, token);
-            if (trip == null || trip.UserId != userId) throw Unavailable();
-            var users = await db.Users.FromSqlInterpolated($"SELECT * FROM public.\"AspNetUsers\" WHERE \"Id\" = {userId} AND \"IsActive\" FOR SHARE")
-                .AsNoTracking().ToListAsync(token);
-            if (users.Count == 0 || bearer != null && !await bearer(token))
-                throw new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
-            if (parent != request.ParentId) throw new TripMetadataMutationRejected(409, "mutation-scope-stale", "The object parent changed. Retain the draft and review its current scope.");
-            if (!PlanningCodec.Equal(request.Original, target.Planning))
-                throw new TripMetadataMutationRejected(409, "mutation-base-stale", "Planning changed. Retain the draft and explicitly review the current aggregate before saving.");
-            if (request.Value != null)
-            {
-                try { PlanningValidation.Validate(request.Value, kind, target.Planning); }
-                catch (PlanningValidationException error)
-                { throw new TripMetadataMutationRejected(400, "planning-value-invalid", error.Message, new() { ["planning"] = [error.Message] }); }
-            }
-            var applied = !PlanningCodec.Equal(target.Planning, request.Value);
-            if (applied) await WriteAsync(kind, targetId, request.Value, token);
+            await LocationDeletionFence.AcquireAsync(db, userId, token);
+            var result = await ApplyLockedAsync(tripId, kind, targetId, userId, request, async ct =>
+                await TripMetadataOperations.RequireActiveAsync(db, userId,
+                    bearer == null ? null : (_, inner) => bearer(inner), ct), token);
             committing = true;
             await transaction.CommitAsync(token);
-            return new("planning-1", true, applied, kind, targetId, parent, request.Value);
+            return result;
         }
         catch (Exception primary)
         {
@@ -48,6 +35,47 @@ internal sealed class PlanningMutationService(ApplicationDbContext db)
             if (!committing && primary is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure })
                 throw new TripMetadataMutationRejected(409, "mutation-contention", "Planning contention prevented this attempt. Retain the draft and review current values.");
             throw;
+        }
+    }
+
+    /// <summary>Applies one typed request under the receipt executor's transaction and admission checks.</summary>
+    internal async Task<TripStructureResult> ApplyWithReceiptAsync(TripStructureWrite write, string kind)
+    {
+        var request = PlanningMutationRequest.Read(write.Payload);
+        var saved = await ApplyLockedAsync(write.TripId, kind, write.TargetId, write.Subject, request,
+            async ct => { await write.Readmit(ct); }, write.Token);
+        return new(saved.Applied, new { saved.ParentId, PlanningDigest = TripStructureDigests.Planning(saved.Planning) });
+    }
+
+    /// <summary>Uses the same membership, original and property-only writer for both contracts.</summary>
+    private async Task<PlanningMutationResult> ApplyLockedAsync(Guid tripId, string kind, Guid targetId, string userId,
+        PlanningMutationRequest request, Func<CancellationToken, Task> admit, CancellationToken token)
+    {
+        var (target, parent) = await LockTargetAsync(tripId, kind, targetId, userId, token);
+        if (kind != "trip" && (await LockAsync<Trip>(tripId, token))?.UserId != userId) throw Unavailable();
+        await admit(token);
+        if (parent != request.ParentId)
+            throw new TripMetadataMutationRejected(409, "mutation-scope-stale", "The object parent changed. Retain the draft and review its current scope.");
+        if (!PlanningCodec.Equal(request.Original, target.Planning))
+            throw new TripMetadataMutationRejected(409, "mutation-base-stale", "Planning changed. Retain the draft and explicitly review the current aggregate before saving.");
+        ValidateDesired(request.Value, kind, target.Planning);
+
+        var applied = !PlanningCodec.Equal(target.Planning, request.Value);
+        await admit(token);
+        if (applied && await WriteAsync(kind, targetId, request.Value, token) != 1)
+            throw new InvalidOperationException("The locked Planning target was not updated exactly once.");
+        return new("planning-1", true, applied, kind, targetId, parent, request.Value);
+    }
+
+    /// <summary>Applies current desired-value rules with the existing historical exemption.</summary>
+    private static void ValidateDesired(PlanningAggregate? value, string kind, PlanningAggregate? original)
+    {
+        if (value == null) return;
+        try { PlanningValidation.Validate(value, kind, original); }
+        catch (PlanningValidationException error)
+        {
+            throw new TripMetadataMutationRejected(400, "planning-value-invalid", error.Message,
+                new() { ["planning"] = [error.Message] });
         }
     }
 

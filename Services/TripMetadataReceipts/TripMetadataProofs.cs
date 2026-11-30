@@ -39,6 +39,7 @@ internal sealed class TripMetadataProofs(IDataProtectionProvider provider, IKeyM
                     ?? Unprotect(bytes, authority, TripMetadataIdentity.Version2)
                     ?? Unprotect(bytes, authority, TripMetadataIdentity.StructureVersion)
                     ?? Unprotect(bytes, authority, TripMetadataIdentity.SegmentVersion)
+                    ?? Unprotect(bytes, authority, TripMetadataIdentity.PlanningVersion)
                     ?? throw new CryptographicException("Trip permit version mismatch.");
             }
         }
@@ -74,6 +75,7 @@ internal sealed class TripMetadataProofs(IDataProtectionProvider provider, IKeyM
             TripMetadataIdentity.Version2 => "Wayfarer.TripMetadata.Permit.v2",
             TripMetadataIdentity.StructureVersion => "Wayfarer.TripStructure.Permit.v1",
             TripMetadataIdentity.SegmentVersion => "Wayfarer.TripSegment.Permit.v1",
+            TripMetadataIdentity.PlanningVersion => "Wayfarer.TripPlanning.Permit.v1",
             _ => throw new CryptographicException("Trip permit version mismatch.")
         }, authority.ToString("D"));
 

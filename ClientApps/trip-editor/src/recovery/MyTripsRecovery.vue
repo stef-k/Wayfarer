@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, shallowRef } from 'vue';
+import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import { adoptedDraft } from '../components/metadataDraft';
 import { adoptBases, CustodyRefusal, heldFields, knownHistory, listCustody, type SettingsField } from './custody';
@@ -7,6 +7,7 @@ import { receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata
 import { custodyMessage } from './useMetadataCustody';
 import ReceiptComparison from './ReceiptComparison.vue';
 import StructureRecoveryPanel from './StructureRecoveryPanel.vue';
+import PlanningRecoveryPanel from './PlanningRecoveryPanel.vue';
 import { legacyRegionHoldKey } from './structureMutation';
 import { isId } from './structureRoutes';
 
@@ -19,15 +20,35 @@ const error = ref('');
 const endpoint = (tripId: string): string => `/api/trips/${tripId}/editor`;
 const editUrl = (tripId: string): string => props.editorUrl.replace('00000000-0000-0000-0000-000000000000', tripId);
 
-onMounted(async () => {
+let mounted = true;
+
+/** Finds late reservations and history even when a Trip no longer has a card. */
+async function refresh(): Promise<void> {
+  const account = props.account;
   try {
-    entries.value = (await listCustody(props.account)).map(row => ({ row, current: null }));
-    const prefix = legacyRegionHoldKey(props.account, '');
+    const rows = await listCustody(account);
+    if (!mounted || account !== props.account) return;
+    const displayed = new Map(entries.value.map(entry => [entry.row.tripId, entry]));
+    entries.value = rows.map(row => ({ current: null, ...displayed.get(row.tripId), row }));
+    const prefix = legacyRegionHoldKey(account, '');
     legacyTrips.value = Object.keys(localStorage).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length))
       .filter(id => isId(id) && !entries.value.some(entry => entry.row.tripId === id));
   }
-  catch { error.value = custodyMessage('storage'); }
+  catch { if (mounted && account === props.account) error.value = custodyMessage('storage'); }
+}
+onMounted(() => {
+  void refresh();
+  window.addEventListener('focus', refresh);
 });
+onUnmounted(() => {
+  mounted = false;
+  window.removeEventListener('focus', refresh);
+});
+watch(() => props.account, () => {
+  entries.value = [];
+  legacyTrips.value = [];
+  void refresh();
+}, { flush: 'sync' });
 
 /** Fetches one historical attempt and current owner values without opening its graph. */
 async function recover(tripId: string): Promise<void> {
@@ -75,6 +96,7 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
       <ReceiptComparison v-if="entry.current" :current="entry.current" :fields="entry.row.review"
         :disabled="!!busy" @adopt="field => adopt(entry, field)" />
       <StructureRecoveryPanel :account="account" :trip-id="entry.row.tripId" :endpoint="endpoint(entry.row.tripId)" standalone />
+      <PlanningRecoveryPanel :account="account" :trip-id="entry.row.tripId" :endpoint="endpoint(entry.row.tripId)" standalone />
       <button v-if="entry.row.attempts.length || Object.keys(entry.row.fields).length" class="btn btn-outline-secondary btn-sm me-2" type="button" :disabled="!!busy" @click="recover(entry.row.tripId)">
         {{ localize('Editor.ReceiptRecover', 'Recover Trip save') }}
       </button>
