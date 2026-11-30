@@ -383,31 +383,6 @@ public sealed partial class PlaceRegionLifecycleService
         if (!result.Succeeded) throw new InvalidOperationException(string.Join(" ", result.Errors));
     }
 
-    private static void RewriteLocation(Segment segment, Guid placeId, Point? location)
-    {
-        SegmentRouteProvenance.Clear(segment);
-        if (segment.RouteGeometry == null) return;
-        if (location == null)
-        {
-            segment.RouteGeometry = null;
-            foreach (var waypoint in segment.Waypoints) waypoint.RouteVertexIndex = null;
-            return;
-        }
-
-        var coordinates = segment.RouteGeometry.Coordinates.ToArray();
-        if (coordinates.Length < 2) throw new InvalidOperationException("Canonical custom route must contain at least two vertices.");
-        var replacement = new Coordinate(location.X, location.Y);
-        if (segment.FromPlaceId == placeId) coordinates[0] = replacement.Copy();
-        if (segment.ToPlaceId == placeId) coordinates[^1] = replacement.Copy();
-        foreach (var waypoint in segment.Waypoints.Where(item => item.PlaceId == placeId))
-        {
-            if (!waypoint.RouteVertexIndex.HasValue || waypoint.RouteVertexIndex < 1 || waypoint.RouteVertexIndex >= coordinates.Length - 1)
-                throw new InvalidOperationException("Canonical waypoint route index is invalid.");
-            coordinates[waypoint.RouteVertexIndex.Value] = replacement.Copy();
-        }
-        segment.RouteGeometry = new LineString(coordinates) { SRID = 4326 };
-    }
-
     private async Task ReconcileAfterWaypointDeletionAsync(
         Segment segment,
         IReadOnlySet<Guid> deletedPlaceIds,
