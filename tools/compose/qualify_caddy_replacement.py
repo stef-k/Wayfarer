@@ -219,8 +219,13 @@ esac
         output = self.ctl('update', option, '--bundle', str(self.target), '--plan').stdout
         return json.loads(output.splitlines()[0]), output.split('Plan SHA-256: ')[1].splitlines()[0]
 
-    def verify_predecessor_refusals(self, plan, digest):
-        """The genuine v4 binary cannot authorize promotion or accept the target's plan directly."""
+    def verify_predecessor_refusals(self, plan, digest, source_proxy):
+        """The genuine v4 binary refuses promotion without changing managed ingress."""
+        policy = str(self.install / 'trip-dispatch-v4.Caddyfile')
+        assert any(mount['Type'] == 'bind' and mount['Source'] == policy and
+                   mount['Destination'] == '/etc/caddy/Caddyfile' and not mount['RW']
+                   for mount in source_proxy['mounts']), 'Managed v4 policy bind missing'
+        floor = trip_dispatch_floor(self, 4, None)
         owner = self.executable
         self.executable = self.old / 'wayfarerctl'
         try:
@@ -231,7 +236,10 @@ esac
                 assert result.returncode == expected, result.stdout + result.stderr
             self.host('test', '!', '-e', str(self.install / 'recovery-control/update.json'))
             assert plan['Current']['Release'] != plan['OperatorOwner']
-            assert self.curl('/.well-known/wayfarer-trip-dispatch') == 'wayfarer-trip-dispatch-v4'
+            # The v4 well-known endpoint is only served by the external policy.
+            assert self.proxy_facts() == source_proxy, 'Refused promotion changed managed ingress'
+            assert trip_dispatch_floor(self, 4, None) == floor, 'Refused promotion changed the dispatch floor'
+            assert self.curl('/health/ready') == 'ready', 'Managed predecessor lost HTTPS readiness'
         finally:
             self.executable = owner
 
@@ -333,7 +341,7 @@ esac
         plan, digest = self.plan_transition(promotion)
         assert plan['UpdateProtocol'] == protocol and plan['OperatorOwner'] == plan['Target']['Release']
         if promotion:
-            self.verify_predecessor_refusals(plan, digest)
+            self.verify_predecessor_refusals(plan, digest, source_proxy)
         after_target, target_proxy, floor = self.interrupt_proxy_start(digest, plan['OperatorOwner'] if promotion else None)
         interrupted = self.receipt('update')
         assert interrupted['Phase'] == 8 and interrupted['Plan']['OperatorOwner'] == plan['OperatorOwner']
