@@ -9,6 +9,7 @@ import { tripCustodyFixture } from './tripCustodyFixture.mjs';
 // Mount production draft/control owners; only DOM rendering and the existing confirmation dialog are substituted.
 const result = await build({ stdin: { contents: `export { default as Editor } from './PlanningEditor.vue';
   export { default as Value } from './PlanningValueInput.vue'; export * from './planningState';
+  export { default as Recovery } from '../recovery/PlanningRecoveryPanel.vue';
   export { acceptDispatchVersion, structureRoute } from '../recovery/structureRoutes';
   export { recoverPlanning, adoptPlanning } from '../recovery/planningCustody';
   export { releaseUnsentStructure } from '../recovery/structureCustody';
@@ -26,7 +27,8 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
     builder.onLoad({ filter: /useConfirmDialog\.ts$/ }, () => ({ contents: 'export const confirm = async () => true;' }));
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
-const { Editor, Value, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, recoverPlanning, adoptPlanning, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
+  recoverPlanning, adoptPlanning, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
 const mount = (component, props, workspace) => {
@@ -184,6 +186,46 @@ test('lost Planning reply preserves newer authored intent and restricts recovery
     assert.equal(second.draft.entries[0].label, 'Authored C');
     assert.equal(patches, 1);
   } finally { second.dispose(); }
+});
+
+/** Delayed owner values may neither publish nor settle a saved draft after the mounted panel observes access loss. */
+test('owner loss invalidates a pending Planning recovery and preserves local custody', async () => {
+  const db = newFixture();
+  const key = `place/${place}`;
+  const original = { format: 1, entries: [{ id: crypto.randomUUID(), label: 'Private label', when: { form: 'unknown' } }] };
+  const owner = graphWith(original);
+  const authored = [{ action: 'clear' }];
+  const request = { expected: { parentId: parent, planning: original }, operation: 'clear' };
+  const draft = { target: placeTarget, generation: 1, request: request, authored, review: true };
+  const proof = permit({ contract, requestDigest: digest }, placeTarget);
+  const history = { key, generation: 1, state: 'applied', time: '2026-11-30T10:00:00Z' };
+  const attempt = { key, generation: 1, permit: proof, body: JSON.stringify(draft.request), authored,
+    route: structureRoute(endpoint, trip, 'planning-save', placeTarget),
+    footprint: { target: placeTarget, effects: [`planning-place/${place}`] } };
+  db.seed({ account, tripId: trip, generation: 1, fields: {}, attempts: [], review: [], outcomes: {},
+    planning: { drafts: { [key]: draft }, outcomes: { [proof.operationId]: history }, revisions: {}, revision: 0 },
+    structure: { attempts: [attempt], outcomes: {}, dependents: [], drafts: {} } });
+
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  globalThis.fetch = async () => floor();
+  globalThis.readPlanningOwner = async () => { started.resolve(); await release.promise; return owner.value; };
+  const panel = mount(Recovery, { account, tripId: trip, endpoint });
+  try {
+    await waitFor(() => panel.controls.row);
+    const checking = panel.controls.check(placeTarget);
+    await started.promise;
+    window.dispatchEvent(new Event('trip-structure-owner-unavailable'));
+    release.resolve();
+    await checking;
+
+    const current = db.read(account, trip);
+    assert.deepEqual(current.planning.drafts[key], draft);
+    assert.deepEqual(current.planning.outcomes, { [proof.operationId]: history });
+    assert.equal(current.structure.attempts.length, 1);
+    assert.equal(panel.controls.comparison, null);
+    assert.equal(panel.controls.busy, false);
+  } finally { panel.dispose(); }
 });
 
 /** A completed pinned-v4 move and a revised footprint revision each invalidate a materialized owner read. */

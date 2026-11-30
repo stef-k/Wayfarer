@@ -61,7 +61,7 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         Api.TripEditor.IssueMetadataOperation Api.TripEditor.ExecuteReplaceTags Api.TripEditor.IssueReplaceTags
         Api.TripEditor.ExecuteEditorSharing Api.TripEditor.IssueEditorSharing
         Api.TripEditor.PatchConditionalMetadata Api.TripEditor.PatchConditionalRegion Api.TripEditor.PatchConditionalArea
-        Api.TripEditor.PatchConditionalSegmentNotes Api.TripEditor.PatchConditionalPlace Api.TripEditor.PatchPlanning
+        Api.TripEditor.PatchConditionalSegmentNotes Api.TripEditor.PatchConditionalPlace Api.TripEditor.ProtectedPlanning
         Api.TripEditor.ProtectedSegmentFields Api.TripEditor.ProtectedSegmentCreation Api.TripEditor.ProtectedSegmentSave
         Api.TripEditor.ProtectedSegmentOrder Api.TripEditor.ProtectedSegmentDeletion Api.TripEditor.PreviewProtectedSegmentDeletion
         Api.TripEditor.PreviewProtectedSegmentRouteClear
@@ -109,7 +109,7 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         Api.Trips.IssueMetadataOperation Api.Trips.ExecuteReplaceTags Api.Trips.IssueReplaceTags
         Api.Trips.ExecuteSavedView Api.Trips.IssueSavedView
         Api.Trips.PatchConditionalMetadata Api.Trips.PatchConditionalRegion Api.Trips.PatchConditionalArea
-        Api.Trips.PatchConditionalSegmentNotes Api.Trips.PatchConditionalPlace Api.Trips.PatchPlanning
+        Api.Trips.PatchConditionalSegmentNotes Api.Trips.PatchConditionalPlace Api.Trips.PatchPlanning Api.Trips.ProtectedPlanning
         Api.Trips.PreparePlaceCoordinates Api.Trips.ApplyPlaceCoordinates Api.Trips.PreparePlaceMove Api.Trips.ApplyPlaceMove
         Api.Trips.PreparePlaceOrder Api.Trips.ApplyPlaceOrder Api.Trips.PrepareRegionOrder Api.Trips.ApplyRegionOrder
         """;
@@ -120,6 +120,9 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         Public.UsersTimeline.GetPublicTimeline
         """;
 
+    // The retired cookie PATCH returns a fixed upgrade refusal without invoking a write.
+    private const string FixedPlanningRefusal = "Api.TripEditor.RefuseLegacyPlanning";
+
     /// <summary>Inspect production descriptors rather than reflecting only direct method attributes.</summary>
     [Fact]
     public async Task ProductionMutationContracts_HaveOnlyTheirIntendedValidation()
@@ -128,7 +131,8 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         var all = app.Services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items
             .OfType<ControllerActionDescriptor>().ToArray();
         var unsafeActions = all.Where(action => Methods(action).Any(method => method is "POST" or "PUT" or "PATCH" or "DELETE")).ToArray();
-        var classified = (CookieActions + " " + ActionHeaderCookieActions + " " + BearerActions + " " + QueryActions + " Api.Location.Update Api.LocationMutation.Execute")
+        var classified = (CookieActions + " " + ActionHeaderCookieActions + " " + BearerActions + " " + QueryActions + " " +
+            FixedPlanningRefusal + " Api.Location.Update Api.LocationMutation.Execute")
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToHashSet();
         Assert.All(unsafeActions, action => Assert.Contains(Key(action), classified));
         foreach (var key in CookieActions.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
@@ -158,6 +162,9 @@ public sealed class AntiforgeryDescriptorTests : TestBase
             Assert.NotEmpty(matches);
             Assert.All(matches, NoValidation);
         }
+        var refusedPlanning = Assert.Single(unsafeActions, action => Key(action) == FixedPlanningRefusal);
+        Assert.Equal(["PATCH"], Methods(refusedPlanning));
+        NoValidation(refusedPlanning);
         var mixedActions = all.Where(action => action.FilterDescriptors.Any(filter => filter.Filter is CookieFirstAntiforgeryAttribute)).ToArray();
         Assert.Equal(2, mixedActions.Length);
         var protectedLocation = Assert.Single(mixedActions, action => Key(action) == "Api.LocationMutation.Execute");

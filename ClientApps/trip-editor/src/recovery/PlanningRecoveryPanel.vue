@@ -53,7 +53,12 @@ async function refresh(): Promise<void> {
   } catch { if (live.current()) error.value = message('Editor.ReceiptStorage', 'The draft could not be stored. Keep this page open and retry.'); }
 }
 
-function hideComparison(): void { comparison.value = null; }
+/** Owner loss withdraws the comparison and invalidates any invocation holding former owner values. */
+function hideComparison(): void {
+  scopeVersion++;
+  comparison.value = null;
+  busy.value = false;
+}
 
 /** Lookup and the authorized owner read are the only network requests made by this action. */
 async function check(target: Target): Promise<void> {
@@ -69,7 +74,8 @@ async function check(target: Target): Promise<void> {
     if (found.comparison) comparison.value = { key: planningKey(target), values: found.comparison };
     else error.value = message('Editor.ReceiptOwnerUnavailable', 'Current Trip values are unavailable. Your draft and save history are retained.');
   } catch {
-    if (live.current()) error.value = message('Editor.PlanningLocalStale', 'This draft or workspace changed. Check server for current Planning.');
+    if (!live.current()) return;
+    error.value = message('Editor.PlanningLocalStale', 'This draft or workspace changed. Check server for current Planning.');
     await refresh();
   } finally { if (live.current()) busy.value = false; }
 }

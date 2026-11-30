@@ -34,14 +34,21 @@ internal sealed record PlanningMutationRequest(Guid ParentId, PlanningAggregate?
     /// <summary>Binds the original and desired values consistently for both Planning routes.</summary>
     private static PlanningMutationRequest Parse(JsonElement payload)
     {
-        var fields = PlaceStructuralRequest.Fields(payload, "expected", "operation", "value");
-        var expected = PlaceStructuralRequest.Fields(fields.GetValueOrDefault("expected"), "parentId", "planning");
+        var fields = Fields(payload, "expected", "operation", "value");
+        var expected = Fields(fields.GetValueOrDefault("expected"), "parentId", "planning");
         if (expected.Count != 2 || !expected["parentId"].TryGetGuid(out var parent) || parent == Guid.Empty) throw Invalid();
         var original = expected["planning"].ValueKind == JsonValueKind.Null ? null : PlanningCodec.Read(expected["planning"].GetRawText());
         var operation = fields.GetValueOrDefault("operation").GetString();
         if (operation == "clear" && !fields.ContainsKey("value")) return new(parent, original, null);
         if (operation != "set" || !fields.TryGetValue("value", out var value) || value.ValueKind != JsonValueKind.Object) throw Invalid();
         return new(parent, original, PlanningCodec.Read(value.GetRawText()));
+    }
+
+    /// <summary>Uses the shared exact-member rules with the Planning request refusal code.</summary>
+    private static Dictionary<string, JsonElement> Fields(JsonElement payload, params string[] allowed)
+    {
+        try { return PlaceStructuralRequest.Fields(payload, allowed); }
+        catch (TripMetadataMutationRejected) { throw Invalid(); }
     }
 
     /// <summary>Safe known-unapplied error, without submitted or current private content.</summary>

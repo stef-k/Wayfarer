@@ -14,7 +14,7 @@ public class AppVersionProviderTests
     {
         var provider = new AppVersionProvider();
 
-        provider.Version.Should().Be("1.9.23");
+        provider.Version.Should().Be("1.9.24");
     }
 
     [Fact]

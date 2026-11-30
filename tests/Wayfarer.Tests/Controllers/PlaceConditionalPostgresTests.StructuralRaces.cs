@@ -294,6 +294,44 @@ public sealed partial class PlaceConditionalPostgresTests
         await using var verify = fixture.CreateContext();
         Assert.Equal(15, (await verify.Places.FindAsync(place.Id))!.Location!.Y);
     }
+    /// <summary>Both proof-bound Planning adapters correlate request and value refusals without writing domain data.</summary>
+    [PostgresTheory]
+    [InlineData(false, true, "planning-request-invalid")]
+    [InlineData(true, true, "planning-request-invalid")]
+    [InlineData(false, false, "planning-value-invalid")]
+    [InlineData(true, false, "planning-value-invalid")]
+    public async Task Planning_RefusesInvalidProtectedRequests(bool web, bool malformedOriginal, string code)
+    {
+        var place = await SeedAsync();
+        var tripId = place.Region.TripId;
+        var probe = new PlaceProbe();
+        await using var db = fixture.CreateContext();
+        await using var app = await StartAsync(db, [probe]);
+        using var client = web ? await WebAsync(app, place.UserId) : Bearer(app, place.UserId);
+        if (web)
+        {
+            client.DefaultRequestHeaders.Add("X-Test-Peer", "192.0.2.10");
+            client.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "5");
+        }
+
+        var route = $"/api/trips/{tripId}/{(web ? "editor/" : "")}planning/place/{place.Id}/receipt";
+        var identity = new TripMetadataIdentity(TripMetadataIdentity.PlanningVersion, place.UserId, web ? "web" : "bearer",
+            TripMetadataIdentity.PlanningKind, tripId, "", Guid.Empty, default) { Target = new("place", place.Id) };
+        object payload = malformedOriginal
+            ? new { expected = new { parentId = place.RegionId, planning = (object?)null, extra = true }, operation = "clear" }
+            : new { expected = new { parentId = place.RegionId, planning = (object?)null }, operation = "set", value = new PlanningAggregate(1, []) };
+        var operation = await TripMetadataReceiptHttp.PrepareCorrelatedAsync(client, identity, HttpMethod.Patch, route,
+            JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
+        using var reply = await operation.Send();
+        var result = await TripMetadataReceiptHttp.EvidenceAsync(reply, operation.Permit, "terminalUnapplied", 400);
+        Assert.Equal(code, result.GetProperty("code").GetString());
+        Assert.False(result.GetProperty("futureEffects").GetBoolean());
+        Assert.Empty(probe.Updates);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null(await verify.Places.Where(row => row.Id == place.Id).Select(row => row.Planning).SingleAsync());
+    }
+
     /// <summary>Coordinate changes preserve independent Segment planning without acquiring its comparison dependency.</summary>
     [PostgresFact]
     public async Task Planning_CoordinatesPreserveIndependentSegmentPlanning()
@@ -307,9 +345,16 @@ public sealed partial class PlaceConditionalPostgresTests
         await PrepareStructureAsync(web, place, true, "coordinates", request);
         var segmentId = graph.EndpointIds[0];
         var plan = new PlanningAggregate(1, [new(Guid.NewGuid(), new("unknown"))]);
-        IdentityRouteHost.UseTripDispatchV4(web);
-        using var saved = await web.PatchAsJsonAsync($"/api/trips/{graph.TripId}/editor/planning/segment/{segmentId}", new { expected = new { parentId = graph.TripId, planning = (object?)null }, operation = "set", value = plan });
-        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        web.DefaultRequestHeaders.Add("X-Test-Peer", "192.0.2.10");
+        web.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "5");
+        var planningRoute = $"/api/trips/{graph.TripId}/editor/planning/segment/{segmentId}/receipt";
+        var identity = new TripMetadataIdentity(TripMetadataIdentity.PlanningVersion, graph.UserId, "web",
+            TripMetadataIdentity.PlanningKind, graph.TripId, "", Guid.Empty, default) { Target = new("segment", segmentId) };
+        var payload = new { expected = new { parentId = graph.TripId, planning = (object?)null }, operation = "set", value = plan };
+        var operation = await TripMetadataReceiptHttp.PrepareCorrelatedAsync(web, identity, HttpMethod.Patch, planningRoute,
+            JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
+        using var saved = await operation.Send();
+        await TripMetadataReceiptHttp.EvidenceAsync(saved, operation.Permit, "applied");
         using var moved = await DispatchPlaceStructureAsync(web, place, true, "coordinates", request);
         Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
         await using var verify = fixture.CreateContext();
