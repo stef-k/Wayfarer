@@ -100,6 +100,25 @@ const servePlanning = (parent, write = async () => 'applied') => {
       result: { parentId: request.expected.parentId, planningDigest: 'sha256:' + 'a'.repeat(64) } });
   };
 };
+/** Runs the concurrent action only after the Planning write reaches the fixture. */
+const whilePlanningSaveIsPending = async (parent, draft, outcome, action) => {
+  const dispatched = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  servePlanning(parent, () => {
+    dispatched.resolve();
+    return reply.promise;
+  });
+  const saving = parent.planningWorkspace.save(draft);
+  try {
+    await Promise.race([dispatched.promise, saving.then(() => {
+      assert.fail(draft.error ?? 'Planning save finished before dispatch');
+    })]);
+    await action();
+  } finally {
+    reply.resolve(outcome);
+    await saving;
+  }
+};
 const metadata = (enabled = false) => ({ contributionPolicy: 'CC-BY-4.0', credits: [], id: trip, planning: null, name: 'Trip', notesHtml: '', isPublic: true,
   shareProgressEnabled: enabled, center: null, zoom: null, coverImage: null,
   updatedAt: '2026-10-23T10:00:00Z', publicUrl: '/Public/Trips/trip', progressPublicUrl: enabled ? '/Public/Trips/trip?progress=1' : null,
@@ -250,16 +269,12 @@ test('pending and uncertain Planning are visible in shared status and applicatio
   const { planning, editor } = owner;
   planning.add();
   planning.draft.entries[0].when.value.local = '2027-03-02';
-  let settle;
-  servePlanning(owner.parent, () => new Promise(resolve => { settle = resolve; }));
-  const saving = planning.workspace.save(planning.draft);
-  await waitFor(() => typeof settle === 'function');
-  assert.match(owner.surface.displayedStatus, /Planning save pending/);
-  await editor.backToTrips();
-  assert.equal(owner.navigations.length, 0);
-  assert.match(owner.confirmations.at(-1).message, /pending or unconfirmed/);
-  settle('unknown');
-  await saving;
+  await whilePlanningSaveIsPending(owner.parent, planning.draft, 'unknown', async () => {
+    assert.match(owner.surface.displayedStatus, /Planning save pending/);
+    await editor.backToTrips();
+    assert.equal(owner.navigations.length, 0);
+    assert.match(owner.confirmations.at(-1).message, /pending or unconfirmed/);
+  });
   await nextTick();
   assert.match(owner.surface.displayedStatus, /Planning save not confirmed/);
   await editor.backToTrips();
@@ -320,15 +335,11 @@ test('late qualified Planning after authoritative deletion retains custody and p
   const draft = parent.planningWorkspace.open({ kind: 'area', entityId: area, mode: 'edit' });
   await waitFor(() => draft.loaded);
   draft.entries.push(...datedPlan('2027-03-02').entries);
-  let settle;
-  servePlanning(parent, () => new Promise(done => { settle = done; }));
-  const saving = parent.planningWorkspace.save(draft);
-  await waitFor(() => typeof settle === 'function');
-  const deletion = JSON.parse(reply(false));
-  deletion.deletedIds.areas = [area];
-  parent.applyMutation(deletion);
-  settle('applied');
-  await saving;
+  await whilePlanningSaveIsPending(parent, draft, 'applied', () => {
+    const deletion = JSON.parse(reply(false));
+    deletion.deletedIds.areas = [area];
+    parent.applyMutation(deletion);
+  });
   const stored = custody.read(account, trip);
   assert.equal(stored.structure.attempts.length, 0);
   assert.equal(Object.values(stored.planning.outcomes)[0].state, 'applied');
