@@ -237,7 +237,9 @@ esac
             self.host('test', '!', '-e', str(self.install / 'recovery-control/update.json'))
             assert plan['Current']['Release'] != plan['OperatorOwner']
             # The v4 well-known endpoint is only served by the external policy.
-            assert self.proxy_facts() == source_proxy, 'Refused promotion changed managed ingress'
+            observed = self.proxy_facts()
+            changed = [key for key, value in source_proxy.items() if observed[key] != value]
+            assert not changed, f'Refused promotion changed managed ingress ({", ".join(changed)})'
             assert trip_dispatch_floor(self, 4, None) == floor, 'Refused promotion changed the dispatch floor'
             assert self.curl('/health/ready') == 'ready', 'Managed predecessor lost HTTPS readiness'
         finally:
@@ -276,10 +278,13 @@ esac
         proxy = json.loads(self.host('docker', 'inspect', self.project + '-caddy-1').stdout)[0]
         image_facts = json.loads(self.host('docker', 'image', 'inspect', proxy['Config']['Image']).stdout)[0]
         assert proxy['Image'] == image_facts['Id']
-        return dict(reference=proxy['Config']['Image'], imageId=proxy['Image'],
+        # Docker reports the mount map in an unspecified order across inspections.
+        mounts = sorted(proxy['Mounts'], key=lambda mount: mount['Destination'])
+        return dict(containerId=proxy['Id'], startedAt=proxy['State']['StartedAt'],
+                    reference=proxy['Config']['Image'], imageId=proxy['Image'],
                     platform=image_facts['Os'] + '/' + image_facts['Architecture'],
                     version=self.host('docker', 'exec', self.project + '-caddy-1', 'caddy', 'version').stdout.strip(),
-                    mounts=proxy['Mounts'], labels=proxy['Config']['Labels'], command=proxy['Config']['Cmd'],
+                    mounts=mounts, labels=proxy['Config']['Labels'], command=proxy['Config']['Cmd'],
                     restart=proxy['HostConfig']['RestartPolicy'],
                     autosaveSha256=self.host('docker', 'exec', self.project + '-caddy-1', 'sha256sum', '/config/caddy/autosave.json').stdout.split()[0])
 
