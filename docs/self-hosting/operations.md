@@ -392,6 +392,10 @@ For user-facing provider privacy and billing controls, see
 [Troubleshooting](troubleshooting.md)
 ## Segment receipt and Planning dispatch v4 upgrade
 
+This section describes the v1.9.23 intermediate release. The irreversible
+Planning receipt cutover has its own
+[target-operator procedure](wayfarerctl.md#first-planning-receipt-upgrade).
+
 Stop new legacy Web Segment, Planning, and overlapping Region and Place writes
 at every public ingress before upgrading. Let admitted requests finish,
 including Place address and coordinate resolution. Wait for old writers to

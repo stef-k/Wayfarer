@@ -127,7 +127,7 @@ onUnmounted(() => {
       <p>{{ target.type }} · {{ target.id }}</p>
       <PlanningAuthoredChanges v-if="row?.planning?.drafts[key] || planningAttempts(row!, key).length"
         :changes="(row?.planning?.drafts[key] ?? planningAttempts(row!, key).at(-1))?.authored" />
-      <button type="button" :disabled="busy" @click="check(target)">{{ message('Editor.CheckServer', 'Check server') }}</button>
+      <button type="button" :disabled="busy" @click="check(target)">{{ message('Editor.StructureCheckServer', 'Check server') }}</button>
       <button v-if="row?.planning?.drafts[key]" type="button" :disabled="busy" @click="discard(target)">{{ message('Editor.PlanningDiscardDraft', 'Discard this draft') }}</button>
       <div v-if="comparison?.key === key">
         <p>{{ message('Editor.PlanningCurrentParent', 'Current parent · {0}', comparison.values.base.parentId) }}</p>

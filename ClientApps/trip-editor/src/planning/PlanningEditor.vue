@@ -91,7 +91,7 @@ watch(() => props.target.identity, () => { reviewError.value = null; });
 
 <template>
   <details v-if="draft" class="trip-editor-panel" data-planning>
-    <summary>{{ localize("Editor.Planning", "Planning") }} <span v-if="summary && !draft.restricted">· {{ summary }}</span></summary>
+    <summary>{{ localize("Editor.Planning", "Planning") }} <span v-if="!draft.restricted && summary">· {{ summary }}</span></summary>
     <p v-if="draft.error" role="alert">{{ draft.error }}</p>
     <p v-if="reviewError" role="alert">{{ reviewError }}</p>
     <PlanningAuthoredChanges v-if="draft.restricted && workspace?.dirty(draft)" :changes="draft.authored" />
@@ -137,7 +137,7 @@ watch(() => props.target.identity, () => { reviewError.value = null; });
     <button type="button" class="btn btn-outline-light btn-sm" :disabled="draft.entries.length >= 128" @click="add">{{ draft.entries.length ? localize('Editor.PlanningAddAnother', 'Add another date') : localize('Editor.PlanningAddDate', 'Add date') }}</button>
     <button type="button" class="btn btn-primary btn-sm" :disabled="draft.pending || draft.uncertain || draft.needsReview || !workspace?.dirty(draft)" @click="save">{{ localize("Editor.SavePlanning", "Save planning") }}</button>
     </template>
-    <button v-if="draft.slot?.generation !== undefined || draft.uncertain" type="button" class="btn btn-outline-secondary btn-sm" :disabled="draft.pending" @click="review">{{ localize('Editor.CheckServer', 'Check server') }}</button>
+    <button v-if="draft.slot?.generation !== undefined || draft.uncertain" type="button" class="btn btn-outline-secondary btn-sm" :disabled="draft.pending" @click="review">{{ localize('Editor.StructureCheckServer', 'Check server') }}</button>
     <div v-if="draft.needsReview && draft.comparison">
       <p>{{ localize('Editor.PlanningCurrentParent', 'Current parent · {0}', draft.comparison.base.parentId) }}</p>
       <pre class="text-wrap">{{ JSON.stringify(draft.comparison.base.planning, null, 2) }}</pre>
