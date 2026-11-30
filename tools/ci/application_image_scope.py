@@ -142,6 +142,7 @@ OWNERS = {
                    'tools/compose/managed_ingress.mjs',
                    'tools/compose/qualify_sse.py', 'tools/compose/sse-probe/*'),
     'operator': ('tools/WayfarerCtl/*', 'tools/compose/qualify_caddy_replacement.py',
+                 'tools/compose/qualify_ingress_inputs.py',
                  'tools/release/caddy.py', 'tools/release/caddy-replacement.json', 'tools/release/bundle.py',
                  'tools/release/public_bundle.py', 'tools/release/INSTALL.md'),
     'recovery': (

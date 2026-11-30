@@ -1,4 +1,4 @@
-"""One genuine managed predecessor, interrupted target ingress recovery, then forward acceptance.
+"""Disposable managed Caddy bridge and separate Planning promotion on native images.
 
 Reuse the plain-host operator and managed TLS fixtures. The ACME endpoint is fixture
 DNS/trust only; release payloads, command, mounts and named TLS stores stay intact.
@@ -6,7 +6,6 @@ No browser matrix, migration fault matrix, publication or production host is use
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,75 +16,17 @@ import sys
 import tempfile
 import time
 
-from qualify_ctl import Journey, ROOT, QUALIFICATION_PROXY_LABEL, run
+from qualify_ctl import Journey, QUALIFICATION_PROXY_LABEL, run
 from qualify import Stack, assert_tls_transition
+from qualify_update import trip_dispatch_floor
 
-sys.path.insert(0, str(ROOT / 'tools/release'))
-import caddy
-import image
-import public_bundle
-
-
-def prepare(output):
-    """Author disposable candidate bytes from this head; 9999.0.0 is a fixture, never a release selection."""
-    if run('git', 'status', '--porcelain').stdout.strip():
-        raise RuntimeError('qualification preparation requires a clean committed head')
-    output.mkdir(parents=True, exist_ok=False)
-    source, fingerprint, archive = caddy.source_bundle('v1.9.22', image.PLATFORM, output)
-    assert fingerprint == caddy.POLICY['sources'][image.PLATFORM]
-    old = output / 'old'
-    old.mkdir()
-    import tarfile
-    with tarfile.open(archive) as tar:
-        tar.extractall(old, filter='data')
-    # Python's data filter adds owner write permission; restore the authenticated release modes.
-    for entry in source['Files']:
-        (old / entry['Path']).chmod(entry['Mode'])
-    for reference in ('ghcr.io/stef-k/wayfarer@' + source['Images']['PlatformDigest'],
-                      'ghcr.io/stef-k/wayfarer-db@' + source['Images']['DatabaseDigest'],
-                      'caddy@' + caddy.POLICY['sourceCaddy'], 'caddy@' + caddy.POLICY['targetCaddy']):
-        run('docker', 'pull', reference)
-    head = run('git', 'rev-parse', 'HEAD').stdout.strip()
-    scope = caddy.scope_hash()
-    with tempfile.TemporaryDirectory(prefix='wayfarer-caddy-candidate-') as temporary:
-        checkout = Path(temporary) / 'source'
-        run('git', 'clone', '--shared', '--no-checkout', str(ROOT), str(checkout))
-        subprocess.run(['git', 'checkout', '--detach', head], cwd=checkout, check=True)
-        props = checkout / 'Version.props'
-        props.write_text(props.read_text().replace('>' + caddy.version.read_version_state().version + '<', '>9999.0.0<'))
-        project = checkout / 'tools/WayfarerCtl/WayfarerCtl.csproj'
-        project.write_text(project.read_text().replace('<OutputType>', '<!-- Disposable candidate admission only. -->\n    <DefineConstants>UPDATE_QUALIFICATION</DefineConstants>\n    <OutputType>', 1))
-        subprocess.run(['git', 'add', 'Version.props', str(project)], cwd=checkout, check=True)
-        stamp = run('git', 'show', '-s', '--format=%cI', head).stdout.strip()
-        subprocess.run(['git', '-c', 'commit.gpgsign=false', 'commit', '-m', 'Disposable Caddy qualification identity'], cwd=checkout, check=True,
-                       env=dict(os.environ, GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp, GIT_AUTHOR_NAME='Wayfarer qualification', GIT_COMMITTER_NAME='Wayfarer qualification',
-                                GIT_AUTHOR_EMAIL='qualification@example.invalid', GIT_COMMITTER_EMAIL='qualification@example.invalid'))
-        subprocess.run(['git', 'archive', '--format=tar.gz', '--output', str(output / 'candidate-source.tar.gz'), 'HEAD'], cwd=checkout, check=True)
-        commit = subprocess.run(['git', 'show', '-s', '--format=raw', 'HEAD'], cwd=checkout, check=True, capture_output=True, text=True)
-        (output / 'candidate-source-commit.txt').write_text(commit.stdout)
-        recipe = "import sys;sys.path.insert(0,'tools/release');import image;r=image.identity(None,None);r['tag']='candidate-caddy-'+r['sourceRevision'];ref=image.build(r);print(image.inspect_image(r,ref)['RepoDigests'][0].split('@')[1])"
-        result = subprocess.run(['python3', '-B', '-c', recipe], cwd=checkout, check=True, text=True, stdout=subprocess.PIPE)
-        digest = result.stdout.splitlines()[-1]
-        subprocess.run(['python3', '-B', 'tools/release/bundle.py', '--app-digest', digest,
-                        '--db-digest', source['Images']['DatabaseDigest'], '--output', str(output / 'candidate')], cwd=checkout, check=True)
-    target = next((output / 'candidate').glob('candidate-*'))
-    manifest_path = target / 'release.json'
-    target_manifest = json.loads(manifest_path.read_text())
-    target_manifest['Sources'] = [public_bundle.boundary(source, fingerprint, target_manifest)]
-    manifest_path.write_text(json.dumps(target_manifest, sort_keys=True, separators=(',', ':')) + '\n')
-    subprocess.run([str(target / 'wayfarerctl'), 'release', 'inspect', str(target)], check=True)
-    import bundle
-    final_archive = output / 'bound-archive'
-    final_archive.mkdir()
-    bundle.archive(target, final_archive)
-    evidence = dict(sourceRevision=head, scopeSha256=scope, sourceFingerprint=fingerprint, oldBundle=str(old), targetBundle=str(target))
-    (output / 'inputs.json').write_text(json.dumps(evidence, indent=2) + '\n')
-    return evidence
+from qualify_ingress_inputs import caddy, exact_pair, image, prepare
 
 
 class ManagedJourney(Journey):
     """The established plain root-host fixture with a real managed proxy and a private fixture ACME issuer."""
-    def prepare_managed(self, old, target, client):
+    def prepare_managed(self, old, target, client, promotion=False):
+        """Mount both bundles and prepare the private CA for one independent managed project."""
         self.old = self.directory / 'old-input'
         self.target = self.directory / 'target-input'
         shutil.copytree(old, self.old)
@@ -151,11 +92,15 @@ acme-v02.api.letsencrypt.org {
         self.ingress.port = 443
         # Only adapt the existing fixture's Compose return type; TLS evidence remains its established owner.
         self.ingress.compose = lambda *args: subprocess.CompletedProcess(args, 0, self.compose(*args))
-        self.install_adapter()
+        self.install_adapter(promotion)
 
-    def install_adapter(self):
+    def install_adapter(self, promotion=False):
         """Inject fixture DNS/CA before Caddy starts and lose exactly one target-start acknowledgement."""
         directory, project, ca = map(shlex.quote, (str(self.directory), self.project, self.ca))
+        target_proxy = (
+            'test "$(/usr/bin/docker exec "$proxy" wget -qO- https://wayfarer.example.org/.well-known/wayfarer-trip-dispatch)"'
+            ' = wayfarer-trip-dispatch-5-planning' if promotion else
+            f'test "$image" = "caddy@{caddy.POLICY["targetCaddy"]}"')
         wrapper = f'''#!/bin/sh
 set -eu
 fixture={directory}
@@ -235,7 +180,7 @@ case " $* " in
   image=$(/usr/bin/docker inspect --format '{{{{.Config.Image}}}}' "$proxy")
   case "$image" in caddy@*) wait_proxy "$proxy" ;; esac
   if test "$(cat "$fixture/failure" 2>/dev/null || true)" = target-proxy &&
-     test "$image" = "caddy@{caddy.POLICY['targetCaddy']}"; then
+     {target_proxy}; then
    touch "$fixture/failure.ready"
    stage=target-acknowledgement-fault
    while ! test -e "$fixture/failure.go"; do sleep 0.1; done
@@ -267,10 +212,55 @@ esac
             path = self.install / 'recovery-control' / (kind + '-history') / (operation.replace('-', '') + '.json')
         return json.loads(self.host('cat', str(path)).stdout)
 
-    def replacement(self):
+    def plan_transition(self, promotion):
         """Prepare exact owner-bound plans with the new executable, leaving the old installed operator untouched."""
-        output = self.ctl('update', '--replace-release', '--bundle', str(self.target), '--plan').stdout
+        option = '--promote-planning' if promotion else '--replace-release'
+        output = self.ctl('update', option, '--bundle', str(self.target), '--plan').stdout
         return json.loads(output.splitlines()[0]), output.split('Plan SHA-256: ')[1].splitlines()[0]
+
+    def verify_predecessor_refusals(self, plan, digest):
+        """The genuine v4 binary cannot authorize promotion or accept the target's plan directly."""
+        owner = self.executable
+        self.executable = self.old / 'wayfarerctl'
+        try:
+            for args in [('update', '--promote-planning', '--bundle', str(self.target), '--plan'),
+                         ('dispatch', 'update', '--promote-planning', '--bundle', str(self.target), '--plan'),
+                         ('update', '--accept-plan', digest)]:
+                result = self.ctl(*args, check=False)
+                assert result.returncode == 2, result.stdout + result.stderr
+            assert self.host('test', '!', '-e', str(self.install / 'recovery-control/update.json')).returncode == 0
+            assert plan['Current']['Release'] != plan['OperatorOwner']
+            assert self.curl('/.well-known/wayfarer-trip-dispatch') == 'wayfarer-trip-dispatch-v4'
+        finally:
+            self.executable = owner
+
+    def verify_planning_mode(self, mode, owner):
+        """Corroborate the durable owner and prove the live proxy still denies a legacy first send."""
+        assert self.curl('/.well-known/wayfarer-trip-dispatch') == 'wayfarer-trip-dispatch-5-' + mode
+        target = '00000000-0000-0000-0000-000000000000'
+        response = self.curl(f'/api/trips/{target}/editor/planning/segment/{target}', '--no-fail',
+                             '-X', 'PATCH', '-H', 'X-Wayfarer-Trip-Dispatch: 4',
+                             '-H', 'X-Wayfarer-Verified-Trip-Ingress: 5', '-w', '\n%{http_code}')
+        body, status = response.rsplit('\n', 1)
+        assert status == '409' and json.loads(body) == dict(status=409, code='trip-write-upgrade-required')
+        return trip_dispatch_floor(self, 5, owner)
+
+    def interrupt_proxy_start(self, digest, planning_owner):
+        """Observe the exposed ingress while the child process withholds its start acknowledgement."""
+        self.host('tee', str(self.directory / 'failure'), data='target-proxy')
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(self.ctl, 'update', '--accept-plan', digest, check=False)
+            try:
+                self.host('timeout', '600', 'sh', '-ec', 'while ! test -e "$1"; do sleep 0.1; done',
+                          'ready', str(self.directory / 'failure.ready'))
+                tls = self.ingress.tls_facts()
+                proxy = self.proxy_facts()
+                floor = self.verify_planning_mode('planning', planning_owner) if planning_owner else None
+            finally:
+                self.host('touch', str(self.directory / 'failure.go'))
+            failed = pending.result(timeout=180)
+        assert failed.returncode != 0
+        return tls, proxy, floor
 
     def proxy_facts(self):
         """Retain actual native payload, configuration and mounts without exposing TLS keys or credentials."""
@@ -321,12 +311,12 @@ esac
         with (evidence / 'resources.log').open('a') as stream:
             stream.write(observed.stdout + observed.stderr)
 
-    def transition(self):
-        """Exercise one lost target-start acknowledgement, exact-owner restore, and one accepted replacement."""
+    def transition(self, promotion=False):
+        """Exercise one lost target-start acknowledgement, exact-owner restore and forward acceptance."""
         self.setup_result = self.ctl('setup', '--bundle', str(self.old), '--hostname', 'wayfarer.example.org', '--project', self.project,
                                      '--edge-prefix', '172.30.69', '--mode', 'managed', '--password-stdin', data=self.password + '\n', check=False)
         if self.setup_result.returncode:
-            raise RuntimeError('Initial genuine v1.9.22 setup failed; see retained operator, proxy and fixture diagnostics.')
+            raise RuntimeError('Exact predecessor setup failed; see retained operator, proxy and fixture diagnostics.')
         # Reuse the recovery fixture's tiny uploads witness before inspecting its durable layout.
         self.compose('exec', '-T', 'wayfarer', 'sh', '-ec',
                      'mkdir -p /var/lib/wayfarer/uploads/imports; printf durable > /var/lib/wayfarer/uploads/imports/caddy-qualification')
@@ -337,21 +327,13 @@ esac
         registration = json.loads(self.host('docker', 'exec', self.project + '-caddy-1', 'cat',
             next(path for path in before['account'] if path.endswith('.json'))).stdout)
         assert registration['location'].startswith('https://acme-v02.api.letsencrypt.org/acme/local/account/')
+        protocol = 3 if promotion else 2
         self.executable = self.target / 'wayfarerctl'
-        plan, digest = self.replacement()
-        assert plan['UpdateProtocol'] == 2 and plan['OperatorOwner'] == plan['Target']['Release']
-        self.host('tee', str(self.directory / 'failure'), data='target-proxy')
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            pending = executor.submit(self.ctl, 'update', '--accept-plan', digest, check=False)
-            try:
-                self.host('timeout', '600', 'sh', '-ec', 'while ! test -e "$1"; do sleep 0.1; done',
-                          'ready', str(self.directory / 'failure.ready'))
-                after_target = self.ingress.tls_facts()
-                target_proxy = self.proxy_facts()
-            finally:
-                self.host('touch', str(self.directory / 'failure.go'))
-            failed = pending.result(timeout=180)
-        assert failed.returncode != 0
+        plan, digest = self.plan_transition(promotion)
+        assert plan['UpdateProtocol'] == protocol and plan['OperatorOwner'] == plan['Target']['Release']
+        if promotion:
+            self.verify_predecessor_refusals(plan, digest)
+        after_target, target_proxy, floor = self.interrupt_proxy_start(digest, plan['OperatorOwner'] if promotion else None)
         interrupted = self.receipt('update')
         assert interrupted['Phase'] == 8 and interrupted['Plan']['OperatorOwner'] == plan['OperatorOwner']
         stopped = json.loads(self.host('docker', 'inspect', self.project + '-caddy-1').stdout)[0]
@@ -361,22 +343,27 @@ esac
         self.host('tee', str(self.directory / 'failure'), data='')
         self.executable = self.old / 'wayfarerctl'
         assert self.ctl('update', '--restore', plan['Operation'], check=False).returncode != 0
+        if promotion:
+            assert self.ctl('update', '--resume', plan['Operation'], check=False).returncode != 0
+            assert self.receipt('update') == interrupted
         assert self.ctl('start', check=False).returncode != 0
         self.executable = self.target / 'wayfarerctl'
         self.ctl('dispatch', 'update', '--restore', plan['Operation'])
         restored = self.receipt('update', plan['Operation'])
         assert restored['RestoreAccepted'] and restored['Plan']['OperatorOwner'] == plan['OperatorOwner']
         joined = self.receipt('restore', restored['RestoreOperation'])
-        assert joined['Schema'] == 2 and joined['Plan']['OperatorOwner'] == plan['OperatorOwner']
+        assert joined['Schema'] == protocol and joined['Plan']['OperatorOwner'] == plan['OperatorOwner']
         assert_tls_transition(after_target, self.ingress.tls_facts())
         recovered_proxy = self.proxy_facts()
         assert recovered_proxy['restart'] == source_proxy['restart']
-        assert self.host('docker', 'exec', self.project + '-caddy-1', 'caddy', 'version').stdout.startswith('v2.11.4')
+        assert recovered_proxy['version'].startswith('v2.11.7' if promotion else 'v2.11.4')
+        if promotion:
+            assert self.verify_planning_mode('segment-only', plan['OperatorOwner']) == floor
         self.ctl('dispatch', 'restore', '--resume', joined['Plan']['Operation'])
         self.ctl('dispatch', 'start')
         with tempfile.NamedTemporaryFile() as cookie:
             self.authenticate(cookie.name)
-            next_plan, next_hash = self.replacement()
+            next_plan, next_hash = self.plan_transition(promotion)
             self.ctl('dispatch', 'update', '--accept-plan', next_hash)
             accepted = self.receipt('update', next_plan['Operation'])
             assert accepted['Phase'] == 9
@@ -385,27 +372,42 @@ esac
             self.authenticate(cookie.name)
         accepted_proxy = self.proxy_facts()
         assert accepted_proxy['restart'] == source_proxy['restart']
-        return dict(sourceFingerprint=caddy.POLICY['sources'][image.PLATFORM], sourceCaddy=caddy.POLICY['sourceCaddy'],
-                    targetCaddy=caddy.POLICY['targetCaddy'], targetOwner=plan['OperatorOwner'], recoveredOwner=joined['Plan']['OperatorOwner'],
+        receipt = dict(targetOwner=plan['OperatorOwner'], recoveredOwner=joined['Plan']['OperatorOwner'],
                     interruptedOperation=plan['Operation'], acceptedOperation=next_plan['Operation'],
                     localAccount=registration['location'],
                     interruptedReceipt=interrupted, restoredReceipt=restored, joinedRestoreReceipt=joined, acceptedReceipt=accepted,
-                    tlsStateReadable=['2.11.4', '2.11.7'], tls=before, sourceProxy=source_proxy,
+                    tls=before, sourceProxy=source_proxy,
                     targetProxy=target_proxy, recoveredProxy=recovered_proxy, acceptedProxy=accepted_proxy, result='passed')
+        if promotion:
+            assert self.verify_planning_mode('planning', plan['OperatorOwner']) == floor
+            receipt.update(tripDispatchFloor=floor, observedModes=['planning', 'segment-only', 'planning'],
+                           predecessorRefused=['plan', 'dispatch-plan', 'accept', 'resume', 'restore'])
+        else:
+            receipt.update(sourceCaddy=caddy.POLICY['sourceCaddy'], targetCaddy=caddy.POLICY['targetCaddy'],
+                           tlsStateReadable=['2.11.4', '2.11.7'])
+        return receipt
 
 
-def qualify(inputs, output):
+def qualify(inputs, pair, output):
     """Keep receipts outside disposable resources and clean only this random project's labelled objects."""
+    old, target, boundaries = exact_pair(inputs, pair)
+    promotion = pair == 'planning'
     with tempfile.TemporaryDirectory(prefix='wayfarer-533-caddy-') as directory, tempfile.TemporaryDirectory(prefix='wayfarer-caddy-client-') as client:
-        old, target = Path(inputs['oldBundle']), Path(inputs['targetBundle'])
         journey = ManagedJourney(directory, old / 'wayfarerctl', '')
         (Path(directory) / 'destination').mkdir()
         try:
-            journey.prepare_managed(old, target, Path(client))
-            receipt = journey.transition()
-            receipt.update(platform=image.PLATFORM, sourceRevision=inputs['sourceRevision'], scopeSha256=inputs['scopeSha256'])
+            journey.prepare_managed(old, target, Path(client), promotion)
+            receipt = journey.transition(promotion)
+            assert receipt['targetOwner']['Fingerprint'] == boundaries['target']['fingerprint']
+            assert receipt['targetOwner']['OperatorSha256'] == boundaries['target']['operatorSha256']
+            # A historical target receipt cannot satisfy the release tool's current-head evidence check.
+            receipt.update(platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
+                           qualificationRevision=inputs['qualificationRevision'], scopeSha256=inputs['scopeSha256'],
+                           qualification='disposable', predecessor=boundaries['predecessor'], target=boundaries['target'],
+                           sourceFingerprint=boundaries['predecessor']['fingerprint'])
             output.write_text(json.dumps(receipt, indent=2) + '\n')
-            print('PASS genuine managed Caddy replacement, lost acknowledgement, target-owned old-release recovery and TLS/login continuity', flush=True)
+            print(f'PASS disposable {pair} {boundaries["predecessor"]["version"]} -> {boundaries["target"]["version"]}: '
+                  'lost acknowledgement, target-owned restore and TLS/login continuity', flush=True)
         finally:
             failed = sys.exc_info()[0] is not None
             # Preserve non-secret durable authority even when qualification fails.
@@ -437,9 +439,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('prepare', 'qualify'))
     parser.add_argument('--inputs', type=Path)
+    parser.add_argument('--pair', choices=('bridge', 'planning'), default='bridge')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.command == 'prepare':
         prepare(args.output.resolve())
     else:
-        qualify(json.loads(args.inputs.read_text()), args.output.resolve())
+        qualify(json.loads(args.inputs.read_text()), args.pair, args.output.resolve())

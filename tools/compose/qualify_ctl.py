@@ -23,6 +23,28 @@ HOST = 'ubuntu@sha256:008173c23f95b170204355c12626cb5a965d779a7e1283b09e9cffbb1b
 QUALIFICATION_PROXY_LABEL = 'wayfarer.qualification-https-proxy'
 
 
+def release_ingress_floor(manifest):
+    """Use the same compiled version and migration boundaries as the setup operator."""
+    application = manifest['Application']
+    if tuple(map(int, application['CompiledVersion'].split('.'))) >= (1, 9, 24):
+        return 5
+    if '20261129120000_SegmentProviderDurationBasis' in application['Migrations']:
+        return 4
+    return None
+
+
+def external_tls_policy(policy, tls_directory, port, loopback):
+    """Add fixture trust and binding at the site while preserving generated global options and routes."""
+    options, separator, routes = policy.partition('{$PUBLIC_HOST} {\n')
+    assert separator, 'Generated external ingress policy is missing its site block'
+    options = options.strip() or '{\n\tadmin off\n}'
+    assert options.startswith('{\n') and options.endswith('\n}')
+    site = f'https://wayfarer.example.org:{port} {{\n\tbind 127.0.0.1\n'
+    site += f'\ttls {tls_directory}/tls.crt {tls_directory}/tls.key\n'
+    return (options[:-1] + '\tauto_https disable_redirects\n}\n\n' + site +
+            routes.replace('{$WAYFARER_UPSTREAM}', f'127.0.0.1:{loopback}'))
+
+
 def run(*args, data=None, check=True):
     """Never echo protected stdin or the credential-bearing authentication body."""
     result = subprocess.run(args, input=data, text=True, capture_output=True)
@@ -201,10 +223,7 @@ exec /usr/bin/docker "$@"
             policy = '{\n auto_https disable_redirects\n}\nhttps://wayfarer.example.org:' + str(self.port) + (
                 ' {\n bind 127.0.0.1\n tls /etc/caddy/tls.crt /etc/caddy/tls.key\n reverse_proxy 127.0.0.1:' + str(self.loopback) + '\n}\n')
         else:
-            site = dispatch_policy.replace('{$PUBLIC_HOST}', 'https://wayfarer.example.org:443').replace(
-                '{$WAYFARER_UPSTREAM}', '127.0.0.1:' + str(self.loopback))
-            site = site.replace(' {', ' {\n bind 127.0.0.1\n tls /etc/caddy/tls.crt /etc/caddy/tls.key', 1)
-            policy = '{\n admin off\n auto_https disable_redirects\n}\n' + site
+            policy = external_tls_policy(dispatch_policy, '/etc/caddy', self.port, self.loopback)
         self.host('tee', str(proxy), data=policy)
         run('docker', 'run', '-d', '--name', self.proxy, '--network', 'host',
             '--label', f'{QUALIFICATION_PROXY_LABEL}={self.project}',
@@ -212,14 +231,19 @@ exec /usr/bin/docker "$@"
             'caddy', 'run', '--config', '/etc/caddy/' + proxy.name, '--adapter', 'caddyfile')
 
     def start_release_proxy(self):
-        """Serve and verify the shipped v4 policy before setup publishes the loopback backend."""
+        """Serve the candidate's floor over trusted HTTPS before setup runs its real ingress verification."""
         manifest = json.loads(self.host('cat', str(self.release_bundle / 'release.json')).stdout)
-        if '20261129120000_SegmentProviderDurationBasis' in manifest['Application']['Migrations']:
-            self.port = 443
-            policy = self.ctl('ingress-policy', 'capable').stdout
-            self.start_proxy(manifest['Images']['CaddyDigest'], dispatch_policy=policy)
-            self.curl('/.well-known/wayfarer-trip-dispatch', '--retry', '5', '--retry-connrefused', '--retry-max-time', '20')
-            self.release_proxy_started = True
+        floor = release_ingress_floor(manifest)
+        if floor is None:
+            return
+        self.port = 443
+        mode, expected = ('planning', 'wayfarer-trip-dispatch-5-planning') if floor == 5 else (
+            'capable', 'wayfarer-trip-dispatch-v4')
+        policy = self.ctl('ingress-policy', mode).stdout
+        self.start_proxy(manifest['Images']['CaddyDigest'], dispatch_policy=policy)
+        assert self.curl('/.well-known/wayfarer-trip-dispatch', '--retry', '5',
+                         '--retry-connrefused', '--retry-max-time', '20') == expected
+        self.release_proxy_started = True
 
     def probe_command(self, operation):
         """Run the existing synthetic credential/token probe against the active application image."""
