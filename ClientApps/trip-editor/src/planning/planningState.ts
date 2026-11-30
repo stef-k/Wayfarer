@@ -164,7 +164,8 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
   /** Checks stored history first and only publishes a qualified owner comparison. */
   const review = async (draft: PlanningDraft, active: () => boolean = () => true): Promise<void> => {
     const staged = queues.get(draft);
-    const invocation = scope(() => active() && queues.get(draft) === staged);
+    const deleted = draft.deleted;
+    const invocation = scope(() => active() && queues.get(draft) === staged && draft.deleted === deleted);
     draft.comparison = undefined;
     const key = keyOf(draft);
     const captured = await (staged ?? readCustody(invocation.account, invocation.tripId));

@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { tripCustodyFixture } from './tripCustodyFixture.mjs';
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 import { build } from 'esbuild';
 import { createRenderer, nextTick, proxyRefs } from 'vue';
 
 // Qualify the actual App -> TripSidebar -> MetadataEditor using the existing mounted production-client seam.
-const bundle = await build({ stdin: { contents: 'export { default } from "./App.vue"; export { captureMutationPublication, orderSegments } from "./api/tripEditorApi";', loader: 'ts',
+const bundle = await build({ stdin: { contents: 'export { default } from "./App.vue"; export { captureMutationPublication } from "./api/tripEditorApi";', loader: 'ts',
   resolveDir: 'ClientApps/trip-editor/src' }, bundle: true, write: false, format: 'esm', platform: 'node', external: ['vue'],
   plugins: [{ name: 'c3-sharing-parent-tree', setup(builder) {
     // Fixture-owned fetch responses exercise publication and draft protection behind the authenticated dispatch boundary.
     builder.onLoad({ filter: /dependentDispatch\.ts$/ }, () => ({ contents:
       'export const dependentRefusal = () => false; export const dependentSegmentSuccess = (_response, result) => result.success === true && !!result.affected && !!result.deletedIds && Object.hasOwn(result, "data") && Array.isArray(result.warnings); export const sendDependent = (_, url, init) => fetch(url, init).then(response => ({ response, complete: async () => {} }));'
+    }));
+    builder.onLoad({ filter: /structureOwner\.ts$/ }, () => ({
+      contents: 'export class StructureOwnerUnavailable extends Error {} export const readStructureOwner = () => globalThis.c3ReadPlanningOwner(); export const areaMaterials = () => { throw Error("Unexpected Area material read"); }; export const prepareAreaDeletion = areaMaterials;'
     }));
     builder.onLoad({ filter: /\.vue$/ }, async args => {
       // The layout-only wrapper passes both slots through; browser tests own its DOM geometry.
@@ -46,14 +50,61 @@ const bundle = await build({ stdin: { contents: 'export { default } from "./App.
       export const disposeConfirmDialogHost = () => {}; export const setConfirmDialogFocusFallback = () => {};` }));
   } }] });
 const code = bundle.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
-const { default: actualApp, captureMutationPublication, orderSegments } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { default: actualApp, captureMutationPublication } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 
 // Self-contained client fixtures mirror the routed contract; no local database/evidence directory is needed.
-const metadata = (enabled = false) => ({ contributionPolicy: 'CC-BY-4.0', credits: [], id: 'trip', planning: null, name: 'Trip', notesHtml: '', isPublic: true,
+const account = 'owner';
+const trip = '22222222-2222-4222-8222-222222222222';
+const region = '33333333-3333-8333-8333-333333333333';
+const place = '44444444-4444-8444-8444-444444444444';
+const area = '55555555-5555-8555-8555-555555555555';
+const segment = '66666666-6666-8666-8666-666666666666';
+const endpoint = `/api/trips/${trip}/editor`;
+const waitFor = async check => {
+  for (let turn = 0; turn < 75; turn++) {
+    if (check()) return;
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.fail('Planning fixture did not reach its next state');
+};
+
+/** Returns correlated replies and a separately read owner graph to the production Planning workflow. */
+const servePlanning = (parent, write = async () => 'applied') => {
+  let permit;
+  let saved;
+  const copy = value => JSON.parse(JSON.stringify(value));
+  globalThis.c3ReadPlanningOwner = async () => {
+    const graph = copy(parent.state);
+    if (saved) {
+      const { type, id } = permit.target;
+      const row = type === 'trip' ? graph.metadata : graph[`${type}sById`]?.[id];
+      if (row) row.planning = saved.value ?? null;
+    }
+    return graph;
+  };
+  globalThis.fetch = async (url, init) => {
+    if (url.startsWith('/.well-known/')) return new Response('wayfarer-trip-dispatch-5-planning', { headers: { 'Cache-Control': 'no-store' } });
+    if (init.method === 'POST') {
+      const [type, id] = url.split('/').slice(-4, -2);
+      permit = { ...JSON.parse(init.body), subjectId: account, adapter: 'web', kind: 'planning-save',
+        tripId: trip, target: { type, id }, operationId: crypto.randomUUID(), executeBeforeUtc: '2026-11-30T12:00:00Z', proof: 'proof' };
+      return Response.json(permit);
+    }
+    const request = JSON.parse(init.body);
+    const state = await write(request);
+    if (state === 'unknown') return Response.json({});
+    const { proof, ...identity } = permit;
+    saved = request;
+    return Response.json({ ...identity, state, historicalOutcome: state, futureEffects: false,
+      completedAtUtc: '2026-11-30T11:59:00Z', receiptRetainUntilUtc: '2027-01-01T12:00:00Z',
+      result: { parentId: request.expected.parentId, planningDigest: 'sha256:' + 'a'.repeat(64) } });
+  };
+};
+const metadata = (enabled = false) => ({ contributionPolicy: 'CC-BY-4.0', credits: [], id: trip, planning: null, name: 'Trip', notesHtml: '', isPublic: true,
   shareProgressEnabled: enabled, center: null, zoom: null, coverImage: null,
   updatedAt: '2026-10-23T10:00:00Z', publicUrl: '/Public/Trips/trip', progressPublicUrl: enabled ? '/Public/Trips/trip?progress=1' : null,
   originalValues: { contributionPolicy: 'CC-BY-4.0', credits: [], name: 'Trip', notesHtml: null, isPublic: true, center: null, zoom: null, coverImage: null } });
-const initial = { tripId: 'trip', metadata: metadata(), regionsById: {}, regionOrder: [], placesById: {}, placeOrderByRegionId: {},
+const initial = { ownerId: account, tripId: trip, metadata: metadata(), regionsById: {}, regionOrder: [], placesById: {}, placeOrderByRegionId: {},
   areasById: {}, areaOrderByRegionId: {}, segmentsById: {}, segmentOrder: [], tagsBySlug: {}, tagOrder: [],
   visitProgress: { totalPlaces: 0, visitedPlaces: 0, percentVisited: 0, placeSummariesByPlaceId: {}, historyRows: [] },
   options: { iconNames: [], markerColorClasses: [], transportModes: [], areaDefaults: { fillHex: '#ff6600' }, tag: { maxTags: 10, suggestionTake: 5 } },
@@ -64,17 +115,12 @@ const reply = (enabled, saved = metadata(enabled)) => JSON.stringify({ contract:
   deletedIds: { regions: [], places: [], areas: [], segments: [], tags: [] }, warnings: [] });
 // Publish refresh fixtures through the same complete-result path used by production saves.
 const publishMetadata = (parent, metadata) => parent.applyMutation(JSON.parse(reply(false, metadata)));
-const deferred = () => {
-  let resolve;
-  const promise = new Promise(done => { resolve = done; });
-  return { promise, resolve };
-};
-
 // Reuse the host renderer from placeConditionalEditing; production templates and parent event scheduling run unchanged.
 const withApp = async action => {
   const previous = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, CSS: globalThis.CSS,
     Document: globalThis.Document, ShadowRoot: globalThis.ShadowRoot,
-    c3Confirm: globalThis.c3Confirm, captureC3Component: globalThis.captureC3Component };
+    c3Confirm: globalThis.c3Confirm, captureC3Component: globalThis.captureC3Component,
+    c3ReadPlanningOwner: globalThis.c3ReadPlanningOwner, indexedDB: globalThis.indexedDB };
   const captured = {};
   const navigations = [];
   const confirmations = [];
@@ -85,13 +131,16 @@ const withApp = async action => {
   globalThis.Document = class {};
   globalThis.ShadowRoot = class {};
   globalThis.CSS = { escape: value => value };
-  globalThis.document = { getElementById: () => null, querySelector: () => null };
+  const custody = tripCustodyFixture();
+  globalThis.indexedDB = custody.indexedDB;
+  const mountRoot = { dataset: { accountId: account, tripId: trip } };
+  globalThis.document = { getElementById: id => id === 'trip-editor-app' ? mountRoot : null, querySelector: () => null };
   // The mounted shell uses window events to publish Planning language availability.
   globalThis.window = Object.assign(new EventTarget(), {
     Sortable: { create: () => ({ destroy() {} }) }, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    location: { assign: url => navigations.push(url) }
+    location: { origin: 'https://editor.test', protocol: 'https:', assign: url => navigations.push(url) }
   });
-  globalThis.fetch = async () => new Response(JSON.stringify(initial));
+  globalThis.fetch = async () => Response.json(initial, { headers: { 'X-Wayfarer-Trip-Dispatch': '3' } });
   const remove = node => {
     if (node?.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1);
     if (node) node.parent = null;
@@ -110,7 +159,7 @@ const withApp = async action => {
     setElementText: (node, text) => { node.text = text; node.children = []; },
     patchProp: (node, key, _old, value) => { (node.props ??= {})[key] = value; }, querySelector: () => teleportBody, parentNode: node => node?.parent,
     nextSibling: node => node?.parent?.children[node.parent.children.indexOf(node) + 1] ?? null });
-  const app = renderer.createApp(actualApp, { config: { editorEndpoint: `/api/trips/${initial.tripId}/editor`,
+  const app = renderer.createApp(actualApp, { config: { editorEndpoint: endpoint,
     antiforgeryToken: 'anti', tripIndexUrl: '/User/Trip' } });
   const root = { children: [] };
   const componentErrors = [];
@@ -123,7 +172,8 @@ const withApp = async action => {
     assert.ok(editor, 'actual production Metadata owner mounted through App and TripSidebar');
     assert.equal(parent.error, null);
     await nextTick();
-    await action({ parent, editor, regionEditor: captured['RegionManager.vue'], segmentEditor: captured['SegmentManager.vue'], planning: captured['PlanningEditor.vue'], surface: captured['EditorSurface.vue'], navigations, confirmations,
+    await waitFor(() => proxyRefs(captured['PlanningEditor.vue']).draft?.loaded);
+    await action({ parent, custody, editor, regionEditor: captured['RegionManager.vue'], segmentEditor: captured['SegmentManager.vue'], planning: captured['PlanningEditor.vue'], surface: captured['EditorSurface.vue'], navigations, confirmations,
       approve: value => { approved = value; },
       visibleText: () => textOf(root),
       button: label => descendants(root).find(node => node.tagName === 'BUTTON' && textOf(node) === label) });
@@ -161,31 +211,29 @@ test('Planning-only edits report unsaved and Save & Exit requests explicit separ
   assert.equal(planning.workspace.hasChanges.value, true);
 }));
 
-test('all five independent affected slices preserve newer acknowledged Planning and later drafts', () => withApp(async ({ parent }) => {
+test('all five independent affected slices preserve newer acknowledged Planning and later drafts', () => withApp(async ({ parent, custody }) => {
   const graph = parent.state;
-  graph.regionsById.r = { id: 'r', planning: null };
-  graph.placesById.p = { id: 'p', regionId: 'r', planning: null };
-  graph.areasById.a = { id: 'a', regionId: 'r', planning: null };
-  graph.segmentsById.s = { id: 's', planning: null };
+  graph.regionsById[region] = { id: region, planning: null };
+  graph.placesById[place] = { id: place, regionId: region, planning: null };
+  graph.areasById[area] = { id: area, regionId: region, planning: null };
+  graph.segmentsById[segment] = { id: segment, planning: null };
   const result = JSON.parse(reply(false));
-  result.affected.regions = [JSON.parse(JSON.stringify(graph.regionsById.r))];
-  result.affected.places = [JSON.parse(JSON.stringify(graph.placesById.p))];
-  result.affected.areas = [JSON.parse(JSON.stringify(graph.areasById.a))];
-  result.affected.segments = [JSON.parse(JSON.stringify(graph.segmentsById.s))];
+  result.affected.regions = [JSON.parse(JSON.stringify(graph.regionsById[region]))];
+  result.affected.places = [JSON.parse(JSON.stringify(graph.placesById[place]))];
+  result.affected.areas = [JSON.parse(JSON.stringify(graph.areasById[area]))];
+  result.affected.segments = [JSON.parse(JSON.stringify(graph.segmentsById[segment]))];
   // Capture the actual dispatch boundary before Planning acknowledgements advance it.
-  const publish = captureMutationPublication('/api/trips/trip/editor/metadata/conditional');
+  const publish = captureMutationPublication(endpoint + '/metadata/conditional');
   const drafts = [];
-  for (const [kind, id] of [['metadata', 'trip'], ['region', 'r'], ['place', 'p'], ['area', 'a'], ['segment', 's']]) {
+  for (const [kind, id] of [['metadata', trip], ['region', region], ['place', place], ['area', area], ['segment', segment]]) {
     const draft = parent.planningWorkspace.open({ kind, entityId: id, mode: 'edit' });
+    await waitFor(() => draft.loaded);
     draft.entries.push({ id: `entry-${kind}`, when: { form: 'at', value: { precision: 'date', local: '2027-03-02' } } });
-    globalThis.fetch = async (_, init) => {
-      const request = JSON.parse(init.body);
-      return new Response(JSON.stringify({ contract: 'planning-1', success: true, applied: true,
-        targetKind: draft.kind, targetId: draft.id, parentId: draft.parentId, planning: request.value }));
-    };
+    servePlanning(parent);
     await parent.planningWorkspace.save(draft);
-    assert.equal(draft.confirmed, true);
+    assert.equal(draft.confirmed, true, `${draft.kind}: ${draft.error}`);
     draft.entries[0].when.value.local = '2027-03-03';
+    await waitFor(() => custody.read(account, trip)?.planning.drafts[`${draft.kind}/${draft.id}`] !== undefined);
     drafts.push(draft);
   }
   publish(result);
@@ -203,14 +251,14 @@ test('pending and uncertain Planning are visible in shared status and applicatio
   planning.add();
   planning.draft.entries[0].when.value.local = '2027-03-02';
   let settle;
-  globalThis.fetch = async () => new Promise(resolve => { settle = resolve; });
+  servePlanning(owner.parent, () => new Promise(resolve => { settle = resolve; }));
   const saving = planning.workspace.save(planning.draft);
-  await nextTick();
+  await waitFor(() => typeof settle === 'function');
   assert.match(owner.surface.displayedStatus, /Planning save pending/);
   await editor.backToTrips();
   assert.equal(owner.navigations.length, 0);
   assert.match(owner.confirmations.at(-1).message, /pending or unconfirmed/);
-  settle(new Response('{}'));
+  settle('unknown');
   await saving;
   await nextTick();
   assert.match(owner.surface.displayedStatus, /Planning save not confirmed/);
@@ -219,33 +267,28 @@ test('pending and uncertain Planning are visible in shared status and applicatio
   assert.equal(planning.draft.uncertain, true);
 }));
 
-test('authoritative deletion exposes an individually recoverable Planning draft in the mounted editor', () => withApp(async owner => {
-  const { parent, planning } = owner;
-  parent.state.areasById.a = { id: 'a', regionId: 'r', planning: null };
-  const draft = parent.planningWorkspace.open({ kind: 'area', entityId: 'a', mode: 'edit' });
-  draft.entries.push({ id: 'retained', when: { form: 'unknown' } });
-  planning.add();
-  planning.draft.entries[0].when.value.local = '2027-03-02';
+test('authoritative deletion restricts the retained Planning draft to authored changes', () => withApp(async ({ parent, custody }) => {
+  parent.state.areasById[area] = { id: area, regionId: region, planning: {
+    format: 1, entries: [{ id: 'retained', label: 'former server label', when: { form: 'unknown' } }]
+  } };
+  const draft = parent.planningWorkspace.open({ kind: 'area', entityId: area, mode: 'edit' });
+  await waitFor(() => draft.loaded);
+  draft.entries[0].label = 'locally authored label';
+  await waitFor(() => custody.read(account, trip)?.planning.drafts[`area/${area}`]);
   const deletion = JSON.parse(reply(false));
-  deletion.deletedIds.areas = ['a'];
+  deletion.deletedIds.areas = [area];
   parent.applyMutation(deletion);
-  await nextTick();
-  assert.match(owner.visibleText(), /This area was deleted/);
-  const discard = owner.button('Discard this Planning draft');
-  assert.ok(discard && !discard.props.disabled);
-  await discard.props.onClick();
-  assert.ok(parent.planningWorkspace.drafts['area/a']);
-  owner.approve(true);
-  await discard.props.onClick();
-  assert.equal(parent.planningWorkspace.drafts['area/a'], undefined);
-  assert.equal(parent.planningWorkspace.dirty(planning.draft), true);
+  assert.equal(draft.deleted, true);
+  assert.equal(draft.restricted, true);
+  assert.deepEqual(draft.authored, [{ action: 'change', entry: 1, field: 'label', value: 'locally authored label' }]);
+  assert.equal(parent.planningWorkspace.hasChanges.value, true);
 }));
 
 // Current authoritative Planning must refresh all five clean owners, without exchanging dirty originals.
 const datedPlan = local => ({ format: 1, entries: [{ id: 'entry', when: { form: 'at', value: { precision: 'date', local } } }] });
-const planningTargets = [['metadata', 'trip'], ['region', 'r'], ['place', 'p'], ['area', 'a'], ['segment', 's']];
+const planningTargets = [['metadata', trip], ['region', region], ['place', place], ['area', area], ['segment', segment]];
 const seedPlanningTargets = parent => {
-  for (const [kind, id] of planningTargets.slice(1)) parent.state[`${kind}sById`][id] = { id, regionId: 'r', planning: null };
+  for (const [kind, id] of planningTargets.slice(1)) parent.state[`${kind}sById`][id] = { id, regionId: region, planning: null };
 };
 const currentPlanningResult = (parent, local) => {
   const result = JSON.parse(reply(false, { ...parent.state.metadata, planning: datedPlan(local) }));
@@ -255,13 +298,8 @@ const currentPlanningResult = (parent, local) => {
 test('current authoritative publication refreshes five clean Planning owners and retains five dirty originals', () => withApp(async ({ parent }) => {
   seedPlanningTargets(parent);
   const drafts = planningTargets.map(([kind, entityId]) => parent.planningWorkspace.open({ kind, entityId, mode: 'edit' }));
-  // Prior local acknowledgements protect only older publications, never every future refresh.
-  for (const draft of drafts) {
-    draft.entries.push(...datedPlan('2027-03-02').entries);
-    globalThis.fetch = async (_, init) => new Response(JSON.stringify({ contract: 'planning-1', success: true, applied: true,
-      targetKind: draft.kind, targetId: draft.id, parentId: draft.parentId, planning: JSON.parse(init.body).value }));
-    await parent.planningWorkspace.save(draft);
-  }
+  await waitFor(() => drafts.every(draft => draft.loaded));
+  // Clean owner values refresh, and later typing keeps the edit-start comparison.
   for (const local of ['2027-03-09', '2027-03-10']) {
     const result = currentPlanningResult(parent, local);
     result.affected.places[0].regionId = 'current-parent';
@@ -277,68 +315,42 @@ test('current authoritative publication refreshes five clean Planning owners and
   }
 }));
 
-for (const outcome of ['valid', 'uncertain', 'rejected']) {
-  test(`deleted Planning recovery survives a ${outcome} late reply and protects exit until individual resolution`, () => withApp(async owner => {
-    const { parent, planning, editor } = owner;
-    seedPlanningTargets(parent);
-    planning.add(); planning.draft.entries[0].when.value.local = '2027-04-01';
-    const draft = parent.planningWorkspace.open({ kind: 'area', entityId: 'a', mode: 'edit' });
-    draft.entries.push(...datedPlan('2027-03-02').entries);
-    let settle;
-    globalThis.fetch = async () => new Promise(done => { settle = done; });
-    const saving = parent.planningWorkspace.save(draft);
-    const deletion = JSON.parse(reply(false)); deletion.deletedIds.areas = ['a']; parent.applyMutation(deletion);
-    await nextTick();
-    assert.equal(owner.button('Discard this Planning draft').props.disabled, true);
-    // Later typing is separate from the exact earlier save, even after authoritative deletion.
-    draft.entries[0].label = 'Retain this';
-    settle(outcome === 'valid' ? new Response(JSON.stringify({ contract: 'planning-1', success: true, applied: true,
-      targetKind: 'area', targetId: 'a', parentId: 'r', planning: datedPlan('2027-03-02') }))
-      : outcome === 'uncertain' ? new Response('{}') : new Response(JSON.stringify({ status: 409, code: 'mutation-base-stale' }), { status: 409 }));
-    await saving; await nextTick();
-    assert.equal(parent.state.areasById.a, undefined);
-    assert.equal(draft.confirmed, outcome === 'valid');
-    assert.equal(draft.uncertain, outcome === 'uncertain');
-    assert.equal(draft.original === null, outcome !== 'valid');
-    assert.equal(parent.planningWorkspace.hasChanges.value, true);
-    assert.ok(parent.planningWorkspace.status());
-    assert.equal(draft.entries[0].label, 'Retain this');
-    assert.equal(owner.button('Discard this Planning draft').props.disabled, outcome === 'uncertain');
-    if (outcome === 'valid') assert.match(owner.visibleText(), /earlier Planning save succeeded.*target remains deleted/i);
-    await editor.backToTrips(); assert.equal(owner.navigations.length, 0); assert.equal(owner.confirmations.length, 1);
-    if (outcome !== 'uncertain') {
-      owner.approve(true); await owner.button('Discard this Planning draft').props.onClick();
-      assert.equal(parent.planningWorkspace.drafts['area/a'], undefined);
-    }
-    assert.equal(parent.planningWorkspace.dirty(planning.draft), true);
-  }));
-}
-
-test('valid late success with no later typing retains deleted recovery and exit protection', () => withApp(async ({ parent, editor, confirmations, navigations }) => {
+test('late qualified Planning after authoritative deletion retains custody and protects exit', () => withApp(async ({ parent, editor, custody, confirmations, navigations }) => {
   seedPlanningTargets(parent);
-  const draft = parent.planningWorkspace.open({ kind: 'area', entityId: 'a', mode: 'edit' });
+  const draft = parent.planningWorkspace.open({ kind: 'area', entityId: area, mode: 'edit' });
+  await waitFor(() => draft.loaded);
   draft.entries.push(...datedPlan('2027-03-02').entries);
-  let settle; globalThis.fetch = async () => new Promise(done => { settle = done; });
+  let settle;
+  servePlanning(parent, () => new Promise(done => { settle = done; }));
   const saving = parent.planningWorkspace.save(draft);
-  const deletion = JSON.parse(reply(false)); deletion.deletedIds.areas = ['a']; parent.applyMutation(deletion);
-  settle(new Response(JSON.stringify({ contract: 'planning-1', success: true, applied: true, targetKind: 'area', targetId: 'a', parentId: 'r', planning: datedPlan('2027-03-02') })));
+  await waitFor(() => typeof settle === 'function');
+  const deletion = JSON.parse(reply(false));
+  deletion.deletedIds.areas = [area];
+  parent.applyMutation(deletion);
+  settle('applied');
   await saving;
-  assert.equal(draft.confirmed, true); assert.equal(parent.planningWorkspace.hasChanges.value, true);
-  assert.match(parent.planningWorkspace.status(), /deleted/i);
-  await editor.backToTrips(); assert.equal(confirmations.length, 1); assert.equal(navigations.length, 0);
+  const stored = custody.read(account, trip);
+  assert.equal(stored.structure.attempts.length, 0);
+  assert.equal(Object.values(stored.planning.outcomes)[0].state, 'applied');
+  assert.equal(stored.planning.drafts[`area/${area}`].generation, draft.slot.generation);
+  assert.equal(draft.original, null);
+  assert.equal(draft.restricted, true);
+  await editor.backToTrips();
+  assert.equal(confirmations.length, 1);
+  assert.equal(navigations.length, 0);
 }));
 
 test('real Segment ordering and independent affected graph replies cannot restore deleted identities', () => withApp(async ({ parent }) => {
-  seedPlanningTargets(parent); parent.state.segmentOrder = ['s'];
-  const older = currentPlanningResult(parent, '2027-03-09'); older.affected.segmentOrder = ['s'];
-  const gate = deferred(); globalThis.fetch = async () => { await gate.promise; return new Response(JSON.stringify(older)); };
-  const ordering = orderSegments('/api/trips/trip/editor', 'anti', { segmentIds: ['s'] });
-  const draft = parent.planningWorkspace.open({ kind: 'segment', entityId: 's', mode: 'edit' });
+  seedPlanningTargets(parent); parent.state.segmentOrder = [segment];
+  const older = currentPlanningResult(parent, '2027-03-09'); older.affected.segmentOrder = [segment];
+  const olderDispatch = captureMutationPublication(endpoint + '/segments/order');
+  olderDispatch(older);
+  const draft = parent.planningWorkspace.open({ kind: 'segment', entityId: segment, mode: 'edit' });
   draft.entries.push(...datedPlan('2027-03-02').entries);
   const deletion = JSON.parse(reply(false));
   for (const kind of ['regions', 'places', 'areas', 'segments']) deletion.deletedIds[kind] = Object.keys(parent.state[`${kind}ById`]);
   parent.applyMutation(deletion);
-  gate.resolve(); parent.applyMutation(await ordering);
+  parent.applyMutation(older);
   for (const kind of ['regions', 'places', 'areas', 'segments']) assert.deepEqual(Object.keys(parent.state[`${kind}ById`]), []);
   assert.deepEqual(parent.state.segmentOrder, []);
   assert.equal(draft.deleted, true); assert.equal(parent.planningWorkspace.hasChanges.value, true);
@@ -349,32 +361,41 @@ test('real Segment ordering and independent affected graph replies cannot restor
 
 // The typed receipt transport reads current owner state. A delayed publication can still arrive after a newer deletion.
 test('mounted Segment order publication cannot undo independent row deletion', () => withApp(async ({ parent }) => {
-  const segment = { id: 's', tripId: 'trip', route: null, mode: 'Walk', displayOrder: 1, externalRouting: null };
-  parent.state.segmentsById.s = segment;
-  parent.state.segmentOrder = ['s'];
+  const segmentRow = { id: segment, tripId: 'trip', route: null, mode: 'Walk', displayOrder: 1, externalRouting: null };
+  parent.state.segmentsById[segment] = segmentRow;
+  parent.state.segmentOrder = [segment];
   const older = JSON.parse(reply(false));
-  older.affected.segments = [segment];
-  older.affected.segmentOrder = ['s'];
+  older.affected.segments = [segmentRow];
+  older.affected.segmentOrder = [segment];
   const deletion = JSON.parse(reply(false));
-  deletion.deletedIds.segments = ['s'];
+  deletion.deletedIds.segments = [segment];
   deletion.affected.segmentOrder = [];
   parent.applyMutation(deletion);
   parent.applyMutation(older);
   await nextTick();
-  assert.equal(parent.state.segmentsById.s, undefined);
+  assert.equal(parent.state.segmentsById[segment], undefined);
   assert.deepEqual(parent.state.segmentOrder, []);
 }));
 
-test('late comparison review cannot exchange a deleted recovery original or release its hold', () => withApp(async ({ parent }) => {
+test('late comparison review cannot exchange an original after the target is deleted', () => withApp(async ({ parent }) => {
   seedPlanningTargets(parent);
-  const draft = parent.planningWorkspace.open({ kind: 'area', entityId: 'a', mode: 'edit' });
+  const draft = parent.planningWorkspace.open({ kind: 'area', entityId: area, mode: 'edit' });
+  await waitFor(() => draft.loaded);
   draft.entries.push(...datedPlan('2027-03-02').entries);
-  const staleGraph = JSON.parse(JSON.stringify(parent.state)); staleGraph.areasById.a.planning = datedPlan('2027-03-09');
-  let settle; globalThis.fetch = async () => new Promise(done => { settle = done; });
+  const staleGraph = JSON.parse(JSON.stringify(parent.state));
+  staleGraph.areasById[area].planning = datedPlan('2027-03-09');
+  let settle;
+  servePlanning(parent);
+  globalThis.c3ReadPlanningOwner = () => new Promise(done => { settle = done; });
   const reviewing = parent.planningWorkspace.review(draft);
-  const deletion = JSON.parse(reply(false)); deletion.deletedIds.areas = ['a']; parent.applyMutation(deletion);
-  settle(new Response(JSON.stringify(staleGraph)));
-  await assert.rejects(reviewing, /scope changed/);
-  assert.equal(draft.original, null); assert.equal(draft.deleted, true);
+  await waitFor(() => typeof settle === 'function');
+  const deletion = JSON.parse(reply(false));
+  deletion.deletedIds.areas = [area];
+  parent.applyMutation(deletion);
+  settle(staleGraph);
+  await assert.rejects(reviewing, { reason: 'stale' });
+  assert.equal(draft.original, null);
+  assert.equal(draft.deleted, true);
+  assert.equal(draft.comparison, undefined);
   assert.equal(parent.planningWorkspace.hasChanges.value, true);
 }));

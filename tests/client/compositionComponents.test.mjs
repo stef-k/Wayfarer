@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { tripCustodyFixture } from './tripCustodyFixture.mjs';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
@@ -206,13 +207,16 @@ function createWorkspaceRenderer() {
 
 // Mount the production workspace/fields/shared Notes at the existing host seam, without a browser environment.
 const withWorkspace = async (action, lightweight = false, component = lightweight ? CopyToTrip : CompositionApp) => {
-  const prior = Object.fromEntries(['window', 'document', 'localStorage', 'fetch', 'compositionNotes', 'captureComposition', 'HTMLElement'].map(k => [k, globalThis[k]]));
+  const prior = Object.fromEntries(['window', 'document', 'localStorage', 'indexedDB', 'fetch', 'compositionNotes', 'captureComposition', 'HTMLElement'].map(k => [k, globalThis[k]]));
   const captured = {}; const errors = []; const sent = []; const requests = []; let saved = workspace(); let readReply = null; let finishReply = { tripId: 'C', status: 'finished' }; let copyReply = null; let previewReply = null;
   let prepareReply = null;
   globalThis.captureComposition = (name, value) => { captured[name] = value; };
   globalThis.window = { location: { origin: 'https://component.invalid' }, addEventListener() {}, removeEventListener() {}, dispatchEvent() {} };
   globalThis.HTMLElement = class {};
-  globalThis.document = { activeElement: null, contains: () => false };
+  const custody = tripCustodyFixture();
+  globalThis.indexedDB = custody.indexedDB;
+  const mountRoot = { isConnected: true, dataset: { accountId: 'owner' } };
+  globalThis.document = { activeElement: null, contains: () => false, getElementById: id => id === 'trip-composition-app' ? mountRoot : null };
   globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   globalThis.fetch = async (url, init) => {
     requests.push(url);
@@ -233,7 +237,7 @@ const withWorkspace = async (action, lightweight = false, component = lightweigh
   app.mount(host);
   try {
     await flush();
-    await action({ captured, sent, requests, host, get saved() { return saved; }, set saved(w) { saved = w; },
+    await action({ captured, sent, requests, host, custody, get saved() { return saved; }, set saved(w) { saved = w; },
       prepareWith: fn => { prepareReply = fn; }, previewWith: fn => { previewReply = fn; },
       copyWith: fn => { copyReply = fn; }, readWith: fn => { readReply = fn; }, finishWith: value => { finishReply = value; } });
   } finally {
@@ -458,7 +462,8 @@ async function inspectLanguageControls(action) {
   };
   get('language-dialog').dataset.workspace = 'true';
   get('language-form').dataset.url = '/Language/Set';
-  globalThis.document = { ...document, getElementById: id => id === 'wayfarer-locale' ? localeElement('en-US') : get(id),
+  globalThis.document = { ...document, getElementById: id => id === 'wayfarer-locale' ? localeElement('en-US')
+    : id === 'trip-composition-app' ? previous.document.getElementById(id) : get(id),
     querySelectorAll: () => [], addEventListener() {} };
   globalThis.window = {
     ...window, addEventListener: (name, callback) => events.set(name, callback),
@@ -775,3 +780,30 @@ test('block additions during Apply remain newer unsaved choices after the origin
   assert.equal(app.state.view.block, block); assert.equal(block.items.length, 2);
   assert.match(app.state.status, /Earlier action saved.*Newer choices remain unsaved/);
 }));
+
+/** A held owned source alone blocks live Copy. No lifecycle reservation is written. */
+test('live Copy checks the selected owned source Planning before fetch', () => withWorkspace(async ({ captured, sent, custody, previewWith, saved }) => {
+  const app = captured.CopyToTrip;
+  const source = { ...saved.sourceB, planning: { trip: null, regions: { BR: null }, places: { BP: null }, areas: {}, segments: {} } };
+  previewWith(async () => Response.json({ sourceTripId: 'B', tripId: 'C', source, current: saved.current, context: 'reviewed', originals: [] }));
+  await app.load();
+  app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush();
+  const blocked = sent.length;
+  custody.seed({ account: 'owner', tripId: 'B', structure: { attempts: [
+    { footprint: { effects: ['planning-place/BP'] } }
+  ], dependents: [] } });
+  await app.apply();
+  assert.equal(sent.length, blocked);
+  assert.match(app.state.value.error, /earlier Planning save/);
+  assert.equal(app.state.value.needsInspection, false);
+  assert.equal(app.draft.value.items[0].sourceId, 'BP');
+  assert.equal(custody.writes, 0);
+
+  custody.seed({ account: 'owner', tripId: 'B', structure: { attempts: [
+    { footprint: { effects: ['planning-place/unrelated'] } }
+  ], dependents: [] } });
+  assert.equal(sent.length, blocked);
+  await app.apply();
+  assert.equal(sent.length, blocked + 1);
+  assert.equal(custody.writes, 0);
+}, true));

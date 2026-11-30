@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { build } from 'esbuild';
-import { createRenderer, h, nextTick, provide, proxyRefs, reactive, ref } from 'vue';
+import { computed, createRenderer, h, nextTick, provide, proxyRefs, reactive, ref } from 'vue';
 
 // Mount the shipped review component/state owner; only rendering and transport are substituted.
 const bundle = await build({ stdin: { contents: `export { default as Review } from './PlanCheck.vue'; export { default as Movement } from './CheckMovement.vue'; export * from './planningState';
@@ -21,7 +21,7 @@ const bundle = await build({ stdin: { contents: `export { default as Review } fr
     builder.onLoad({ filter: /useConfirmDialog\.ts$/ }, () => ({ contents: 'export const confirm = async () => true;' }));
   } }] });
 const code = bundle.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
-const { Review, Movement, createPlanningWorkspace, planningWorkspaceKey, useEditorSurface } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { Review, Movement, samePlanning, planningWorkspaceKey, useEditorSurface } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
 const storage = () => {
   const values = new Map();
@@ -35,9 +35,43 @@ const response = (setup, overrides = {}) => ({ contract: 'planning-check-1', own
   findings: [{ id: 'context/1', check: 'context', entries: ['trip/trip/visit'], result: { status: 'mismatch', message: '30 minutes definitely outside', minutes: 30 } },
     { id: 'meaning/2', check: 'meaning', entries: ['trip/trip/visit'], result: { status: 'unknown', message: 'Meaning needed' } }],
   setup, reused: [], invalidated: [], estimateSources: [], movementEvidence: [], ...overrides });
+/** Models a qualified Planning owner response for the advisory scheduler tests.
+ * The mounted Planning suite exercises the receipt and IndexedDB seams directly.
+ */
+const planningForCheck = state => {
+  const drafts = reactive({});
+  const value = draft => draft.entries.length ? { format: 1, entries: JSON.parse(JSON.stringify(draft.entries)) } : null;
+  const dirty = draft => draft.pending || draft.uncertain || !samePlanning(value(draft), draft.original);
+  return {
+    drafts, dirty, hasChanges: computed(() => Object.values(drafts).some(dirty)),
+    open(target) {
+      const kind = target.kind === 'metadata' ? 'trip' : target.kind;
+      const entity = kind === 'trip' ? state.value.metadata : state.value[`${kind}sById`][target.entityId];
+      const key = `${kind}/${entity.id}`;
+      drafts[key] ??= { kind, id: entity.id, parentId: entity.regionId ?? state.value.tripId,
+        entries: JSON.parse(JSON.stringify(entity.planning?.entries ?? [])), original: entity.planning, pending: false, uncertain: false };
+      return drafts[key];
+    },
+    async save(draft) {
+      const submitted = value(draft);
+      draft.pending = true;
+      try {
+        const reply = await fetch(`/api/trips/trip/editor/planning/${draft.kind}/${draft.id}/receipt`, {
+          method: 'PATCH', body: JSON.stringify({ expected: { parentId: draft.parentId, planning: draft.original }, value: submitted })
+        });
+        const qualified = await reply.json();
+        if (!reply.ok || !Object.hasOwn(qualified, 'planning')) { draft.uncertain = true; return; }
+        if (samePlanning(value(draft), submitted)) draft.original = qualified.planning;
+        const entity = draft.kind === 'trip' ? state.value.metadata : state.value[`${draft.kind}sById`][draft.id];
+        entity.planning = qualified.planning;
+      } finally { draft.pending = false; }
+    }
+  };
+};
+
 const mount = (state = graph(), surface = useEditorSurface()) => {
   const stateRef = ref(state);
-  const workspace = createPlanningWorkspace(stateRef, '/api/trips/trip/editor', 'anti');
+  const workspace = planningForCheck(stateRef);
   const props = reactive({ state: stateRef.value, endpoint: '/api/trips/trip/editor', antiforgery: 'anti', ordinaryDirty: false, surface });
   let controls;
   const component = { ...Review, setup(values, context) { controls = proxyRefs(Review.setup(values, context)); return () => null; } };
@@ -271,7 +305,7 @@ test('dirty draft choices send only saved-version check inputs; Save and check u
     assert.equal(JSON.stringify(calls[0].body).includes('2027-03-09'), false);
     assert.equal(mounted.workspace.hasChanges.value, true);
     await mounted.controls.review.saveAndCheck();
-    assert.equal(calls[1].url.endsWith('/planning/trip/trip'), true);
+    assert.equal(calls[1].url.endsWith('/planning/trip/trip/receipt'), true);
     assert.equal(calls[2].url.endsWith('/check'), true);
     assert.equal(mounted.workspace.hasChanges.value, false);
     assert.equal(mounted.stateRef.value.metadata.planning.entries[0].when.value.local, '2027-03-09');
