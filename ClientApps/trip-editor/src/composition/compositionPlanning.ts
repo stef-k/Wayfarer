@@ -1,14 +1,7 @@
-import { planningPreflightMessage, requirePlanningPreflight } from '../../../../wwwroot/js/Areas/User/Trip/planningPreflight.js';
 import type { Action, ActionItem } from './compositionTypes';
 
-/** A local refusal never changes the composition's unknown-outcome state. */
-export class CompositionPlanningHeld extends Error {
-  constructor() { super(planningPreflightMessage()); }
-}
-
 /** Checks the frozen destination effects and, for live copy, selected owned source material. */
-export async function checkCompositionPlanning(account: string, destination: string, action: Action,
-  current: () => boolean, ownedSource?: string): Promise<void> {
+export function compositionPlanningScopes(destination: string, action: Action, ownedSource?: string): [string, string[]][] {
   const destinationEffects = new Set<string>();
   const sourceEffects = new Set<string>();
   const items = action.items.flatMap(item => [item, ...(item.children ?? [])]);
@@ -20,9 +13,9 @@ export async function checkCompositionPlanning(account: string, destination: str
     }
   }
   const scopes: [string, string[]][] = [[destination, [...destinationEffects]]];
-  if (ownedSource) scopes.push([ownedSource, [...sourceEffects]]);
-  try { await requirePlanningPreflight(account, scopes, current); }
-  catch { throw new CompositionPlanningHeld(); }
+  if (ownedSource === destination) scopes[0][1] = [...new Set([...destinationEffects, ...sourceEffects])];
+  else if (ownedSource) scopes.push([ownedSource, [...sourceEffects]]);
+  return scopes.filter(([, effects]) => effects.length > 0);
 }
 
 /** Deletion previews can include moved children and touched Segments not named in the item. */

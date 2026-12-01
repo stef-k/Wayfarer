@@ -6,6 +6,8 @@
 @inject Wayfarer.Parsers.IApplicationSettingsService ApplicationSettingsService
 @model Wayfarer.Models.Trip
 @{
+    // Mount the protected form and recovery controls on this surface.
+    ViewData["TripLifecycle"] = true;
     ViewData["WebCatalog"] = "Viewer";
     ViewData["LoadLeaflet"] = true;
     Layout = "_Layout";
@@ -183,13 +185,10 @@
                                         @if (!(bool)(ViewBag.IsOwner ?? false))
                                         {
                                             <li>
-                                                <form asp-area="User"
-                                                      asp-controller="Trip"
-                                                      asp-action="Clone"
-                                                      asp-route-id="@Model.Id"
+                                                <form action="/api/trip-lifecycle/web/clone/write"
                                                       method="post"
                                                       class="d-inline"
-                                                      id="clone-trip-form"
+                                                      id="clone-trip-form" data-trip-id="@Model.Id"
                                                       data-confirm-title="@T["Viewer.CloneTitle"]"
                                                       data-confirm-message="@T["Viewer.CloneQuestion"]"
                                                       data-cloning="@T["Viewer.Cloning"]">
@@ -527,6 +526,12 @@
     </div>
 </div>
 
+@* Clone recovery belongs to the viewer's account, including when someone else owns the source. *@
+@if (User.Identity?.IsAuthenticated == true && !owner)
+{
+    <div data-trip-lifecycle-recovery data-kinds="clone" data-source-trip="@Model.Id" aria-live="polite"></div>
+}
+
 @* Anti-forgery token for AJAX calls (owner only) *@
 @if (owner)
 {
@@ -757,27 +762,6 @@
         }
     }
     <script>
-        // Clone trip confirmation
-        document.getElementById('clone-trip-form')?.addEventListener('submit', function(e) {
-            e.preventDefault();
-            const form = this;
-            const btn = form.querySelector('button[type="submit"]');
-
-            wayfarer.showConfirmationModal({
-                title: form.dataset.confirmTitle,
-                message: form.dataset.confirmMessage,
-                confirmText: form.dataset.confirmTitle,
-                onConfirm: function() {
-                    // Show loading state
-                    if (btn) {
-                        btn.disabled = true;
-                        btn.textContent = form.dataset.cloning;
-                    }
-                    form.submit();
-                }
-            });
-        });
-
         // Visit History Modal filter buttons
         document.querySelectorAll('#visitHistoryModal [data-filter]').forEach(btn => {
             btn.addEventListener('click', () => {

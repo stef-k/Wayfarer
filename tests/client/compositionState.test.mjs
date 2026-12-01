@@ -81,12 +81,14 @@ test('a malformed success body keeps the saved graph and draft usable without cl
   assert.equal(store.state.needsInspection, true); assert.match(store.state.error, /incomplete/);
 });
 
-test('HTTP construction uses cookies/CSRF, never replays failures, and preserves uncertain-save wording', async () => {
+test('HTTP construction uses cookie and antiforgery on issue and makes no write when issuance fails', async () => {
   const calls = []; const api = compositionApi('csrf', async (url, init) => { calls.push({ url, init }); throw new Error('Connection broke'); });
-  await assert.rejects(api.create({ sourceA: 'a', sourceB: 'b' }, false), /could not be confirmed.*Inspect or refresh/);
+  await assert.rejects(api.write('owner', 'compose-start', ['a', 'b'], { sourceA: 'a', sourceB: 'b' }, () => true, 'generation'), /unavailable/);
   assert.equal(calls.length, 1); assert.equal(calls[0].init.headers.RequestVerificationToken, 'csrf');
   assert.equal(calls[0].init.credentials, 'same-origin'); assert.equal(calls[0].init.redirect, 'error');
-  assert.deepEqual(JSON.parse(calls[0].init.body), { sourceA: 'a', sourceB: 'b' });
+  assert.equal(calls[0].url, '/api/trip-lifecycle/web/compose-start/operations');
+  const { contract, scope, requestDigest } = JSON.parse(calls[0].init.body);
+  assert.equal(contract, 'trip-lifecycle-receipt-1'); assert.deepEqual(scope, ['a', 'b']); assert.match(requestDigest, /^sha256:[a-f0-9]{64}$/);
 });
 
 test('coordinate preparation carries current parent/location originals and uses the domain preview token', async () => {
@@ -99,4 +101,21 @@ test('coordinate preparation carries current parent/location originals and uses 
   assert.equal(calls[0].url, '/api/trips/C/editor/places/p/coordinates/prepare');
   assert.deepEqual(JSON.parse(calls[0].init.body), { expected: { regionId: 'region', location: { latitude: 25, longitude: 121 } }, location: { latitude: 25.1, longitude: 121.1 } });
   assert.equal(action.items[0].conditionToken, 'domain-proof');
+});
+
+/** A syntactically equivalent effect array still has to match the server's stored bytes. */
+test('lifecycle Apply effect manifests reject reserialized pages', async () => {
+  const { lifecycleEffects } = await import('../../wwwroot/js/Areas/User/Trip/lifecycleClient.js');
+  const { framedDigest } = await import('../../wwwroot/js/Areas/User/Trip/lifecycleWire.js');
+  const permit = { kind: 'compose-apply', operationId: '00000000-0000-0000-0000-000000000011', proof: 'permit' };
+  const rows = Array.from({ length: 128 }, (_, i) => ({ index: i }));
+  const pages = [JSON.stringify(rows), '[{"index":128}]'];
+  const manifest = { format: 1, pageCount: 2, rowCount: 129, digest: await framedDigest(['trip-lifecycle-effects-1', ...pages]) };
+  const fetchPages = async (url, init) => {
+    assert.equal(init.headers['X-Wayfarer-Trip-Attempt'], 'permit');
+    return new Response(pages[Number(new URL(url, 'https://fixture.invalid').searchParams.get('page'))]);
+  };
+  assert.deepEqual(await lifecycleEffects(permit, { manifest }, fetchPages), [...rows, { index: 128 }]);
+  pages[1] = '[{ "index": 128 }]';
+  await assert.rejects(lifecycleEffects(permit, { manifest }, fetchPages));
 });

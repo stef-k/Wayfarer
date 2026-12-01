@@ -149,8 +149,24 @@ test('route comparison distinguishes saved profile and provenance without treati
   assert.doesNotMatch(different, /profile-one|config-one|routed-profile-one/);
 });
 
+const fixtureId = suffix => `00000000-0000-0000-0000-0000000000${suffix}`;
+const composeId = fixtureId('11');
+const ids = { A: fixtureId('12'), B: fixtureId('13'), C: fixtureId('14'), D: fixtureId('15') };
+
+/** Returns exactly the issue and terminal correlation expected from the protected Web routes. */
+function lifecyclePermit(body, kind) {
+  return { ...JSON.parse(body), adapter: 'web', kind, subjectId: 'owner', operationId: crypto.randomUUID(),
+    executeBeforeUtc: '2099-01-01T00:00:00Z', proof: 'fixture-proof' };
+}
+function lifecycleReply({ proof, ...correlation }, result) {
+  return Response.json({ ...correlation, state: 'applied', historicalOutcome: 'applied', futureEffects: false,
+    completedAtUtc: '2026-12-01T00:00:00Z', result: { format: 1, ...result } });
+}
+
 test('creation component freezes the submitted pair/name and leaves newer form choices open after success', async () => {
-  const priorFetch = globalThis.fetch; const priorWindow = globalThis.window;
+  const priorFetch = globalThis.fetch; const priorWindow = globalThis.window; const priorDb = globalThis.indexedDB;
+  const db = tripCustodyFixture(); globalThis.indexedDB = db.indexedDB;
+  let permit;
   let bindings, resolveSave, started; const requestStarted = new Promise(resolve => { started = resolve; });
   const waiting = new Promise(resolve => { resolveSave = resolve; }); const navigations = []; const requests = [];
   globalThis.window = { location: { assign: url => navigations.push(url) }, dispatchEvent() {} };
@@ -158,32 +174,34 @@ test('creation component freezes the submitted pair/name and leaves newer form c
   globalThis.fetch = async (url, init) => {
     requests.push({ url, init });
     if (init.method === 'GET') return Response.json([]);
+    if (url.endsWith('/operations')) { permit = lifecyclePermit(init.body, 'compose-start'); return Response.json(permit); }
+    assert.equal(db.attempts()[0]?.permit.proof, permit.proof);
     started(); return waiting;
   };
   // Mount so CompositionStart's language draft registration is released by unmount.
   const { renderer, host } = createWorkspaceRenderer();
-  const app = renderer.createApp(CompositionStart, { token: 'csrf' });
+  const app = renderer.createApp(CompositionStart, { token: 'csrf', account: 'owner' });
   try {
     app.mount(host);
-    bindings.sourceA.value = 'A'; bindings.sourceB.value = 'B'; bindings.name.value = 'Submitted C';
+    bindings.sourceA.value = ids.A; bindings.sourceB.value = ids.B; bindings.name.value = 'Submitted C';
     const save = bindings.create(); await requestStarted;
     bindings.name.value = 'Later name'; bindings.sourceB.value = 'Later B';
-    resolveSave(Response.json({ tripId: 'C', compositionId: 'comparison', mediaOmitted: false })); await save;
+    resolveSave(lifecycleReply(permit, { outcome: 'compositionStarted', tripId: ids.C, compositionId: composeId })); await save;
     assert.equal(navigations.length, 0); assert.equal(bindings.name.value, 'Later name'); assert.equal(bindings.sourceB.value, 'Later B');
-    assert.equal(bindings.savedResultUrl.value, '/User/Trip/Compose/comparison'); assert.equal(bindings.pending.value, false);
-    const submitted = requests.find(r => r.init.method === 'POST');
-    assert.equal(JSON.parse(submitted.init.body).name, 'Submitted C'); assert.equal(JSON.parse(submitted.init.body).sourceB, 'B');
+    assert.equal(bindings.savedResultUrl.value, `/User/Trip/Compose/${composeId}`); assert.equal(bindings.pending.value, false);
+    const submitted = requests.find(r => r.url.endsWith('/write'));
+    assert.equal(JSON.parse(submitted.init.body).name, 'Submitted C'); assert.equal(JSON.parse(submitted.init.body).sourceB, ids.B);
   } finally {
     app.unmount();
-    globalThis.fetch = priorFetch; globalThis.window = priorWindow; delete globalThis.captureConstruction;
+    globalThis.fetch = priorFetch; globalThis.window = priorWindow; globalThis.indexedDB = priorDb; delete globalThis.captureConstruction;
   }
 });
 
-const snapshot = id => ({ graph: { id, name: id, regions: [{ id: `${id}R`, name: 'Region', displayOrder: 0,
+const snapshot = id => ({ graph: { id: ids[id], name: id, regions: [{ id: `${id}R`, name: 'Region', displayOrder: 0,
   places: [{ id: `${id}P`, name: `${id} Place`, displayOrder: 0, notes: '<p>Original</p>', location: [23, 38] }], areas: [] }],
   segments: [], credits: [], tags: [], isPublic: false }, regionOrder: [`${id}R`], placeOrder: { [`${id}R`]: [`${id}P`] },
   areaOrder: { [`${id}R`]: [] }, mediaOmitted: false });
-const workspace = () => ({ compositionId: 'S', tripId: 'C', sourceA: snapshot('A'), sourceB: snapshot('B'), current: snapshot('C'), mappings: [] });
+const workspace = () => ({ compositionId: composeId, tripId: ids.C, sourceA: snapshot('A'), sourceB: snapshot('B'), current: snapshot('C'), mappings: [] });
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 const flush = async () => { for (let tick = 0; tick < 6; tick++) { await new Promise(done => setImmediate(done)); await nextTick(); } };
 const descendants = node => [node, ...(node.children ?? []).flatMap(descendants)];
@@ -208,8 +226,8 @@ function createWorkspaceRenderer() {
 // Mount the production workspace/fields/shared Notes at the existing host seam, without a browser environment.
 const withWorkspace = async (action, lightweight = false, component = lightweight ? CopyToTrip : CompositionApp) => {
   const prior = Object.fromEntries(['window', 'document', 'localStorage', 'indexedDB', 'fetch', 'compositionNotes', 'captureComposition', 'HTMLElement'].map(k => [k, globalThis[k]]));
-  const captured = {}; const errors = []; const sent = []; const requests = []; let saved = workspace(); let readReply = null; let finishReply = { tripId: 'C', status: 'finished' }; let copyReply = null; let previewReply = null;
-  let prepareReply = null;
+  const captured = {}; const errors = []; const sent = []; const requests = []; let saved = workspace(); let readReply = null; let finishReply = { tripId: ids.C, outcome: 'finished', compositionId: composeId }; let copyReply = null; let previewReply = null;
+  let prepareReply = null; let applyReply = null; let permit;
   globalThis.captureComposition = (name, value) => { captured[name] = value; };
   globalThis.window = { location: { origin: 'https://component.invalid' }, addEventListener() {}, removeEventListener() {}, dispatchEvent() {} };
   globalThis.HTMLElement = class {};
@@ -221,25 +239,37 @@ const withWorkspace = async (action, lightweight = false, component = lightweigh
   globalThis.fetch = async (url, init) => {
     requests.push(url);
     if (url.includes('/sources?')) return Response.json([]);
-    if (url.includes('/copy-preview?')) return previewReply ? await previewReply() : Response.json({ sourceTripId: 'B', tripId: 'C', source: saved.sourceB, current: saved.current, context: 'reviewed', originals: [] });
-    if (url.endsWith('/copy')) { sent.push(JSON.parse(init.body)); return copyReply ? await copyReply() : Response.json({ ...saved, status: 'copied' }); }
-    if (url.endsWith('/finish')) return Response.json(finishReply);
-    if (url.endsWith('/actions')) { sent.push(JSON.parse(init.body)); return Response.json(saved); }
-    if (url.endsWith('/coordinates/prepare')) return prepareReply ? await prepareReply() : Response.json({ tripId: 'C', targetId: 'CP', operation: 'coordinates', conditionToken: 'reviewed', affectedSegmentIds: [] });
-    if (url === '/api/trip-compositions/S') return readReply ? await readReply() : Response.json(saved);
+    if (url.includes('/copy-preview?')) return previewReply ? await previewReply() : Response.json({ sourceTripId: ids.B, tripId: ids.C, source: saved.sourceB, current: saved.current, context: 'reviewed', originals: [] });
+    if (url.startsWith('/api/trip-lifecycle/web/')) {
+      const kind = url.split('/')[4];
+      if (url.endsWith('/operations')) { permit = lifecyclePermit(init.body, kind); return Response.json(permit); }
+      if (url.endsWith('/write')) {
+        assert.equal(custody.attempts().find(attempt => attempt.operationId === permit.operationId)?.permit.proof, permit.proof);
+        if (kind === 'compose-finish') return finishReply ? lifecycleReply(permit, finishReply) : Response.json(null);
+        sent.push(JSON.parse(init.body));
+        if (kind === 'copy') {
+          const response = copyReply ? await copyReply() : null;
+          return response && !response.ok ? response : lifecycleReply(permit, { tripId: ids.C, sourceTripId: ids.B, outcome: 'copied' });
+        }
+        if (applyReply) await applyReply();
+        return lifecycleReply(permit, { tripId: ids.C, compositionId: composeId, outcome: 'compositionApplied' });
+      }
+    }
+    if (url.endsWith('/coordinates/prepare')) return prepareReply ? await prepareReply() : Response.json({ tripId: ids.C, targetId: 'CP', operation: 'coordinates', conditionToken: 'reviewed', affectedSegmentIds: [] });
+    if (url === `/api/trip-compositions/${composeId}`) return readReply ? await readReply() : Response.json(saved);
     if (url.includes('/candidates')) return Response.json({ candidates: [] });
-    if (url.endsWith('/editor')) return Response.json({ tripId: 'C', options: { iconNames: [], markerColorClasses: [], transportModes: [] } });
+    if (url.endsWith('/editor')) return Response.json({ tripId: ids.C, options: { iconNames: [], markerColorClasses: [], transportModes: [] } });
     assert.fail(`Unexpected request ${url}`);
   };
   const { renderer, host } = createWorkspaceRenderer();
-  const app = renderer.createApp(component, { account: 'owner', token: 'csrf', ...(lightweight ? { source: 'B', destination: 'C' } : { compositionId: 'S' }) });
+  const app = renderer.createApp(component, { account: 'owner', token: 'csrf', ...(lightweight ? { source: ids.B, destination: ids.C } : { compositionId: composeId }) });
   app.config.errorHandler = error => { errors.push(error.message); };
   app.mount(host);
   try {
     await flush();
     await action({ captured, sent, requests, host, custody, get saved() { return saved; }, set saved(w) { saved = w; },
       prepareWith: fn => { prepareReply = fn; }, previewWith: fn => { previewReply = fn; },
-      copyWith: fn => { copyReply = fn; }, readWith: fn => { readReply = fn; }, finishWith: value => { finishReply = value; } });
+      copyWith: fn => { copyReply = fn; }, applyWith: fn => { applyReply = fn; }, readWith: fn => { readReply = fn; }, finishWith: value => { finishReply = value; } });
   } finally {
     app.unmount(); await nextTick(); Object.assign(globalThis, prior);
     assert.deepEqual(errors, [], 'component exceptions must fail the regression');
@@ -269,7 +299,7 @@ test('item to block to Apply adopts the owning Notes and preserves the independe
   assert.equal(app.state.view.block, null); assert.equal(globalThis.compositionNotes.visible, '<p>Item Notes</p>');
 }));
 
-test('deferred Refresh retired by Apply settles loading, keeps submitted input and permits the next Refresh', () => withWorkspace(async ({ captured, sent, readWith, saved }) => {
+test('a draft changed before Apply handoff stays local and retires the superseded Refresh', () => withWorkspace(async ({ captured, sent, readWith, saved }) => {
   const app = captured.CompositionApp; await app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush();
   captured.FieldChoices.select('notes', 'edit'); await flush();
   globalThis.compositionNotes.visible = '<p>Submitted</p>'; globalThis.compositionNotes.change(); await nextTick();
@@ -279,7 +309,7 @@ test('deferred Refresh retired by Apply settles loading, keeps submitted input a
   globalThis.compositionNotes.visible = '<p>Later typing</p>'; globalThis.compositionNotes.change(); await nextTick();
   preparation.resolve(Response.json(saved)); await apply;
   const stale = structuredClone(saved); stale.current.graph.name = 'Stale read'; oldRead.resolve(Response.json(stale)); await refresh; await flush();
-  assert.equal(sent[0].items[0].fields.notes.value, '<p>Submitted</p>');
+  assert.equal(sent.length, 0);
   assert.equal(app.draft.value.items[0].fields.notes.value, '<p>Later typing</p>');
   assert.equal(app.state.loading, false); assert.equal(app.state.pending, false); assert.equal(app.state.workspace.current.graph.name, 'C');
   readWith(null); assert.equal(await app.refresh(), true); assert.equal(app.state.loading, false);
@@ -310,32 +340,26 @@ test('Apply preparation rejects wrong and incomplete workspaces before publicati
     const before = requests.length;
     readWith(() => Response.json(invalid)); await app.apply(); await flush();
     assert.equal(sent.length, 0); assert.equal(app.state.workspace, lastWorkspace); assert.equal(app.draft.value, retained);
-    assert.deepEqual(requests.slice(before), ['/api/trip-compositions/S']);
+    assert.deepEqual(requests.slice(before), [`/api/trip-compositions/${composeId}`]);
     assert.match(app.state.error, /incomplete|context|match/i); assert.match(app.state.error, /refresh|inspect/i);
     readWith(null); const inspection = app.reviewCurrent(); await flush(); settleConfirmDialog(true); await inspection;
   }
 }));
 
-test('Finish reports an unconfirmed wrong/incomplete reply and releases inputs only after valid cleanup', () => withWorkspace(async ({ captured, finishWith, host, readWith }) => {
-  const app = captured.CompositionApp; await app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush();
+test('a lost Finish reply keeps its attempt and does not infer a result when the workspace closes', () => withWorkspace(async ({ captured, finishWith, custody, readWith }) => {
+  const app = captured.CompositionApp;
+  await app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush();
   const retained = app.draft.value;
-  app.state.error = 'Earlier action refused.';
-  for (const reply of [{ tripId: 'OTHER', status: 'finished' }, { tripId: 'C' }, null]) {
-    const current = app.state.workspace;
-    finishWith(reply); const attempt = app.finish(); settleConfirmDialog(true); await attempt; await nextTick();
-    assert.equal(app.finished.value, false); assert.equal(app.state.workspace, current); assert.equal(app.draft.value, retained);
-    assert.match(app.lifecycleError.value, /could not be confirmed/i); assert.equal(app.finishing.value, false);
-    assert.match(textOf(host), /Finish could not be confirmed/);
-    assert.equal(isLanguageNavigationHeld(), true);
-    const inspection = app.reviewCurrent(); await flush(); settleConfirmDialog(true); await inspection;
-  }
-  // A lost final reply can be resolved by the authoritative closed response to explicit inspection.
-  finishWith(null); const attempt = app.finish(); settleConfirmDialog(true); await attempt;
+  finishWith(null);
+  const attempt = app.finish(); settleConfirmDialog(true); await attempt; await flush();
+  assert.match(app.lifecycleError.value, /unconfirmed/);
+  assert.equal(custody.attempts()[0].evidence, undefined);
   readWith(() => Response.json({ code: 'composition-closed' }, { status: 409 }));
-  await app.refresh(); assert.equal(isLanguageNavigationHeld(), true);
-  await app.reviewCurrent();
-  assert.equal(app.finished.value, true); assert.equal(app.finishedTripId.value, 'C'); assert.equal(app.state.workspace, null);
-  assert.deepEqual({ ...app.state.view.drafts }, {}); assert.equal(app.state.view.block, null);
+  await app.refresh();
+  assert.equal(app.finished.value, false);
+  assert.equal(app.state.workspace, null);
+  assert.equal(app.draft.value, retained);
+  assert.equal(custody.attempts()[0].evidence, undefined);
 }));
 
 test('refresh/edit-return shows current C separately from retained originals and retains explicit originals review', () => withWorkspace(async ({ captured, host, saved }) => {
@@ -365,11 +389,13 @@ test('lightweight copy owns immutable submitted Notes while newer choices and se
   const choice = app.draft.value.items[0]; choice.decision = 'reuse'; choice.destinationId = 'CP';
   await flush(); captured.FieldChoices.select('notes', 'edit'); await flush();
   globalThis.compositionNotes.visible = '<p>Submitted Notes</p>'; globalThis.compositionNotes.change(); await nextTick();
-  const wait = deferred(); copyWith(() => wait.promise); const apply = app.apply(); await flush();
+  const wait = deferred(); const dispatch = deferred();
+  copyWith(() => { dispatch.resolve(); return wait.promise; });
+  const apply = app.apply(); await dispatch.promise;
   globalThis.compositionNotes.visible = '<p>Later Notes</p>'; globalThis.compositionNotes.change();
   app.select({ side: 'b', kind: 'region', id: 'BR' }); await nextTick();
   wait.resolve(Response.json({ ...saved, status: 'copied' })); await apply; await flush();
-  assert.equal(sent.length, 1); assert.equal(sent[0].sourceTripId, 'B'); assert.equal(sent[0].destinationTripId, 'C');
+  assert.equal(sent.length, 1); assert.equal(sent[0].sourceTripId, ids.B); assert.equal(sent[0].destinationTripId, ids.C);
   assert.equal(sent[0].items[0].fields.notes.value, '<p>Submitted Notes</p>');
   assert.equal(app.draft.value.items[0].fields.notes.value, '<p>Later Notes</p>');
   assert.equal(app.draft.value.items.length, 2); assert.equal(app.state.value.view.selection.id, 'BR');
@@ -383,11 +409,11 @@ test('lightweight refusal retains destination, placement and choices without rep
   copyWith(async () => Response.json({ detail: 'Reviewed source changed.' }, { status: 409 }));
   await app.apply(); await flush();
   assert.equal(sent.length, 1); assert.equal(app.draft.value.items[0], choice); assert.equal(choice.afterId, 'CP');
-  assert.equal(app.destinationId.value, 'C'); assert.equal(app.state.value.needsInspection, true);
-  assert.match(app.state.value.error, /saved content changed/);
+  assert.equal(app.destinationId.value, ids.C); assert.equal(app.state.value.needsInspection, true);
+  assert.match(app.state.value.error, /unconfirmed/);
   await app.apply(); assert.equal(sent.length, 1);
   app.destinationId.value = 'Another Trip'; await app.apply(); assert.equal(sent.length, 1);
-  assert.equal(app.preview.value.tripId, 'C');
+  assert.equal(app.preview.value.tripId, ids.C);
 }, true));
 
 
@@ -500,7 +526,7 @@ test('Copy language cancellation keeps the review and only explicit successful i
 
       copyWith(() => Promise.reject(new Error('lost response')));
       await app.apply(); await flush();
-      assert.match(app.state.value.error, /could not be confirmed/);
+      assert.match(app.state.value.error, /unconfirmed/);
       assert.equal(get('language-open').hidden, true);
       await event('language-form', 'submit');
       const cancelInspection = app.load(); settleConfirmDialog(false); await cancelInspection;
@@ -519,10 +545,12 @@ test('Copy language cancellation keeps the review and only explicit successful i
 test('changing the destination while copy waits keeps that newer context and never labels its choices saved', () => withWorkspace(async ({ captured, sent, copyWith, saved }) => {
   const app = captured.CopyToTrip; app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush();
   app.draft.value.items[0].regionId = 'CR'; const retained = app.draft.value;
-  const wait = deferred(); copyWith(() => wait.promise); const apply = app.apply(); await flush();
+  const wait = deferred(); const dispatch = deferred();
+  copyWith(() => { dispatch.resolve(); return wait.promise; });
+  const apply = app.apply(); await dispatch.promise;
   app.destinationId.value = 'Later destination';
   wait.resolve(Response.json({ ...saved, status: 'copied' })); await apply;
-  assert.equal(sent[0].destinationTripId, 'C'); assert.equal(app.destinationId.value, 'Later destination');
+  assert.equal(sent[0].destinationTripId, ids.C); assert.equal(app.destinationId.value, 'Later destination');
   assert.equal(app.draft.value, retained); assert.equal(app.draft.value.items.length, 1);
   assert.match(app.state.value.status, /Earlier action saved.*Newer choices remain unsaved/);
 }, true));
@@ -534,7 +562,7 @@ test('explicit same-pair refresh retains newer selection, expansion and local ch
   const read = app.load(); settleConfirmDialog(true); await flush();
   app.draft.value.items[0].customName = true; app.draft.value.items[0].name = 'Later name';
   app.select({ side: 'b', kind: 'region', id: 'BR' }); app.expanded.value = ['b/segments'];
-  wait.resolve(Response.json({ sourceTripId: 'B', tripId: 'C', source: saved.sourceB, current: saved.current, context: 'refreshed', originals: [] }));
+  wait.resolve(Response.json({ sourceTripId: ids.B, tripId: ids.C, source: saved.sourceB, current: saved.current, context: 'refreshed', originals: [] }));
   await read; await flush();
   assert.equal(app.state.value.view.selection.id, 'BR'); assert.equal(app.draft.value.items.length, 2);
   assert.equal(app.draft.value.items[0].name, 'Later name'); assert.deepEqual([...app.expanded.value], ['b/segments']);
@@ -547,25 +575,25 @@ test('pair-changing preview retains post-confirmation names, fields, selection a
   const oldReview = app.draft.value; const choice = oldReview.items[0];
   choice.decision = 'reuse'; choice.destinationId = 'CP';
   const oldPreview = app.preview.value;
-  app.destinationId.value = 'D';
+  app.destinationId.value = ids.D;
   const wait = deferred(); previewWith(() => wait.promise);
   const read = app.load(); settleConfirmDialog(true); await flush();
   choice.customName = true; choice.name = 'Typed after pair confirmation';
   choice.fields.notes = { operation: 'edit', value: '<p>Later Notes in C</p>' };
   app.select({ side: 'b', kind: 'region', id: 'BR' }); app.expanded.value = ['b/segments'];
   const destination = snapshot('D');
-  const response = () => Response.json({ sourceTripId: 'B', tripId: 'D', source: saved.sourceB, current: destination, context: 'new-pair', originals: [] });
+  const response = () => Response.json({ sourceTripId: ids.B, tripId: ids.D, source: saved.sourceB, current: destination, context: 'new-pair', originals: [] });
   wait.resolve(response()); await read; await flush();
   assert.equal(app.draft.value, oldReview); assert.equal(app.preview.value, oldPreview);
   assert.equal(choice.name, 'Typed after pair confirmation'); assert.equal(choice.fields.notes.value, '<p>Later Notes in C</p>');
   assert.equal(app.state.value.view.selection.id, 'BR'); assert.deepEqual([...app.expanded.value], ['b/segments']);
-  assert.equal(app.draft.value.baseline.graph.id, 'C'); assert.match(app.error.value, /Preview again to confirm replacement/);
+  assert.equal(app.draft.value.baseline.graph.id, ids.C); assert.match(app.error.value, /Preview again to confirm replacement/);
   await app.apply(); assert.equal(sent.length, 0);
   const cancelled = app.load(); settleConfirmDialog(false); await cancelled;
   assert.equal(app.draft.value, oldReview); assert.equal(app.preview.value, oldPreview);
   previewWith(response);
   const renewed = app.load(); settleConfirmDialog(true); await renewed; await flush();
-  assert.equal(app.preview.value.tripId, 'D'); assert.equal(app.draft.value.baseline.graph.id, 'D');
+  assert.equal(app.preview.value.tripId, ids.D); assert.equal(app.draft.value.baseline.graph.id, ids.D);
   assert.equal(app.draft.value.items.length, 0); assert.equal(app.state.value.view.selection, null);
   assert.equal(choice.destinationId, 'CP'); // The old object was never repurposed as D authority.
 }, true));
@@ -573,14 +601,14 @@ test('pair-changing preview retains post-confirmation names, fields, selection a
 test('pair and draft changes during confirmation and a refused pair preview retain the prior review', () => withWorkspace(async ({ captured, requests, previewWith }) => {
   const app = captured.CopyToTrip; app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush();
   const review = app.draft.value; const before = requests.length;
-  app.destinationId.value = 'D';
+  app.destinationId.value = ids.D;
   const moved = app.load(); app.destinationId.value = 'E'; settleConfirmDialog(true); await moved;
-  assert.equal(requests.length, before); assert.equal(app.preview.value.tripId, 'C');
+  assert.equal(requests.length, before); assert.equal(app.preview.value.tripId, ids.C);
   const changed = app.load(); review.items[0].name = 'Changed during confirmation'; settleConfirmDialog(true); await changed;
   assert.equal(requests.length, before); assert.equal(app.draft.value, review);
   previewWith(async () => Response.json({ detail: 'Destination unavailable' }, { status: 409 }));
   const refused = app.load(); settleConfirmDialog(true); await refused;
-  assert.equal(app.draft.value, review); assert.equal(app.preview.value.tripId, 'C'); assert.match(app.error.value, /saved content changed/);
+  assert.equal(app.draft.value, review); assert.equal(app.preview.value.tripId, ids.C); assert.match(app.error.value, /saved content changed/);
 }, true));
 
 for (const mode of ['copy', 'reuse', 'foreign']) test(`nested Region ${mode} uses the same selected fields and one submitted child identity`, () => withWorkspace(async ({ captured, host, saved, sent }) => {
@@ -765,17 +793,18 @@ test('scope refuses conflicting retained child choices without enabling scope or
 }, true));
 
 // Adding another reviewed item during Apply must retain the block owner used by submitted-draft comparison.
-test('block additions during Apply remain newer unsaved choices after the original acknowledgement', () => withWorkspace(async ({ captured, sent, saved, readWith }) => {
+test('block additions during Apply remain newer unsaved choices after the original acknowledgement', () => withWorkspace(async ({ captured, sent, applyWith }) => {
   const app = captured.CompositionApp;
   await app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush(); app.addToBlock();
   const block = app.state.view.block; const first = block.items[0];
   app.state.view.blockMode = true;
-  const wait = deferred(); readWith(() => wait.promise);
-  const applying = app.apply(); await flush();
+  const wait = deferred(); const dispatch = deferred();
+  applyWith(() => { dispatch.resolve(); return wait.promise; });
+  const applying = app.apply(); await dispatch.promise;
   app.state.view.blockMode = false; await app.select({ side: 'b', kind: 'region', id: 'BR' }); await flush(); app.addToBlock();
   app.state.view.blockMode = true;
   assert.equal(app.state.view.block, block); assert.equal(block.items[0], first);
-  wait.resolve(Response.json(saved)); await applying; await flush();
+  wait.resolve(); await applying; await flush();
   assert.equal(sent.length, 1); assert.equal(sent[0].items.length, 1);
   assert.equal(app.state.view.block, block); assert.equal(block.items.length, 2);
   assert.match(app.state.status, /Earlier action saved.*Newer choices remain unsaved/);
@@ -785,11 +814,11 @@ test('block additions during Apply remain newer unsaved choices after the origin
 test('live Copy checks the selected owned source Planning before fetch', () => withWorkspace(async ({ captured, sent, custody, previewWith, saved }) => {
   const app = captured.CopyToTrip;
   const source = { ...saved.sourceB, planning: { trip: null, regions: { BR: null }, places: { BP: null }, areas: {}, segments: {} } };
-  previewWith(async () => Response.json({ sourceTripId: 'B', tripId: 'C', source, current: saved.current, context: 'reviewed', originals: [] }));
+  previewWith(async () => Response.json({ sourceTripId: ids.B, tripId: ids.C, source, current: saved.current, context: 'reviewed', originals: [] }));
   await app.load();
   app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush();
   const blocked = sent.length;
-  custody.seed({ account: 'owner', tripId: 'B', structure: { attempts: [
+  custody.seed({ account: 'owner', tripId: ids.B, structure: { attempts: [
     { footprint: { effects: ['planning-place/BP'] } }
   ], dependents: [] } });
   await app.apply();
@@ -797,13 +826,13 @@ test('live Copy checks the selected owned source Planning before fetch', () => w
   assert.match(app.state.value.error, /earlier Planning save/);
   assert.equal(app.state.value.needsInspection, false);
   assert.equal(app.draft.value.items[0].sourceId, 'BP');
-  assert.equal(custody.writes, 0);
+  assert.equal(custody.attempts().length, 0);
 
-  custody.seed({ account: 'owner', tripId: 'B', structure: { attempts: [
+  custody.seed({ account: 'owner', tripId: ids.B, structure: { attempts: [
     { footprint: { effects: ['planning-place/unrelated'] } }
   ], dependents: [] } });
   assert.equal(sent.length, blocked);
   await app.apply();
   assert.equal(sent.length, blocked + 1);
-  assert.equal(custody.writes, 0);
+  assert.ok(custody.writes > 0);
 }, true));

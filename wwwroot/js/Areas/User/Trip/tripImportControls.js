@@ -52,7 +52,7 @@ export const mountTripImport = () => {
         }
         root.hidden = state.cancelled && !state.uncertain;
         get('importSelectedFile').textContent = state.file?.name || tr('Editor.TripsImportImport', 'Import');
-        get('importChoiceMessage').textContent = state.uncertain ? uncertainImport : state.busy
+        get('importChoiceMessage').textContent = state.uncertain ? state.message || uncertainImport : state.busy
             ? (state.reviewing ? tr('Editor.TripsImportReviewingTheSelectedKML', 'Reviewing the selected KML…') : tr('Editor.TripsImportImportingTheSelectedKML', 'Importing the selected KML…'))
             : state.message || (state.review
                 ? tr('Editor.TripsImportReplace0WithTheSelectedFile', 'Replace “{0}” with the selected file\'s complete Trip content. Review private planning below.', state.review.targetName)
@@ -110,6 +110,11 @@ export const mountTripImport = () => {
         get('btnApplyImport').disabled = blocked || state.reviewStale || (state.review?.planning || []).some(r => r.state === 'removed' && state.choices.get(r.key) !== 'remove');
         get('btnUpdate').textContent = state.review ? tr('Editor.TripsImportRefreshReview', 'Refresh review') : tr('Editor.TripsReviewUpdate', 'Review update');
         get('btnCancelImport').disabled = state.busy;
+        get('btnRecoverImport').hidden = !state.recoverable;
+        get('btnRecoverImport').disabled = state.busy;
+        get('retryImportControls').hidden = !state.retryable;
+        get('retryImportFile').disabled = state.busy;
+        get('btnRetryImport').disabled = state.busy;
         get('btnAbandonImport').hidden = !state.uncertain;
         get('btnAbandonImport').disabled = state.busy;
         for (const id of ['importFile', 'importFileMyMaps']) document.getElementById(id).disabled = state.busy || state.uncertain;
@@ -135,6 +140,10 @@ export const mountTripImport = () => {
     get('btnApplyImport').addEventListener('click', () => { void importer.apply(); });
     get('btnCopy').addEventListener('click', () => { void importer.createCopy(); });
     get('btnCancelImport').addEventListener('click', importer.cancel);
+    get('btnRecoverImport').addEventListener('click', () => { void importer.recover(); });
+    get('retryImportFile').addEventListener('change', event => importer.selectRetryFile(event.target.files?.[0]));
+    get('btnRetryImport').addEventListener('click', () => { void importer.retry(); });
+    window.addEventListener('trip-import-lifecycle-settled', importer.refresh);
     get('btnAbandonImport').addEventListener('click', () => importer.abandon(window.confirm(abandonImportConfirmation)));
     registerLanguageDraft(() => Boolean(importer.state.file && (!importer.state.cancelled || importer.state.uncertain)));
     if (importer.state.uncertain) { root.hidden = false; render(importer.state); }

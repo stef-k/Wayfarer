@@ -1,0 +1,11 @@
+@inject Wayfarer.Localization.WebMessages T
+@{
+    // Mount the protected form and recovery controls on this surface.
+    ViewData["TripLifecycle"] = true;
+    // Historical lookup remains available without My Trips or Editor access.
+    ViewData["WebCatalog"] = "Editor";
+    ViewData["Title"] = T["Editor.LifecycleRecovery"];
+}
+<h1>@T["Editor.LifecycleRecovery"]</h1>
+<p>@T["Editor.LifecycleRecoveryDescription"]</p>
+<div data-trip-lifecycle-recovery data-read-only data-import aria-live="polite"></div>

@@ -39,6 +39,18 @@ shown by the editor. Saving again still checks the original values; it does not
 force an overwrite. Older applications and already-open older editor tabs do not
 provide this protection.
 
+## Check an unconfirmed Trip submission
+
+Open **Save Recovery** from the signed-in menu and select **Check saved result**.
+Use the same account and browser that submitted the action. You can check the
+result after your role changes. If you still have access to the saved Trip,
+choose **Edit Trip** to open it. Your newer drafts stay available for review.
+
+For an unconfirmed KML import, keep the original browser tab open through recovery.
+You can check the result after reloading the tab without selecting the file. To
+retry an eligible submission from My Trips, use the recovery file selector to
+choose a byte-identical copy of the original KML and confirm the retry.
+
 ## Adjust the sidebar
 
 On desktops wider than 900 CSS pixels, the Trip Editor and map Viewer offer

@@ -172,7 +172,7 @@ else
                                 {
                                     @if (!item.IsOwner)
                                     {
-                                        <form asp-area="User" asp-controller="Trip" asp-action="Clone" asp-route-id="@item.Id"
+                                        <form action="/api/trip-lifecycle/web/clone/write" data-trip-id="@item.Id"
                                             method="post" class="clone-trip-form d-inline-block">
                                             <button type="submit" class="btn btn-sm btn-outline-secondary"
                                                 title="@T["Viewer.CloneTrip"]" aria-label="@T["Viewer.CloneTrip"]">

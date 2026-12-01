@@ -4879,4 +4879,29 @@
   <data name="Editor.PlanningEarlierUnconfirmed" xml:space="preserve">
     <value>Earlier Planning outcome unknown. The retired request can no longer change saved Planning.</value>
   </data>
+  <data name="Editor.LifecycleRecovery" xml:space="preserve"><value>Save Recovery</value></data>
+  <data name="Editor.LifecycleRecoveryDescription" xml:space="preserve"><value>Check the outcome of earlier Trip submissions from this browser.</value></data>
+  <data name="Editor.LifecycleOriginalFile" xml:space="preserve"><value>Original KML file</value></data>
+  <data name="Editor.LifecycleDraftChanged" xml:space="preserve"><value>Your choices changed before sending. Review them and submit again.</value></data>
+  <data name="Editor.LifecycleSessionUnavailable" xml:space="preserve"><value>Sign in again with access to this action. Your choices are retained.</value></data>
+  <data name="Editor.LifecycleTargetUnavailable" xml:space="preserve"><value>The Trip or comparison is unavailable. Check your access and review the current selection.</value></data>
+  <data name="Editor.LifecycleUpgradeRequired" xml:space="preserve"><value>Protected Trip saves are unavailable on this deployment. Reload after the upgrade completes.</value></data>
+  <data name="Editor.LifecycleStorageUnavailable" xml:space="preserve"><value>Trip save storage is unavailable. Check browser storage and try again.</value></data>
+  <data name="Editor.LifecycleRefused" xml:space="preserve"><value>The earlier action was refused. Review current values before submitting again.</value></data>
+  <data name="Editor.LifecycleUnconfirmed" xml:space="preserve"><value>The Trip save is unconfirmed. Use Save Recovery to check its outcome.</value></data>
+  <data name="Editor.LifecycleVersion" xml:space="preserve"><value>Create version</value></data>
+  <data name="Editor.LifecycleStart" xml:space="preserve"><value>Start comparison</value></data>
+  <data name="Editor.LifecycleApply" xml:space="preserve"><value>Apply comparison choices</value></data>
+  <data name="Editor.LifecycleImport" xml:space="preserve"><value>Import KML</value></data>
+  <data name="Editor.LifecycleRecovered" xml:space="preserve"><value>Recovered result for Trip {0}.</value></data>
+  <data name="Editor.LifecycleEffects" xml:space="preserve"><value>View saved effects</value></data>
+  <data name="Editor.LifecycleEffectsPending" xml:space="preserve"><value>The saved effect detail could not be verified.</value></data>
+  <data name="Editor.LifecycleOldImport" xml:space="preserve"><value>An earlier import is still unconfirmed. Open My Trips to inspect or abandon the old attempt.</value></data>
+  <data name="Editor.LifecycleExactRetry" xml:space="preserve"><value>Retry the original submission</value></data>
+  <data name="Editor.LifecycleRetryConfirmation" xml:space="preserve"><value>Send the original Trip submission with its earlier choices?</value></data>
+  <data name="Editor.LifecycleCheckServer" xml:space="preserve"><value>Check saved result</value></data>
+  <data name="Editor.LifecycleHistory" xml:space="preserve"><value>A historical result is available.</value></data>
+  <data name="Editor.LifecycleImportUnconfirmed" xml:space="preserve"><value>The import is unconfirmed and may have succeeded. Check its saved result in this tab. The selected file is needed only for a deliberate retry.</value></data>
+  <data name="Editor.LifecycleImportFileMismatch" xml:space="preserve"><value>Select the original byte-identical KML file to retry.</value></data>
+  <data name="Editor.LifecycleRecoveredComparison" xml:space="preserve"><value>Recovered result for Trip {0} and comparison {1}.</value></data>
 </root>

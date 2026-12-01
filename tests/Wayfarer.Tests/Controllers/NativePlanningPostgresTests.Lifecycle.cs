@@ -143,6 +143,16 @@ public sealed partial class NativePlanningPostgresTests
             """u8.ToArray();
         using var webInput = Multipart(file, null, null, protectedInput: true);
         using var bearerInput = Multipart(file, null, null, protectedInput: true);
+        // A trusted Planning-only proxy still cannot admit the protected lifecycle writer.
+        web.DefaultRequestHeaders.Remove("X-Wayfarer-Verified-Trip-Ingress");
+        web.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "5");
+        var digest = await MultipartDigestAsync(webInput, user.Id, "web");
+        using var upgrade = await web.PostAsJsonAsync(webPath + "/operations",
+            new { contract = TripLifecycleWire.Contract, scope = new Guid?[] { null }, requestDigest = digest });
+        Assert.Equal(HttpStatusCode.Conflict, upgrade.StatusCode);
+        Assert.Equal("trip-write-upgrade-required", (await upgrade.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        web.DefaultRequestHeaders.Remove("X-Wayfarer-Verified-Trip-Ingress");
+        web.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "6");
         var webPermit = await IssueCreateImportAsync(web, webPath, webInput, "web", user.Id);
         var bearerPermit = await IssueCreateImportAsync(bearer, ImportPath, bearerInput, "bearer", user.Id);
         using var forbidden = await SendImportAsync(bearer, bearerPermit, Multipart(file, null, null, protectedInput: true));
@@ -154,6 +164,28 @@ public sealed partial class NativePlanningPostgresTests
         var saved = evidence.GetProperty("result");
         Assert.Equal("generic", saved.GetProperty("formatClass").GetString());
         Assert.True(await verify.Trips.AnyAsync(trip => trip.Id == saved.GetProperty("tripId").GetGuid() && !trip.IsPublic));
+
+        // A new cookie for the same account can look up the earlier import without uploading anything.
+        using var manager = app.GetTestClient();
+        UserConnectionTokenHttpTests.Cookie(manager, app.Services, user.Id, "Manager");
+        using var recovered = await SendImportAsync(manager, webPermit, path: webPath);
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+        Assert.Equal(evidence.GetRawText(), await recovered.Content.ReadAsStringAsync());
+        using var confirmation = await manager.GetAsync($"/User/Trip/DeleteConfirmation/{saved.GetProperty("tripId").GetGuid():D}");
+        Assert.Equal(HttpStatusCode.Forbidden, confirmation.StatusCode);
+        using var recoveryPage = await manager.GetAsync("/User/Trip/SaveRecovery");
+        Assert.Equal(HttpStatusCode.OK, recoveryPage.StatusCode);
+        Assert.True(recoveryPage.Headers.CacheControl?.Private);
+        Assert.True(recoveryPage.Headers.CacheControl?.NoStore);
+        Assert.Contains("data-read-only", await recoveryPage.Content.ReadAsStringAsync());
+
+        var other = await fixture.CreateUserAsync();
+        using var otherAccount = app.GetTestClient();
+        UserConnectionTokenHttpTests.Cookie(otherAccount, app.Services, other.Id, "Manager");
+        using var denied = await SendImportAsync(otherAccount, webPermit, path: webPath);
+        Assert.False(denied.IsSuccessStatusCode);
+        Assert.DoesNotContain("historicalOutcome", await denied.Content.ReadAsStringAsync());
+        Assert.Equal(1, await verify.Trips.CountAsync(trip => trip.UserId == user.Id));
     }
 
     /// <summary>Starts the real application route and upload policies with a test transport size feature.</summary>

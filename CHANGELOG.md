@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Protect Web Trip creation, deletion, cloning, KML import and Compose actions
+  with retained attempts. Check saved results from **Save Recovery**, including
+  after a role change. Recover KML imports in the original tab without the file
+  (#1019).
+
 - Add protected bearer creation of a private Trip from a Name and optional
   Notes. Exact replay returns the original Trip and Unassigned Region IDs
   after a lost reply. The receipt is available independently of a later owner
