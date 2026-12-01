@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using System.Xml.Linq;
 using Wayfarer.Models;
 using Wayfarer.Parsers;
+using Wayfarer.Services.TripMetadataReceipts;
 
 namespace Wayfarer.Services;
 
@@ -12,7 +13,7 @@ public partial class TripImportService
         XDocument source,
         string userId,
         TripImportMode mode,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, TripLifecycleImport? capture = null)
     {
         if (mode == TripImportMode.Upsert)
             throw new InvalidOperationException("Generic KML upsert is not supported.");
@@ -20,18 +21,19 @@ public partial class TripImportService
         if (parsed.Trip.Regions.Count(region => region.Name == "Unassigned Places") > 1)
             throw new TripImportValidationException("Duplicate Unassigned Places Regions require reconciliation.");
         var target = CreateNewShell(parsed.Trip, userId);
+        capture?.MappedGeneric(target);
         TripRichNotes.NormalizeDestination(target);
         target.Name = $"{target.Name} (Imported)";
         var importedTagTokens = target.Tags.Select(tag => tag.Slug).ToArray();
         target.Tags.Clear();
 
-        await using var transaction = _dbContext.Database.IsRelational()
+        await using var transaction = _dbContext.Database.IsRelational() && capture == null
             ? await _dbContext.Database.BeginTransactionAsync(cancellationToken)
             : null;
         try
         {
             await RequireActiveImportOwnerAsync(userId, cancellationToken);
-            var reconciledTags = await _tagReconciler.ReconcileAsync(importedTagTokens, cancellationToken);
+            var reconciledTags = await ReconcileTagsAsync(importedTagTokens, capture, cancellationToken);
             foreach (var tag in reconciledTags) target.Tags.Add(tag);
             AddShadowRegion(target, userId);
             _dbContext.Trips.Add(target);

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Parsers;
 using Wayfarer.Services;
+using Wayfarer.Services.TripMetadataReceipts;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
@@ -33,12 +34,17 @@ public partial class TripsController
     public Task<IActionResult> ImportNative(IFormFile file, [FromServices] ITripImportService imports,
         [FromServices] ITripMapThumbnailGenerator thumbnails, [FromServices] ICacheWarmupScheduler warmup,
         [FromForm] TripImportMode mode = TripImportMode.Auto, [FromForm] string? reviewToken = null,
-        [FromForm] string[]? choices = null, CancellationToken token = default) => NativeImportRequest(file, async (stream, owner, check) =>
+        [FromForm] string[]? choices = null, CancellationToken token = default)
     {
-        var result = await imports.ImportNativeForBearerAsync(stream, owner, mode,
-            reviewToken == null ? null : new(reviewToken, choices ?? []), check, token);
-        return await NativeImportSaved(result, owner, thumbnails, warmup, token);
-    }, token);
+        if (Request.Headers.ContainsKey(TripMetadataIdentity.ProofHeader) || Request.HasFormContentType && Request.Form.ContainsKey("receiptContract"))
+            return Task.FromResult(TripLifecycleWire.Invalid().ToActionResult());
+        return NativeImportRequest(file, async (stream, owner, check) =>
+        {
+            var result = await imports.ImportNativeForBearerAsync(stream, owner, mode,
+                reviewToken == null ? null : new(reviewToken, choices ?? []), check, token);
+            return await NativeImportSaved(result, owner, thumbnails, warmup, token);
+        }, token);
+    }
 
     /// <summary>Current inspection and derived effects cannot turn an already committed import into a validation refusal.</summary>
     private async Task<object> NativeImportSaved(TripImportResult saved, string owner,

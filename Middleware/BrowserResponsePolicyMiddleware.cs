@@ -37,6 +37,9 @@ public sealed class BrowserResponsePolicyMiddleware(RequestDelegate next)
         var privateComposition = context.Request.Path.StartsWithSegments("/api/trip-compositions", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.StartsWithSegments("/api/trips/compositions", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.StartsWithSegments("/api/trips/versions", StringComparison.OrdinalIgnoreCase);
+        var privateLifecycle = context.Request.Path.StartsWithSegments("/api/trip-lifecycle", StringComparison.OrdinalIgnoreCase)
+            || context.Request.Path.StartsWithSegments("/User/Trip/DeleteConfirmation", StringComparison.OrdinalIgnoreCase)
+            || context.Request.Path.StartsWithSegments("/User/Trip/SaveRecovery", StringComparison.OrdinalIgnoreCase);
         // Capture photo/reference routes before authentication or error re-execution.
         var privatePhoto = path.StartsWith("/api/profile-photo/", StringComparison.OrdinalIgnoreCase)
             || ((path.StartsWith("/api/groups/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/api/mobile/groups/", StringComparison.OrdinalIgnoreCase))
@@ -55,7 +58,7 @@ public sealed class BrowserResponsePolicyMiddleware(RequestDelegate next)
                 response.Headers.CacheControl = "no-store";
                 response.Headers.Pragma = "no-cache";
             }
-            if (privateComposition || privateCalendar || privatePlanning || privateTripControls || privatePhoto || privateGroupPhotoPage || context.Items.ContainsKey(PrivateKey))
+            if (privateComposition || privateLifecycle || privateCalendar || privatePlanning || privateTripControls || privatePhoto || privateGroupPhotoPage || context.Items.ContainsKey(PrivateKey))
             {
                 response.Headers.CacheControl = "private, no-store";
                 response.Headers.Pragma = "no-cache";

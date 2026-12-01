@@ -14,7 +14,11 @@ public sealed class TripImportTagReconciler(ApplicationDbContext dbContext, ILog
     private const int MaxTagsPerTrip = 25;
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<Tag>> ReconcileAsync(IEnumerable<string> tokens, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<Tag>> ReconcileAsync(IEnumerable<string> tokens, CancellationToken cancellationToken = default) =>
+        ReconcileAsync(tokens, null, cancellationToken);
+
+    /// <summary>Records only catalogue rows this transaction inserted, including the conflict-winner distinction.</summary>
+    internal async Task<IReadOnlyList<Tag>> ReconcileAsync(IEnumerable<string> tokens, Action<Guid>? created, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tokens);
         IReadOnlyList<string> slugs;
@@ -28,7 +32,7 @@ public sealed class TripImportTagReconciler(ApplicationDbContext dbContext, ILog
         await TripTagMembership.LockCatalogueAsync(dbContext, cancellationToken);
         var tags = new List<Tag>(slugs.Count);
         foreach (var slug in slugs)
-            tags.Add(await ResolveAsync(slug, cancellationToken));
+            tags.Add(await ResolveAsync(slug, created, cancellationToken));
         await TripTagMembership.ProtectAsync(dbContext, tags.Select(tag => tag.Id), cancellationToken);
         return tags;
     }
@@ -75,7 +79,8 @@ public sealed class TripImportTagReconciler(ApplicationDbContext dbContext, ILog
         return true;
     }
 
-    private async Task<Tag> ResolveAsync(string slug, CancellationToken cancellationToken)
+    /// <summary>Finds or inserts an exact canonical identifier under the catalogue barrier.</summary>
+    private async Task<Tag> ResolveAsync(string slug, Action<Guid>? created, CancellationToken cancellationToken)
     {
         var bySlug = await dbContext.Tags.FirstOrDefaultAsync(tag => tag.Slug == slug, cancellationToken);
         var byName = await dbContext.Tags.FirstOrDefaultAsync(tag => tag.Name == slug, cancellationToken);
@@ -94,6 +99,7 @@ public sealed class TripImportTagReconciler(ApplicationDbContext dbContext, ILog
         try
         {
             await dbContext.SaveChangesAsync(cancellationToken);
+            created?.Invoke(candidate.Id);
             return candidate;
         }
         catch (DbUpdateException ex) when (IsRecognizedTagUniqueConflict(ex))

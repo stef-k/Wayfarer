@@ -1,6 +1,5 @@
 import { message as tr } from '../../../../wwwroot/js/localization/messages.js';
 import { reactive } from 'vue';
-import { CompositionPlanningHeld } from './compositionPlanning';
 import { CompositionError } from './compositionApi';
 import { copy } from './compositionModel';
 import type { Action, ReviewDraft, Selection, Snapshot, Workspace } from './compositionTypes';
@@ -55,7 +54,7 @@ export const createCompositionState = (account: string, composition: string, des
     /** Only an owner that completed its explicit current-content review may release this requirement. */
     completeInspection: (): void => { state.needsInspection = false; state.error = ''; },
     /** Freezes choices before preview, and only calls save after the required consent. */
-    submit: async (draft: ReviewDraft, action: Action, save: (frozen: Action) => Promise<Pick<Workspace, 'compositionId' | 'tripId' | 'current' | 'mappings'>>,
+    submit: async (draft: ReviewDraft, action: Action, save: (frozen: Action) => Promise<Pick<Workspace, 'compositionId' | 'tripId' | 'current' | 'mappings'> | null>,
       accepted: () => void, { preparation, ownsAttempt = () => true }: SubmissionOptions = {}): Promise<void> => {
       if (!current() || state.pending || state.needsInspection || !state.workspace) return;
       const inspector = (): string | null => state.view.blockMode ? `block/${draft.side}` : state.view.selection && viewKey(state.view.selection);
@@ -72,7 +71,11 @@ export const createCompositionState = (account: string, composition: string, des
         saveSubmitted = true;
         const result = await save(frozen);
         if (!current()) return;
-        if (result?.compositionId !== composition || result.tripId !== workspace.tripId || !completeSnapshot(result.current)
+        if (result === null) {
+          state.status = tr('Editor.CompositionEarlierActionSavedTo0Newer', 'Earlier action saved to {0}. Newer choices remain unsaved; review current {1} before applying.', destination, destination);
+          return;
+        }
+        if (result.compositionId !== composition || result.tripId !== workspace.tripId || !completeSnapshot(result.current)
           || result.current.graph.id !== workspace.tripId || !Array.isArray(result.mappings)) throw new Error(tr('Editor.CompositionTheReplyDoesNotMatchThis', 'The reply does not match this comparison or is incomplete. Refresh saved C before another action.'));
         state.workspace = { ...workspace, current: result.current, mappings: result.mappings };
         const sameDraft = ownsAttempt() && selected === inspector() && submitted === JSON.stringify(draft);
@@ -80,7 +83,7 @@ export const createCompositionState = (account: string, composition: string, des
         else state.status = tr('Editor.CompositionEarlierActionSavedTo0Newer', 'Earlier action saved to {0}. Newer choices remain unsaved; review current {1} before applying.', destination, destination);
       } catch (error) {
         if (!current()) return;
-        if (error instanceof CompositionPlanningHeld) {
+        if (error instanceof CompositionError && ['held', 'stale', 'storage', 'unsupported', 'authority'].includes(error.code)) {
           state.error = error.message;
           state.status = '';
           return;

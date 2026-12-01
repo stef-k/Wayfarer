@@ -12,7 +12,7 @@ function placeCustody(page: Page, tripId: string, id: string) {
   return page.evaluate(({ tripId, id }) => new Promise<{
     draft: PlaceDraft | null; legacyScalar: PlaceDraft | null; attempts: StructureAttempt[];
   }>((resolve, reject) => {
-    const open = indexedDB.open('wayfarer-trip-metadata', 3);
+    const open = indexedDB.open('wayfarer-trip-metadata');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;

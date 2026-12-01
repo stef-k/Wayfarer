@@ -103,6 +103,11 @@ public sealed class RestoreCommands(IProcessRunner runner, ITerminal terminal)
         RestoreReceipt receipt;
         using (var recovery = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock")))
         {
+            // A restore can precede public target activation. Keep the superseded writers fenced in that case too.
+            var source = ReleaseStore.Select(root, update.Plan.Current.Release!);
+            var owner = ReleaseStore.Select(root, update.Plan.OperatorOwner);
+            if (UpdateOptions.IsPlanningPromotion(source.Manifest, owner.Manifest))
+                await TripDispatchIngress.PromotePlanningAsync(root, update.Plan.Current, owner, token);
             var existing = update.RestoreOperation is { } restoreOperation ? RestoreReceipt.Find(root, restoreOperation) : RestoreReceipt.Load(root);
             if (update.RestoreOperation is not null && existing?.Plan.Operation == update.RestoreOperation)
             {

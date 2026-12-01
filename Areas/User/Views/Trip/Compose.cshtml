@@ -3,6 +3,8 @@
 @inject IWebHostEnvironment Environment
 @using System.Security.Claims
 @{
+    // Mount the protected form and recovery controls on this surface.
+    ViewData["TripLifecycle"] = true;
     // Both Vue workspaces register their owners before enabling the language action.
     ViewData["WebCatalog"] = "Editor";
     ViewData["LanguageWorkspace"] = true;
@@ -15,6 +17,7 @@
 }
 @* Only the caller's partition and workspace identity bootstrap the private API-backed surface. *@
 <form id="trip-editor-antiforgery" hidden>@Html.AntiForgeryToken()</form>
+<div data-trip-lifecycle-recovery data-kinds="version compose-start compose-apply compose-finish copy trip-delete" aria-live="polite"></div>
 <div id="trip-composition-app" data-account-id="@User.FindFirstValue(ClaimTypes.NameIdentifier)"
      data-composition-id="@ViewData["CompositionId"]" data-copy="@ViewData["CopyMode"]"
      data-source="@ViewData["CopySource"]" data-destination="@ViewData["CopyDestination"]">

@@ -21,6 +21,7 @@ from qualify import Stack, assert_tls_transition
 from qualify_update import trip_dispatch_floor
 
 from qualify_ingress_inputs import caddy, exact_pair, image, prepare
+import qualify_web_lifecycle as lifecycle
 
 
 class ManagedJourney(Journey):
@@ -325,12 +326,26 @@ esac
         with (evidence / 'resources.log').open('a') as stream:
             stream.write(observed.stdout + observed.stderr)
 
-    def transition(self, promotion=False):
-        """Exercise one lost target-start acknowledgement, exact-owner restore and forward acceptance."""
-        self.setup_result = self.ctl('setup', '--bundle', str(self.old), '--hostname', 'wayfarer.example.org', '--project', self.project,
+    def setup_bundle(self, bundle):
+        """Exercise managed setup with the selected exact operator and bundle."""
+        self.setup_result = self.ctl('setup', '--bundle', str(bundle), '--hostname', 'wayfarer.example.org', '--project', self.project,
                                      '--edge-prefix', '172.30.69', '--mode', 'managed', '--password-stdin', data=self.password + '\n', check=False)
         if self.setup_result.returncode:
-            raise RuntimeError('Exact predecessor setup failed; see retained operator, proxy and fixture diagnostics.')
+            raise RuntimeError('Exact bundle setup failed; see retained operator, proxy and fixture diagnostics.')
+
+    def fresh(self):
+        """Prove protected Create and receipt recovery after a fresh target setup."""
+        self.executable = self.target / 'wayfarerctl'
+        self.setup_bundle(self.target)
+        installed = json.loads(self.host('cat', str(self.install / 'installation.json')).stdout)
+        floor = self.verify_planning_mode('planning', installed['Release'])
+        return dict(create=lifecycle.fresh_create(self), floor=floor, proxy=self.proxy_facts(),
+                    refusedPaths=lifecycle.proxy_refusals(self))
+
+    def transition(self, promotion=False, delayed_cookie=None):
+        """Exercise one lost target-start acknowledgement, exact-owner restore and forward acceptance."""
+        self.setup_bundle(self.old)
+        delayed = lifecycle.delayed_delete(self, delayed_cookie) if delayed_cookie else None
         # Reuse the recovery fixture's tiny uploads witness before inspecting its durable layout.
         self.compose('exec', '-T', 'wayfarer', 'sh', '-ec',
                      'mkdir -p /var/lib/wayfarer/uploads/imports; printf durable > /var/lib/wayfarer/uploads/imports/caddy-qualification')
@@ -373,6 +388,9 @@ esac
         assert recovered_proxy['version'].startswith('v2.11.7' if promotion else 'v2.11.4')
         if promotion:
             assert self.verify_planning_mode('segment-only', plan['OperatorOwner']) == floor
+        elif delayed:
+            floor = self.verify_planning_mode('closed', plan['OperatorOwner'])
+            delayed_result = lifecycle.restored_delete(self, delayed)
         self.ctl('dispatch', 'restore', '--resume', joined['Plan']['Operation'])
         self.ctl('dispatch', 'start')
         with tempfile.NamedTemporaryFile() as cookie:
@@ -398,30 +416,23 @@ esac
                            predecessorRefused=['plan', 'dispatch-plan', 'accept', 'resume', 'restore'])
         else:
             receipt.update(sourceCaddy=caddy.POLICY['sourceCaddy'], targetCaddy=caddy.POLICY['targetCaddy'],
-                           tlsStateReadable=['2.11.4', '2.11.7'])
+                           tlsStateReadable=['2.11.4', '2.11.7'], tripDispatchFloor=floor,
+                           delayedDelete=delayed_result, create=lifecycle.fresh_create(self),
+                           refusedPaths=lifecycle.proxy_refusals(self))
         return receipt
 
 
-def qualify(inputs, pair, output):
-    """Keep receipts outside disposable resources and clean only this random project's labelled objects."""
-    old, target, boundaries = exact_pair(inputs, pair)
-    promotion = pair == 'planning'
+def qualify_journey(old, target, output, promotion=False, fresh=False):
+    """Keep evidence outside disposable resources and clean only this random project's labelled objects."""
     with tempfile.TemporaryDirectory(prefix='wayfarer-533-caddy-') as directory, tempfile.TemporaryDirectory(prefix='wayfarer-caddy-client-') as client:
         journey = ManagedJourney(directory, old / 'wayfarerctl', '')
         (Path(directory) / 'destination').mkdir()
         try:
             journey.prepare_managed(old, target, Path(client), promotion)
-            receipt = journey.transition(promotion)
-            assert receipt['targetOwner']['Fingerprint'] == boundaries['target']['fingerprint']
-            assert receipt['targetOwner']['OperatorSha256'] == boundaries['target']['operatorSha256']
-            # A historical target receipt cannot satisfy the release tool's current-head evidence check.
-            receipt.update(platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
-                           qualificationRevision=inputs['qualificationRevision'], scopeSha256=inputs['scopeSha256'],
-                           qualification='disposable', predecessor=boundaries['predecessor'], target=boundaries['target'],
-                           sourceFingerprint=boundaries['predecessor']['fingerprint'])
-            output.write_text(json.dumps(receipt, indent=2) + '\n')
-            print(f'PASS disposable {pair} {boundaries["predecessor"]["version"]} -> {boundaries["target"]["version"]}: '
-                  'lost acknowledgement, target-owned restore and TLS/login continuity', flush=True)
+            if fresh:
+                return journey.fresh()
+            with tempfile.NamedTemporaryFile() as cookie:
+                return journey.transition(promotion, None if promotion else cookie.name)
         finally:
             failed = sys.exc_info()[0] is not None
             # Preserve non-secret durable authority even when qualification fails.
@@ -447,6 +458,27 @@ def qualify(inputs, pair, output):
                     (evidence / 'cleanup-error.log').write_text(type(error).__name__ + '\n')
                     if not failed:
                         raise
+
+
+def qualify(inputs, pair, output):
+    """Bind fresh and bridge observations to the exact native candidate and predecessor identities."""
+    old, target, boundaries = exact_pair(inputs, pair)
+    promotion = pair == 'planning'
+    if not promotion:
+        fresh_output = output.with_stem('lifecycle-fresh')
+        fresh = qualify_journey(target, target, fresh_output, fresh=True)
+        fresh_output.write_text(json.dumps(dict(fresh, target=boundaries['target']), indent=2) + '\n')
+    receipt = qualify_journey(old, target, output, promotion)
+    assert receipt['targetOwner']['Fingerprint'] == boundaries['target']['fingerprint']
+    assert receipt['targetOwner']['OperatorSha256'] == boundaries['target']['operatorSha256']
+    receipt.update(platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
+                   qualificationRevision=inputs['qualificationRevision'], scopeSha256=inputs['scopeSha256'],
+                   qualification='disposable', predecessor=boundaries['predecessor'], target=boundaries['target'],
+                   sourceFingerprint=boundaries['predecessor']['fingerprint'])
+    if not promotion:
+        receipt['fresh'] = fresh
+    output.write_text(json.dumps(receipt, indent=2) + '\n')
+    print(f'PASS disposable {pair} {boundaries["predecessor"]["version"]} -> {boundaries["target"]["version"]}', flush=True)
 
 
 if __name__ == '__main__':

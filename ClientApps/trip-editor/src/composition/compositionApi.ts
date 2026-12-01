@@ -1,3 +1,5 @@
+import { lifecycleMessage, submitLifecycle } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
+import { lifecycleJson } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleWire.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
 import { tripKind } from './compositionPresentation';
 import type { Action, Content, SavedComparison, Snapshot, SourceOption, Workspace } from './compositionTypes';
@@ -44,11 +46,19 @@ export const compositionApi = (token: string, send: typeof fetch = fetch) => {
   return {
     request,
     read: (id: string) => request<Workspace>(`${root}/${encodeURIComponent(id)}`),
+    /** Acknowledgement reads only saved C and its mappings, without reconciling the comparison. */
+    readCurrent: (id: string) => request<Pick<Workspace, 'compositionId' | 'tripId' | 'current' | 'mappings'>>(`${root}/${encodeURIComponent(id)}/current`),
     list: (a?: string, b?: string) => request<SavedComparison[]>(`${root}?${new URLSearchParams({ ...(a ? { sourceA: a } : {}), ...(b ? { sourceB: b } : {}) })}`),
     sources: (search: string, ownedOnly: boolean) => request<SourceOption[]>(`${root}/sources?${new URLSearchParams({ search, ownedOnly: String(ownedOnly) })}`),
-    create: (body: unknown, version: boolean) => request<{ tripId: string; compositionId: string | null; mediaOmitted: boolean }>(`${root}${version ? '/versions' : ''}`, body),
-    apply: (id: string, body: Action) => request<{ compositionId: string; tripId: string; current: Snapshot; mappings: Workspace['mappings']; mediaOmitted: boolean }>(`${root}/${id}/actions`, body),
-    finish: (id: string) => request<{ tripId: string; status: string }>(`${root}/${id}/finish`, {}),
+    /** Returns the correlated historical result. Current content is read by the caller separately. */
+    write: async (account: string, kind: string, scope: string[], body: object, current: () => boolean,
+      generation: string, scopes: [string, string[]][] = [], resultTripId?: string, draftSlot?: string, retireDraft = true) => {
+      try { return await submitLifecycle({ account, token, input: lifecycleJson(kind, scope, body), current, generation, scopes, resultTripId, draftSlot, retireDraft, send }); }
+      catch (error) {
+        const failure = error as { sent?: boolean; code?: string };
+        throw new CompositionError(lifecycleMessage(failure), failure.sent ? 0 : 409, failure.sent ? 'attempt-held' : failure.code);
+      }
+    },
     editorState: (trip: string) => request<EditorTripState>(editor(trip)),
     /** Previews only. No copying, coordinate mutation or automatic retry occurs during preparation. */
     prepare: async (workspace: Workspace, action: Action, approve: (message: string) => Promise<boolean>): Promise<boolean> => {

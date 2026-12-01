@@ -149,3 +149,43 @@ test('Trip receipts recover from My Trips without replacing a newer Notes genera
   await expect.poll(() => notesGeneration(page, tripId)).toEqual({ desired: '<p>Newest C during owner read</p>', original: '<p>Fresh owner D</p>' });
   expect(writes).toHaveLength(2);
 });
+
+/** Drives the real Create form through the supervisor's trusted proxy peer. */
+test('lifecycle Create recovers the committed result after reload with zero writes', async ({ page, context }) => {
+  const config = loadSharedLayoutConfig();
+  const root = '/api/trip-lifecycle/web/trip-create';
+  const requests: string[] = [];
+  let generated = '';
+  context.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith(root)) requests.push(request.method());
+  });
+  await context.route(url => url.pathname.startsWith(root), route => route.fallback({
+    headers: { ...route.request().headers(), 'x-wayfarer-verified-trip-ingress': '6' }
+  }));
+  await page.route(url => url.pathname === root + '/write', async route => {
+    const reply = await route.fetch({ headers: { ...route.request().headers(), 'x-wayfarer-verified-trip-ingress': '6' } });
+    expect(reply.ok(), await reply.text()).toBeTruthy();
+    const evidence = await reply.json();
+    expect(evidence.state).toBe('applied');
+    expect(evidence.result.continuation).toBe('edit');
+    generated = evidence.result.tripId;
+    await route.abort();
+  }, { times: 1 });
+  await page.goto('/Identity/Account/Login');
+  await page.getByLabel('Username').fill(config.username);
+  await page.getByLabel('Password').fill(config.password);
+  await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
+  await page.goto('/User/Trip/Create');
+  await page.getByLabel('Name', { exact: true }).fill('Lifecycle reply loss');
+  await page.locator('button[value="save-edit"]').click();
+  await expect(page.locator('#trip-create-feedback')).toContainText('unconfirmed');
+  expect(requests).toEqual(['POST', 'POST']);
+  expect(generated).toMatch(/^[a-f0-9-]{36}$/);
+  await page.reload();
+  await page.getByRole('link', { name: 'Save Recovery', exact: true }).click();
+  await page.getByRole('button', { name: 'Check saved result' }).click();
+  await expect(page.getByText(`Recovered result for Trip ${generated}.`)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Edit Trip', exact: true })).toHaveAttribute('href', `/User/Trip/Edit/${generated}`);
+  await expect(page).toHaveURL(/\/User\/Trip\/SaveRecovery$/);
+  expect(requests).toEqual(['POST', 'POST', 'GET']);
+});

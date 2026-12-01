@@ -227,6 +227,7 @@ public sealed class Setup(IProcessRunner runner, ITerminal terminal,
                 terminal.Error("Setup verification is incomplete. Setup has started; installation files and service data were retained. Correct the reported cause, then run 'wayfarerctl setup --resume'.");
                 return result;
             }
+            await TripDispatchIngress.VerifyActivePlanningAsync(root, config, token);
             remedy = "Check available disk space and protected installation-folder permissions.";
             using var directory = new WayfarerRecovery.SafeDirectory(root);
             ProtectedFiles.Create(Path.Combine(root, "setup-complete"), "1\n");

@@ -171,6 +171,9 @@ internal sealed record TripMetadataMutationResult(Trip Trip, bool Applied, bool 
 /// <summary>Nonleaking known-unapplied errors; unknown commit and transport failures never use this type.</summary>
 internal sealed class TripMetadataMutationRejected(int status, string code, string detail, Dictionary<string, string[]>? errors = null) : Exception(detail)
 {
+    /// <summary>Domain HTTP status retained with confirmed lifecycle refusals.</summary>
+    internal int Status => status;
+
     /// <summary>Transport code used to select bounded terminal refusals.</summary>
     internal string Code => code;
 

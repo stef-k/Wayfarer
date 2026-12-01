@@ -1,4 +1,6 @@
-import { allPlanning, planningPreflightMessage, requirePlanningPreflight } from './planningPreflight.js';
+import { allPlanning } from './planningPreflight.js';
+import { confirmTripInstance, deleteInput, lifecycleMessage, submitLifecycle } from './lifecycleClient.js';
+import { browserLifecycleScope } from './lifecycleRecovery.js';
 import { suggestionText, visitScanSummary } from './visitScanText.js';
 import { message as tr, date, number, plural } from '../../../localization/messages.js';
 /* trips.js Trip index view functionality */
@@ -276,54 +278,31 @@ import { copyWithFeedback, escapeEmbedAttribute, handleEmbedCopy } from '../../.
 
     /* ------------------------------------------------ Delete trip */
 
-    /**
-     * Handles trip deletion via confirmation modal and AJAX POST.
-     * After successful deletion, reloads the current page of trips.
-     * @param {HTMLElement} btn - The delete button element with data-trip-id attribute.
-     * @param {Event} e - The click event.
-     */
-    const handleDeleteClick = (btn, e) => {
-        if (e) e.preventDefault();
+    /** Confirms the current root instance and refreshes the list on a correlated foreground Delete. */
+    const handleDeleteClick = async (btn, event) => {
+        event?.preventDefault();
         const tripId = btn.dataset.tripId;
-        const root = document.getElementById('trip-metadata-recovery');
-        const account = root?.dataset.accountId;
-        const current = () => root?.isConnected && document.getElementById(root.id) === root
-            && root.dataset.accountId === account && btn.isConnected && btn.dataset.tripId === tripId;
-
-        wayfarer.showConfirmationModal({
-            title: tr('Editor.TripsDeleteTrip', 'Delete Trip'),
-            message: tr('Editor.TripsAreYouSureYouWantTo', 'Are you sure you want to delete this trip?'),
-            confirmText: tr('Editor.Delete', 'Delete'),
-            onConfirm: async () => {
-                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
-                const fd = new FormData();
-                fd.set('__RequestVerificationToken', token);
-                fd.set('id', tripId);
-
-                try {
-                    await requirePlanningPreflight(account, [[tripId, allPlanning]], current);
-                    if (!current()) throw new Error(planningPreflightMessage());
-                } catch {
-                    wayfarer.showAlert('danger', planningPreflightMessage());
-                    return;
+        const scope = browserLifecycleScope();
+        const current = () => scope.current() && btn.isConnected && btn.dataset.tripId === tripId;
+        try {
+            const confirmed = await confirmTripInstance(tripId);
+            if (!current()) return;
+            wayfarer.showConfirmationModal({
+                title: tr('Editor.TripsDeleteTrip', 'Delete Trip'),
+                message: tr('Editor.TripsAreYouSureYouWantTo', 'Are you sure you want to delete this trip?'),
+                confirmText: tr('Editor.Delete', 'Delete'),
+                onConfirm: async () => {
+                    try {
+                        await submitLifecycle({ ...scope, current, input: deleteInput(tripId, confirmed.tripInstanceId, 'list'),
+                            scopes: [[tripId, allPlanning]] });
+                        if (!current()) return;
+                        wayfarer.showAlert('success', tr('Editor.TripsTripDeleted', 'Trip deleted.'));
+                        const count = document.querySelectorAll('#trip-table-body tr[data-is-public]').length;
+                        loadTrips(count <= 1 && currentPage > 1 ? currentPage - 1 : currentPage);
+                    } catch (error) { wayfarer.showAlert('danger', lifecycleMessage(error)); }
                 }
-                const resp = await fetch('/User/Trip/Delete', {
-                    method: 'POST', redirect: 'error',
-                    headers: { Accept: 'application/json' }, body: fd
-                }).catch(() => null);
-
-                if (resp?.status === 204) {
-                    wayfarer.showAlert("success", tr('Editor.TripsTripDeleted', 'Trip deleted.'));
-                    // If only one row left on current page, go back one page
-                    const tbody = document.getElementById('trip-table-body');
-                    const rowCount = tbody?.querySelectorAll('tr[data-is-public]')?.length ?? 0;
-                    const targetPage = (rowCount <= 1 && currentPage > 1) ? currentPage - 1 : currentPage;
-                    loadTrips(targetPage);
-                } else {
-                    wayfarer.showAlert("danger", resp?.status === 404 ? tr('Editor.TripsTripNotFoundOrUnavailable', 'Trip not found or unavailable.') : tr('Editor.TripsFailedToDeleteTrip', 'Failed to delete trip.'));
-                }
-            }
-        });
+            });
+        } catch (error) { wayfarer.showAlert('danger', lifecycleMessage(error)); }
     };
 
     // The import control owns retained files, explicit planning review and unknown-outcome holds.

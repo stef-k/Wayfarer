@@ -5,6 +5,8 @@
 @addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
 
 @{
+    // Mount the protected form and recovery controls on this surface.
+    ViewData["TripLifecycle"] = true;
     // Invalid submissions can reload this form through its owned GET after discard consent.
     ViewData["WebCatalog"] = "Editor";
     ViewData["Title"] = T["Editor.TripsNewTrip"];
@@ -13,7 +15,10 @@
 
 <h2>@ViewData["Title"]</h2>
 
-<form asp-area="User" asp-controller="Trip" asp-action="Create" method="post">
+<div data-trip-lifecycle-recovery data-kinds="trip-create" aria-live="polite"></div>
+<p id="trip-create-feedback" role="status"></p>
+
+<form data-trip-create action="/api/trip-lifecycle/web/trip-create/write" method="post">
     @Html.AntiForgeryToken()
 
     <!-- Show both model-level and field-level errors -->

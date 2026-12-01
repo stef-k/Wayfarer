@@ -6,7 +6,7 @@ async function segmentCustody(page: Page, tripId: string, id: string) {
   return page.evaluate(({ tripId, id }) => new Promise<{
     generation: number; payload: unknown; attempts: number;
   }>((resolve, reject) => {
-    const request = indexedDB.open('wayfarer-trip-metadata', 4);
+    const request = indexedDB.open('wayfarer-trip-metadata');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;

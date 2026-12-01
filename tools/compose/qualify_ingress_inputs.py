@@ -79,7 +79,7 @@ def bind_candidate(source, target, revision, output):
 
 
 def prepare(output):
-    """Prepare the historical Caddy bridge and an independent same-proxy Planning promotion."""
+    """Prepare the published bridge to this head and the independent same-proxy Planning promotion."""
     if run('git', 'status', '--porcelain').stdout.strip():
         raise RuntimeError('qualification preparation requires a clean committed head')
     head = run('git', 'rev-parse', 'HEAD').stdout.strip()
@@ -100,19 +100,20 @@ def prepare(output):
                       'caddy@' + caddy.POLICY['sourceCaddy'], 'caddy@' + caddy.POLICY['targetCaddy']):
         run('docker', 'pull', reference)
 
-    predecessor = build_candidate(PREDECESSOR, '1.9.23', db_digest, output / 'predecessor')
-    predecessor_facts = bundle_facts(predecessor)
-    old_facts = bundle_facts(old, predecessor / 'wayfarerctl')
+    version = caddy.version.read_version_state().version
+    target = build_candidate(head, version, db_digest, output / 'target')
+    old_facts = bundle_facts(old, target / 'wayfarerctl')
     assert old_facts['fingerprint'] == fingerprint
     shutil.copyfile(old / 'release.json', output / 'caddy-predecessor-manifest.json')
-    shutil.copyfile(predecessor / 'release.json', output / 'planning-predecessor-manifest.json')
     bridge = output / 'caddy-bridge'
-    shutil.copytree(predecessor, bridge)
-    bridge_facts = bind_candidate(old, bridge, PREDECESSOR, output / 'caddy-bridge-manifest.json')
+    shutil.copytree(target, bridge)
+    bridge_facts = bind_candidate(old, bridge, head, output / 'caddy-bridge-manifest.json')
     evidence = dict(qualificationRevision=head, scopeSha256=caddy.scope_hash(), platform=image.PLATFORM,
                     bridge=dict(oldBundle=str(old), targetBundle=str(bridge), predecessor=old_facts, target=bridge_facts))
-    if caddy.version.read_version_state().version == '1.9.24':
-        target = build_candidate(head, '1.9.24', db_digest, output / 'planning')
+    if version == '1.9.24':
+        predecessor = build_candidate(PREDECESSOR, '1.9.23', db_digest, output / 'predecessor')
+        predecessor_facts = bundle_facts(predecessor)
+        shutil.copyfile(predecessor / 'release.json', output / 'planning-predecessor-manifest.json')
         target_facts = bind_candidate(predecessor, target, head, output / 'planning-target-manifest.json')
         evidence['planning'] = dict(oldBundle=str(predecessor), targetBundle=str(target),
                                    predecessor=predecessor_facts, target=target_facts)
@@ -130,8 +131,8 @@ def exact_pair(inputs, pair):
     predecessor = bundle_facts(old, target / 'wayfarerctl')
     successor = bundle_facts(target)
     assert predecessor == evidence['predecessor'] and successor == evidence['target']
-    expected = (('1.9.23', PREDECESSOR), ('1.9.24', head)) if pair == 'planning' else (
-        ('1.9.22', caddy.POLICY['sourceRevision']), ('1.9.23', PREDECESSOR))
+    expected_source = ('1.9.23', PREDECESSOR) if pair == 'planning' else ('1.9.22', caddy.POLICY['sourceRevision'])
+    expected = (expected_source, (caddy.version.read_version_state().version, head))
     assert tuple((item['version'], item['revision']) for item in (predecessor, successor)) == expected
     assert predecessor['platform'] == successor['platform'] == image.PLATFORM
     if pair == 'bridge':

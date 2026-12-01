@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { message as tr } from '../../../../wwwroot/js/localization/messages.js';
 import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { compositionApi } from './compositionApi';
+import { CompositionError, compositionApi } from './compositionApi';
 import type { SavedComparison, SourceOption } from './compositionTypes';
+import { useCompositionDraft } from './useCompositionDraft';
 import { useCompositionLanguage } from './useCompositionLanguage';
 import { confirm } from '../composables/useConfirmDialog';
-const props = defineProps<{ token: string }>();
+const props = defineProps<{ token: string; account: string }>();
 const api = compositionApi(props.token);
 const mode = ref('composition'); const sourceA = ref(''); const sourceB = ref('');
 const searchA = ref(''); const searchB = ref(''); const optionsA = ref<SourceOption[]>([]); const optionsB = ref<SourceOption[]>([]);
@@ -48,7 +49,16 @@ watch([sourceA, sourceB], async () => {
 const creationInput = () => ({ version: mode.value === 'version', body: { sourceA: sourceA.value,
   ...(mode.value === 'version' ? {} : { sourceB: sourceB.value }), name: name.value.trim() || null,
   changeNote: changeNote.value.trim() || null, keepOwnBasePlanning: keepPlanning.value },
-  view: { searchA: searchA.value, searchB: searchB.value, name: name.value, changeNote: changeNote.value } });
+  view: { sourceB: sourceB.value, searchA: searchA.value, searchB: searchB.value, name: name.value, changeNote: changeNote.value } });
+const readDraft = () => JSON.stringify(creationInput());
+const retainedView = useCompositionDraft(props.account, 'compose-construction', readDraft, serialized => {
+  const draft: ReturnType<typeof creationInput> = JSON.parse(serialized);
+  mode.value = draft.version ? 'version' : 'composition';
+  sourceA.value = draft.body.sourceA; sourceB.value = draft.view.sourceB;
+  name.value = draft.view.name; changeNote.value = draft.view.changeNote;
+  searchA.value = draft.view.searchA; searchB.value = draft.view.searchB;
+  keepPlanning.value = draft.body.keepOwnBasePlanning;
+}, () => { error.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); });
 async function create(): Promise<void> {
   if (pending.value || inspect.value) return;
   const captured = creationInput(); const { version, body: submitted } = captured;
@@ -62,15 +72,20 @@ async function create(): Promise<void> {
       if (pairs.length && !await confirm({ title: tr('Editor.CompositionStartAnotherIndependentC', 'Start another independent C?'), message: tr('Editor.CompositionUnfinishedWorkAlreadyExistsForThis', 'Unfinished work already exists for this source pair. Continue Existing resumes the same C. Start New deliberately creates a separate private Trip and comparison.'), confirmLabel: tr('Editor.CompositionStartNew', 'Start New'), cancelLabel: tr('Editor.CompositionContinueExisting', 'Continue Existing'), variant: 'warning' })) return;
     }
     if (!active) return;
-    const result = await api.create(submitted, version);
+    const authored = JSON.stringify(captured);
+    const account = props.account;
+    const current = () => active && props.account === account && JSON.stringify(creationInput()) === authored;
+    const scope = version ? [submitted.sourceA] : [submitted.sourceA, submitted.sourceB!];
+    const revision = await retainedView.stage(authored);
+    const result = await api.write(account, version ? 'version' : 'compose-start', scope, submitted, current, revision, [], undefined, retainedView.slot);
     if (!active) return;
     const url = version ? `/User/Trip/Edit/${result.tripId}` : `/User/Trip/Compose/${result.compositionId}`;
     if (JSON.stringify(creationInput()) === JSON.stringify(captured)) window.location.assign(url);
     else savedResultUrl.value = url;
-  } catch (e) { if (active) { error.value = e instanceof Error ? e.message : tr('Editor.CompositionCreationCouldNotBeConfirmedInspect', 'Creation could not be confirmed. Inspect My Trips.'); inspect.value = true; } }
+  } catch (e) { if (active) { error.value = e instanceof Error ? e.message : tr('Editor.CompositionCreationCouldNotBeConfirmedInspect', 'Creation could not be confirmed. Inspect My Trips.'); inspect.value = e instanceof CompositionError && e.code === 'attempt-held'; } }
   finally { if (active) pending.value = false; }
 }
-onMounted(search);
+onMounted(async () => { await retainedView.ready().catch(() => {}); await search(); });
 onUnmounted(() => { active = false; ++generation; ++pairGeneration; });
 </script>
 

@@ -98,7 +98,7 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         TripDispatchIngress.RequireForwardTarget(root, receipt.Plan.Current, target.Manifest);
         var replacement = receipt.Plan.UpdateProtocol == 2;
         var promotion = UpdateOptions.IsPlanningPromotion(source.Manifest, target.Manifest);
-        UpdateOptions.RequirePlanningBoundary(source.Manifest, target.Manifest, promotion, replacement);
+        UpdateOptions.RequirePlanningBoundary(source.Manifest, target.Manifest, promotion && !replacement, replacement);
         if (promotion && receipt.Plan.Target.IngressOperator != receipt.Plan.OperatorOwner)
             throw new IOException("Planning promotion lost its accepted target authority.");
         UpdateOptions.Boundary(source, target, UpdateOptions.QualificationCandidates(root, receipt.Plan.Current.Project), replacement);

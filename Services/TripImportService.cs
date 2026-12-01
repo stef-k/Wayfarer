@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.DataProtection;
 using Wayfarer.Models;
 using Wayfarer.Parsers;
+using Wayfarer.Services.TripMetadataReceipts;
 
 namespace Wayfarer.Services;
 
@@ -66,11 +67,11 @@ public partial class TripImportService : ITripImportService
         TripImportMode mode,
         string digest,
         NativeImportApproval? approval,
-        CancellationToken cancellationToken, Func<CancellationToken, Task<bool>>? credential = null)
+        CancellationToken cancellationToken, Func<CancellationToken, Task<bool>>? credential = null, TripLifecycleImport? capture = null)
     {
         if (source.Regions.Count(region => region.Name == "Unassigned Places") > 1)
             throw new TripImportValidationException("Duplicate Unassigned Places Regions require reconciliation.");
-        await using var transaction = _dbContext.Database.IsRelational()
+        await using var transaction = _dbContext.Database.IsRelational() && capture == null
             ? await _dbContext.Database.BeginTransactionAsync(cancellationToken)
             : null;
         var committing = false;
@@ -83,12 +84,22 @@ public partial class TripImportService : ITripImportService
             if (mode == TripImportMode.Auto && owned)
             {
                 // A duplicate response still requires current authority after the account wait.
+                if (capture != null)
+                {
+                    var exact = await _dbContext.Trips.FromSqlInterpolated($"""
+                        SELECT * FROM public."Trips" WHERE "Id" = {source.TripId} FOR SHARE
+                        """).AsNoTracking().ToListAsync(cancellationToken);
+                    if (exact.SingleOrDefault()?.UserId != userId) throw TripMetadataMutationService.MissingTrip();
+                }
                 await RequireActiveImportOwnerAsync(userId, cancellationToken);
                 if (credential != null && !await credential(cancellationToken)) throw new UnauthorizedAccessException("The incoming credential is no longer valid.");
                 throw new TripDuplicateException(source.TripId);
             }
             if (mode == TripImportMode.Upsert && !owned)
+            {
+                if (capture != null) throw TripMetadataMutationService.MissingTrip();
                 throw new InvalidOperationException("Trip not found or not yours for upsert.");
+            }
 
             var profiles = await _dbContext.Set<TransportProfile>().AsNoTracking()
                 .ToDictionaryAsync(profile => profile.Key, cancellationToken);
@@ -101,18 +112,22 @@ public partial class TripImportService : ITripImportService
 
             if (!createNew)
             {
+                if (capture != null) await capture.LockProfilesAsync(mapped, cancellationToken);
                 var current = await LockReplacementAsync(mapped.Id, userId, cancellationToken);
                 await ValidateReplacementIdentitiesAsync(mapped, cancellationToken);
                 PreservePortableOmissions(source, current, mapped);
-                _review.Apply(current, mapped, NativeImportReviewProtection.Binding(current, userId, digest), approval);
+                var accepted = _review.Apply(current, mapped, NativeImportReviewProtection.Binding(current, userId, digest), approval);
+                if (capture != null) await capture.BeforeReplaceAsync(current, accepted, cancellationToken);
             }
             else
             {
                 await RequireActiveImportOwnerAsync(userId, cancellationToken);
+                if (capture != null) await capture.LockProfilesAsync(mapped, cancellationToken);
                 mapped.Credits = TripCreditCodec.Inherited(mapped);
                 mapped.ContributionPolicy = null;
             }
-            var reconciledTags = await _tagReconciler.ReconcileAsync(source.Tags, cancellationToken);
+            var reconciledTags = await ReconcileTagsAsync(source.Tags, capture, cancellationToken);
+            capture?.MappedNative(source, mapped);
             if (createNew)
             {
                 foreach (var tag in reconciledTags) mapped.Tags.Add(tag);

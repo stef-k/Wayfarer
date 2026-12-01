@@ -9,12 +9,15 @@ import FieldChoices from './FieldChoices.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { confirm, disposeConfirmDialogHost } from '../composables/useConfirmDialog';
 import { CompositionError, compositionApi, editorUrl } from './compositionApi';
-import { checkCompositionPlanning, CompositionPlanningHeld } from './compositionPlanning';
+import { compositionPlanningScopes } from './compositionPlanning';
 import { createCompositionState, draftKey, viewKey } from './compositionState';
 import { buildAction, copy, find, foldChildren, newChoice, newReview, regionChildren, reviewAgainstCurrent, sourceSnapshot } from './compositionModel';
 import { displayLabel, tripKind } from './compositionPresentation';
 import type { Candidate, Selection } from './compositionTypes';
 import type { EditorOptions } from '../types';
+import { allPlanning } from '../../../../wwwroot/js/Areas/User/Trip/planningPreflight.js';
+import { confirmTripInstance, deleteInput, lifecycleMessage, submitLifecycle } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
+import { useCompositionDraft } from './useCompositionDraft';
 import { useCompositionLanguage } from './useCompositionLanguage';
 import './composition.css';
 
@@ -34,6 +37,8 @@ const candidateResultSearch = ref('');
 const finishing = ref(false); const finished = ref(false); const finishedTripId = ref(''); const lifecycleError = ref('');
 const storageError = ref(''); let candidateGeneration = 0; let disposed = false;
 const key = draftKey(window.location.origin, props.account, props.compositionId);
+const retainedView = useCompositionDraft(props.account, props.compositionId ? `compose/${props.compositionId}` : '', store.retain,
+  store.restore, () => { storageError.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); }, key);
 const selectedDraft = computed(() => state.view.selection ? state.view.drafts[viewKey(state.view.selection)] ?? null : null);
 const draft = computed(() => state.view.blockMode ? state.view.block : selectedDraft.value);
 const choice = computed(() => selectedDraft.value?.items[0]);
@@ -48,7 +53,7 @@ useCompositionLanguage(
 );
 
 /** Authoritative C refresh preserves all local drafts. A refresh itself never renews selected originals. */
-async function refresh(inspecting = false): Promise<boolean> {
+async function refresh(): Promise<boolean> {
   if (state.pending) return false;
   let closed = false;
   const read = await store.read(async () => {
@@ -58,7 +63,7 @@ async function refresh(inspecting = false): Promise<boolean> {
       throw error;
     }
   });
-  if (inspecting && closed && !disposed && state.workspace) await completeFinish(state.workspace.tripId);
+  if (closed && !disposed) state.workspace = null;
   if (read && state.workspace) {
     try { const current = await api.editorState(state.workspace.tripId); if (!disposed && current.tripId === state.workspace.tripId) options.value = current.options; }
     catch { /* Source comparison and recovery remain usable if ordinary editor options are temporarily unavailable. */ }
@@ -111,7 +116,7 @@ async function searchCandidates(): Promise<void> {
 async function reviewCurrent(): Promise<void> {
   const retained = draft.value;
   if (state.pending || state.loading || !retained && !state.needsInspection) return;
-  if (!await refresh(true) || !state.workspace) return;
+  if (!await refresh() || !state.workspace) return;
   if (!await confirm({ title: tr('Editor.CompositionReviewCurrentC', 'Review current C?'), message: tr('Editor.CompositionKeepYourChoicesAndUseCurrent', 'Keep your choices and use current C as the new comparison. Inspect the updated differences and placement before applying; this does not save the choices.'), confirmLabel: tr('Editor.CompositionReviewCurrentOriginals', 'Review current originals'), cancelLabel: tr('Editor.CompositionKeepPriorOriginals', 'Keep prior originals') })) return;
   if (disposed || !state.workspace) return;
   if (retained) reviewAgainstCurrent(state.workspace, retained);
@@ -127,13 +132,34 @@ async function apply(): Promise<void> {
   catch (error) { state.error = error instanceof Error ? error.message : tr('Editor.CompositionReviewYourSelectedFieldsAndDestination', 'Review your selected fields and destination.'); return; }
   const { account, compositionId } = props;
   const trip = state.workspace.tripId;
+  const authored = JSON.stringify(retained);
+  const selected = () => draft.value === retained && JSON.stringify(retained) === authored;
+  const retainedBody = store.retain();
+  let ownsSavedDraft = true;
   const root = document.getElementById('trip-composition-app');
   const live = () => !disposed && props.account === account && props.compositionId === compositionId &&
     root?.isConnected === true && root.dataset.accountId === account && state.workspace?.tripId === trip;
   await store.submit(retained, action, async frozen => {
-    await checkCompositionPlanning(account, trip, frozen, live);
-    if (!live()) throw new CompositionPlanningHeld();
-    return api.apply(compositionId, frozen);
+    if (!live() || !selected() || store.retain() !== retainedBody) throw new CompositionError(lifecycleMessage({ code: 'stale' }), 409, 'stale');
+    const generation = await retainedView.stage(retainedBody);
+    await api.write(account, 'compose-apply', [compositionId], { compositionId, ...frozen },
+      () => live() && selected(), generation, compositionPlanningScopes(trip, frozen), trip, retainedView.slot, false);
+    if (!live()) return null;
+    let current;
+    try { current = await api.readCurrent(compositionId); }
+    catch (error) {
+      if (!live()) return null;
+      if (!(error instanceof CompositionError) || error.code !== 'composition-closed' && error.status !== 404) throw error;
+      // The write is confirmed. A closed or missing workspace must stop displaying its captured sources.
+      state.workspace = null;
+      if (error.code === 'composition-closed') {
+        finishedTripId.value = trip; finished.value = true;
+      } else state.error = error.message;
+      return null;
+    }
+    if (!live()) return null;
+    ownsSavedDraft = await retainedView.owns(generation).catch(() => false);
+    return current;
   }, () => {
     if (state.view.blockMode) { state.view.block = null; state.view.blockMode = false; return; }
     const selection = state.view.selection;
@@ -141,7 +167,7 @@ async function apply(): Promise<void> {
       const review = newReview(state.workspace, selection.side);
       review.items = [newChoice(state.workspace, selection.side, selection.kind, selection.id)]; state.view.drafts[viewKey(selection)] = review;
     }
-  }, { preparation: {
+  }, { ownsAttempt: () => ownsSavedDraft, preparation: {
     cancelledMessage: tr('Editor.CompositionActionNotAppliedChoicesRetainedFor', 'Action not applied. Choices retained for review.'),
     review: async frozen => {
       const current = await api.read(props.compositionId);
@@ -155,6 +181,7 @@ async function apply(): Promise<void> {
       }));
     }
   } });
+  if (finished.value && !disposed) { await nextTick(); completionElement.value?.focus(); }
 }
 /** Blocks keep each list/destination independent; the inspector shows the resulting placement for every item. */
 function addToBlock(): void {
@@ -190,39 +217,43 @@ function syncBlock(): void {
 /** Finishing removes historical comparison payload only; neither publication nor pending local choices are implied. */
 async function finish(): Promise<void> {
   if (finishing.value || state.pending || state.needsInspection || !state.workspace) return;
+  const { account, compositionId } = props;
+  const tripId = state.workspace.tripId;
+  const authored = store.retain();
+  const live = () => !disposed && account === props.account && compositionId === props.compositionId && state.workspace?.tripId === tripId;
   if (!await confirm({ title: tr('Editor.CompositionFinishComparison2', 'Finish comparison?'), message: tr('Editor.CompositionKeepCItsCurrentVisibilitySaved', 'Keep C, its current visibility, saved content and credits. Remove this comparison’s source snapshots and workspace decisions permanently. The historical comparison cannot reopen. Unapplied local choices will not be applied. You can continue ordinary editing and publication.'), confirmLabel: tr('Editor.CompositionFinishComparison', 'Finish comparison'), cancelLabel: tr('Editor.CompositionContinueComparison', 'Continue comparison'), variant: 'warning' })) return;
   finishing.value = true; lifecycleError.value = '';
-  const tripId = state.workspace.tripId;
-  try { const response = await api.finish(props.compositionId);
+  const current = () => live() && store.retain() === authored;
+  try {
+    const generation = await retainedView.stage(authored);
+    const response = await api.write(account, 'compose-finish', [compositionId], { compositionId }, current, generation, [[tripId, allPlanning]], tripId, retainedView.slot);
+    if (!live() || response.tripId !== tripId) return;
+    // Closure hides captured material; a newer authored view stays in its own local generation.
+    finishedTripId.value = tripId; finished.value = true;
+    store.dispose(); state.workspace = null;
+    await nextTick(); completionElement.value?.focus();
+  } catch (error) {
     if (disposed) return;
-    if (response?.tripId !== tripId || response.status !== 'finished')
-      throw new Error(tr('Editor.CompositionTheReplyIsIncompleteOrBelongs', 'The reply is incomplete or belongs to another Trip.'));
-    await completeFinish(response.tripId);
-  } catch (error) { state.needsInspection = true; lifecycleError.value = tr('Editor.CompositionFinishCouldNotBeConfirmedInspect', 'Finish could not be confirmed. Inspect or refresh saved C. {0}', error instanceof Error ? error.message : ''); }
-  finally { finishing.value = false; }
+    state.needsInspection = error instanceof CompositionError && error.code === 'attempt-held';
+    lifecycleError.value = error instanceof Error ? error.message : lifecycleMessage({ code: 'unknown' });
+  } finally { finishing.value = false; }
 }
-/** Finalizes the local surface only after a matching finish reply or inspection confirms closure. */
-async function completeFinish(tripId: string): Promise<void> {
-  finishedTripId.value = tripId; finished.value = true;
-  // Retire pending reads and release captured inputs/drafts after confirmed server cleanup.
-  store.dispose(); state.workspace = null; state.view.drafts = {}; state.view.block = null; state.view.selection = null;
-  try { localStorage.removeItem(key); storageError.value = ''; }
-  catch { storageError.value = tr('Editor.CompositionComparisonFinishedOnTheServerBut', 'Comparison finished on the server, but this browser could not clear its retained local choices.'); }
-  await nextTick(); completionElement.value?.focus();
-  store.completeInspection(); lifecycleError.value = '';
-}
-/** Uses the ordinary Trip delete route and confirmation convention; source Trips never enter the request. */
+/** Deletes only the owned C instance shown in the confirmation. */
 async function remove(): Promise<void> {
   if (state.pending || finishing.value || !state.workspace) return;
-  if (!await confirm({ title: tr('Editor.CompositionDeleteTripC', 'Delete Trip C?'), message: tr('Editor.CompositionPermanentlyDelete0AllItsContent', 'Permanently delete “{0}”, all its content and this comparison. A, B and independent copies remain unchanged. This cannot be undone.', state.workspace.current.graph.name), confirmLabel: tr('Editor.CompositionDeleteC', 'Delete C'), cancelLabel: tr('Editor.CompositionKeepC', 'Keep C'), variant: 'danger' })) return;
+  const { account, compositionId, token } = props;
+  const trip = state.workspace.tripId;
+  const current = () => !disposed && account === props.account && compositionId === props.compositionId && state.workspace?.tripId === trip;
   finishing.value = true;
-  // Native submission retains the ordinary redirect/alert behavior, including a failed deletion's recovery.
-  const form = document.createElement('form'); form.method = 'POST'; form.action = '/User/Trip/Delete'; form.hidden = true;
-  for (const [name, value] of Object.entries({ id: state.workspace.tripId, __RequestVerificationToken: props.token })) {
-    const input = document.createElement('input'); input.name = name; input.value = value; form.append(input);
-  }
-  document.body.append(form); form.submit();
+  try {
+    const confirmed = await confirmTripInstance(trip);
+    if (!current() || !await confirm({ title: tr('Editor.CompositionDeleteTripC', 'Delete Trip C?'), message: tr('Editor.CompositionPermanentlyDelete0AllItsContent', 'Permanently delete “{0}”, all its content and this comparison. A, B and independent copies remain unchanged. This cannot be undone.', confirmed.name), confirmLabel: tr('Editor.CompositionDeleteC', 'Delete C'), cancelLabel: tr('Editor.CompositionKeepC', 'Keep C'), variant: 'danger' })) return;
+    await submitLifecycle({ account, token, current, input: deleteInput(trip, confirmed.tripInstanceId, 'index'), scopes: [[trip, allPlanning]] });
+    if (current()) window.location.assign('/User/Trip');
+  } catch (error) { if (current()) lifecycleError.value = lifecycleMessage(error); }
+  finally { finishing.value = false; }
 }
+
 function expand(value: string, open: boolean): void {
   const current = state.view.expanded;
   if (open && !current.includes(value)) current.push(value);
@@ -255,15 +286,11 @@ function cancelResize(): void { if (drag) state.view.drawer = drag.before; stopR
 onMounted(async () => {
   window.addEventListener('blur', cancelResize); window.addEventListener('resize', cancelResize);
   if (!props.compositionId) return;
-  try { store.restore(localStorage.getItem(key)); } catch { storageError.value = tr('Editor.CompositionLocalViewStorageIsUnavailableSaved', 'Local view storage is unavailable; saved C still resumes from My Trips.'); }
+  await retainedView.ready().catch(() => {});
   await refresh();
   if (state.view.selection && state.workspace && !find(sourceSnapshot(state.workspace, state.view.selection.side), state.view.selection.kind, state.view.selection.id)) state.view.selection = null;
   if (state.view.selection) await searchCandidates();
 });
-watch(() => state.view, () => {
-  if (!props.compositionId || finished.value) return;
-  try { localStorage.setItem(key, store.retain()); } catch { storageError.value = tr('Editor.CompositionLocalChoicesCouldNotBeRetained', 'Local choices could not be retained. Keep this page open; server-saved actions are unaffected.'); }
-}, { deep: true });
 onUnmounted(() => {
   disposed = true; ++candidateGeneration; store.dispose(); stopResize(); disposeConfirmDialogHost();
   window.removeEventListener('blur', cancelResize); window.removeEventListener('resize', cancelResize);
@@ -272,7 +299,7 @@ watch(() => state.view.collapsed, cancelResize);
 </script>
 
 <template>
-  <CompositionStart v-if="!compositionId" :token="token" />
+  <CompositionStart v-if="!compositionId" :token="token" :account="account" />
   <section v-else-if="finished" ref="completionElement" class="composition-start" role="status" tabindex="-1">
     <h1>{{ tr('Editor.CompositionComparisonFinished', 'Comparison finished') }}</h1>
     <p v-if="finished">{{ tr('Editor.CompositionCKeepsItsSavedContentVisibility', 'C keeps its saved content, visibility and credits. This historical comparison cannot reopen.') }}</p>

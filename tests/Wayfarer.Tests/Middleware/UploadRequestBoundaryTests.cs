@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -101,7 +102,8 @@ public sealed class UploadRequestBoundaryTests : TestBase
         using var host = await StartHost(CreateDbContext(), ImportStaging.Create(CreateTestDirectory()), Settings(1), Mock.Of<ITripImportService>());
         var actions = host.Services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items
             .OfType<ControllerActionDescriptor>().Where(a => a.EndpointMetadata.OfType<UserFileUploadAttribute>().Any()).ToArray();
-        Assert.Equal(7, actions.Length);
+        Assert.Equal(9, actions.Length);
+        AssertProtectedTripUploads(actions);
         var native = actions.Where(a => a.ControllerTypeInfo.AsType() == typeof(Wayfarer.Areas.Api.Controllers.TripsController)).OrderBy(a => a.ActionName).ToArray();
         Assert.Equal(new[] { "ImportNative", "ReviewNative" }, native.Select(a => a.ActionName));
         Assert.All(native, action =>
@@ -127,6 +129,38 @@ public sealed class UploadRequestBoundaryTests : TestBase
         var section = trip.MethodInfo.GetCustomAttributes(typeof(RequestFormLimitsAttribute), false).Cast<RequestFormLimitsAttribute>().Single();
         Assert.Equal(4 * WayfarerKmlParser.MaximumDocumentCharacters + 4, section.MultipartBodyLengthLimit);
         Assert.Empty(location.MethodInfo.GetCustomAttributes(typeof(RequestFormLimitsAttribute), false));
+    }
+
+    /// <summary>The protected routes leave multipart binding to the exact-byte reader beneath the upload policy.</summary>
+    private static void AssertProtectedTripUploads(ControllerActionDescriptor[] actions)
+    {
+        var web = Assert.Single(actions, action => action.ControllerTypeInfo.AsType() ==
+            typeof(Wayfarer.Areas.Api.Controllers.TripLifecycleWebController));
+        var bearer = Assert.Single(actions, action => action.ControllerTypeInfo.AsType() ==
+            typeof(Wayfarer.Areas.Api.Controllers.TripLifecycleController));
+
+        Assert.Equal("api/trip-lifecycle/web/kml-import/write", web.AttributeRouteInfo!.Template);
+        Assert.Equal("api/trip-lifecycle/bearer/kml-import/write", bearer.AttributeRouteInfo!.Template);
+        var cookie = Assert.Single(web.EndpointMetadata.OfType<IAuthorizeData>());
+        Assert.Equal("Identity.Application", cookie.AuthenticationSchemes);
+        Assert.Null(cookie.Roles);
+        Assert.Null(cookie.Policy);
+        Assert.Empty(web.EndpointMetadata.OfType<IAllowAnonymous>());
+        Assert.Single(web.MethodInfo.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false));
+        // The bearer adapter authenticates within the action using the incoming token resolver.
+        Assert.Single(bearer.EndpointMetadata.OfType<IAllowAnonymous>());
+        Assert.Empty(bearer.EndpointMetadata.OfType<IAuthorizeData>());
+        Assert.Empty(bearer.MethodInfo.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false));
+
+        foreach (var action in new[] { web, bearer })
+        {
+            Assert.Equal("WriteImport", action.ActionName);
+            Assert.Equal(["POST"], Assert.Single(action.ActionConstraints!.OfType<Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint>()).HttpMethods);
+            Assert.False(Assert.Single(action.EndpointMetadata.OfType<UserFileUploadAttribute>()).LocalizeRequestRefusal);
+            Assert.Empty(action.EndpointMetadata.OfType<IRequestSizeLimitMetadata>());
+            Assert.Empty(action.MethodInfo.GetCustomAttributes(typeof(RequestFormLimitsAttribute), false));
+            Assert.Empty(action.Parameters);
+        }
     }
 
     /// <summary>Body-consuming errors retain their response when the same Kestrel request is re-executed.</summary>

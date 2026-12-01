@@ -720,7 +720,7 @@ jobs:
           python3 -B tools/compose/qualify_caddy_replacement.py prepare --output "$RUNNER_TEMP/caddy-inputs"
           python3 -c 'import json,sys; print("planning=" + str("planning" in json.load(open(sys.argv[1]))).lower())' \
             "$RUNNER_TEMP/caddy-inputs/inputs.json" >> "$GITHUB_OUTPUT"
-      - name: Qualify v1.9.22 to v1.9.23 Caddy replacement
+      - name: Qualify fresh Web lifecycle writes and the published v1.9.22 Caddy bridge
         run: |
           python3 -B tools/compose/qualify_caddy_replacement.py qualify --inputs "$RUNNER_TEMP/caddy-inputs/inputs.json" \
             --output "$RUNNER_TEMP/caddy-replacement-${{ matrix.arch }}.json"
@@ -736,6 +736,8 @@ jobs:
           path: |
             ${{ runner.temp }}/caddy-replacement-${{ matrix.arch }}.json
             ${{ runner.temp }}/caddy-replacement-${{ matrix.arch }}-operations
+            ${{ runner.temp }}/lifecycle-fresh.json
+            ${{ runner.temp }}/lifecycle-fresh-operations
             ${{ runner.temp }}/planning-promotion-${{ matrix.arch }}.json
             ${{ runner.temp }}/planning-promotion-${{ matrix.arch }}-operations
             ${{ runner.temp }}/caddy-inputs/inputs.json

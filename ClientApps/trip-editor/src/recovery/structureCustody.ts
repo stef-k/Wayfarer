@@ -39,7 +39,7 @@ export function structureDraftKey({ kind, target }: StructureRoute, localId?: st
 
 /** Replaces only the expected draft generation, or starts a draft in an empty slot. */
 export function persistStructure(scope: Scope, route: StructureRoute, payload: object, localId?: string,
-  expectedGeneration?: number): Promise<StructureDraftVersion & { row: Custody }> {
+  expectedGeneration?: number, reviewed = false): Promise<StructureDraftVersion & { row: Custody }> {
   // The wire snapshot also detaches any reactive owner vectors before IndexedDB clones the row.
   const frozen = JSON.stringify(payload);
   return access(scope.account, scope.tripId, row => {
@@ -51,8 +51,8 @@ export function persistStructure(scope: Scope, route: StructureRoute, payload: o
       throw new StaleStructureDraft();
     const prior = drafts[key];
     const matches = expectedGeneration === undefined ? prior === undefined : prior?.generation === expectedGeneration;
-    if (!matches || prior?.review) throw new StaleStructureDraft();
-    if (!prior || prior.route.kind !== route.kind || JSON.stringify(prior.payload) !== frozen)
+    if (!matches || !!prior?.review !== reviewed) throw new StaleStructureDraft();
+    if (reviewed || !prior || prior.route.kind !== route.kind || JSON.stringify(prior.payload) !== frozen)
       drafts[key] = { route, localId, payload: JSON.parse(frozen) as object, generation: ++row.generation };
     return { next: row, value: { row, key, generation: drafts[key].generation } };
   });

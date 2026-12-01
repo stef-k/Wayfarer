@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Wayfarer.Models;
+using Wayfarer.Services.TripMetadataReceipts;
 
 namespace Wayfarer.Services;
 
@@ -12,13 +13,38 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
     /// <summary>Creates one independent private version or comparison; repeated requests are deliberate separate creations.</summary>
     public async Task<TripConstructionResult> CreateAsync(string owner, Guid sourceA, Guid? sourceB,
         string? name, string? changeNote, bool keepPlanning = true,
-        Func<CancellationToken, Task<bool>>? credential = null, CancellationToken token = default)
+        Func<CancellationToken, Task<bool>>? credential = null, CancellationToken token = default) =>
+        await CreateCoreAsync(owner, sourceA, sourceB, name, changeNote, keepPlanning, credential, token, null);
+
+    /// <summary>Assigns identities and stages the protected construction under the operation owner's transaction.</summary>
+    internal async Task<TripLifecycleResult> CreateProtectedAsync(string owner, Guid sourceA, Guid? sourceB,
+        string? name, string? changeNote, bool keepPlanning, Func<CancellationToken, Task> authority,
+        bool web, CancellationToken token)
+    {
+        TripLifecycleResult? evidence = null;
+        await CreateCoreAsync(owner, sourceA, sourceB, name, changeNote, keepPlanning, async ct =>
+        {
+            await authority(ct);
+            return true;
+        }, token, (a, saved, origin, composition, mappings, omitted) =>
+        {
+            evidence = TripLifecycleConstruction.Project(a, saved, origin, composition, mappings, omitted, keepPlanning, web);
+        });
+        return evidence ?? throw new InvalidOperationException("The saved construction has no effect projection.");
+    }
+
+    /// <summary>Shares the existing construction owner and joins an outer transaction only for a protected projection.</summary>
+    private async Task<TripConstructionResult> CreateCoreAsync(string owner, Guid sourceA, Guid? sourceB,
+        string? name, string? changeNote, bool keepPlanning, Func<CancellationToken, Task<bool>>? credential,
+        CancellationToken token, Action<Trip, Trip, TripOrigin, Guid?, IReadOnlyList<TripCompositionMapping>, bool>? project)
     {
         if (name != null && (string.IsNullOrWhiteSpace(name) || name.Length > 200) || changeNote?.Length > 2000)
             throw new TripMetadataMutationRejected(400, "construction-invalid", "Supply a name of 1–200 characters and a change note of at most 2000 characters.");
         var ids = new[] { sourceA, sourceB }.OfType<Guid>().Distinct().Order().ToArray();
         var owners = await db.Trips.AsNoTracking().Where(t => ids.Contains(t.Id)).Select(t => t.UserId).ToArrayAsync(token);
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        if (project != null && db.Database.CurrentTransaction == null)
+            throw new InvalidOperationException("Protected Trip construction requires an operation transaction.");
+        await using var transaction = project == null ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token) : null;
         var committing = false;
         try
         {
@@ -64,18 +90,20 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
                     Mappings = JsonSerializer.Serialize(mappings, TripCompositionSnapshot.Json)
                 });
             }
-            db.Set<TripOrigin>().Add(new()
+            var origin = new TripOrigin
             {
                 Id = Guid.NewGuid(), TripId = c.Id, SourceTripId = a.Id, CreatedAt = DateTime.UtcNow, ChangeNote = changeNote
-            });
+            };
+            db.Set<TripOrigin>().Add(origin);
             await construction.PersistConstructedAsync(c, token);
             var saved = await construction.LoadSourceAsync(c.Id, token) ?? throw Unavailable();
             var current = TripCompositionSnapshot.Project(saved, true);
+            project?.Invoke(a, saved, origin, compositionId, mappings, mediaOmitted);
             committing = true;
-            await transaction.CommitAsync(token);
+            if (transaction != null) await transaction.CommitAsync(token);
             return new(c.Id, compositionId, compositionId.HasValue ? "inProgress" : "created", mediaOmitted, current);
         }
-        catch (Exception primary)
+        catch (Exception primary) when (transaction != null)
         {
             db.ChangeTracker.Clear();
             try { await transaction.RollbackAsync(CancellationToken.None); }
@@ -127,10 +155,30 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
             compositionId = workspace.Id, tripId = current.Id, status = "inProgress",
             sourceA = JsonSerializer.Deserialize<JsonElement>(workspace.SnapshotA!),
             sourceB = JsonSerializer.Deserialize<JsonElement>(workspace.SnapshotB!),
-            mappings = mappings.Select(m => new { source = m.Source, kind = m.Kind, sourceId = m.SourceId, destinationId = m.DestinationId, decision = m.Decision }).ToArray(),
+            mappings = ProjectMappings(mappings),
             current = TripCompositionSnapshot.Project(current, true)
         };
     }
+
+    /// <summary>Reads the owned open comparison and C from one snapshot without updating any decisions.</summary>
+    public async Task<object> ReadCurrentAsync(string owner, Guid id, CancellationToken token)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        if (!await db.Users.AnyAsync(u => u.Id == owner && u.IsActive, token)) throw Unavailable();
+        var workspace = await OwnedAsync(owner, id, token);
+        if (workspace.FinishedAt != null) throw Closed();
+        var current = await new TripCloneCoordinator(db).LoadSourceAsync(workspace.TripId, token) ?? throw Unavailable();
+        var mappings = JsonSerializer.Deserialize<List<TripCompositionMapping>>(workspace.Mappings!, TripCompositionSnapshot.Json)!;
+        return new
+        {
+            compositionId = workspace.Id, tripId = current.Id, mappings = ProjectMappings(mappings),
+            current = TripCompositionSnapshot.Project(current, true)
+        };
+    }
+
+    /// <summary>Exposes the same mapping fields for both saved C and deliberate comparison review.</summary>
+    private static object[] ProjectMappings(List<TripCompositionMapping> mappings) => mappings
+        .Select(m => new { source = m.Source, kind = m.Kind, sourceId = m.SourceId, destinationId = m.DestinationId, decision = m.Decision }).ToArray();
 
     /// <summary>Closes comparison under a destination row barrier; changes no Trip field or public freshness.</summary>
     public async Task<TripConstructionResult> FinishAsync(string owner, Guid id,
@@ -140,19 +188,7 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
         var committing = false;
         try
         {
-            await RequireActiveAsync(owner, token);
-            await TripCompositionLifecycle.LockAsync(db, owner, null, id, token);
-            var workspace = await OwnedAsync(owner, id, token);
-            var trips = await db.Trips.FromSqlInterpolated($"SELECT * FROM public.\"Trips\" WHERE \"Id\" = {workspace.TripId} FOR UPDATE").AsNoTracking().ToListAsync(token);
-            if (trips.Count != 1 || trips[0].UserId != owner || credential != null && !await credential(token)) throw Unavailable();
-            // Reload after the destination wait: another Finish or deletion may have won.
-            workspace = await OwnedAsync(owner, id, token);
-            if (workspace.FinishedAt != null) throw Closed();
-            await db.Set<TripComposition>().Where(w => w.Id == id).ExecuteUpdateAsync(s => s
-                .SetProperty(w => w.FinishedAt, DateTime.UtcNow).SetProperty(w => w.SnapshotA, (string?)null)
-                .SetProperty(w => w.SnapshotB, (string?)null)
-                .SetProperty(w => w.ProviderDurationA, (string?)null).SetProperty(w => w.ProviderDurationB, (string?)null).SetProperty(w => w.Mappings, (string?)null)
-                .SetProperty(w => w.SourceAId, (Guid?)null).SetProperty(w => w.SourceBId, (Guid?)null), token);
+            var workspace = await FinishInTransactionAsync(owner, id, credential, token);
             committing = true;
             await transaction!.CommitAsync(token);
             return new(workspace.TripId, workspace.Id, "finished", false);
@@ -165,6 +201,51 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
                 throw new TripMetadataMutationRejected(409, "composition-contention", "The comparison changed while waiting. Refresh its current state.");
             throw;
         }
+    }
+
+    /// <summary>Closes an owned workspace and projects its exact purge without copying any discarded values.</summary>
+    internal async Task<TripLifecycleResult> FinishProtectedAsync(string owner, Guid id,
+        Func<CancellationToken, Task> authority, CancellationToken token)
+    {
+        await LocationDeletionFence.AcquireAsync(db, owner, token);
+        var old = await FinishInTransactionAsync(owner, id, async ct =>
+        {
+            await authority(ct);
+            return true;
+        }, token);
+        var finished = await OwnedAsync(owner, id, token);
+        var purged = new
+        {
+            sourceAId = old.SourceAId.HasValue ? 1 : 0, sourceBId = old.SourceBId.HasValue ? 1 : 0,
+            snapshotA = old.SnapshotA == null ? 0 : 1, snapshotB = old.SnapshotB == null ? 0 : 1,
+            providerDurationA = old.ProviderDurationA == null ? 0 : 1, providerDurationB = old.ProviderDurationB == null ? 0 : 1,
+            mappings = old.Mappings == null ? 0 : JsonSerializer.Deserialize<List<TripCompositionMapping>>(old.Mappings, TripCompositionSnapshot.Json)!.Count
+        };
+        return new(true, new
+        {
+            format = 1, outcome = "finished", tripId = old.TripId, compositionId = old.Id,
+            finishedAtUtc = finished.FinishedAt, continuation = "none", purged
+        });
+    }
+
+    /// <summary>Preserves the workspace-before-destination order and purges the comparison at one write boundary.</summary>
+    private async Task<TripComposition> FinishInTransactionAsync(string owner, Guid id,
+        Func<CancellationToken, Task<bool>>? credential, CancellationToken token)
+    {
+        await RequireActiveAsync(owner, token);
+        await TripCompositionLifecycle.LockAsync(db, owner, null, id, token);
+        var workspace = await OwnedAsync(owner, id, token);
+        var trips = await db.Trips.FromSqlInterpolated($"SELECT * FROM public.\"Trips\" WHERE \"Id\" = {workspace.TripId} FOR UPDATE").AsNoTracking().ToListAsync(token);
+        if (trips.Count != 1 || trips[0].UserId != owner || credential != null && !await credential(token)) throw Unavailable();
+        workspace = await OwnedAsync(owner, id, token);
+        if (workspace.FinishedAt != null) throw Closed();
+        var finished = DateTime.UtcNow;
+        await db.Set<TripComposition>().Where(w => w.Id == id).ExecuteUpdateAsync(s => s
+            .SetProperty(w => w.FinishedAt, finished).SetProperty(w => w.SnapshotA, (string?)null)
+            .SetProperty(w => w.SnapshotB, (string?)null)
+            .SetProperty(w => w.ProviderDurationA, (string?)null).SetProperty(w => w.ProviderDurationB, (string?)null).SetProperty(w => w.Mappings, (string?)null)
+            .SetProperty(w => w.SourceAId, (Guid?)null).SetProperty(w => w.SourceBId, (Guid?)null), token);
+        return workspace;
     }
 
     private async Task RequireActiveAsync(string owner, CancellationToken token)

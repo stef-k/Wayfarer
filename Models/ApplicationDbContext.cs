@@ -227,11 +227,6 @@ namespace Wayfarer.Models
                 .HasForeignKey(t => t.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-            builder.Entity<Trip>()
-                .Property(t => t.UpdatedAt)
-                .IsRequired()
-                .HasDefaultValueSql("CURRENT_TIMESTAMP");
-
             // Trip ↔ Region (cascade on delete)
             builder.Entity<Trip>()
                 .HasMany(t => t.Regions)

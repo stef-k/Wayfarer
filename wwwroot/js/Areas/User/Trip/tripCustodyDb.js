@@ -1,12 +1,17 @@
 /** Upgrades the existing store in one transaction. Existing v1 and v2 records keep their frozen wire identities and generations. */
 export function openCustody() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('wayfarer-trip-metadata', 4);
+    const request = indexedDB.open('wayfarer-trip-metadata', 5);
     let blocked = false;
     request.onupgradeneeded = event => {
-      if (event.oldVersion !== 0) return;
-      const store = request.result.createObjectStore('drafts', { keyPath: ['account', 'tripId'] });
-      store.createIndex('account', 'account');
+      const db = request.result;
+      if (event.oldVersion === 0) {
+        const drafts = db.createObjectStore('drafts', { keyPath: ['account', 'tripId'] });
+        drafts.createIndex('account', 'account');
+      }
+      const lifecycle = db.createObjectStore('lifecycle', { keyPath: ['account', 'operationId'] });
+      lifecycle.createIndex('account', 'account');
+      db.createObjectStore('lifecycleViews', { keyPath: ['account', 'slot'] });
     };
     request.onsuccess = () => {
       request.result.onversionchange = () => request.result.close();

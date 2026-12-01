@@ -600,8 +600,11 @@ change the release pointer.
 With a v4 target, a joined Caddy-replacement restore still uses schema **2** and
 retains the target's v4-capable operator even when it restores a v3 writer. Use
 the target bootstrap for subsequent lifecycle commands, including
-`dispatch start` and `dispatch restart`. The retained closed ingress policy keeps
-Segment and Planning writes closed for the restored v3 writer.
+`dispatch start` and `dispatch restart`. A v1.9.24 target also retains its
+Planning and Web lifecycle policy through this bridge. The restored v1.9.22
+writer stays behind the closed policy. A delayed legacy Web Delete receives
+HTTP 409 at the proxy, and the same policy closes legacy Create, Clone, Import,
+sharing and composition POSTs. The bridge continues to use schema **2**.
 
 After interruption, keep the same corrected bootstrap and deployment root:
 
@@ -761,7 +764,8 @@ Keep the origin private until the operator verifies the public HTTPS
 attestation and real legacy refusal. Preserve the floor when release or
 database bytes are restored.
 
-The public sequence qualifies the published v1.9.23 predecessor first. Qualify
-failed activation, restore and a browser suspended before its first legacy
-Planning send against that exact predecessor before promoting a public
-installation.
+After the old writers drain, the capable policy overwrites the verification
+header with `6` and allows protected Web lifecycle writes. The retained
+fallback policies refuse these write and permit requests and continue to
+refuse legacy Web lifecycle POSTs after restore. The same-proxy path still
+requires the exact admitted v1.9.23 predecessor.

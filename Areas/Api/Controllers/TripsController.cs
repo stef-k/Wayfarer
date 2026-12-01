@@ -882,6 +882,7 @@ public partial class TripsController : BaseApiController
     /// <response code="404">If trip does not exist</response>
     /// <response code="409">If concurrent changes prevented a complete clone</response>
     [HttpPost("{id}/clone")]
+    [RejectLifecycleConstruction]
     public async Task<IActionResult> CloneTrip(Guid id)
     {
         // Require authentication for cloning

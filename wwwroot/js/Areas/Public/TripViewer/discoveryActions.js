@@ -1,3 +1,5 @@
+import { submitClone } from '../../User/Trip/lifecycleEntries.js';
+import { mountLifecycleRecovery } from '../../User/Trip/lifecycleRecovery.js';
 import { message } from '../../../localization/messages.js';
 
 /** Loads a request-localized Razor fragment into the current preview modal. */
@@ -58,38 +60,21 @@ export const initShareButton = () => {
     });
 };
 
-/** Confirms the existing clone POST and shows its localized busy state. */
+/** Confirms a protected Clone for both discovery layouts and mounts recovery beside the list. */
 export const initCloneForms = () => {
-    const { cloneTitle, cloneQuestion, cloning } = document.querySelector('[data-discovery]').dataset;
+    const discovery = document.querySelector('[data-discovery]');
+    const { cloneTitle, cloneQuestion } = discovery.dataset;
+    const recovery = document.createElement('div');
+    recovery.setAttribute('aria-live', 'polite');
+    discovery.before(recovery);
+    mountLifecycleRecovery(recovery, attempt => attempt.permit.kind === 'clone');
     document.addEventListener('submit', event => {
         const form = event.target;
         if (!form.classList.contains('clone-trip-form')) return;
         event.preventDefault();
-
-        const submit = () => {
-            const button = form.querySelector('button[type="submit"]');
-            if (button) {
-                const originalLabel = button.getAttribute('aria-label');
-                const originalContent = button.innerHTML;
-                button.disabled = true;
-                button.setAttribute('aria-label', cloning);
-                button.innerHTML = '<i class="bi bi-hourglass-split" aria-hidden="true"></i>';
-                setTimeout(() => {
-                    button.innerHTML = originalContent;
-                    if (originalLabel) button.setAttribute('aria-label', originalLabel);
-                    else button.removeAttribute('aria-label');
-                    button.disabled = false;
-                }, 5000);
-            }
-            form.submit();
-        };
-
+        const submit = () => submitClone(form);
         if (typeof wayfarer.showConfirmationModal === 'function') {
-            wayfarer.showConfirmationModal({
-                title: cloneTitle, message: cloneQuestion, confirmText: cloneTitle, onConfirm: submit
-            });
-        } else if (confirm(cloneQuestion)) {
-            submit();
-        }
+            wayfarer.showConfirmationModal({ title: cloneTitle, message: cloneQuestion, confirmText: cloneTitle, onConfirm: submit });
+        } else if (confirm(cloneQuestion)) void submit();
     });
 };

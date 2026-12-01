@@ -225,6 +225,11 @@
         {
             @await Html.PartialAsync("_ValidationScriptsPartial")
         }
+        @* The lifecycle module mounts only on surfaces that render a form or recovery entry. *@
+        @if (User.Identity?.IsAuthenticated == true && (bool?)ViewData["TripLifecycle"] == true)
+        {
+            <script type="module" src="~/js/Areas/User/Trip/lifecycleEntries.js" asp-append-version="true"></script>
+        }
         @await RenderSectionAsync("Scripts", required: false)
 
     </body>

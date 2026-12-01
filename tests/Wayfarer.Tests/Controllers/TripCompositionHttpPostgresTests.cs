@@ -132,6 +132,53 @@ public sealed partial class TripCompositionHttpPostgresTests(PostgresImportTestF
         Assert.Equal(HttpStatusCode.Conflict, closed.StatusCode); Assert.True(closed.Headers.CacheControl!.NoStore);
     }
 
+    /// <summary>Apply acknowledgement reads current C and detects Finish without reconciling missing destinations.</summary>
+    [PostgresFact]
+    public async Task CurrentComparisonReadLeavesMappingsForExplicitReviewAndHidesFinishedSources()
+    {
+        var owner = await fixture.CreateUserAsync();
+        var other = await fixture.CreateUserAsync();
+        var source = Source(owner.Id, "Captured source", false, null, 23);
+        fixture.RegisterTrip(source.Id);
+        await using var db = fixture.CreateContext();
+        db.Trips.Add(source);
+        await db.SaveChangesAsync();
+        var service = new TripCompositionService(db);
+        var comparison = await service.CreateAsync(owner.Id, source.Id, source.Id, "Current destination", null);
+        fixture.RegisterTrip(comparison.TripId);
+        var id = comparison.CompositionId!.Value;
+        var headers = db.Set<TripComposition>().Where(w => w.Id == id);
+        var before = await headers.Select(w => w.Mappings).SingleAsync();
+        Assert.Equal(1, await db.Places.Where(p => p.Region.TripId == comparison.TripId).ExecuteDeleteAsync());
+
+        await using var app = await IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
+            services.AddScoped(_ => fixture.CreateContext()));
+        using var browser = app.GetTestClient();
+        UserConnectionTokenHttpTests.Cookie(browser, app.Services, owner.Id);
+        var detail = $"/api/trip-compositions/{id}";
+        using var current = await browser.GetAsync(detail + "/current");
+        Assert.Equal(HttpStatusCode.OK, current.StatusCode);
+        Assert.True(current.Headers.CacheControl!.NoStore);
+        var payload = await current.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(comparison.TripId, payload.GetProperty("current").GetProperty("graph").GetProperty("id").GetGuid());
+        Assert.False(payload.TryGetProperty("sourceA", out _));
+        Assert.False(payload.TryGetProperty("sourceB", out _));
+        Assert.Equal(before, await headers.Select(w => w.Mappings).SingleAsync());
+        using var foreign = app.GetTestClient();
+        UserConnectionTokenHttpTests.Cookie(foreign, app.Services, other.Id);
+        using var denied = await foreign.GetAsync(detail + "/current");
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+
+        using var reviewed = await browser.GetAsync(detail);
+        Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
+        Assert.Contains("destinationRemoved", await reviewed.Content.ReadAsStringAsync());
+        Assert.NotEqual(before, await headers.Select(w => w.Mappings).SingleAsync());
+        await service.FinishAsync(owner.Id, id);
+        using var closed = await browser.GetAsync(detail + "/current");
+        Assert.Equal(HttpStatusCode.Conflict, closed.StatusCode);
+        Assert.Equal("composition-closed", (await closed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+    }
+
     /// <summary>Production full reads receive fresh contexts, as in the established routed planning fixtures.</summary>
     private sealed class Factory(PostgresImportTestFixture fixture) : IDbContextFactory<ApplicationDbContext>
     {

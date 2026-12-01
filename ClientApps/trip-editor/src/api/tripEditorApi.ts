@@ -210,12 +210,14 @@ export const deleteRegion = async (
   confirmationToken?: string
 ): Promise<EditorMutationResult<EditorRegion | null>> => sendMutation(`${endpoint}/regions/${regionId}`, 'DELETE', antiforgeryToken, null, 'region delete', confirmationToken);
 
-/// Persists the complete normal-region order through the same-origin editor API.
+/// Persists the complete normal-region order and reports the retained operation identity before dispatch.
 export const orderRegions = async (
   endpoint: string,
   antiforgeryToken: string,
-  request: EditorRegionOrderRequest
-): Promise<EditorMutationResult<EditorRegionOrderResult>> => sendMutation(`${endpoint}/regions/order`, 'PUT', antiforgeryToken, request, 'region order');
+  request: EditorRegionOrderRequest,
+  onReserved?: (operationId: string) => void
+): Promise<EditorMutationResult<EditorRegionOrderResult>> =>
+  sendMutation(`${endpoint}/regions/order`, 'PUT', antiforgeryToken, request, 'region order', undefined, false, undefined, onReserved);
 
 /** Sends selected Place scalars without any structural authority or legacy fallback. */
 export const updatePlaceConditional = async (
@@ -336,6 +338,7 @@ export const orderSegments = async (
   request: EditorSegmentOrderRequest
 ): Promise<EditorMutationResult<EditorSegmentOrderResult>> => sendMutation(`${endpoint}/segments/order`, 'PUT', antiforgeryToken, request, 'segment order');
 
+/** Passes the reservation identity to the mounted owner when a write uses typed receipts. */
 const sendMutation = async <TData>(
   url: string,
   method: string,
@@ -344,7 +347,8 @@ const sendMutation = async <TData>(
   label: string,
   confirmationToken?: string,
   segmentConfirmation = false,
-  localDraftId?: string
+  localDraftId?: string,
+  onReserved?: (operationId: string) => void
 ): Promise<EditorMutationResult<TData>> => {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -368,7 +372,7 @@ const sendMutation = async <TData>(
   const editor = /^(.+\/trips\/([^/]+)\/editor)\//iu.exec(url);
   const route = editor && findStructureRoute(editor[1], editor[2], url, method);
   if (editor && route) {
-    const result = await sendStructureMutation<TData>(editor[1], antiforgeryToken, route, request as object, localDraftId);
+    const result = await sendStructureMutation<TData>(editor[1], antiforgeryToken, route, request as object, localDraftId, { onReserved });
     publish(result);
     return result;
   }

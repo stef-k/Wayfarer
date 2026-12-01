@@ -85,7 +85,10 @@ the reviewed old/new Compose hashes; other templates remain exact. Preflight als
 requires `caddy-replacement-amd64` and `caddy-replacement-arm64` artifacts from one
 successful `tests.yml` run, with matching source workflow identity, complete
 compatibility-input hash, exact public source fingerprints, target/recovery owner
-and old/new TLS readability. A generic green job is insufficient. Discovery is
+and old/new TLS readability. The managed journey checks protected Web Create and
+receipt recovery on fresh setup and on the accepted bridge. It also sends a
+delayed v1.9.22 Delete through the restored proxy and verifies that the Trip
+survives. A generic green job is insufficient. Discovery is
 bounded to the latest 30 successful source runs; missing, expired, incompatible or
 unavailable evidence fails closed before publication. There is no publication bypass.
 

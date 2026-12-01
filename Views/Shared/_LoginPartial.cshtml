@@ -38,6 +38,10 @@
         {
             <partial name="_UserNav" model="userDisplayName" />
         }
+        @* Any current account role can check that account's retained Trip receipts. *@
+        <li class="nav-item">
+            <a class="nav-link theme-toggle" href="/User/Trip/SaveRecovery">@T["Editor.LifecycleRecovery"]</a>
+        </li>
         <li class="nav-item">
             <form class="form-inline" asp-area="Identity" asp-page="/Account/Logout" asp-route-returnUrl="@Url.Action("Index", "Home", new { area = "" })">
                 <button type="submit" class="nav-link btn btn-link theme-toggle">@T["Shell.Logout"]</button>

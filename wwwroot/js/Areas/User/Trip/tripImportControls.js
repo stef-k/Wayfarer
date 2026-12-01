@@ -1,5 +1,6 @@
 import { message as tr, number, plural } from '../../../localization/messages.js';
 import { enableWorkspaceLanguage, holdLanguageNavigation, registerLanguageDraft } from '../../../localization/languageNavigation.js';
+import { confirmTripInstance } from './lifecycleClient.js';
 import { createTripImporter, uncertainImport, abandonImportConfirmation } from './tripImportClient.js';
 
 /** Presents literal authored civil values and optional qualifiers without inferred dates or zones. */
@@ -41,6 +42,21 @@ export const mountTripImport = () => {
         omitted: tr('Editor.TripsImportPlanningIsOmittedFromThisFile', 'Planning is omitted from this file and will be preserved.'), equal: tr('Editor.TripsImportPlanningIsEqualNoConflictChoice', 'Planning is equal. No conflict choice is needed.'),
         absent: tr('Editor.TripsImportThisTargetHasNoPlanningThe', 'This target has no planning. The imported aggregate will be added.'), new: tr('Editor.TripsImportNewObjectTheImportedAggregateWill', 'New object: the imported aggregate will be added.') };
     let releaseLanguageHold;
+    let lastRecoveredTrip = '';
+    /** A recovered import offers its Editor only after a current owned-root check. */
+    const showRecoveredTrip = id => {
+        if (id === lastRecoveredTrip) return;
+        lastRecoveredTrip = id;
+        const link = get('importRecoveredTrip');
+        link.hidden = true;
+        link.removeAttribute('href');
+        if (!id) return;
+        void confirmTripInstance(id).then(() => {
+            if (!scopeCurrent() || id !== lastRecoveredTrip) return;
+            link.href = `/User/Trip/Edit/${id}`;
+            link.hidden = false;
+        }).catch(() => {});
+    };
     const kinds = { trip: tr('Editor.Trip', 'Trip'), region: tr('Editor.Region', 'Region'), place: tr('Editor.CompositionPlace', 'Place'), area: tr('Editor.Area', 'Area'), segment: tr('Editor.CompositionSegment', 'Segment') };
     const fields = { planning: tr('Editor.Planning', 'Planning'), title: tr('Editor.TripsImportTitle', 'Title'), 'credits / contribution terms': tr('Editor.TripsImportCreditsContributionTerms', 'Credits / contribution terms') };
     const render = state => {
@@ -52,7 +68,7 @@ export const mountTripImport = () => {
         }
         root.hidden = state.cancelled && !state.uncertain;
         get('importSelectedFile').textContent = state.file?.name || tr('Editor.TripsImportImport', 'Import');
-        get('importChoiceMessage').textContent = state.uncertain ? uncertainImport : state.busy
+        get('importChoiceMessage').textContent = state.uncertain ? state.message || uncertainImport : state.busy
             ? (state.reviewing ? tr('Editor.TripsImportReviewingTheSelectedKML', 'Reviewing the selected KML…') : tr('Editor.TripsImportImportingTheSelectedKML', 'Importing the selected KML…'))
             : state.message || (state.review
                 ? tr('Editor.TripsImportReplace0WithTheSelectedFile', 'Replace “{0}” with the selected file\'s complete Trip content. Review private planning below.', state.review.targetName)
@@ -104,12 +120,18 @@ export const mountTripImport = () => {
             rows.append(field);
         }
         const blocked = state.busy || state.uncertain || !state.file;
+        showRecoveredTrip(state.recoveredTripId);
         get('btnUpdate').disabled = blocked;
         get('btnCopy').disabled = blocked;
         get('btnApplyImport').hidden = !state.review;
         get('btnApplyImport').disabled = blocked || state.reviewStale || (state.review?.planning || []).some(r => r.state === 'removed' && state.choices.get(r.key) !== 'remove');
         get('btnUpdate').textContent = state.review ? tr('Editor.TripsImportRefreshReview', 'Refresh review') : tr('Editor.TripsReviewUpdate', 'Review update');
         get('btnCancelImport').disabled = state.busy;
+        get('btnRecoverImport').hidden = !state.recoverable;
+        get('btnRecoverImport').disabled = state.busy;
+        get('retryImportControls').hidden = !state.retryable;
+        get('retryImportFile').disabled = state.busy;
+        get('btnRetryImport').disabled = state.busy;
         get('btnAbandonImport').hidden = !state.uncertain;
         get('btnAbandonImport').disabled = state.busy;
         for (const id of ['importFile', 'importFileMyMaps']) document.getElementById(id).disabled = state.busy || state.uncertain;
@@ -135,6 +157,10 @@ export const mountTripImport = () => {
     get('btnApplyImport').addEventListener('click', () => { void importer.apply(); });
     get('btnCopy').addEventListener('click', () => { void importer.createCopy(); });
     get('btnCancelImport').addEventListener('click', importer.cancel);
+    get('btnRecoverImport').addEventListener('click', () => { void importer.recover(); });
+    get('retryImportFile').addEventListener('change', event => importer.selectRetryFile(event.target.files?.[0]));
+    get('btnRetryImport').addEventListener('click', () => { void importer.retry(); });
+    window.addEventListener('trip-import-lifecycle-settled', importer.refresh);
     get('btnAbandonImport').addEventListener('click', () => importer.abandon(window.confirm(abandonImportConfirmation)));
     registerLanguageDraft(() => Boolean(importer.state.file && (!importer.state.cancelled || importer.state.uncertain)));
     if (importer.state.uncertain) { root.hidden = false; render(importer.state); }
