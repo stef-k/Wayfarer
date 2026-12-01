@@ -1,5 +1,6 @@
 import { message as tr, number, plural } from '../../../localization/messages.js';
 import { enableWorkspaceLanguage, holdLanguageNavigation, registerLanguageDraft } from '../../../localization/languageNavigation.js';
+import { confirmTripInstance } from './lifecycleClient.js';
 import { createTripImporter, uncertainImport, abandonImportConfirmation } from './tripImportClient.js';
 
 /** Presents literal authored civil values and optional qualifiers without inferred dates or zones. */
@@ -41,6 +42,21 @@ export const mountTripImport = () => {
         omitted: tr('Editor.TripsImportPlanningIsOmittedFromThisFile', 'Planning is omitted from this file and will be preserved.'), equal: tr('Editor.TripsImportPlanningIsEqualNoConflictChoice', 'Planning is equal. No conflict choice is needed.'),
         absent: tr('Editor.TripsImportThisTargetHasNoPlanningThe', 'This target has no planning. The imported aggregate will be added.'), new: tr('Editor.TripsImportNewObjectTheImportedAggregateWill', 'New object: the imported aggregate will be added.') };
     let releaseLanguageHold;
+    let lastRecoveredTrip = '';
+    /** A recovered import offers its Editor only after a current owned-root check. */
+    const showRecoveredTrip = id => {
+        if (id === lastRecoveredTrip) return;
+        lastRecoveredTrip = id;
+        const link = get('importRecoveredTrip');
+        link.hidden = true;
+        link.removeAttribute('href');
+        if (!id) return;
+        void confirmTripInstance(id).then(() => {
+            if (!scopeCurrent() || id !== lastRecoveredTrip) return;
+            link.href = `/User/Trip/Edit/${id}`;
+            link.hidden = false;
+        }).catch(() => {});
+    };
     const kinds = { trip: tr('Editor.Trip', 'Trip'), region: tr('Editor.Region', 'Region'), place: tr('Editor.CompositionPlace', 'Place'), area: tr('Editor.Area', 'Area'), segment: tr('Editor.CompositionSegment', 'Segment') };
     const fields = { planning: tr('Editor.Planning', 'Planning'), title: tr('Editor.TripsImportTitle', 'Title'), 'credits / contribution terms': tr('Editor.TripsImportCreditsContributionTerms', 'Credits / contribution terms') };
     const render = state => {
@@ -104,6 +120,7 @@ export const mountTripImport = () => {
             rows.append(field);
         }
         const blocked = state.busy || state.uncertain || !state.file;
+        showRecoveredTrip(state.recoveredTripId);
         get('btnUpdate').disabled = blocked;
         get('btnCopy').disabled = blocked;
         get('btnApplyImport').hidden = !state.review;

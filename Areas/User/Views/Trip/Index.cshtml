@@ -340,6 +340,7 @@
 <section id="trip-import-controls" class="card p-3 my-3" hidden aria-label="@T["Editor.TripsImportReview"]" data-owner="@User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value">
     <h3 id="importSelectedFile" class="h5"></h3>
     <p id="importChoiceMessage" role="status"></p>
+    <a id="importRecoveredTrip" hidden>@T["Editor.EditTrip"]</a>
     <p>@T["Editor.TripsUpdateReplacesGeographyNotesTagsAnd"]</p>
     <div id="importPlanningRows"></div>
     <div class="d-flex flex-wrap gap-2">

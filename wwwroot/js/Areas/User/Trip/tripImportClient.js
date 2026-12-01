@@ -67,7 +67,10 @@ export const createTripImporter = (handlers, { storage, owner = '', scopeCurrent
             state.recoverable = state.uncertain && !!attempt;
             state.retryable = false;
             state.recoveredTripId = attempt?.evidence?.result?.tripId ?? '';
-            if (state.recoveredTripId) state.message = tr('Editor.LifecycleRecovered', 'Recovered result for Trip {0}.', state.recoveredTripId);
+            if (state.recoveredTripId) {
+                state.message = tr('Editor.LifecycleRecovered', 'Recovered result for Trip {0}.', state.recoveredTripId);
+                state.file = null; state.review = null; state.choices.clear(); retryFile = null;
+            }
         } catch { state.uncertain = true; }
     };
     refreshHold();
