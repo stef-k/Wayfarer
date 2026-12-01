@@ -9,36 +9,39 @@ namespace Wayfarer.Tests.Services;
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
 public sealed class ExternalTripDispatchGateTests
 {
-    /// <summary>A proxy attestation and a blocked Delete cannot qualify a policy that forwards Create.</summary>
+    /// <summary>A partial gate cannot qualify when either Create or a combined Delete alias reaches upstream.</summary>
     [Theory]
-    [InlineData(PlanningIngressPolicy.Capable)]
-    [InlineData(PlanningIngressPolicy.SegmentOnly)]
-    [InlineData(PlanningIngressPolicy.Closed)]
-    public async Task PlanningVerification_RejectsPartialLifecycleFence(string mode)
+    [InlineData(PlanningIngressPolicy.Capable, "/User/Trip/Create")]
+    [InlineData(PlanningIngressPolicy.SegmentOnly, "/User/Trip/Create")]
+    [InlineData(PlanningIngressPolicy.Closed, "/User/Trip/Create")]
+    [InlineData(PlanningIngressPolicy.Capable, "/uSeR/TrIp/DeLeTe/00000000-0000-0000-0000-000000000000/")]
+    [InlineData(PlanningIngressPolicy.SegmentOnly, "/uSeR/TrIp/DeLeTe/00000000-0000-0000-0000-000000000000/")]
+    [InlineData(PlanningIngressPolicy.Closed, "/uSeR/TrIp/DeLeTe/00000000-0000-0000-0000-000000000000/")]
+    public async Task PlanningVerification_RejectsPartialLifecycleFence(string mode, string forwardedPath)
     {
-        using var transport = new PartialGate(mode);
+        using var transport = new PartialGate(mode, forwardedPath);
         using var client = new HttpClient(transport) { BaseAddress = new Uri("https://proxy.example.test") };
         await Assert.ThrowsAsync<UsageException>(() => ExternalTripDispatchGate.VerifyPlanningAsync(client, mode, default));
-        Assert.True(transport.ForwardedCreate);
+        Assert.True(transport.ForwardedWrite);
     }
 
-    /// <summary>All routes except Create appear to be gated; the simulated upstream instead returns 401.</summary>
-    private sealed class PartialGate(string mode) : HttpMessageHandler
+    /// <summary>Simulates a gate that forwards one exact spelling to an upstream returning 401.</summary>
+    private sealed class PartialGate(string mode, string forwardedPath) : HttpMessageHandler
     {
-        internal bool ForwardedCreate { get; private set; }
+        internal bool ForwardedWrite { get; private set; }
 
         /// <summary>Returns the proxy-owned refusal only for requests intercepted by the partial gate.</summary>
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
             var attestation = path == ExternalTripDispatchGate.ProbePath;
-            var create = path.StartsWith("/User/Trip/Create", StringComparison.OrdinalIgnoreCase);
-            ForwardedCreate |= create;
-            var response = new HttpResponseMessage(attestation ? HttpStatusCode.OK : create ? HttpStatusCode.Unauthorized : HttpStatusCode.Conflict)
+            var forwarded = path == forwardedPath && request.Method == HttpMethod.Post;
+            ForwardedWrite |= forwarded;
+            var response = new HttpResponseMessage(attestation ? HttpStatusCode.OK : forwarded ? HttpStatusCode.Unauthorized : HttpStatusCode.Conflict)
             {
-                Content = new StringContent(attestation ? mode : create ? "" : """{"status":409,"code":"trip-write-upgrade-required"}""")
+                Content = new StringContent(attestation ? mode : forwarded ? "" : """{"status":409,"code":"trip-write-upgrade-required"}""")
             };
-            response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = !create, Private = !attestation && !create };
+            response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = !forwarded, Private = !attestation && !forwarded };
             return Task.FromResult(response);
         }
     }

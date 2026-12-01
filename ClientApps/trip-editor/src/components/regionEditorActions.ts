@@ -1,4 +1,5 @@
-import { regionOrderReview, saveStructureIntent, StructureRefused } from '../recovery/structureMutation';
+import { regionOrderRefused, regionOrderReview, saveStructureIntent, StructureRefused } from '../recovery/structureMutation';
+import { receiptStatus } from '../recovery/recoverMetadata';
 import { StaleStructureDraft } from '../recovery/structureCustody';
 import { structureContract } from '../recovery/structureRoutes';
 import { type RegionOrderOriginals, validateRegionOrderAcknowledgement, validateRegionOrderPreview } from './regionOrdering';
@@ -18,12 +19,37 @@ export function useRegionEditorActions(context: any) {
   const owner = context.regionDraftState;
   let savingSession: number | null = null;
   let creationDraftId: string | undefined;
+  let orderOperationId: string | undefined;
+
+  /** Clears this editor's mounted order hold; durable draft custody stays with recovery. */
+  const releaseMountedOrder = (): void => {
+    if (orderOperationId) window.removeEventListener(regionOrderRefused, recoverOrder);
+    orderOperationId = undefined;
+    owner.orderUncertain.value = false;
+    owner.orderIntent.value = null;
+  };
+  /** Ignores refusal history for any other dispatch, even if it submitted the same order. */
+  const recoverOrder = (event: Event): void => {
+    if (!orderOperationId || (event as CustomEvent<string>).detail !== orderOperationId) return;
+    releaseMountedOrder();
+    context.applyError(new Error(receiptStatus('terminalUnapplied')), 'Region reorder failed.');
+  };
+  /** Subscribes only while this editor owns a durable reservation. */
+  const rememberOrderReservation = (operationId: string): void => {
+    if (!editorAlive) return;
+    orderOperationId = operationId;
+    window.addEventListener(regionOrderRefused, recoverOrder);
+  };
+  onUnmounted(() => {
+    editorAlive = false;
+    if (orderOperationId) window.removeEventListener(regionOrderRefused, recoverOrder);
+  });
+
   watch(() => owner.session(), () => {
     if (savingSession === null) return;
     savingSession = null;
     context.isSaving.value = false;
   }, { flush: 'sync' });
-  onUnmounted(() => { editorAlive = false; });
   // A reopened or reset form cannot inherit another form's staged generation.
   const stageSession = computed(() => Symbol(owner.session()));
   /** Persists typed Region intent even while an earlier response or permit is in flight. */
@@ -236,9 +262,7 @@ export function useRegionEditorActions(context: any) {
     let dispatched = false;
     /** Releases exactly the intent held by this dispatch, including after a form change. */
     const releaseOrder = (): void => {
-      if (toRaw(owner.orderIntent.value) !== request) return;
-      owner.orderUncertain.value = false;
-      owner.orderIntent.value = null;
+      if (toRaw(owner.orderIntent.value) === request) releaseMountedOrder();
     };
     context.isOrdering.value = true;
     owner.orderingPending.value = true;
@@ -269,7 +293,8 @@ export function useRegionEditorActions(context: any) {
       owner.orderIntent.value = request;
       owner.orderUncertain.value = true;
       dispatched = true;
-      const result = await orderRegions(context.props.editorEndpoint, context.props.antiforgeryToken, request);
+      const result = await orderRegions(context.props.editorEndpoint, context.props.antiforgeryToken, request,
+        rememberOrderReservation);
       if (result.contract !== structureContract) validateRegionOrderAcknowledgement(result, tripId, request);
       releaseOrder();
       owner.orderingPending.value = false;
@@ -283,7 +308,9 @@ export function useRegionEditorActions(context: any) {
       if (rejected) releaseOrder();
       if (!currentAttempt()) return;
       const heldError = dispatched && !rejected ? new Error('The Region order could not be confirmed and may have committed. Your intent is retained. Do not replay it; refresh/reset cannot prove noncommit. Explicitly leave without saving to abandon this page.') : error;
-      context.applyError(heldError, 'Region reorder failed.');
+      // Check server may settle the refusal before the original ambiguous reply arrives.
+      if (!dispatched || rejected || toRaw(owner.orderIntent.value) === request)
+        context.applyError(heldError, 'Region reorder failed.');
       await context.restoreRegionOrder(previousIds);
     } finally {
       owner.orderingPending.value = false;

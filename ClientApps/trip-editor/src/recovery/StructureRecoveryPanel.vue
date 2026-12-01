@@ -4,7 +4,7 @@ import { message } from '../../../../wwwroot/js/localization/messages.js';
 import { readCustody, type Custody } from './custody';
 import { metadataWorkspaceError, receiptStatus } from './recoverMetadata';
 import { discardStructure, emptyStructure, observeStructure, settleStructure, targetRow } from './structureCustody';
-import { legacyRegionHold, legacyRegionHoldKey, structureCustodyChanged, structureCustodyChannel, structureOwnerLost } from './structureMutation';
+import { legacyRegionHold, legacyRegionHoldKey, regionOrderRefused, structureCustodyChanged, structureCustodyChannel, structureOwnerLost } from './structureMutation';
 import { readStructureOwner, StructureOwnerUnavailable } from './structureOwner';
 import { object } from './receiptStructureResults';
 import { isId, planningContract, segmentContract } from './structureRoutes';
@@ -72,6 +72,17 @@ function hideOwner(): void {
     workspaceError.value = message('Editor.LoadUnauthorized', 'Your session ended or you no longer have access. Sign in again or return to My Trips.');
 }
 
+/** Publishes only operation IDs whose terminal refusal has already been settled in custody. */
+function releaseRefusedRegionOrders(settled: Custody): void {
+  if (!settled.structure) return;
+  const { attempts, outcomes } = settled.structure;
+  const pending = new Set(attempts.map(attempt => attempt.permit.operationId));
+  for (const [id, evidence] of Object.entries(outcomes)) {
+    if (evidence.kind === 'region-order' && evidence.state === 'terminalUnapplied' && !pending.has(id))
+      window.dispatchEvent(new CustomEvent<string>(regionOrderRefused, { detail: id }));
+  }
+}
+
 /** Fetches historical receipts and current owner state with GETs, then settles only compared generations. */
 async function checkServer(): Promise<void> {
   if (busy.value) return;
@@ -89,6 +100,7 @@ async function checkServer(): Promise<void> {
     if (!current()) return;
     row.value = settled;
     graph.value = owner;
+    releaseRefusedRegionOrders(settled);
     if (custody.value.attempts.some(attempt => !custody.value.outcomes[attempt.permit.operationId]))
       error.value = message('Editor.ReceiptHeld', 'The earlier save is still unconfirmed. Keep your draft and check again.');
   } catch (failure) {

@@ -11,6 +11,8 @@ import { dispatchAuthority, dispatchVersion, structureContract, structureRoute, 
 export const structureCustodyChanged = 'trip-structure-custody-changed';
 export const structureOwnerLost = 'trip-structure-owner-unavailable';
 export const structureCustodyChannel = 'wayfarer-trip-structure-custody';
+/** Same-page notice identifying a durably settled, refused Region order. */
+export const regionOrderRefused = 'trip-region-order-refused';
 type StagedIntent = { formSession?: symbol; generation?: number; latest?: Promise<StructureDraftVersion> };
 const stagedIntents = new Map<string, StagedIntent>();
 
@@ -32,9 +34,10 @@ export class StructureRefused extends Error {
   constructor(readonly code: string, readonly state: 'terminalUnapplied' | 'retired') { super(receiptStatus(state)); }
 }
 
-/** Verifies the staged intent, obtains its exact permit, then reserves the final dispatch in one transaction. */
+/** Verifies the staged intent and reports its operation identity after reserving the final dispatch. */
 export async function sendStructureMutation<T>(endpoint: string, token: string, route: StructureRoute, payload: object,
-  localId?: string, options?: { current: () => boolean; clearHeader?: string; reviewed?: object }): Promise<EditorMutationResult<T>> {
+  localId?: string, options?: { current?: () => boolean; clearHeader?: string; reviewed?: object;
+    onReserved?: (operationId: string) => void }): Promise<EditorMutationResult<T>> {
   const scope = dispatchAuthority(endpoint);
   if (route.kind.startsWith('segment-') && scope.version !== dispatchVersion)
     throw new Error('Reload the editor through verified Trip ingress before saving.');
@@ -44,7 +47,7 @@ export async function sendStructureMutation<T>(endpoint: string, token: string, 
   if (legacyRegionHold(scope.account, scope.tripId) !== null) throw new CustodyRefusal('held');
   const revision = revisionKey(scope, route, localId);
   const staged = stagedIntents.get(revision)?.latest;
-  const canDispatch = (): boolean => current() && stagedIntents.get(revision)?.latest === staged && (options?.current() ?? true);
+  const canDispatch = (): boolean => current() && stagedIntents.get(revision)?.latest === staged && (options?.current?.() ?? true);
   let attempt: Awaited<ReturnType<typeof reserveStructure>>;
   try {
     const intent = options?.reviewed ?? payload;
@@ -59,6 +62,7 @@ export async function sendStructureMutation<T>(endpoint: string, token: string, 
     notifyStructureCustody();
     throw new StaleStructureDraft();
   }
+  options?.onReserved?.(attempt.permit.operationId);
   notifyStructureCustody();
   const evidence = await sendStructure(endpoint, token, attempt, canDispatch).catch(async error => {
     if (!(error instanceof KnownUnsentStructure)) throw error;

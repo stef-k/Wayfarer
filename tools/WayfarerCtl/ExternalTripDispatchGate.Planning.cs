@@ -39,6 +39,8 @@ internal static partial class ExternalTripDispatchGate
         await ProbeAsync(HttpMethod.Patch, PlanningPath, HttpStatusCode.Conflict, UpgradeRefusal, true);
         await ProbeAsync(HttpMethod.Patch, PlanningPath.Replace("/planning/", "/PlAnNiNg/", StringComparison.Ordinal) + "/",
             HttpStatusCode.Conflict, UpgradeRefusal, true);
+        // The conventional Delete action accepts mixed case, an optional id and a trailing slash together.
+        await ProbeAsync(HttpMethod.Post, "/uSeR/TrIp/DeLeTe/" + NoTrip + "/", HttpStatusCode.Conflict, UpgradeRefusal, true);
         foreach (var path in LegacyLifecyclePosts) await RequirePostAliasesAsync(path);
         if (mode != PlanningIngressPolicy.Capable)
         {

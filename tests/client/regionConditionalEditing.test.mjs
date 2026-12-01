@@ -17,6 +17,7 @@ const bundled = await build({ stdin: { contents: script.content, loader: 'ts',
     // This fixture owns mounted form/publication behavior. Routed and Chromium tests own authenticated custody.
     builder.onLoad({ filter: /structureMutation\.ts$/ }, () => ({ contents: `
       export class StructureRefused extends Error {}
+      export const regionOrderRefused = 'trip-region-order-refused';
       export const regionOrderReview = async () => undefined;
       export const saveStructureIntent = async () => {};
       export const cancelStructureReview = async () => {};
