@@ -10,7 +10,7 @@ import { enableWorkspaceLanguage, hasLanguageDraft, isLanguageNavigationHeld } f
 import { persistLifecycleDraft, readLifecycleDraft } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 
 // Compile the actual hierarchy/choice components at the existing in-memory Vue seam.
-const bundle = await build({ stdin: { contents: `export { default as FieldChoices } from './FieldChoices.vue'; export { default as CopyToTrip } from './CopyToTrip.vue'; export { default as CompositionApp } from './CompositionApp.vue'; export { settleConfirmDialog } from '../composables/useConfirmDialog'; export { default as SourceTree } from './SourceTree.vue'; export { default as ChoiceControls } from './ChoiceControls.vue'; export { default as CompositionStart } from './CompositionStart.vue';`,
+const bundle = await build({ stdin: { contents: `export { default as FieldChoices } from './FieldChoices.vue'; export { default as CopyToTrip } from './CopyToTrip.vue'; export { default as CompositionApp } from './CompositionApp.vue'; export { confirmDialogState, settleConfirmDialog } from '../composables/useConfirmDialog'; export { default as SourceTree } from './SourceTree.vue'; export { default as ChoiceControls } from './ChoiceControls.vue'; export { default as CompositionStart } from './CompositionStart.vue';`,
   loader: 'ts', resolveDir: 'ClientApps/trip-editor/src/composition' }, bundle: true, write: false, format: 'esm', platform: 'node', external: ['vue'],
   plugins: [{ name: 'vue', setup(builder) {
     builder.onLoad({ filter: /\.css$/ }, () => ({ contents: '', loader: 'js' }));
@@ -47,7 +47,7 @@ const bundle = await build({ stdin: { contents: `export { default as FieldChoice
     });
   } }] });
 const code = bundle.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
-const { FieldChoices, SourceTree, ChoiceControls, CompositionStart, CompositionApp, CopyToTrip, settleConfirmDialog } = await import(`data:text/javascript;base64,${Buffer.from(code + '\n//# sourceURL=composition-components.mjs').toString('base64')}`);
+const { FieldChoices, SourceTree, ChoiceControls, CompositionStart, CompositionApp, CopyToTrip, confirmDialogState, settleConfirmDialog } = await import(`data:text/javascript;base64,${Buffer.from(code + '\n//# sourceURL=composition-components.mjs').toString('base64')}`);
 
 /** Supplies the same inert locale snapshot as the page before importing the component bundle. */
 const localeElement = (locale, messages = {}) => ({
@@ -239,7 +239,7 @@ const withWorkspace = async (action, lightweight = false, component = lightweigh
   globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   globalThis.fetch = async (url, init) => {
     requests.push(url);
-    if (url.includes('/sources?')) return Response.json([]);
+    if (url.includes('/sources?')) return reuse.catalogue ? await reuse.catalogue(url) : Response.json([]);
     if (url.includes('/copy-preview?')) return previewReply ? await previewReply(url) : Response.json({ sourceTripId: ids.B, tripId: ids.C, source: saved.sourceB, current: saved.current, context: 'reviewed', originals: [] });
     if (url.startsWith('/api/trip-lifecycle/web/')) {
       const kind = url.split('/')[4];
@@ -559,8 +559,8 @@ test('changing the destination while copy waits keeps that newer context and nev
   assert.match(app.state.value.status, /Earlier action saved.*Newer choices remain unsaved/);
 }, true));
 
-/** Remount after a Copy acknowledgement with the same account's IndexedDB. */
-test('Copy reload preserves the selected pair and restores choices only with their reviewed pair', async () => {
+/** Remount after a Copy acknowledgement with the same account's IndexedDB and a slow catalogue. */
+test('Copy reload restores the reviewed pair before replacement even while catalogues are pending', async () => {
   const reuse = { custody: tripCustodyFixture() };
   await withWorkspace(async ({ captured, sent, copyWith, saved }) => {
     const app = captured.CopyToTrip;
@@ -577,21 +577,52 @@ test('Copy reload preserves the selected pair and restores choices only with the
     assert.equal(row.destination, ids.D);
     assert.deepEqual(row.reviewed, { source: ids.B, destination: ids.C });
   }, true, CopyToTrip, reuse);
-  reuse.preview = url => {
+  const catalogue = deferred();
+  const restore = deferred();
+  reuse.catalogue = () => catalogue.promise.then(() => Response.json([]));
+  reuse.preview = async url => {
     const destination = new URL(url, 'https://component.invalid').searchParams.get('destinationTripId');
+    const trip = destination === ids.C ? 'C' : 'D';
+    if (trip === 'C') await restore.promise;
     return Response.json({ sourceTripId: ids.B, tripId: destination, source: snapshot('B'),
-      current: snapshot(destination === ids.C ? 'C' : 'D'), context: 'preview', originals: [] });
+      current: snapshot(trip), context: `preview-${trip}`, originals: [{ kind: 'place', id: 'BP', value: `original-${trip}` }] });
   };
-  await withWorkspace(async ({ captured, sent }) => {
+  await withWorkspace(async ({ captured, host, requests, sent }) => {
     const app = captured.CopyToTrip;
-    assert.equal(app.destinationId.value, ids.D);
-    assert.equal(app.preview.value.tripId, ids.C);
-    assert.equal(app.draft.value.baseline.graph.id, ids.C);
-    assert.equal(app.draft.value.items[0].name, 'Old pair only');
+    const previewButton = copyStartupControls(host).at(-1);
+    const disabledDuringRestore = previewButton.props.disabled;
+    if (disabledDuringRestore) {
+      await previewButton.props.onClick();
+      assert.equal(confirmDialogState.value, null);
+    }
+    restore.resolve(); await flush();
+    assert.equal(previewButton.props.disabled, false);
+    const preview = app.preview.value;
+    const draft = app.draft.value;
+    const reviewedBeforeConfirmation = {
+      selected: app.destinationId.value, reviewed: preview?.tripId, context: preview?.context,
+      originals: preview?.originals.map(original => original.value), baseline: draft?.baseline.graph.id, choice: draft?.items[0]?.name
+    };
     await app.apply(); assert.equal(sent.length, 0);
-    const replace = app.load(); settleConfirmDialog(true); await replace;
-    assert.equal(app.preview.value.tripId, ids.D);
-    assert.equal(app.draft.value.items.length, 0);
+    const replace = previewButton.props.onClick();
+    const consent = confirmDialogState.value;
+    assert.equal(consent?.title, 'Change the copy context?');
+    assert.equal(requests.filter(url => url.includes('/sources?')).length, 2);
+    catalogue.resolve(); await flush();
+    const unchangedDuringConfirmation = confirmDialogState.value === consent &&
+      app.preview.value === preview && app.draft.value === draft && app.destinationId.value === ids.D;
+    settleConfirmDialog(true); await replace;
+    const previews = requests.filter(url => url.includes('/copy-preview?'))
+      .map(url => new URL(url, 'https://component.invalid').searchParams.get('destinationTripId'));
+    assert.deepEqual({
+      disabledDuringRestore, reviewedBeforeConfirmation, unchangedDuringConfirmation, previews,
+      finalDestination: app.preview.value?.tripId, finalChoices: app.draft.value?.items.map(item => item.name)
+    }, {
+      disabledDuringRestore: true, reviewedBeforeConfirmation: {
+        selected: ids.D, reviewed: ids.C, context: 'preview-C', originals: ['original-C'], baseline: ids.C, choice: 'Old pair only'
+      },
+      unchangedDuringConfirmation: true, previews: [ids.C, ids.D], finalDestination: ids.D, finalChoices: []
+    });
   }, true, CopyToTrip, reuse);
 });
 
@@ -612,14 +643,15 @@ async function seedUnreviewedCopy(custody) {
 /** Finds the mounted Source and Destination fieldsets and the Preview action. */
 function copyStartupControls(host) {
   return descendants(host).filter(node => node.tagName === 'FIELDSET' ||
-    node.tagName === 'BUTTON' && textOf(node) === 'Preview copy choices');
+    node.tagName === 'BUTTON' && ['Preview copy choices', 'Loading preview…'].includes(textOf(node)));
 }
 
-test('Copy waits for saved choices before enabling controls or asking to replace them', async () => {
+test('Copy waits for saved choices and replaces a legacy draft only once despite delayed catalogues', async () => {
   const custody = tripCustodyFixture();
   const saved = await seedUnreviewedCopy(custody);
   const open = custody.indexedDB.open;
   const gate = deferred();
+  const catalogue = deferred();
   custody.indexedDB.open = () => {
     custody.indexedDB.open = open;
     const pending = {};
@@ -642,6 +674,7 @@ test('Copy waits for saved choices before enabling controls or asking to replace
 
     assert.deepEqual(controls.map(node => node.props.disabled), [false, false, false]);
     assert.equal(previews(), 0);
+    assert.equal(requests.filter(url => url.includes('/sources?')).length, 2);
     const decline = controls[2].props.onClick(); settleConfirmDialog(false); await decline;
     assert.equal(previews(), 0);
     assert.deepEqual(await readLifecycleDraft('owner', copySlot), saved);
@@ -650,7 +683,9 @@ test('Copy waits for saved choices before enabling controls or asking to replace
     assert.equal(previews(), 1);
     assert.equal(captured.CopyToTrip.preview.value.tripId, ids.C);
     assert.deepEqual(captured.CopyToTrip.draft.value.items, []);
-  }, true, CopyToTrip, { custody });
+    catalogue.resolve(); await flush();
+    assert.equal(previews(), 1, 'catalogue settlement cannot start a second preview');
+  }, true, CopyToTrip, { custody, catalogue: () => catalogue.promise.then(() => Response.json([])) });
 });
 
 test('Copy reports a failed draft read and preserves the saved choices', async () => {
