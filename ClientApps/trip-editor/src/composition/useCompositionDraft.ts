@@ -1,4 +1,4 @@
-import { onMounted, watch } from 'vue';
+import { onMounted, readonly, ref, watch } from 'vue';
 import { persistLifecycleDraft, readLifecycleDraft } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 
 /** Keeps authored Compose input in a compare-and-update slot shared by tabs for the same account. */
@@ -6,7 +6,7 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
   onError: () => void, legacyKey?: string) {
   let revision: string | undefined;
   let authored = false;
-  let hydrated = false;
+  const hydrated = ref(false);
   let queue: Promise<void> = Promise.resolve();
   const enqueue = (body: string): Promise<void> => {
     queue = queue.then(async () => { revision = await persistLifecycleDraft(account, slot, revision, body); });
@@ -28,17 +28,19 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
           }
         }
       }
-      hydrated = true;
+      hydrated.value = true;
     });
     void queue.catch(onError);
   });
   watch(read, body => {
     if (!slot) return;
-    if (!hydrated) authored = true;
+    if (!hydrated.value) authored = true;
     void enqueue(body);
   }, { flush: 'post' });
   return {
     slot,
+    /** Whether the saved draft lookup and any required restoration succeeded. */
+    hydrated: readonly(hydrated),
     /** Stages the submitted view before issue and returns the generation used in the reservation transaction. */
     stage: async (body: string): Promise<string> => {
       if (read() !== body) throw new Error('stale');

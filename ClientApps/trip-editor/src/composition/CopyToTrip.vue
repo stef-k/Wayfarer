@@ -47,6 +47,7 @@ const retainedView = useCompositionDraft(props.account, `copy/${props.source}/${
   if (saved.reviewed && saved.view.block && saved.view.block.baseline.graph.id !== saved.reviewed.destination) saved.reviewed = null;
   sourceId.value = saved.source; destinationId.value = saved.destination; restored = saved;
 }, () => { error.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); });
+const { hydrated } = retainedView;
 useCompositionLanguage(
   () => Boolean(draft.value?.items.length || restored?.view.block?.items.length || sourceId.value !== props.source || destinationId.value !== props.destination),
   () => state.value.pending || state.value.needsInspection
@@ -65,9 +66,9 @@ async function search(owned: boolean): Promise<void> {
     if (owned) destinations.value = values; else sources.value = values;
   } catch (e) { error.value = e instanceof Error ? e.message : tr('Editor.CompositionTripSearchUnavailable', 'Trip search unavailable.'); }
 }
-/** Restores only the reviewed pair. A deliberate preview may replace it after confirmation. */
+/** Waits for saved choices before restoring the reviewed pair or confirming replacement. */
 async function load(restoreReview = false): Promise<void> {
-  if (state.value.pending || loading.value) return;
+  if (!hydrated.value || state.value.pending || loading.value) return;
   const selectedPair = { source: sourceId.value, destination: destinationId.value };
   const saved = restored;
   const savedPair = saved?.reviewed;
@@ -184,7 +185,8 @@ async function apply(): Promise<void> {
   } catch (e) { error.value = e instanceof Error ? e.message : tr('Editor.CompositionReviewTheSelectedChoices', 'Review the selected choices.'); }
 }
 onMounted(async () => {
-  await retainedView.ready().catch(() => {});
+  try { await retainedView.ready(); }
+  catch { return; } // The draft storage handler provides recovery guidance.
   await Promise.all([search(false), search(true)]);
   if (restored?.reviewed) await load(true);
   // An older row with choices and no reviewed pair awaits explicit replacement consent.
@@ -197,12 +199,12 @@ onUnmounted(() => { disposed = true; ++generation; store.dispose(); disposeConfi
   <section class="copy-to-trip" :aria-label="tr('Editor.CompositionCopyToExistingTrip', 'Copy to existing Trip')">
     <header><h1>{{ tr('Editor.CompositionCopyToExistingTrip', 'Copy to existing Trip') }}</h1><p>{{ tr('Editor.CompositionChooseAnOwnedOrPubliclyReusable', 'Choose an owned or publicly reusable source and an existing Trip you own. Source Trips stay unchanged.') }}</p><a href="/User/Trip">{{ tr('Editor.MyTrips', 'My Trips') }}</a></header>
     <div class="copy-context">
-      <fieldset><legend>{{ tr('Editor.CompositionReadOnlySource', 'Read-only source') }}</legend><form @submit.prevent="search(false)"><label class="composition-field">{{ tr('Editor.CompositionFindSourceTrip', 'Find source Trip') }}<input v-model="sourceSearch" type="search" maxlength="200" /></label><button>{{ tr('Editor.CompositionSearchSources', 'Search sources') }}</button></form>
+      <fieldset :disabled="!hydrated"><legend>{{ tr('Editor.CompositionReadOnlySource', 'Read-only source') }}</legend><form @submit.prevent="search(false)"><label class="composition-field">{{ tr('Editor.CompositionFindSourceTrip', 'Find source Trip') }}<input v-model="sourceSearch" type="search" maxlength="200" /></label><button>{{ tr('Editor.CompositionSearchSources', 'Search sources') }}</button></form>
         <label class="composition-field">{{ tr('Editor.CompositionSourceTrip', 'Source Trip') }}<select v-model="sourceId" :aria-label="tr('Editor.CompositionSourceTrip', 'Source Trip')"><option value="">{{ tr('Editor.CompositionSelectSource', 'Select source') }}</option><option v-if="sourceId && !sources.some(x => x.id === sourceId)" :value="sourceId">{{ tr('Editor.CompositionSelectedSource', 'Selected source') }}</option><option v-for="item in sources" :key="item.id" :value="item.id">{{ item.name }} · {{ item.owned ? tr('Editor.CompositionOwned', 'Owned') : item.contributionPolicy }}</option></select></label></fieldset>
-      <fieldset><legend>{{ tr('Editor.CompositionExistingOwnedDestination', 'Existing owned destination') }}</legend><form @submit.prevent="search(true)"><label class="composition-field">{{ tr('Editor.CompositionFindDestinationTrip', 'Find destination Trip') }}<input v-model="destinationSearch" type="search" maxlength="200" /></label><button>{{ tr('Editor.CompositionSearchDestinations', 'Search destinations') }}</button></form>
+      <fieldset :disabled="!hydrated"><legend>{{ tr('Editor.CompositionExistingOwnedDestination', 'Existing owned destination') }}</legend><form @submit.prevent="search(true)"><label class="composition-field">{{ tr('Editor.CompositionFindDestinationTrip', 'Find destination Trip') }}<input v-model="destinationSearch" type="search" maxlength="200" /></label><button>{{ tr('Editor.CompositionSearchDestinations', 'Search destinations') }}</button></form>
         <label class="composition-field">{{ tr('Editor.CompositionDestinationTrip', 'Destination Trip') }}<select v-model="destinationId" :aria-label="tr('Editor.CompositionDestinationTrip', 'Destination Trip')"><option value="">{{ tr('Editor.CompositionSelectDestination', 'Select destination') }}</option><option v-if="destinationId && !destinations.some(x => x.id === destinationId)" :value="destinationId">{{ tr('Editor.CompositionSelectedDestination', 'Selected destination') }}</option><option v-for="item in destinations" :key="item.id" :value="item.id">{{ item.name }}</option></select></label></fieldset>
     </div>
-    <button type="button" :disabled="loading || state.pending || state.needsInspection && !pairMatches || !sourceId || !destinationId" @click="load()">{{ loading ? tr('Editor.CompositionLoadingPreview', 'Loading preview…') : preview && pairMatches ? tr('Editor.CompositionRefreshAndReviewCurrentValues', 'Refresh and review current values') : tr('Editor.CompositionPreviewCopyChoices', 'Preview copy choices') }}</button>
+    <button type="button" :disabled="!hydrated || loading || state.pending || state.needsInspection && !pairMatches || !sourceId || !destinationId" @click="load()">{{ loading ? tr('Editor.CompositionLoadingPreview', 'Loading preview…') : preview && pairMatches ? tr('Editor.CompositionRefreshAndReviewCurrentValues', 'Refresh and review current values') : tr('Editor.CompositionPreviewCopyChoices', 'Preview copy choices') }}</button>
     <div aria-live="polite"><p v-if="error || state.error" role="alert">{{ error || state.error }} <a :href="editUrl">{{ tr('Editor.CompositionInspectDestinationTrip', 'Inspect destination Trip') }}</a></p><p>{{ state.status }}</p>
       <p v-if="state.needsInspection" role="status">{{ tr('Editor.CompositionTheSubmittedCopyMayStillFinish', 'The submitted copy may still finish. Review the current values for the original pair before switching language.') }}</p>
       <p v-if="state.pending">{{ tr('Editor.CompositionSavingTheSubmittedChoices', 'Saving the submitted choices…') }}</p><p v-if="preview && !pairMatches">{{ tr('Editor.CompositionTripSelectionChangedPreviewTheSelected', 'Trip selection changed. Preview the selected pair before applying choices.') }}</p></div>

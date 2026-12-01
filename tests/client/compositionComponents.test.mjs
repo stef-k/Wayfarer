@@ -7,7 +7,7 @@ import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 import { createSSRApp, createRenderer, nextTick } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { enableWorkspaceLanguage, hasLanguageDraft, isLanguageNavigationHeld } from '../../wwwroot/js/localization/languageNavigation.js';
-import { readLifecycleDraft } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
+import { persistLifecycleDraft, readLifecycleDraft } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 
 // Compile the actual hierarchy/choice components at the existing in-memory Vue seam.
 const bundle = await build({ stdin: { contents: `export { default as FieldChoices } from './FieldChoices.vue'; export { default as CopyToTrip } from './CopyToTrip.vue'; export { default as CompositionApp } from './CompositionApp.vue'; export { settleConfirmDialog } from '../composables/useConfirmDialog'; export { default as SourceTree } from './SourceTree.vue'; export { default as ChoiceControls } from './ChoiceControls.vue'; export { default as CompositionStart } from './CompositionStart.vue';`,
@@ -593,6 +593,80 @@ test('Copy reload preserves the selected pair and restores choices only with the
     assert.equal(app.preview.value.tripId, ids.D);
     assert.equal(app.draft.value.items.length, 0);
   }, true, CopyToTrip, reuse);
+});
+
+const copySlot = `copy/${ids.B}/${ids.C}`;
+
+/** Saves a legacy Copy draft whose choices predate the reviewed pair. */
+async function seedUnreviewedCopy(custody) {
+  const prior = globalThis.indexedDB;
+  globalThis.indexedDB = custody.indexedDB;
+  try {
+    const view = { block: { side: 'b', baseline: snapshot('C'), mappings: [],
+      items: [{ kind: 'place', sourceId: 'BP', name: 'Keep legacy choice' }] } };
+    await persistLifecycleDraft('owner', copySlot, undefined, JSON.stringify({ source: ids.B, destination: ids.C, view }));
+    return await readLifecycleDraft('owner', copySlot);
+  } finally { globalThis.indexedDB = prior; }
+}
+
+/** Finds the mounted Source and Destination fieldsets and the Preview action. */
+function copyStartupControls(host) {
+  return descendants(host).filter(node => node.tagName === 'FIELDSET' ||
+    node.tagName === 'BUTTON' && textOf(node) === 'Preview copy choices');
+}
+
+test('Copy waits for saved choices before enabling controls or asking to replace them', async () => {
+  const custody = tripCustodyFixture();
+  const saved = await seedUnreviewedCopy(custody);
+  const open = custody.indexedDB.open;
+  const gate = deferred();
+  custody.indexedDB.open = () => {
+    custody.indexedDB.open = open;
+    const pending = {};
+    void gate.promise.then(() => {
+      const request = open();
+      request.onsuccess = () => { pending.result = request.result; pending.onsuccess(); };
+    });
+    return pending;
+  };
+  await withWorkspace(async ({ captured, requests, host }) => {
+    const previews = () => requests.filter(url => url.includes('/copy-preview?')).length;
+    const controls = copyStartupControls(host);
+    try {
+      assert.deepEqual(controls.map(node => node.props.disabled), [true, true, true]);
+      // Dispatch the handler directly to exercise its guard even when the button is disabled.
+      await controls[2].props.onClick();
+      assert.equal(previews(), 0);
+      assert.deepEqual(await readLifecycleDraft('owner', copySlot), saved);
+    } finally { gate.resolve(); await flush(); }
+
+    assert.deepEqual(controls.map(node => node.props.disabled), [false, false, false]);
+    assert.equal(previews(), 0);
+    const decline = controls[2].props.onClick(); settleConfirmDialog(false); await decline;
+    assert.equal(previews(), 0);
+    assert.deepEqual(await readLifecycleDraft('owner', copySlot), saved);
+
+    const confirm = controls[2].props.onClick(); settleConfirmDialog(true); await confirm;
+    assert.equal(previews(), 1);
+    assert.equal(captured.CopyToTrip.preview.value.tripId, ids.C);
+    assert.deepEqual(captured.CopyToTrip.draft.value.items, []);
+  }, true, CopyToTrip, { custody });
+});
+
+test('Copy reports a failed draft read and preserves the saved choices', async () => {
+  const custody = tripCustodyFixture();
+  const saved = await seedUnreviewedCopy(custody);
+  const open = custody.indexedDB.open;
+  custody.indexedDB.open = () => {
+    custody.indexedDB.open = open;
+    throw new Error('Storage unavailable');
+  };
+  await withWorkspace(async ({ requests, host }) => {
+    assert.match(textOf(host), /Trip save storage is unavailable\. Check browser storage and try again\./);
+    assert.deepEqual(copyStartupControls(host).map(node => node.props.disabled), [true, true, true]);
+    assert.equal(requests.filter(url => url.includes('/copy-preview?')).length, 0);
+    assert.deepEqual(await readLifecycleDraft('owner', copySlot), saved);
+  }, true, CopyToTrip, { custody });
 });
 
 /** Simulates a successful Apply followed by a Finish in another tab before the current read. */
