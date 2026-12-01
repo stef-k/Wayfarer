@@ -89,8 +89,8 @@ public sealed partial class NativePlanningPostgresTests
         var replaced = await verify.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
         using var edit = await client.PatchAsJsonAsync($"/api/trips/{trip.Id}/conditional", new
         {
-            expected = new { name = replaced.Name, notesHtml = replaced.Notes },
-            changes = new { name = "Independent owner edit", notesHtml = "<p>Later Notes</p>" }
+            expected = new { name = replaced.Name, notes = replaced.Notes },
+            changes = new { name = "Independent owner edit", notes = "<p>Later Notes</p>" }
         });
         Assert.True(edit.StatusCode == HttpStatusCode.OK, await edit.Content.ReadAsStringAsync());
         var laterFreshness = await verify.Trips.AsNoTracking().Where(t => t.Id == trip.Id).Select(t => t.UpdatedAt).SingleAsync();
