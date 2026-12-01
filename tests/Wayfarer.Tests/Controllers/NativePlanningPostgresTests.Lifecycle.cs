@@ -26,7 +26,7 @@ public sealed partial class NativePlanningPostgresTests
 {
     private const string ImportPath = "/api/trip-lifecycle/bearer/kml-import";
 
-    /// <summary>A native replacement with same-ID child inserts still unlinks visits and replays its exact original effects.</summary>
+    /// <summary>Same-ID replacement records old links and reinserted waypoints, and replays its exact effects.</summary>
     [PostgresFact]
     public async Task LifecycleImport_LostReplyRecoversPhysicalReplacementAndRefusesChangedBytes()
     {
@@ -34,6 +34,11 @@ public sealed partial class NativePlanningPostgresTests
         await using var verify = fixture.CreateContext();
         var incoming = await NativeTripGraph.Query(verify).SingleAsync(t => t.Id == trip.Id);
         var place = incoming.Regions.Single().Places.First();
+        var fallback = incoming.Segments.Single(row => row.RouteGeometry == null);
+        var deletedVia = Assert.Single(fallback.Waypoints).PlaceId;
+        fallback.Waypoints.Clear();
+        var custom = incoming.Segments.Single(row => row.RouteGeometry != null);
+        var reinsertedVia = Assert.Single(custom.Waypoints).PlaceId;
         var visit = new PlaceVisitEvent { Id = Guid.NewGuid(), UserId = trip.UserId, PlaceId = place.Id,
             TripIdSnapshot = trip.Id, PlaceNameSnapshot = place.Name };
         verify.PlaceVisitEvents.Add(visit);
@@ -79,6 +84,8 @@ public sealed partial class NativePlanningPostgresTests
         Assert.Equal(HttpStatusCode.OK, lookup.StatusCode);
         var saved = await lookup.Content.ReadFromJsonAsync<JsonElement>();
         await AssertReplacementAsync(verify, saved, trip.Id, place.Id, visit.Id, incoming.Planning);
+        await AssertWaypointReplacementAsync(verify, saved, fallback.Id, deletedVia, []);
+        await AssertWaypointReplacementAsync(verify, saved, custom.Id, reinsertedVia, [reinsertedVia]);
         await verify.ApiTokens.Where(row => row.UserId == trip.UserId).ExecuteDeleteAsync();
         var replacement = Guid.NewGuid().ToString("N");
         verify.ApiTokens.Add(new ApiToken { UserId = trip.UserId, User = null!, Name = "replacement", TokenHash = ApiTokenService.HashToken(replacement) });
@@ -95,6 +102,22 @@ public sealed partial class NativePlanningPostgresTests
         using var changedOrder = await SendImportAsync(client, permit, Multipart(bytes, trip.Id, reversed));
         Assert.Equal(HttpStatusCode.Conflict, changedOrder.StatusCode);
         Assert.Equal("trip-attempt-digest-mismatch", (await changedOrder.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+    }
+
+    /// <summary>Confirms physical deletion and insertion evidence independently of the final same-ID route.</summary>
+    private static async Task AssertWaypointReplacementAsync(ApplicationDbContext db, JsonElement evidence,
+        Guid segment, Guid deletedVia, Guid[] insertedVias)
+    {
+        var persisted = await db.Segments.AsNoTracking().Include(row => row.Waypoints).SingleAsync(row => row.Id == segment);
+        Assert.Equal(insertedVias, persisted.Waypoints.OrderBy(row => row.Position).Select(row => row.PlaceId));
+        var effect = evidence.GetProperty("result").GetProperty("effects").EnumerateArray()
+            .Single(row => row.GetProperty("kind").GetString() == "segment" && row.GetProperty("id").GetGuid() == segment);
+        Assert.Equal("retained", effect.GetProperty("logical").GetString());
+        var waypoints = effect.GetProperty("route").GetProperty("waypoints").EnumerateArray();
+        Assert.Equal(insertedVias, waypoints.Select(row => row.GetProperty("placeId").GetGuid()));
+        var replacement = effect.GetProperty("waypointReplacement");
+        Assert.Equal(deletedVia, Assert.Single(replacement.GetProperty("deletedPlaceIds").EnumerateArray()).GetGuid());
+        Assert.Equal(insertedVias, replacement.GetProperty("insertedPlaceIds").EnumerateArray().Select(row => row.GetGuid()));
     }
 
     /// <summary>The protected Web importer accepts generic KML while the bearer endpoint keeps native-only scope.</summary>

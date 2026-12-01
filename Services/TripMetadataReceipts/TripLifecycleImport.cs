@@ -15,6 +15,8 @@ internal sealed class TripLifecycleImport(ApplicationDbContext db, bool web)
     private readonly List<Guid> catalogue = [];
     private HashSet<(string Kind, Guid Id)>? discovered;
     private Guid[] profiles = [];
+    // Segment replacement cascades every old (SegmentId, PlaceId) key, even when it is inserted again.
+    private Dictionary<Guid, Guid[]> deletedWaypointPlaces = [];
     private Link[] visits = [];
     private Link[] candidates = [];
 
@@ -36,6 +38,8 @@ internal sealed class TripLifecycleImport(ApplicationDbContext db, bool web)
             throw new TripMetadataMutationRejected(409, "mutation-contention", "The current import dependencies changed. Review the current Trip.");
         previous = current;
         choices = accepted;
+        deletedWaypointPlaces = current.Segments.ToDictionary(segment => segment.Id,
+            segment => WaypointPlaces(segment));
         var places = current.Regions.SelectMany(region => region.Places).Select(row => row.Id).ToArray();
         if (await db.Segments.AnyAsync(s => s.TripId != current.Id && (s.FromPlaceId.HasValue && places.Contains(s.FromPlaceId.Value)
             || s.ToPlaceId.HasValue && places.Contains(s.ToPlaceId.Value)), token))
@@ -104,7 +108,7 @@ internal sealed class TripLifecycleImport(ApplicationDbContext db, bool web)
         return new(true, result, rows);
     }
 
-    /// <summary>Includes physical replacement separately from logical same-ID retention.</summary>
+    /// <summary>Includes physical replacement of members and waypoint associations alongside saved state.</summary>
     private IEnumerable<object> ProjectMembers(Trip saved)
     {
         var after = NativeTripGraph.Targets(saved).ToDictionary(row => (row.Kind, row.Id));
@@ -116,6 +120,7 @@ internal sealed class TripLifecycleImport(ApplicationDbContext db, bool web)
             var supplied = identities.GetValueOrDefault(key);
             var originalPlan = old.Target?.Planning;
             var plan = current.Target?.Planning;
+            var segment = current.Target as Segment;
             yield return new
             {
                 kind = key.Kind, id = key.Id, sourceId = supplied?.Id, position = supplied?.Position,
@@ -128,11 +133,20 @@ internal sealed class TripLifecycleImport(ApplicationDbContext db, bool web)
                 previousPlanningKeys = originalPlan?.Entries.Select(entry => entry.Id).ToArray(),
                 planningKeys = plan?.Entries.Select(entry => entry.Id).ToArray(),
                 sourcePlanningKeys = supplied?.Planning?.Entries.Select(entry => entry.Id).ToArray(),
-                titleDigest = current.Target is Segment segment ? TripMetadataIdentity.FieldDigest("title", segment.Title) : null,
-                route = current.Target is Segment route ? SegmentReceiptEffects.Project(route) : null
+                titleDigest = segment == null ? null : TripMetadataIdentity.FieldDigest("title", segment.Title),
+                route = segment == null ? null : SegmentReceiptEffects.Project(segment),
+                waypointReplacement = previous != null && key.Kind == "segment" ? new
+                {
+                    deletedPlaceIds = deletedWaypointPlaces.GetValueOrDefault(key.Id) ?? [],
+                    insertedPlaceIds = WaypointPlaces(segment)
+                } : null
             };
         }
     }
+
+    /// <summary>Returns the Place component of each association key in stored order for one Segment.</summary>
+    private static Guid[] WaypointPlaces(Segment? segment) => segment?.Waypoints.OrderBy(row => row.Position)
+        .Select(row => row.PlaceId).ToArray() ?? [];
 
     /// <summary>Confirms event unlinks and candidate deletion even when a new Place retains the identical UUID.</summary>
     private async Task ProjectLinksAsync(List<object> rows, CancellationToken token)

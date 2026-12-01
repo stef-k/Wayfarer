@@ -84,7 +84,7 @@ internal sealed class TripLifecycleSelection(ApplicationDbContext db, Guid? sour
         }
     }
 
-    /// <summary>Compares persisted identities, scalar fingerprints, route state and sibling order.</summary>
+    /// <summary>Compares persisted identities, scalar fingerprints, both sides of route changes and sibling order.</summary>
     private static List<object> GraphChanges(Trip prior, Trip after)
     {
         var old = Nodes(prior);
@@ -110,7 +110,7 @@ internal sealed class TripLifecycleSelection(ApplicationDbContext db, Guid? sour
             {
                 kind = key.Kind, key.Id, effect = before == null ? "created" : now == null ? "removed" : "changed",
                 oldParentId = before?.Parent, parentId = now?.Parent, oldOrder = before?.Order, order = now?.Order,
-                fields = fieldChanges, route = routeChanged ? route : null,
+                fields = fieldChanges, oldRoute = routeChanged ? originalRoute : null, route = routeChanged ? route : null,
                 oldPlanningKeys = (before?.Content as IPlanningTarget)?.Planning?.Entries.Select(entry => entry.Id).ToArray(),
                 planningKeys = (now?.Content as IPlanningTarget)?.Planning?.Entries.Select(entry => entry.Id).ToArray()
             });

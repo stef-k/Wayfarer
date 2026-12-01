@@ -109,12 +109,13 @@ public sealed partial class TripCompositionService
         return new { candidates = TripCompositionMatching.Candidates(captured.Trip, current, source, kind, sourceId, mappings, search), limit = 20 };
     }
 
-    /// <summary>Loads one current owned graph. Only the apply caller requests tracking, after its final locks.</summary>
+    /// <summary>Loads one owned graph with in-graph route anchors resolved even in detached snapshots.</summary>
     private async Task<Trip> DestinationAsync(Guid tripId, string owner, bool tracking, CancellationToken token)
     {
         var query = db.Trips.Include(t => t.Tags).Include(t => t.Regions).ThenInclude(r => r.Places)
             .Include(t => t.Regions).ThenInclude(r => r.Areas).Include(t => t.Segments).ThenInclude(s => s.Waypoints).AsSplitQuery();
-        return await (tracking ? query : query.AsNoTracking()).SingleOrDefaultAsync(t => t.Id == tripId && t.UserId == owner, token) ?? throw Unavailable();
+        return await (tracking ? query : query.AsNoTrackingWithIdentityResolution())
+            .SingleOrDefaultAsync(t => t.Id == tripId && t.UserId == owner, token) ?? throw Unavailable();
     }
 
     /// <summary>Locks the discovered destination classes once, before any mutation or route staging; no late whole-Trip reconciliation.</summary>
