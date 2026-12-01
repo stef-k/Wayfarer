@@ -15,6 +15,7 @@ internal sealed record TripMetadataIdentity(string Contract, string SubjectId, s
     internal const string StructureVersion = Models.Dtos.TripStructureOwnerSnapshot.Contract;
     internal const string SegmentVersion = "trip-segment-receipt-1";
     internal const string PlanningVersion = "trip-planning-receipt-1";
+    internal const string LifecycleVersion = "trip-lifecycle-receipt-1";
     internal const string PlanningKind = "planning-save";
     internal const string OperationKind = "metadata";
     internal const string ProofHeader = "X-Wayfarer-Trip-Attempt";
@@ -22,6 +23,10 @@ internal sealed record TripMetadataIdentity(string Contract, string SubjectId, s
     /// <summary>Typed path binding for protected Region, Place and Area operations.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TripReceiptTarget? Target { get; init; }
+
+    /// <summary>Canonical JSON array of the ordered lifecycle scope, also used for exact stored equality.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LifecycleScope { get; init; }
 
     /// <summary>Requires the published lowercase SHA-256 representation.</summary>
     internal static bool IsDigest(string? value) => value is { Length: 71 } && value.StartsWith("sha256:", StringComparison.Ordinal)
@@ -61,8 +66,10 @@ internal sealed record TripMetadataIdentity(string Contract, string SubjectId, s
     {
         var envelope = new Dictionary<string, object?>
         {
-            ["contract"] = Contract, ["subjectId"] = SubjectId, ["adapter"] = Adapter, ["kind"] = Kind, ["tripId"] = TripId
+            ["contract"] = Contract, ["subjectId"] = SubjectId, ["adapter"] = Adapter, ["kind"] = Kind
         };
+        if (LifecycleScope == null) envelope.Add("tripId", TripId);
+        else envelope.Add("scope", JsonSerializer.Deserialize<JsonElement>(LifecycleScope));
         if (Target != null) envelope.Add("target", Target);
         envelope.Add("requestDigest", RequestDigest);
         envelope.Add("operationId", OperationId);
@@ -108,6 +115,14 @@ internal sealed record TripMetadataEvidence(string State, string HistoricalOutco
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? Result { get; init; }
 
+    /// <summary>Descriptor of immutable compact effect pages retained with the receipt.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TripLifecycleManifest? Manifest { get; init; }
+
+    /// <summary>Persisted domain refusal status, which is excluded from the public envelope.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LifecycleStatus { get; init; }
+
     /// <summary>Field guidance on a v2 validation refusal, preserved for replay and lookup.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string[]>? Errors { get; init; }
@@ -129,7 +144,8 @@ internal sealed record TripMetadataEvidence(string State, string HistoricalOutco
     {
         var envelope = identity.Envelope();
         foreach (var property in JsonSerializer.SerializeToElement(this, JsonSerializerOptions.Web).EnumerateObject())
-            envelope.Add(property.Name, property.Value);
+            if (property.Name != "lifecycleStatus")
+                envelope.Add(property.Name, property.Value);
         return envelope;
     }
 }

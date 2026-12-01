@@ -107,12 +107,12 @@ public sealed class TripCompositionController(ApplicationDbContext db) : Control
 public partial class TripsController
 {
     /// <summary>Bearer construction uses the same service and rechecks the credential after all acquisition waits.</summary>
-    [HttpPost("versions"), RequestSizeLimit(8192)]
+    [HttpPost("versions"), RequestSizeLimit(8192), RejectLifecycleConstruction]
     public Task<IActionResult> CreateVersion(TripConstructionRequest request, CancellationToken token) => CompositionRequest(async (owner, check) =>
         await new TripCompositionService(_dbContext).CreateAsync(owner, request.SourceA, null, request.Name, request.ChangeNote, request.KeepOwnBasePlanning, check, token), token);
 
     /// <summary>Bearer Start uses the same owned-base and current public-reuse authority.</summary>
-    [HttpPost("compositions"), RequestSizeLimit(8192)]
+    [HttpPost("compositions"), RequestSizeLimit(8192), RejectLifecycleConstruction]
     public Task<IActionResult> StartComposition(TripConstructionRequest request, CancellationToken token) => CompositionRequest(async (owner, check) =>
     {
         if (!request.SourceB.HasValue) throw new TripMetadataMutationRejected(400, "composition-source-required", "Select a second source.");
@@ -158,7 +158,7 @@ public partial class TripsController
             TripCompositionInput.Icons(environment), TripCompositionInput.Colors(colors), check, token), thumbnails, warmup), token);
 
     /// <summary>Revalidates bearer authority and atomically finishes the owned comparison.</summary>
-    [HttpPost("compositions/{id:guid}/finish")]
+    [HttpPost("compositions/{id:guid}/finish"), RejectLifecycleConstruction]
     public Task<IActionResult> FinishComposition(Guid id, CancellationToken token) => CompositionRequest(async (owner, check) =>
         await new TripCompositionService(_dbContext).FinishAsync(owner, id, check, token), token);
 

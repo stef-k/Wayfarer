@@ -21,6 +21,12 @@ namespace Wayfarer.Models
         [Key]
         public Guid Id { get; set; }
 
+        /// <summary>Database-assigned identity of this root's lifetime, used only by owner confirmation.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        [BindNever, ValidateNever]
+        public Guid TripInstanceId { get; private set; }
+
         /// <summary>User identifier from ASP.NET Identity.</summary>
         [ValidateNever]      // Don’t try to validate or bind this from the form
         [BindNever]         // Don’t even attempt to bind it in model binding

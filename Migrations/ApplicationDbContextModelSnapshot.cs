@@ -2459,6 +2459,11 @@ namespace Wayfarer.Migrations
                     b.Property<bool>("ShareProgressEnabled")
                         .HasColumnType("boolean");
 
+                    b.Property<Guid>("TripInstanceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
                     b.Property<DateTime>("UpdatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")

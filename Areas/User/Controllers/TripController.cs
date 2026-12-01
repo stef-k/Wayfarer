@@ -157,16 +157,7 @@ namespace Wayfarer.Areas.User.Controllers
             {
                 try
                 {
-                    // The form creates a Trip shell. Child graphs are server-owned, even for direct action callers.
-                    model.Regions = [new Region
-                    {
-                        Id = Guid.NewGuid(), TripId = model.Id, UserId = userId,
-                        Name = "Unassigned Places", DisplayOrder = 0
-                    }];
-                    model.Segments = [];
-                    model.Tags = [];
-                    _dbContext.Trips.Add(model);
-                    await _dbContext.SaveChangesAsync(HttpContext.RequestAborted);
+                    await TripShellCreation.SaveAsync(_dbContext, model, userId, HttpContext.RequestAborted);
                 }
                 catch (Exception creationFailure)
                 {

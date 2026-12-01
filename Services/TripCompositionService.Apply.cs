@@ -102,7 +102,7 @@ public sealed partial class TripCompositionService
     private Task LockDestinationAsync(Trip trip, Guid[] profiles, CancellationToken token) => LockGraphsAsync([trip], profiles, token);
 
     /// <summary>Acquires participating live graphs in the same domain-class order, including source capture.</summary>
-    private async Task LockGraphsAsync(IReadOnlyList<Trip> trips, Guid[] profiles, CancellationToken token)
+    internal async Task LockGraphsAsync(IReadOnlyList<Trip> trips, Guid[] profiles, CancellationToken token)
     {
         await SegmentRouteReconciler.LockProfilesAsync(db, profiles, token);
         foreach (var id in trips.SelectMany(t => t.Segments).Select(s => s.Id).Distinct().Order()) await SegmentRouteReconciler.LockSegmentAsync(db, id, token);
