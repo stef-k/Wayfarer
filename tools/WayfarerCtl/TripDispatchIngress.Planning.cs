@@ -66,7 +66,11 @@ internal static partial class TripDispatchIngress
             foreach (var mode in PlanningIngressPolicy.Modes)
                 VerifyOrCreate(root, mode + ".Caddyfile", PlanningIngressPolicy.Render(mode), create: true);
         }
-        else await ExternalTripDispatchGate.VerifyPlanningAsync(config, PlanningIngressPolicy.Capable, token);
+        else
+        {
+            var manifest = ReleaseStore.Select(root, config.Release!).Manifest;
+            await ExternalTripDispatchGate.VerifyPlanningAsync(config, PlanningIngressPolicy.Mode(manifest), token);
+        }
 
         VerifyOrCreate(root, PlanningOwnerName, JsonSerializer.Serialize(authority), create: true);
         var staged = Path.Combine(root, FloorName + ".planning");

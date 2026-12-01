@@ -4,7 +4,7 @@ namespace WayfarerCtl;
 
 internal static partial class ExternalTripDispatchGate
 {
-    /// <summary>Verifies proxy-owned floor-five attestation and legacy refusal before publishing a writer port.</summary>
+    /// <summary>Verifies proxy-owned attestation and legacy refusal over the public listener.</summary>
     internal static async Task VerifyPlanningAsync(Deployment config, string mode, CancellationToken token)
     {
         using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false };
@@ -24,17 +24,20 @@ internal static partial class ExternalTripDispatchGate
         await ProbeAsync(HttpMethod.Patch, PlanningPath, HttpStatusCode.Conflict, refusal, true);
         await ProbeAsync(HttpMethod.Patch, PlanningPath.Replace("/planning/", "/PlAnNiNg/", StringComparison.Ordinal) + "/",
             HttpStatusCode.Conflict, refusal, true);
+        await ProbeAsync(HttpMethod.Post, "/uSeR/TrIp/DeLeTe/00000000-0000-0000-0000-000000000000/",
+            HttpStatusCode.Conflict, refusal, true);
         if (mode != PlanningIngressPolicy.Capable)
         {
             await ProbeAsync(HttpMethod.Post, PlanningPath + "/receipt/operations", HttpStatusCode.Conflict, refusal, true);
             await ProbeAsync(HttpMethod.Patch, PlanningPath + "/receipt", HttpStatusCode.Conflict, refusal, true);
+            await ProbeAsync(HttpMethod.Post, "/api/trip-lifecycle/web/trip-create/operations", HttpStatusCode.Conflict, refusal, true);
         }
 
         async Task ProbeAsync(HttpMethod method, string path, HttpStatusCode status, string expected, bool privateResponse)
         {
             using var request = new HttpRequestMessage(method, path);
             request.Headers.Add("X-Wayfarer-Trip-Dispatch", "4");
-            request.Headers.Add("X-Wayfarer-Verified-Trip-Ingress", "5");
+            request.Headers.Add("X-Wayfarer-Verified-Trip-Ingress", "6");
             request.Headers.CacheControl = new() { NoCache = true, NoStore = true };
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
             var cache = response.Headers.CacheControl;

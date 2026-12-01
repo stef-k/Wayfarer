@@ -5,7 +5,8 @@
 - Protect Web Trip creation, deletion, cloning, KML import and Compose actions
   with retained attempts. Check saved results from **Save Recovery**, including
   after a role change. Recover KML imports in the original tab without the file
-  (#1019).
+  (#1019). Managed Caddy enables the protected writes and refuses delayed legacy
+  lifecycle submissions after restoring v1.9.22.
 
 - Add protected bearer creation of a private Trip from a Name and optional
   Notes. Exact replay returns the original Trip and Unassigned Region IDs

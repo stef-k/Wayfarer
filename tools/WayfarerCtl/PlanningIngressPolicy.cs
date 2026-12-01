@@ -1,6 +1,6 @@
 namespace WayfarerCtl;
 
-/// <summary>Exact floor-five policy variants, independent of the selected application release bytes.</summary>
+/// <summary>Exact retained Planning and Web lifecycle policies, independent of the selected application release bytes.</summary>
 internal static class PlanningIngressPolicy
 {
     internal const string Minimum = "1.9.24";
@@ -18,12 +18,12 @@ internal static class PlanningIngressPolicy
     internal static string Mode(ReleaseManifest? manifest) => manifest is null ? Closed : Supports(manifest)
         ? Capable : TripDispatchIngress.Capable(manifest) ? SegmentOnly : Closed;
 
-    /// <summary>Each mode denies the legacy cookie route regardless of forwarded or supplied headers.</summary>
+    /// <summary>Advertises lifecycle verification only with all superseded cookie writers closed.</summary>
     internal static string Render(string mode, bool external = false)
     {
         var ingress = mode switch
         {
-            Capable => "X-Wayfarer-Verified-Trip-Ingress 5",
+            Capable => "X-Wayfarer-Verified-Trip-Ingress 6",
             SegmentOnly => "X-Wayfarer-Verified-Trip-Ingress 4",
             Closed => "-X-Wayfarer-Verified-Trip-Ingress",
             _ => throw new UsageException("Unknown retained Planning ingress mode.")
@@ -43,6 +43,7 @@ internal static class PlanningIngressPolicy
         // The family matcher normalizes aliases. The exemption uses the original request URI.
         var qualifiedPatch = mode == Capable ?
             $"            expression `!{{http.request.orig_uri}}.matches('^/api/trips/{Uuid}/editor/planning/(trip|region|place|area|segment)/{Uuid}/receipt$')`\n" : "";
+        var unavailableLifecycle = mode == Capable ? "" : @"|api/+trip-lifecycle/+web(/.*)?";
         var upstream = external ? "{$WAYFARER_UPSTREAM}" : "wayfarer:8080";
         var policy = $$"""
             {$PUBLIC_HOST} {
@@ -58,12 +59,21 @@ internal static class PlanningIngressPolicy
                         method {{methods}}
                         path_regexp legacy_planning (?i)^/+api/+trips/+[^/]+/+editor/+planning(/|$)
             {{qualifiedPatch}}        }
+                    @lifecycle {
+                        method POST
+                        path_regexp legacy_web_lifecycle (?i)^/+(user/+trip/+(create|delete|clone|import|toggleshareprogress)(/+[^/]+)?|api/+trip-compositions(/+(versions|copy|[^/]+/+(actions|finish)))?{{unavailableLifecycle}})/*$
+                    }
                     handle @segment {
                         header Cache-Control "private, no-store"
                         header Content-Type "application/json"
                         respond `{"status":409,"code":"trip-write-upgrade-required"}` 409
                     }
                     handle @planning {
+                        header Cache-Control "private, no-store"
+                        header Content-Type "application/json"
+                        respond `{"status":409,"code":"trip-write-upgrade-required"}` 409
+                    }
+                    handle @lifecycle {
                         header Cache-Control "private, no-store"
                         header Content-Type "application/json"
                         respond `{"status":409,"code":"trip-write-upgrade-required"}` 409

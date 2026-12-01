@@ -77,7 +77,7 @@ public sealed class CaddyReplacementTests
         Assert.Throws<IOException>(() => UpdateOptions.RequireOwner(plan with { OperatorOwner = current.Release! }));
     }
 
-    /// <summary>The same-proxy Planning promotion uses the successor owner, with no direct pre-v4 or replacement shortcut.</summary>
+    /// <summary>The same-proxy Planning flag is scoped to the exact successor pair.</summary>
     [Fact]
     public void PlanningPromotionRequiresPinnedPairAndTargetMinimum()
     {
@@ -109,6 +109,29 @@ public sealed class CaddyReplacementTests
         Assert.Throws<UsageException>(() => UpdateOptions.RequirePlanningBoundary(v4, v5, promotion: true, replacement: true));
         Assert.Throws<UsageException>(() => UpdateOptions.RequirePlanningBoundary(v4 with
             { Application = v4.Application with { CompiledVersion = "1.9.22" } }, v5, promotion: true, replacement: false));
+    }
+
+    /// <summary>The authenticated replacement bridge can establish the floor without changing its recovery protocol.</summary>
+    [Fact]
+    public void ReplacementAdmitsPlanningTargetWithoutSeparatePromotionFlag()
+    {
+        var (source, target) = Pair(NativePlatform.Current);
+        target = target with { Manifest = target.Manifest with
+        {
+            Version = PlanningIngressPolicy.Minimum, Tag = "v" + PlanningIngressPolicy.Minimum,
+            Application = target.Manifest.Application with
+            {
+                CompiledVersion = PlanningIngressPolicy.Minimum,
+                Migrations = [.. source.Manifest.Application.Migrations, TripDispatchIngress.BasisMigration],
+                TerminalMigration = TripDispatchIngress.BasisMigration
+            },
+            Operator = ReleaseContract.CurrentOperator
+        } };
+
+        UpdateOptions.RequirePlanningBoundary(source.Manifest, target.Manifest, promotion: false, replacement: true);
+        Assert.True(UpdateOptions.IsPlanningPromotion(source.Manifest, target.Manifest));
+        Assert.Equal(2, UpdateOptions.Protocol(source.Manifest, target.Manifest, replacement: true));
+        Assert.Equal(source.Fingerprint, UpdateOptions.Boundary(source, target, replacement: true).Fingerprint);
     }
 
     /// <summary>Both native authorities are supported; no unrelated template change gains admission.</summary>

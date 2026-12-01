@@ -77,8 +77,8 @@ public sealed class UpdateActivation(IProcessRunner runner)
                 await CaddyReplacement.VerifyImageAsync(runner, target, proxy.RootElement[0], token);
                 await owner.Required(["start", id], token);
             }
-            await TripDispatchIngress.VerifyActivePlanningAsync(root, target, token);
             await Diagnostics.EndpointAsync(target, token, ReleaseStore.Select(root, target.Release!).Manifest.Version);
+            await TripDispatchIngress.VerifyActivePlanningAsync(root, target, token);
             BackupCompose.Check(root, target);
             await owner.Required(BackupCompose.Command(root, target, "up", "-d", "--force-recreate", "--pull", "never", "backup-scheduler"), token);
             receipt = await RecordServicesAsync(root, receipt, target, token);

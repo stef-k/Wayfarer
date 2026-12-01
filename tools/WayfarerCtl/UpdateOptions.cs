@@ -82,15 +82,15 @@ public sealed record UpdateOptions(string? Bundle = null, bool Plan = false, str
     internal static int Protocol(ReleaseManifest source, ReleaseManifest target, bool replacement) =>
         replacement ? 2 : IsPlanningPromotion(source, target) || TripDispatchIngress.Capable(target) && !TripDispatchIngress.Capable(source) ? 3 : 1;
 
-    /// <summary>Floor five starts at the exact declared v4 predecessor and the first Planning release.</summary>
+    /// <summary>Detects when a target first claims the retained Planning and lifecycle policy.</summary>
     internal static bool IsPlanningPromotion(ReleaseManifest source, ReleaseManifest target) =>
         !PlanningIngressPolicy.Supports(source) && PlanningIngressPolicy.Supports(target);
 
-    /// <summary>Promotion is explicit and independently pinned from the ordinary installed-operator path.</summary>
+    /// <summary>The authenticated replacement bridge uses its own flag and protocol for first activation.</summary>
     internal static void RequirePlanningBoundary(ReleaseManifest source, ReleaseManifest target, bool promotion, bool replacement)
     {
-        if (promotion != IsPlanningPromotion(source, target) ||
-            promotion && (replacement || source.Application.CompiledVersion != TripDispatchIngress.MinimumOperator ||
+        if (promotion != (!replacement && IsPlanningPromotion(source, target)) ||
+            promotion && (source.Application.CompiledVersion != TripDispatchIngress.MinimumOperator ||
                 target.Application.CompiledVersion != PlanningIngressPolicy.Minimum || !TripDispatchIngress.Capable(source)))
             throw new UsageException("Planning promotion requires the exact v1.9.23 source and v1.9.24 target with --promote-planning.");
     }

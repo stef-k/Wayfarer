@@ -29,7 +29,8 @@ public sealed class UpdatePreparation(IProcessRunner runner)
         if (protocol != 1) ReleaseDispatch.RequireExecutable(target);
         await VerifyAsync(root, current, source, token);
         if (!await new ReleaseImagesVerifier(runner).VerifyAsync(target, token)) throw new IOException("Target images unavailable locally.");
-        var next = current with { Bundle = target.Directory, AppDigest = target.Manifest.Images.PlatformDigest, Platform = target.Manifest.Platform, Release = ReleaseAuthority.From(target), IngressOperator = promotePlanning ? owner : TripDispatchIngress.PlanningOwner(root) };
+        var ingressOwner = UpdateOptions.IsPlanningPromotion(source.Manifest, target.Manifest) ? owner : TripDispatchIngress.PlanningOwner(root);
+        var next = current with { Bundle = target.Directory, AppDigest = target.Manifest.Images.PlatformDigest, Platform = target.Manifest.Platform, Release = ReleaseAuthority.From(target), IngressOperator = ingressOwner };
         await TopologyAsync(root, current, next, source, target, token);
         var operation = Guid.NewGuid();
         var facts = await InspectAsync(root, current, source, operation, token);

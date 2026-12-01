@@ -153,9 +153,9 @@ public sealed class RestoreActivation(IProcessRunner runner)
             await CaddyReplacement.VerifyImageAsync(runner, candidate, proxy.RootElement[0], token);
             await owner.Required(["start", id], token);
         }
-        await TripDispatchIngress.VerifyActivePlanningAsync(root, candidate, token);
         var source = JsonSerializer.Deserialize<SourceIdentity>(File.ReadAllText(Path.Combine(directory, "source.json")))!;
         await Diagnostics.EndpointAsync(candidate, token, source.ApplicationVersion);
+        await TripDispatchIngress.VerifyActivePlanningAsync(root, candidate, token);
         if (candidate.Backup is { Enabled: true })
             await owner.Required(BackupCompose.Command(root, candidate, "up", "-d", "--force-recreate", "--pull", "never", "backup-scheduler"), token);
         return await FinishAsync(root, receipt, token);
