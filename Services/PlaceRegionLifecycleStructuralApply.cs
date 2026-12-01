@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using NetTopologySuite.Geometries;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
 using Wayfarer.Models.Dtos.Editor;
@@ -12,6 +13,7 @@ public sealed partial class PlaceRegionLifecycleService
     private async Task<EditorMutationResult<object>> ApplyLockedPlaceStructureAsync(PlaceStructuralSnapshot snapshot,
         PlaceStructuralRequest request, PlaceStructuralAddress? address, CancellationToken token, Action<bool>? captureApplied = null)
     {
+        ValidatePlaceRouteRewrite(snapshot, request.Location);
         var tripId = snapshot.Trip.Id;
         var userId = snapshot.Trip.UserId;
         var orders = ValidatedPlaceOrders(snapshot, request);
@@ -80,6 +82,57 @@ public sealed partial class PlaceRegionLifecycleService
             : dtos.Single(p => p.Id == place!.Id);
         return new(true, data, affectedSlices, EditorDeletedIdsDto.Empty, address?.Warnings ?? []) { Contract = "bd2-1" };
     }
+
+    /// <summary>Rejects pin moves that leave a linked custom route with only one distinct position.</summary>
+    private static void ValidatePlaceRouteRewrite(PlaceStructuralSnapshot snapshot, Point? location)
+    {
+        if (!snapshot.Coordinates || snapshot.Place is not { } place || location == null || CoordinatesEqual(place.Location, location))
+            return;
+
+        foreach (var segment in snapshot.Segments)
+        {
+            if (segment.RouteGeometry is not { } route) continue;
+            var coordinates = RewriteRouteCoordinates(segment, route, place.Id, location);
+            if (coordinates.All(coordinate => coordinate.Equals2D(coordinates[0])))
+            {
+                const string message = "Moving the pin here would collapse a linked Segment. Choose a different pin location and preview again.";
+                throw new TripMetadataMutationRejected(400, "mutation-request-invalid", message, new() { ["location"] = [message] });
+            }
+        }
+    }
+
+    /// <summary>Clears route provenance and updates the custom route to follow the saved Place pin.</summary>
+    private static void RewriteLocation(Segment segment, Guid placeId, Point? location)
+    {
+        SegmentRouteProvenance.Clear(segment);
+        if (segment.RouteGeometry is not { } route) return;
+        if (location == null)
+        {
+            segment.RouteGeometry = null;
+            foreach (var waypoint in segment.Waypoints) waypoint.RouteVertexIndex = null;
+            return;
+        }
+
+        segment.RouteGeometry = new LineString(RewriteRouteCoordinates(segment, route, placeId, location)) { SRID = 4326 };
+    }
+
+    /// <summary>Projects the same endpoint and waypoint replacements for both validation and persistence.</summary>
+    private static Coordinate[] RewriteRouteCoordinates(Segment segment, LineString route, Guid placeId, Point location)
+    {
+        var coordinates = route.Coordinates.ToArray();
+        if (coordinates.Length < 2) throw new InvalidOperationException("Canonical custom route must contain at least two vertices.");
+        var replacement = new Coordinate(location.X, location.Y);
+        if (segment.FromPlaceId == placeId) coordinates[0] = replacement.Copy();
+        if (segment.ToPlaceId == placeId) coordinates[^1] = replacement.Copy();
+        foreach (var waypoint in segment.Waypoints.Where(item => item.PlaceId == placeId))
+        {
+            if (!waypoint.RouteVertexIndex.HasValue || waypoint.RouteVertexIndex < 1 || waypoint.RouteVertexIndex >= coordinates.Length - 1)
+                throw new InvalidOperationException("Canonical waypoint route index is invalid.");
+            coordinates[waypoint.RouteVertexIndex.Value] = replacement.Copy();
+        }
+        return coordinates;
+    }
+
     /// <summary>Saves only isolated operation changes and stamps the locked Trip monotonically.</summary>
     private async Task SaveStructuralEffectsAsync(Guid tripId, string userId, CancellationToken token)
     {

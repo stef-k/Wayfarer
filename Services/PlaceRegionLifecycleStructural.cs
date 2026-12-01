@@ -26,6 +26,7 @@ public sealed partial class PlaceRegionLifecycleService
         await using var transaction = await BeginTransactionAsync(token, IsolationLevel.RepeatableRead);
         var snapshot = await ReadPlaceStructureAsync(tripId, targetId, userId, request, token);
         ValidatePlaceStructure(snapshot, request, icons, colors);
+        ValidatePlaceRouteRewrite(snapshot, request.Location);
         var fingerprint = PlaceStructureFingerprint(snapshot, request);
         return new { contract = "bd2-1", operation = request.Operation, tripId, targetId, requiresReview = true,
             place = snapshot.Place == null ? null : PlaceStructuralRequest.Original(snapshot.Place),
