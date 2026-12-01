@@ -32,12 +32,12 @@ public sealed class TripCompositionController(ApplicationDbContext db) : Control
     });
 
     /// <summary>Creates a private independent owned version without a comparison workspace.</summary>
-    [HttpPost("versions"), ValidateAntiForgeryToken, RequestSizeLimit(8192)]
+    [HttpPost("versions"), ValidateAntiForgeryToken, RequestSizeLimit(8192), RejectLegacyWebLifecycle]
     public Task<IActionResult> Version(TripConstructionRequest request, CancellationToken token) => Execute(async owner =>
         await new TripCompositionService(db).CreateAsync(owner, request.SourceA, null, request.Name, request.ChangeNote, request.KeepOwnBasePlanning, token: token));
 
     /// <summary>Explicitly creates a new private C and immutable authorized A/B comparison.</summary>
-    [HttpPost, ValidateAntiForgeryToken, RequestSizeLimit(8192)]
+    [HttpPost, ValidateAntiForgeryToken, RequestSizeLimit(8192), RejectLegacyWebLifecycle]
     public Task<IActionResult> Start(TripConstructionRequest request, CancellationToken token) => Execute(async owner =>
     {
         if (!request.SourceB.HasValue) throw new TripMetadataMutationRejected(400, "composition-source-required", "Select a second source.");
@@ -58,7 +58,7 @@ public sealed class TripCompositionController(ApplicationDbContext db) : Control
         new TripCompositionService(db).CandidatesAsync(owner, id, source, kind, sourceId, search, token: token));
 
     /// <summary>Saves selected content, placement, dependencies, decisions and credits in one transaction.</summary>
-    [HttpPost("{id:guid}/actions"), ValidateAntiForgeryToken, RequestSizeLimit(10485760)]
+    [HttpPost("{id:guid}/actions"), ValidateAntiForgeryToken, RequestSizeLimit(10485760), RejectLegacyWebLifecycle]
     public Task<IActionResult> Apply(Guid id, [FromBody] System.Text.Json.JsonElement request,
         [FromServices] PlaceRegionLifecycleService lifecycle, [FromServices] IWebHostEnvironment environment,
         [FromServices] IIconColorProvider colors, [FromServices] SegmentAggregateTokenService routeTokens,
@@ -73,7 +73,7 @@ public sealed class TripCompositionController(ApplicationDbContext db) : Control
         new TripCompositionService(db).PreviewCopyAsync(owner, sourceTripId, destinationTripId, token: token));
 
     /// <summary>Saves the reviewed live-source selection through the shared atomic apply operation.</summary>
-    [HttpPost("copy"), ValidateAntiForgeryToken, RequestSizeLimit(10485760)]
+    [HttpPost("copy"), ValidateAntiForgeryToken, RequestSizeLimit(10485760), RejectLegacyWebLifecycle]
     public Task<IActionResult> Copy([FromBody] System.Text.Json.JsonElement request,
         [FromServices] PlaceRegionLifecycleService lifecycle, [FromServices] IWebHostEnvironment environment,
         [FromServices] IIconColorProvider colors, [FromServices] SegmentAggregateTokenService routeTokens,
@@ -83,7 +83,7 @@ public sealed class TripCompositionController(ApplicationDbContext db) : Control
             TripCompositionInput.Icons(environment), TripCompositionInput.Colors(colors), token: token), thumbnails, warmup));
 
     /// <summary>Closes comparison and removes its payload without altering C.</summary>
-    [HttpPost("{id:guid}/finish"), ValidateAntiForgeryToken]
+    [HttpPost("{id:guid}/finish"), ValidateAntiForgeryToken, RejectLegacyWebLifecycle]
     public Task<IActionResult> Finish(Guid id, CancellationToken token) => Execute(async owner => await new TripCompositionService(db).FinishAsync(owner, id, token: token));
 
     /// <summary>Uses ordinary private responses; infrastructure failures never assert that a save rolled back.</summary>
@@ -139,7 +139,7 @@ public partial class TripsController
     public Task<IActionResult> ApplyComposition(Guid id, [FromBody] System.Text.Json.JsonElement request,
         [FromServices] IWebHostEnvironment environment, [FromServices] IIconColorProvider colors, [FromServices] SegmentAggregateTokenService routeTokens,
         [FromServices] SegmentRouteClearConfirmation routeConsent, [FromServices] ITripMapThumbnailGenerator thumbnails,
-        [FromServices] ICacheWarmupScheduler warmup, CancellationToken token) => CompositionRequest(
+        [FromServices] ICacheWarmupScheduler warmup, CancellationToken token) => CompositionWrite(
         (owner, check) => TripCompositionInput.ApplyWithFreshnessAsync(new TripCompositionService(_dbContext).ApplyAsync(owner, id, TripCompositionInput.Parse(request), _lifecycle, routeTokens, routeConsent,
             TripCompositionInput.Icons(environment), TripCompositionInput.Colors(colors), check, token), thumbnails, warmup), token);
 
@@ -153,7 +153,7 @@ public partial class TripsController
     public Task<IActionResult> CopyToExisting([FromBody] System.Text.Json.JsonElement request,
         [FromServices] IWebHostEnvironment environment, [FromServices] IIconColorProvider colors, [FromServices] SegmentAggregateTokenService routeTokens,
         [FromServices] SegmentRouteClearConfirmation routeConsent, [FromServices] ITripMapThumbnailGenerator thumbnails,
-        [FromServices] ICacheWarmupScheduler warmup, CancellationToken token) => CompositionRequest(
+        [FromServices] ICacheWarmupScheduler warmup, CancellationToken token) => CompositionWrite(
         (owner, check) => TripCompositionInput.ApplyWithFreshnessAsync(new TripCompositionService(_dbContext).CopyAsync(owner, TripCompositionInput.ParseCopy(request), _lifecycle, routeTokens, routeConsent,
             TripCompositionInput.Icons(environment), TripCompositionInput.Colors(colors), check, token), thumbnails, warmup), token);
 
@@ -161,6 +161,12 @@ public partial class TripsController
     [HttpPost("compositions/{id:guid}/finish"), RejectLifecycleConstruction]
     public Task<IActionResult> FinishComposition(Guid id, CancellationToken token) => CompositionRequest(async (owner, check) =>
         await new TripCompositionService(_dbContext).FinishAsync(owner, id, check, token), token);
+
+    /// <summary>Rejects misdirected proof transport before a legacy selected-action owner is reached.</summary>
+    private Task<IActionResult> CompositionWrite(Func<string, Func<CancellationToken, Task<bool>>, Task<object>> action, CancellationToken token) =>
+        Request.Headers.ContainsKey(Wayfarer.Services.TripMetadataReceipts.TripMetadataIdentity.ProofHeader)
+            ? Task.FromResult(Wayfarer.Services.TripMetadataReceipts.TripLifecycleWire.Invalid().ToActionResult())
+            : CompositionRequest(action, token);
 
     /// <summary>Never substitutes cookie identity for incoming bearer authority; every response is private/no-store.</summary>
     private async Task<IActionResult> CompositionRequest(Func<string, Func<CancellationToken, Task<bool>>, Task<object>> action, CancellationToken token)

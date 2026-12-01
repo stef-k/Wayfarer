@@ -11,6 +11,9 @@ internal sealed partial class TripCompositionApply
     /// <summary>Tag membership is public content but EF's join rows are outside the scalar freshness traversal.</summary>
     internal bool TagsChanged { get; private set; }
 
+    /// <summary>Catalogue identities first added by this attempt, excluding reused existing Tags.</summary>
+    internal List<Guid> CreatedTagIds { get; } = [];
+
     private async Task FieldsAsync(TripCompositionItem item, object original, object target, bool copying, CancellationToken token)
     {
         var fields = TripCompositionFieldValues.Selected(item.Fields).ToArray();
@@ -113,7 +116,12 @@ internal sealed partial class TripCompositionApply
             var normalized = name.Trim().Normalize(System.Text.NormalizationForm.FormC);
             var slug = captured ? source.Trip.Tags.Single(t => t.Name == name).Slug : TripTagService.NormalizeSlug(normalized);
             var tag = db.Tags.Local.SingleOrDefault(t => t.Slug == slug) ?? await db.Tags.SingleOrDefaultAsync(t => t.Slug == slug || t.Name == normalized, token);
-            if (tag == null) { tag = new Tag { Id = Guid.NewGuid(), Slug = slug, Name = normalized }; db.Tags.Add(tag); }
+            if (tag == null)
+            {
+                tag = new Tag { Id = Guid.NewGuid(), Slug = slug, Name = normalized };
+                db.Tags.Add(tag);
+                CreatedTagIds.Add(tag.Id);
+            }
             if (!trip.Tags.Contains(tag)) trip.Tags.Add(tag);
         }
         await TripTagMembership.ProtectAsync(db, trip.Tags.Where(tag => db.Entry(tag).State != EntityState.Added)

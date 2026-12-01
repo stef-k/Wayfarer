@@ -14,6 +14,32 @@ namespace Wayfarer.Tests.Controllers;
 
 public sealed partial class TripMetadataConditionalPostgresTests
 {
+    /// <summary>Routed aliases cannot reach legacy Web writers after trusted lifecycle admission.</summary>
+    [PostgresFact]
+    public async Task LifecycleLegacyWeb_RefusesAllNineWriterFamiliesAndAliases()
+    {
+        var trip = await SeedAsync();
+        await using var verify = fixture.CreateContext();
+        await using var app = await StartAsync(verify);
+        using var web = await WebAsync(app, trip.UserId);
+        web.DefaultRequestHeaders.Add("X-Test-Peer", "192.0.2.10");
+        web.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "6");
+        string[] routes =
+        [
+            "/uSeR/tRiP/cReAtE/", $"/USER/TRIP/DELETE/{trip.Id:D}/", $"/User/Trip/Clone/{trip.Id:D}",
+            "/user/trip/IMPORT/", "/API/TRIP-COMPOSITIONS/versions/", "/api/TRIP-COMPOSITIONS/",
+            $"/api/trip-compositions/{trip.Id:N}/ACTIONS/", $"/api/trip-compositions/{trip.Id:D}/finish/", "/api/trip-compositions/COPY/"
+        ];
+        foreach (var route in routes)
+        {
+            using var refused = await web.PostAsJsonAsync(route, new { id = trip.Id });
+            Assert.True(refused.StatusCode == HttpStatusCode.Conflict, $"{route}: {refused.StatusCode} {await refused.Content.ReadAsStringAsync()}");
+            Assert.Equal("trip-write-upgrade-required", (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        }
+        Assert.Equal(1, await verify.Trips.CountAsync(t => t.UserId == trip.UserId));
+        Assert.False(await verify.Set<TripComposition>().AnyAsync(row => row.UserId == trip.UserId));
+    }
+
     /// <summary>A stale confirmation cannot delete a new lifetime, and a fresh Delete records the actual cascades.</summary>
     [PostgresFact]
     public async Task LifecycleDelete_ConfirmedInstanceSurvivesIdReuse_ThenRecordsFreshCascades()

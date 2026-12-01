@@ -30,18 +30,22 @@ internal sealed record TripLifecycleConstruction(Guid SourceA, Guid? SourceB, st
     }
 
     /// <summary>Retains the allocated identifiers and bounded graph effects from this transaction.</summary>
-    internal static TripLifecycleResult Project(Trip source, Trip saved, TripOrigin origin, Guid? composition,
+    internal static TripLifecycleResult Project(Trip source, Trip saved, TripOrigin? origin, Guid? composition,
         IReadOnlyList<TripCompositionMapping> mappings, bool mediaOmitted, bool keepPlanning, bool web)
     {
         var result = new Dictionary<string, object?>
         {
-            ["format"] = 1, ["outcome"] = composition.HasValue ? "compositionStarted" : "versionCreated", ["tripId"] = saved.Id,
-            ["originId"] = origin.Id, ["updatedAtUtc"] = saved.UpdatedAt, ["mediaOmitted"] = mediaOmitted,
+            ["format"] = 1, ["outcome"] = composition.HasValue ? "compositionStarted" : origin == null ? "cloned" : "versionCreated",
+            ["tripId"] = saved.Id, ["updatedAtUtc"] = saved.UpdatedAt, ["mediaOmitted"] = mediaOmitted,
             ["continuation"] = web ? composition.HasValue ? "workspace" : "edit" : "none",
             ["keepOwnBasePlanning"] = keepPlanning, ["creditsDigest"] = TripMetadataResultDigests.For("credits", saved)
         };
-        if (origin.ChangeNote != null)
-            result.Add("changeNoteDigest", TripMetadataIdentity.FieldDigest("changeNote", origin.ChangeNote));
+        if (origin != null)
+        {
+            result.Add("originId", origin.Id);
+            if (origin.ChangeNote != null)
+                result.Add("changeNoteDigest", TripMetadataIdentity.FieldDigest("changeNote", origin.ChangeNote));
+        }
         if (composition.HasValue)
         {
             result.Add("compositionId", composition);
@@ -63,7 +67,7 @@ internal sealed record TripLifecycleConstruction(Guid SourceA, Guid? SourceB, st
             effects.Add(new
             {
                 mapping.Kind, mapping.Source, mapping.SourceId, mapping.DestinationId, mapping.Decision,
-                after.ParentId, after.Order, planning = PlanningEffect(before.Planning, after.Planning),
+                after.ParentId, after.Order, planning = origin == null ? null : PlanningEffect(before.Planning, after.Planning),
                 route = after.Value is Segment segment ? SegmentReceiptEffects.Project(segment) : null
             });
         }

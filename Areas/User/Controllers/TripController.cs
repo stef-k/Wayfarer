@@ -128,7 +128,7 @@ namespace Wayfarer.Areas.User.Controllers
         }
 
         /// <summary>Commits a new owned Trip and its server-created fallback together before scheduling images.</summary>
-        [HttpPost]
+        [HttpPost, RejectLegacyWebLifecycle]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Create(
             [Bind("Id,Name,Notes,IsPublic,ShareProgressEnabled,CenterLat,CenterLon,Zoom,CoverImageUrl")] Trip model,
@@ -237,7 +237,7 @@ namespace Wayfarer.Areas.User.Controllers
             });
         }
 
-        [HttpPost]
+        [HttpPost, RejectLegacyWebLifecycle]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Delete(Guid id)
         {
@@ -282,7 +282,7 @@ namespace Wayfarer.Areas.User.Controllers
         /// Creates a deep copy including all regions, places, areas, and segments.
         /// </summary>
         /// <param name="id">ID of the public trip to clone</param>
-        [HttpPost]
+        [HttpPost, RejectLegacyWebLifecycle]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Clone(Guid id)
         {

@@ -2,6 +2,7 @@ using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Wayfarer.Models;
+using Wayfarer.Services.TripMetadataReceipts;
 
 namespace Wayfarer.Services;
 
@@ -25,7 +26,21 @@ public sealed partial class TripCompositionService
     public async Task<object> CopyAsync(string owner, TripCopyRequest request,
         PlaceRegionLifecycleService lifecycle, SegmentAggregateTokenService routeTokens, SegmentRouteClearConfirmation routeConsent,
         IReadOnlySet<string> icons, IReadOnlySet<string> colors,
-        Func<CancellationToken, Task<bool>>? credential = null, CancellationToken token = default)
+        Func<CancellationToken, Task<bool>>? credential = null, CancellationToken token = default) =>
+        await CopyCoreAsync(owner, request, lifecycle, routeTokens, routeConsent, icons, colors, credential, token, null);
+
+    /// <summary>Runs the live-source Copy under operation ownership and retains its transient mappings.</summary>
+    internal Task<TripCompositionApplied> CopyProtectedAsync(string owner, TripCopyRequest request,
+        PlaceRegionLifecycleService lifecycle, SegmentAggregateTokenService routeTokens, SegmentRouteClearConfirmation routeConsent,
+        IReadOnlySet<string> icons, IReadOnlySet<string> colors, Func<CancellationToken, Task<bool>> credential,
+        TripLifecycleSelection evidence, CancellationToken token) =>
+        CopyCoreAsync(owner, request, lifecycle, routeTokens, routeConsent, icons, colors, credential, token, evidence);
+
+    /// <summary>Shares the existing comparison and staged copy owner for both entry points.</summary>
+    private async Task<TripCompositionApplied> CopyCoreAsync(string owner, TripCopyRequest request,
+        PlaceRegionLifecycleService lifecycle, SegmentAggregateTokenService routeTokens, SegmentRouteClearConfirmation routeConsent,
+        IReadOnlySet<string> icons, IReadOnlySet<string> colors, Func<CancellationToken, Task<bool>>? credential,
+        CancellationToken token, TripLifecycleSelection? evidence)
     {
         if (request.Items == null || request.Items.Count is < 1 or > 128 || request.Items.Any(i => i == null)
             || request.Items.Sum(i => 1 + (i.Children?.Count ?? 0)) > 128) throw TripCompositionSource.Invalid();
@@ -34,7 +49,9 @@ public sealed partial class TripCompositionService
             || i.ExpectedDecision != null || i.Children?.Any(c => c == null || c.Children != null) == true)) throw TripCompositionSource.Invalid();
         var routes = TripCompositionRouteInput.Validate(request.Items);
         SegmentRouteReconciler.EnsureCleanContext(db);
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
+        if (evidence != null && db.Database.CurrentTransaction == null)
+            throw new InvalidOperationException("Protected Copy requires an operation transaction.");
+        await using var transaction = evidence == null ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token) : null;
         var committing = false;
         try
         {
@@ -46,6 +63,7 @@ public sealed partial class TripCompositionService
             var projection = TripCompositionSnapshot.Project(live, own, omitted);
             var originals = TripCopyOriginals.Capture(live, own, projection);
             TripCopyOriginals.Validate(request, originals.Context, originals.Objects);
+            if (evidence != null) await evidence.CaptureAsync(await DestinationAsync(current.Id, owner, false, token), [], token);
             // Decode the same normalized authorized representation as retained composition; source graphs stay detached.
             var source = TripCompositionSource.Read(System.Text.Json.JsonSerializer.Serialize(projection, TripCompositionSnapshot.Json));
             TripCompositionProviderDuration.Restore(source.Trip, TripCompositionProviderDuration.Capture(live));
@@ -57,11 +75,12 @@ public sealed partial class TripCompositionService
             var saved = await DestinationAsync(current.Id, owner, false, token);
             var response = new TripCompositionApplied(Guid.Empty, current.Id, "copied", mappings,
                 TripCompositionSnapshot.Project(saved, true), omitted, saved.UpdatedAt != previousUpdatedAt, saved.UpdatedAt);
+            if (evidence != null) await evidence.CompleteAsync(saved, response, apply.CreatedTagIds, token);
             committing = true;
-            await transaction.CommitAsync(token);
+            if (transaction != null) await transaction.CommitAsync(token);
             return response;
         }
-        catch (Exception primary)
+        catch (Exception primary) when (transaction != null)
         {
             db.ChangeTracker.Clear();
             try { await transaction.RollbackAsync(CancellationToken.None); }

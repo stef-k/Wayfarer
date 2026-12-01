@@ -28,7 +28,7 @@ namespace Wayfarer.Tests.Controllers;
 
 /// <summary>Actual native downloads, complete PostgreSQL fidelity, reviewed originals and transaction rollback.</summary>
 [Collection(PostgresImportTestCollection.Name)]
-public sealed class NativePlanningPostgresTests(PostgresImportTestFixture fixture) : TestBase
+public sealed partial class NativePlanningPostgresTests(PostgresImportTestFixture fixture) : TestBase
 {
     /// <summary>Every reusable field and typed intention survives the actual v4 download/import/owner-read path.</summary>
     [PostgresTheory]

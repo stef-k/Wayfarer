@@ -18,14 +18,16 @@ namespace Wayfarer.Areas.Api.Controllers;
 
 /// <summary>Cookie lifecycle shell writes and exact-proof lookup with independent current account authority.</summary>
 [ApiController, Area("Api"), Authorize(AuthenticationSchemes = "Identity.Application"), Route("api/trip-lifecycle/web")]
-public sealed class TripLifecycleWebController(ApplicationDbContext db, IDbContextFactory<ApplicationDbContext> contexts,
+public sealed partial class TripLifecycleWebController(ApplicationDbContext db, IDbContextFactory<ApplicationDbContext> contexts,
     IOptions<FormOptions> formOptions, ILogger<TripLifecycleWebController> logger) : ControllerBase
 {
     private const string Create = "trip-create";
     private const string Delete = "trip-delete";
+    private const string Clone = "clone";
     private static readonly string[] CreateFields =
         ["receiptContract", "Id", "Name", "Notes", "IsPublic", "ShareProgressEnabled", "CenterLat", "CenterLon", "Zoom", "CoverImageUrl", "submitAction"];
     private static readonly string[] DeleteFields = ["receiptContract", "id", "tripInstanceId", "returnMode"];
+    private static readonly string[] CloneFields = ["receiptContract", "id"];
 
     /// <summary>Returns the current owned Trip's instance for an explicit confirmation.</summary>
     [HttpGet("~/User/Trip/DeleteConfirmation/{id:guid}"), Authorize(Roles = "User")]
@@ -54,7 +56,6 @@ public sealed class TripLifecycleWebController(ApplicationDbContext db, IDbConte
 
     /// <summary>Writes the frozen form and produces one receipt for the resulting shell.</summary>
     [HttpPost("trip-create/write"), Authorize(Roles = "User"), ValidateAntiForgeryToken]
-    [RequestSizeLimit(TripLifecycleWire.ActionLimit)]
     public Task<IActionResult> WriteCreate() => DispatchAsync(Create, true, async (operations, owner) =>
     {
         // Model binding must not consume the form before its exact wire values are checked.
@@ -118,10 +119,58 @@ public sealed class TripLifecycleWebController(ApplicationDbContext db, IDbConte
     [HttpGet("trip-delete/operations/{operationId:guid}")]
     public Task<IActionResult> LookupDelete(Guid operationId, CancellationToken token) => LookupAsync(Delete, operationId, token);
 
+    /// <summary>Issues for the frozen eligible public source, including the already-owned continuation.</summary>
+    [HttpPost("clone/operations"), Authorize(Roles = "User"), ValidateAntiForgeryToken]
+    [RequestSizeLimit(TripLifecycleWire.ConstructionLimit)]
+    public Task<IActionResult> IssueClone(CancellationToken token) => IssueAsync(Clone, token);
+
+    /// <summary>Creates or replays a private copy and allows a checked already-owned outcome.</summary>
+    [HttpPost("clone/write"), Authorize(Roles = "User"), ValidateAntiForgeryToken]
+    [RequestSizeLimit(TripLifecycleWire.ConstructionLimit)]
+    public Task<IActionResult> WriteClone() => DispatchAsync(Clone, true, async (operations, owner) =>
+    {
+        var token = HttpContext.RequestAborted;
+        var permit = await operations.VerifyAsync(TripLifecycleWire.ReadProof(Request), null, token);
+        var form = await ReadFormAsync(CloneFields, token);
+        var id = TripLifecycleWire.ScopeId(form.Scalar("id"));
+        operations.RequireInput(permit, [id], "form", form.Frames(CloneFields));
+        TripCloneResult? clone = null;
+        var (evidence, committed) = await operations.ExecuteAsync(permit, IsolationLevel.RepeatableRead, ct =>
+            new TripCloneCoordinator(db).CloneProtectedAsync(id, owner, true, operations.RequireActiveAsync, result => clone = result, ct), token);
+        if (committed && clone is { ClonedTripId: Guid created, RequiresImageWarmup: true })
+            await RunMaintenanceAsync(() => HttpContext.RequestServices.GetRequiredService<ICacheWarmupScheduler>()
+                .ScheduleWarmupAsync(created, immediate: true), created);
+        return StatusCode(evidence.LifecycleStatus ?? 200, evidence.Envelope(permit.Identity));
+    });
+
+    /// <summary>Recovers the owned destination even while the original public source is unavailable.</summary>
+    [HttpGet("clone/operations/{operationId:guid}")]
+    public Task<IActionResult> LookupClone(Guid operationId, CancellationToken token) => LookupAsync(Clone, operationId, token);
+
     /// <summary>Checks exact current ownership and instance before effect-free Delete issuance.</summary>
     private async Task RequireScopeAsync(string kind, Guid?[] scope, string owner, CancellationToken token)
     {
         if (kind == Create && scope.Length == 0) return;
+        if (kind == TripLifecycleImportRoutes.Kind)
+        {
+            await new TripLifecycleImportRoutes(db, HttpContext, owner, web: true).EligibleAsync(scope, token);
+            return;
+        }
+        if (kind is ApplyKind or CopyKind)
+        {
+            await new TripLifecycleSelectionRoutes(db, HttpContext.RequestServices, owner, kind).EligibleAsync(scope, token);
+            return;
+        }
+        if (kind is VersionKind or StartKind or FinishKind)
+        {
+            await TripLifecycleCompositionRoutes.EligibleAsync(db, kind, scope, owner, token);
+            return;
+        }
+        if (kind == Clone)
+        {
+            await TripLifecycleCloneEligibility.RequireAsync(db, scope, owner, token);
+            return;
+        }
         if (kind != Delete || scope is not [Guid id, Guid instance]) throw TripLifecycleWire.Invalid();
         if (!await db.Trips.AnyAsync(trip => trip.Id == id && trip.UserId == owner && trip.TripInstanceId == instance, token))
             throw TripMetadataMutationService.MissingTrip();
@@ -137,9 +186,11 @@ public sealed class TripLifecycleWebController(ApplicationDbContext db, IDbConte
     /// <summary>Looks up historical evidence under a current locked cookie stamp, independent of write permission.</summary>
     private Task<IActionResult> LookupAsync(string kind, Guid operation, CancellationToken token) => DispatchAsync(kind, false, async (operations, _) =>
     {
-        if (Request.QueryString.HasValue || TripLifecycleWire.ScopeId(RouteData.Values["operationId"]?.ToString()) != operation)
+        if (TripLifecycleWire.ScopeId(RouteData.Values["operationId"]?.ToString()) != operation)
             throw TripLifecycleWire.Invalid();
         var permit = await operations.VerifyAsync(TripLifecycleWire.ReadProof(Request), operation, token);
+        if (TripLifecycleWire.ReadPage(Request) is int page)
+            return File(await operations.ReadPageAsync(permit, page, token), "application/json");
         return Ok((await operations.ObserveAsync(permit, token)).Envelope(permit.Identity));
     });
 

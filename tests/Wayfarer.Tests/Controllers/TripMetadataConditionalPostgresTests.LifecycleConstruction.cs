@@ -15,6 +15,96 @@ namespace Wayfarer.Tests.Controllers;
 
 public sealed partial class TripMetadataConditionalPostgresTests
 {
+    /// <summary>A checked Copy retains its transient decision without creating a workspace or changing either Trip.</summary>
+    [PostgresFact]
+    public async Task LifecycleCopy_RecoversCheckedSkipWithoutOrdinaryGraphEffects()
+    {
+        var source = await SeedAsync();
+        await using var verify = fixture.CreateContext();
+        var destination = new Trip { Id = Guid.NewGuid(), UserId = source.UserId, Name = "Destination" };
+        var region = new Region { Id = Guid.NewGuid(), UserId = source.UserId, TripId = source.Id, Name = "Source Region" };
+        verify.Trips.Add(destination);
+        verify.Regions.Add(region);
+        await verify.SaveChangesAsync();
+        await using var app = await StartAsync(verify);
+        using var client = Bearer(app, source.UserId);
+        using var preview = await client.GetAsync($"/api/trips/copy-preview?sourceTripId={source.Id:D}&destinationTripId={destination.Id:D}");
+        Assert.True(preview.StatusCode == HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+        var reviewed = await preview.Content.ReadFromJsonAsync<JsonElement>();
+        var body = JsonSerializer.Serialize(new
+        {
+            receiptContract = TripLifecycleWire.Contract, sourceTripId = source.Id, destinationTripId = destination.Id,
+            context = reviewed.GetProperty("context"), originals = reviewed.GetProperty("originals"),
+            items = new[] { new { kind = "region", sourceId = region.Id, decision = "skip" } }
+        });
+        var (path, permit) = await IssueLifecycleAsync(client, "copy", source.UserId, [source.Id, destination.Id], body);
+        using var written = await SendLifecycleAsync(client, path, permit, body);
+        Assert.True(written.StatusCode == HttpStatusCode.OK, await written.Content.ReadAsStringAsync());
+        var receipt = await written.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("checkedNoOp", receipt.GetProperty("state").GetString());
+        var effect = Assert.Single(receipt.GetProperty("result").GetProperty("effects").EnumerateArray());
+        Assert.Equal("skip", effect.GetProperty("newDecision").GetString());
+        Assert.Equal(region.Id, effect.GetProperty("sourceId").GetGuid());
+        using var replay = await SendLifecycleAsync(client, path, permit, body);
+        Assert.Equal(receipt.GetRawText(), await replay.Content.ReadAsStringAsync());
+        Assert.False(await verify.Set<TripComposition>().AnyAsync(row => row.TripId == destination.Id));
+        Assert.False(await verify.Regions.AnyAsync(row => row.TripId == destination.Id));
+        Assert.Equal(region.Name, await verify.Regions.Where(row => row.Id == region.Id).Select(row => row.Name).SingleAsync());
+    }
+
+    /// <summary>A failure before the protected Version commit removes graph, origin and receipt together.</summary>
+    [PostgresFact]
+    public async Task LifecycleVersion_PreCommitFailureLeavesNoGraphOrReceipt()
+    {
+        var source = await SeedAsync();
+        await using var verify = fixture.CreateContext();
+        verify.Regions.Add(new Region { Id = Guid.NewGuid(), UserId = source.UserId, TripId = source.Id, Name = "Source Region" });
+        await verify.SaveChangesAsync();
+        var fault = new FailSelectedCommit();
+        await using var app = await StartAsync(verify, [fault]);
+        using var client = Bearer(app, source.UserId);
+        var body = JsonSerializer.Serialize(new { receiptContract = TripLifecycleWire.Contract, sourceA = source.Id });
+        var (path, permit) = await IssueLifecycleAsync(client, "version", source.UserId, [source.Id], body);
+        fault.FailNext = true;
+        using var failed = await SendLifecycleAsync(client, path, permit, body);
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        using var lookup = await SendLifecycleAsync(client, path, permit);
+        Assert.Equal(HttpStatusCode.OK, lookup.StatusCode);
+        Assert.Equal("unobserved", (await lookup.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("state").GetString());
+        Assert.Equal(1, await verify.Trips.CountAsync(row => row.UserId == source.UserId));
+        Assert.Equal(1, await verify.Regions.CountAsync(row => row.UserId == source.UserId));
+        Assert.False(await verify.Set<TripOrigin>().AnyAsync(row => row.SourceTripId == source.Id));
+    }
+
+    /// <summary>A clone keeps its original destination after the public reuse grant is withdrawn.</summary>
+    [PostgresFact]
+    public async Task LifecycleClone_RecoversOriginalCopyAfterSourceBecomesPrivate()
+    {
+        var source = await SeedAsync();
+        var destination = await SeedAsync();
+        await using var verify = fixture.CreateContext();
+        await verify.Trips.Where(t => t.Id == source.Id).ExecuteUpdateAsync(set => set.SetProperty(t => t.ContributionPolicy, "CC0-1.0"));
+        await using var app = await StartAsync(verify);
+        using var client = Bearer(app, destination.UserId);
+        var body = JsonSerializer.Serialize(new { receiptContract = TripLifecycleWire.Contract, sourceTripId = source.Id });
+        var (path, permit) = await IssueLifecycleAsync(client, "clone", destination.UserId, [source.Id], body);
+        using var response = await SendLifecycleAsync(client, path, permit, body);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var receipt = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var result = receipt.GetProperty("result");
+        Assert.Equal("cloned", result.GetProperty("outcome").GetString());
+        var id = result.GetProperty("tripId").GetGuid();
+        Assert.True(await verify.Trips.AnyAsync(t => t.Id == id && t.UserId == destination.UserId && !t.IsPublic));
+        await verify.Trips.Where(t => t.Id == source.Id).ExecuteUpdateAsync(set => set.SetProperty(t => t.IsPublic, false));
+        using var replay = await SendLifecycleAsync(client, path, permit, body);
+        Assert.Equal(receipt.GetRawText(), await replay.Content.ReadAsStringAsync());
+        Assert.Equal(2, await verify.Trips.CountAsync(t => t.UserId == destination.UserId));
+        using var wrong = Bearer(app, source.UserId);
+        using var wrongAccount = await SendLifecycleAsync(wrong, path, permit);
+        Assert.Equal(HttpStatusCode.Conflict, wrongAccount.StatusCode);
+        Assert.DoesNotContain("historicalOutcome", await wrongAccount.Content.ReadAsStringAsync());
+    }
+
     /// <summary>A pre-winner Repeatable Read snapshot must still find the committed receipt.</summary>
     [PostgresFact]
     public async Task LifecycleVersion_AcquiredFenceDoesNotReadStaleSnapshot()
@@ -52,10 +142,11 @@ public sealed partial class TripMetadataConditionalPostgresTests
     {
         var source = await SeedAsync();
         await using var verify = fixture.CreateContext();
-        verify.Regions.AddRange(Enumerable.Range(1, 129).Select(order => new Region
+        var sourceRegions = Enumerable.Range(1, 129).Select(order => new Region
         {
             Id = Guid.NewGuid(), TripId = source.Id, UserId = source.UserId, Name = $"Region {order}", DisplayOrder = order
-        }));
+        }).ToArray();
+        verify.Regions.AddRange(sourceRegions);
         await verify.SaveChangesAsync();
         await using var app = await StartAsync(verify);
         using var client = Bearer(app, source.UserId);
@@ -69,6 +160,7 @@ public sealed partial class TripMetadataConditionalPostgresTests
         var workspace = openedResult.GetProperty("compositionId").GetGuid();
         var origin = openedResult.GetProperty("originId").GetGuid();
         var before = await verify.Trips.AsNoTracking().SingleAsync(t => t.Id == trip);
+        var apply = await CommitPagedApplyAsync(client, verify, source, sourceRegions, trip, workspace);
 
         var finishBody = JsonSerializer.Serialize(new { receiptContract = TripLifecycleWire.Contract, compositionId = workspace });
         var (finishPath, finishPermit) = await IssueLifecycleAsync(client, "compose-finish", source.UserId, [workspace], finishBody);
@@ -86,14 +178,32 @@ public sealed partial class TripMetadataConditionalPostgresTests
 
         using var historical = await SendLifecycleAsync(client, startPath, startPermit);
         Assert.Equal(opened.GetRawText(), await historical.Content.ReadAsStringAsync());
-        await AssertManifestAsync(client, startPath, startPermit, opened.GetProperty("manifest"));
+        await AssertManifestAsync(client, startPath, startPermit, opened.GetProperty("manifest"), 130);
+        using var historicalApply = await SendLifecycleAsync(client, apply.Path, apply.Permit);
+        Assert.Equal(apply.Receipt.GetRawText(), await historicalApply.Content.ReadAsStringAsync());
+        await AssertManifestAsync(client, apply.Path, apply.Permit, apply.Receipt.GetProperty("manifest"), 129);
+    }
+
+    /// <summary>Commits 128 selected decisions and the extra reconciliation of a removed A destination.</summary>
+    private static async Task<(string Path, JsonElement Permit, JsonElement Receipt)> CommitPagedApplyAsync(HttpClient client,
+        ApplicationDbContext db, Trip source, Region[] sourceRegions, Guid destination, Guid workspace)
+    {
+        await db.Regions.Where(region => region.TripId == destination && region.DisplayOrder == 0).ExecuteDeleteAsync();
+        var items = sourceRegions.Take(128).Select(region => new { kind = "region", sourceId = region.Id, decision = "skip" }).ToArray();
+        var body = JsonSerializer.Serialize(new { receiptContract = TripLifecycleWire.Contract, compositionId = workspace, source = "b", items });
+        var (path, permit) = await IssueLifecycleAsync(client, "compose-apply", source.UserId, [workspace], body);
+        using var response = await SendLifecycleAsync(client, path, permit, body);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var receipt = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("applied", receipt.GetProperty("state").GetString());
+        return (path, permit, receipt);
     }
 
     /// <summary>Hashes the received bytes directly and rejects a semantically equivalent alternate serialization.</summary>
-    private static async Task AssertManifestAsync(HttpClient client, string path, JsonElement permit, JsonElement manifest)
+    private static async Task AssertManifestAsync(HttpClient client, string path, JsonElement permit, JsonElement manifest, int rowCount)
     {
         Assert.Equal(2, manifest.GetProperty("pageCount").GetInt32());
-        Assert.Equal(130, manifest.GetProperty("rowCount").GetInt32());
+        Assert.Equal(rowCount, manifest.GetProperty("rowCount").GetInt32());
         var pages = new List<byte[]>();
         foreach (var page in Enumerable.Range(0, 2))
         {
@@ -102,7 +212,7 @@ public sealed partial class TripMetadataConditionalPostgresTests
             Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
             pages.Add(await response.Content.ReadAsByteArrayAsync());
             using var rows = JsonDocument.Parse(pages[^1]);
-            Assert.Equal(page == 0 ? 128 : 2, rows.RootElement.GetArrayLength());
+            Assert.Equal(page == 0 ? 128 : rowCount - 128, rows.RootElement.GetArrayLength());
         }
         var digest = manifest.GetProperty("digest").GetString();
         Assert.Equal(digest, TripLifecyclePages.Digest(pages.ToArray()));

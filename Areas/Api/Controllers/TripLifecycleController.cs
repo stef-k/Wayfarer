@@ -62,14 +62,8 @@ public sealed partial class TripLifecycleController(ApplicationDbContext db, IDb
         if (TripLifecycleWire.ScopeId(RouteData.Values["operationId"]?.ToString()) != operationId)
             throw TripLifecycleWire.Invalid();
         var permit = await operations.VerifyAsync(TripLifecycleWire.ReadProof(Request), operationId, token);
-        if (Request.QueryString.HasValue)
-        {
-            if (kind == PrivateCreate || Request.Query["page"] is not { Count: 1 } query
-                || !int.TryParse(query[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var page)
-                || Request.QueryString.Value != "?page=" + page.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                throw TripLifecycleWire.Invalid();
+        if (TripLifecycleWire.ReadPage(Request) is int page)
             return File(await operations.ReadPageAsync(permit, page, token), "application/json");
-        }
         return Ok((await operations.ObserveAsync(permit, token)).Envelope(permit.Identity));
     }, token);
 

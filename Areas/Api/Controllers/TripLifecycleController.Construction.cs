@@ -1,9 +1,5 @@
-using System.Data;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Wayfarer.Services;
 using Wayfarer.Services.TripMetadataReceipts;
-using Wayfarer.Models;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
@@ -12,6 +8,8 @@ public sealed partial class TripLifecycleController
     private const string VersionKind = "version";
     private const string StartKind = "compose-start";
     private const string FinishKind = "compose-finish";
+    private const string ApplyKind = "compose-apply";
+    private const string CopyKind = "copy";
 
     /// <summary>Issues a Version permit after checking the active caller owns A.</summary>
     [HttpPost("version/operations"), RequestSizeLimit(TripLifecycleWire.ConstructionLimit)]
@@ -41,37 +39,48 @@ public sealed partial class TripLifecycleController
 
     /// <summary>Issues a close permit only for an open comparison with its current owned destination.</summary>
     [HttpPost("compose-finish/operations"), RequestSizeLimit(TripLifecycleWire.ConstructionLimit)]
-    public Task<IActionResult> IssueFinish(CancellationToken token) => WithBearerAsync(FinishKind, async (operations, owner) =>
-    {
-        var body = await TripLifecycleWire.ReadJsonAsync(Request, TripLifecycleWire.ConstructionLimit, token);
-        return Ok(await operations.IssueAsync(body, (scope, ct) => RequireOpenWorkspaceAsync(scope, owner, ct), token));
-    }, token);
+    public Task<IActionResult> IssueFinish(CancellationToken token) => IssueConstructionAsync(FinishKind, token);
 
     /// <summary>Finishes or replays the exact confirmed workspace close under the receipt transaction.</summary>
     [HttpPost("compose-finish/write"), RequestSizeLimit(TripLifecycleWire.ConstructionLimit)]
-    public Task<IActionResult> WriteFinish(CancellationToken token) => WithBearerAsync(FinishKind, async (operations, owner) =>
-    {
-        var permit = await operations.VerifyAsync(TripLifecycleWire.ReadProof(Request), null, token);
-        var body = await TripLifecycleWire.ReadJsonAsync(Request, TripLifecycleWire.ConstructionLimit, token);
-        var input = TripLifecycleWire.ReadObject(body, "receiptContract", "compositionId");
-        if (TripLifecycleWire.ReadString(input, "receiptContract") != TripLifecycleWire.Contract) throw TripLifecycleWire.Invalid();
-        var id = TripLifecycleWire.ScopeId(TripLifecycleWire.ReadString(input, "compositionId"));
-        operations.RequireInput(permit, [id], "json", body);
-        var (evidence, _) = await operations.ExecuteAsync(permit, IsolationLevel.ReadCommitted, ct =>
-            new TripCompositionService(db).FinishProtectedAsync(owner, id, operations.RequireActiveAsync, ct), token);
-        return StatusCode(evidence.LifecycleStatus ?? 200, evidence.Envelope(permit.Identity));
-    }, token);
+    public Task<IActionResult> WriteFinish(CancellationToken token) => WriteConstructionAsync(FinishKind, token);
 
     /// <summary>Recovers the committed Finish after its captured payload has been purged.</summary>
     [HttpGet("compose-finish/operations/{operationId:guid}")]
     public Task<IActionResult> LookupFinish(Guid operationId, CancellationToken token) =>
         LookupBearerAsync(FinishKind, operationId, token);
 
+    /// <summary>Issues a bearer operation for one open comparison.</summary>
+    [HttpPost("compose-apply/operations"), RequestSizeLimit(TripLifecycleWire.ConstructionLimit)]
+    public Task<IActionResult> IssueApply(CancellationToken token) => IssueConstructionAsync(ApplyKind, token);
+
+    /// <summary>Issues a bearer operation for the exact eligible Copy pair.</summary>
+    [HttpPost("copy/operations"), RequestSizeLimit(TripLifecycleWire.ConstructionLimit)]
+    public Task<IActionResult> IssueCopy(CancellationToken token) => IssueConstructionAsync(CopyKind, token);
+
+    /// <summary>Stages one protected comparison action and its persisted mapping changes.</summary>
+    [HttpPost("compose-apply/write"), RequestSizeLimit(TripLifecycleWire.ActionLimit)]
+    public Task<IActionResult> WriteApply(CancellationToken token) => WriteSelectionAsync(ApplyKind, token);
+
+    /// <summary>Stages one protected live Copy and its transient typed outcomes.</summary>
+    [HttpPost("copy/write"), RequestSizeLimit(TripLifecycleWire.ActionLimit)]
+    public Task<IActionResult> WriteCopy(CancellationToken token) => WriteSelectionAsync(CopyKind, token);
+
+    /// <summary>Recovers Apply receipt or page bytes even after Finish.</summary>
+    [HttpGet("compose-apply/operations/{operationId:guid}")]
+    public Task<IActionResult> LookupApply(Guid operationId, CancellationToken token) => LookupBearerAsync(ApplyKind, operationId, token);
+
+    /// <summary>Recovers Copy receipt or page bytes independently of either Trip.</summary>
+    [HttpGet("copy/operations/{operationId:guid}")]
+    public Task<IActionResult> LookupCopy(Guid operationId, CancellationToken token) => LookupBearerAsync(CopyKind, operationId, token);
+
     /// <summary>Uses the currently eligible ordered scope for effect-free issuance.</summary>
     private Task<IActionResult> IssueConstructionAsync(string kind, CancellationToken token) => WithBearerAsync(kind, async (operations, owner) =>
     {
         var body = await TripLifecycleWire.ReadJsonAsync(Request, TripLifecycleWire.ConstructionLimit, token);
-        return Ok(await operations.IssueAsync(body, (scope, ct) => RequireSourcesAsync(scope, owner, kind == StartKind, ct), token));
+        return Ok(await operations.IssueAsync(body, (scope, ct) => kind is ApplyKind or CopyKind
+            ? new TripLifecycleSelectionRoutes(db, HttpContext.RequestServices, owner, kind).EligibleAsync(scope, ct)
+            : TripLifecycleCompositionRoutes.EligibleAsync(db, kind, scope, owner, ct), token));
     }, token);
 
     /// <summary>Uses Retry-safe operation ownership before the version/comparison owner starts its domain work.</summary>
@@ -79,35 +88,13 @@ public sealed partial class TripLifecycleController
     {
         var permit = await operations.VerifyAsync(TripLifecycleWire.ReadProof(Request), null, token);
         var body = await TripLifecycleWire.ReadJsonAsync(Request, TripLifecycleWire.ConstructionLimit, token);
-        var input = TripLifecycleConstruction.Read(body, kind == StartKind);
-        Guid?[] scope = input.SourceB.HasValue ? [input.SourceA, input.SourceB] : [input.SourceA];
+        var (scope, apply, isolation) = TripLifecycleCompositionRoutes.Write(db, kind, body, owner, web: false, operations.RequireActiveAsync);
         operations.RequireInput(permit, scope, "json", body);
-        var (evidence, _) = await operations.ExecuteAsync(permit, IsolationLevel.RepeatableRead, ct =>
-            new TripCompositionService(db).CreateProtectedAsync(owner, input.SourceA, input.SourceB,
-                input.Name, input.ChangeNote, input.KeepPlanning, operations.RequireActiveAsync, false, ct), token);
+        var (evidence, _) = await operations.ExecuteAsync(permit, isolation, apply, token);
         return StatusCode(evidence.LifecycleStatus ?? 200, evidence.Envelope(permit.Identity));
     }, token);
 
-    /// <summary>Checks active ownership of A and an active owned or reusable B.</summary>
-    private async Task RequireSourcesAsync(Guid?[] scope, string owner, bool start, CancellationToken token)
-    {
-        if (scope.Length != (start ? 2 : 1) || scope.Any(id => !id.HasValue)) throw TripLifecycleWire.Invalid();
-        var sourceA = scope[0];
-        var sourceB = start ? scope[1] : null;
-        if (!await db.Trips.AnyAsync(t => t.Id == sourceA && t.UserId == owner && t.User.IsActive, token)
-            || sourceB.HasValue && !await db.Trips.AnyAsync(t => t.Id == sourceB && t.User.IsActive
-                && (t.UserId == owner || t.IsPublic && (t.ContributionPolicy == "CC-BY-4.0" || t.ContributionPolicy == "CC0-1.0")), token))
-            throw new TripMetadataMutationRejected(404, "composition-unavailable", "The requested Trip or composition is unavailable.");
-    }
-
-    /// <summary>Conceals closed, missing or foreign comparison scope at issuance.</summary>
-    private async Task RequireOpenWorkspaceAsync(Guid?[] scope, string owner, CancellationToken token)
-    {
-        if (scope is not [Guid id]) throw TripLifecycleWire.Invalid();
-        var exists = await (from workspace in db.Set<TripComposition>()
-            join trip in db.Trips on workspace.TripId equals trip.Id
-            where workspace.Id == id && workspace.UserId == owner && trip.UserId == owner && workspace.FinishedAt == null
-            select workspace.Id).AnyAsync(token);
-        if (!exists) throw new TripMetadataMutationRejected(404, "composition-unavailable", "The requested Trip or composition is unavailable.");
-    }
+    /// <summary>Runs a frozen action through the existing Serializable owner and post-commit freshness boundary.</summary>
+    private Task<IActionResult> WriteSelectionAsync(string kind, CancellationToken token) => WithBearerAsync(kind, (operations, owner) =>
+        new TripLifecycleSelectionRoutes(db, HttpContext.RequestServices, owner, kind).DispatchAsync(Request, operations, token), token);
 }

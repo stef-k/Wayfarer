@@ -94,7 +94,7 @@ internal sealed partial class NativeImportReviewProtection(IDataProtectionProvid
     }
 
     /// <summary>Validates all explicit choices together before mutating even the detached destination graph.</summary>
-    internal void Apply(Trip current, Trip incoming, string binding, NativeImportApproval? approval)
+    internal IReadOnlyDictionary<string, string> Apply(Trip current, Trip incoming, string binding, NativeImportApproval? approval)
     {
         if (approval == null) throw new NativeImportReviewException("import_review_required");
         if (Read(approval.Token, binding) != ("", "review") || approval.Choices == null)
@@ -125,6 +125,7 @@ internal sealed partial class NativeImportReviewProtection(IDataProtectionProvid
             else if (prior.Target.Planning != null && selected.GetValueOrDefault(key) != "use")
                 item.Target.Planning = prior.Target.Planning;
         }
+        return selected;
     }
 
     private static string Key(string kind, Guid id) => $"{kind}/{id:D}";

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Xml;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wayfarer.Areas.Api.Controllers;
 using Wayfarer.Models;
 using Wayfarer.Services;
 
@@ -23,7 +24,7 @@ public class TripImportController : BaseController
         _svc = svc;
     }
 
-    [HttpPost]
+    [HttpPost, RejectLegacyWebLifecycle]
     [ValidateAntiForgeryToken]
     [Wayfarer.Middleware.UserFileUpload]
     [RequestFormLimits(MultipartBodyLengthLimit = Wayfarer.Parsers.WayfarerKmlParser.MaximumEncodedDocumentBytes)]

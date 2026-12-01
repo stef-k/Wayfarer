@@ -66,6 +66,36 @@ public sealed class TripLifecycleWireTests
         Assert.Equal("sha256:3374478f69dcd4772c5635854789aa527e390727d48a457f86828b140ca7dc4a", TripLifecyclePages.Digest([zero, one]));
     }
 
+    /// <summary>Frames exact multipart bytes, mode presence and transmitted choice order without the MIME boundary.</summary>
+    [Theory]
+    [InlineData("web", null, false, false, "d33370ecac9a9faadbb6e0a0b9ba2583fedd617cc2777c9c03fe606ea0dd06a7")]
+    [InlineData("web", "Auto", false, false, "1435d83619501528123c75bcc265459d19e2b71b3133de00ade46bb1cd63b2a7")]
+    [InlineData("web", "Auto", true, false, "e4731b2adc86f98556a009449e14a217b5adb1cfdf7be33f9bef47b7c2a0db3d")]
+    [InlineData("web", "Upsert", false, false, "c075e0ba42c0bfec1752005dad202cca99e613e430e924cba3df7420407b5ddd")]
+    [InlineData("web", "Upsert", false, true, "0644de8ffc921ad0166ae17081ad224b434f50eb6e735d657490ffece105b4e0")]
+    [InlineData("bearer", "Upsert", false, false, "bb70a403d9e626fa9ea07bc96a4399200976a2c6338aa196d70151f40bb29602")]
+    public async Task Multipart_UsesPublishedFraming(string adapter, string? mode, bool newline, bool reverse, string digest)
+    {
+        const string file = """<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Αθήνα</name></Document></kml>""";
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(TripLifecycleWire.Contract), "receiptContract");
+        if (mode != null) form.Add(new StringContent(mode), "mode");
+        if (mode == "Upsert")
+        {
+            form.Add(new StringContent(Trip), "targetTripId");
+            form.Add(new StringContent("review-A"), "reviewToken");
+            form.Add(new StringContent(reverse ? "choice-C" : "choice-B"), "choices");
+            form.Add(new StringContent(reverse ? "choice-B" : "choice-C"), "choices");
+        }
+        form.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(file + (newline ? "\n" : ""))), "file", "unbound.kml");
+        var context = new DefaultHttpContext();
+        context.Request.ContentType = form.Headers.ContentType!.ToString();
+        context.Request.Body = await form.ReadAsStreamAsync();
+        var frozen = await TripLifecycleMultipart.ReadAsync(context.Request, new FormOptions(), default);
+        Assert.Equal("sha256:" + digest,
+            TripLifecycleWire.Digest("kml-import", adapter, "owner-a", "multipart", [frozen.Target], frozen.Frames));
+    }
+
     /// <summary>Feeds an exact form body to the production wire parser.</summary>
     private static async Task<TripLifecycleForm> ReadFormAsync(string body, string[] fields)
     {

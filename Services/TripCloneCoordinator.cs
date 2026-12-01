@@ -4,6 +4,7 @@ using Npgsql;
 using NetTopologySuite.Geometries;
 using Wayfarer.Models;
 using Wayfarer.Services.LocationProviders;
+using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Util;
 
 namespace Wayfarer.Services;
@@ -36,33 +37,69 @@ public enum TripCloneStatus
 public sealed partial class TripCloneCoordinator(ApplicationDbContext dbContext)
 {
     /// <summary>Clones one eligible public Trip into the destination user's account.</summary>
-    public async Task<TripCloneResult> CloneAsync(
+    public Task<TripCloneResult> CloneAsync(
         Guid sourceTripId,
         string destinationUserId,
         CancellationToken cancellationToken = default,
-        Func<CancellationToken, Task<bool>>? credential = null)
+        Func<CancellationToken, Task<bool>>? credential = null) =>
+        CloneCoreAsync(sourceTripId, destinationUserId, cancellationToken, credential, null);
+
+    /// <summary>Stages a clone in the protected adapter's transaction and returns its committed projection.</summary>
+    internal async Task<TripLifecycleResult> CloneProtectedAsync(Guid source, string owner, bool web,
+        Func<CancellationToken, Task> credential, Action<TripCloneResult>? onCreated, CancellationToken token)
+    {
+        TripLifecycleResult? projection = null;
+        var clone = await CloneCoreAsync(source, owner, token, async ct =>
+        {
+            await credential(ct);
+            return true;
+        }, (before, saved, mappings, omitted) =>
+        {
+            projection = TripLifecycleConstruction.Project(before, saved, null, null, mappings, omitted, false, web);
+        });
+        if (clone.Status == TripCloneStatus.AlreadyOwned && web)
+            return new(false, new { format = 1, outcome = "alreadyOwned", tripId = source, continuation = "edit" });
+        if (clone.Status != TripCloneStatus.Succeeded)
+            throw clone.Status switch
+            {
+                TripCloneStatus.AlreadyOwned => new TripMetadataMutationRejected(400, "clone-already-owned", "You already own the source Trip."),
+                TripCloneStatus.Unauthorized => new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid."),
+                TripCloneStatus.Contention => new TripMetadataMutationRejected(409, "mutation-contention", "The source changed while cloning."),
+                _ => TripMetadataMutationService.MissingTrip()
+            };
+        onCreated?.Invoke(clone);
+        return projection ?? throw new InvalidOperationException("The saved clone has no effect projection.");
+    }
+
+    /// <summary>Shares the established source eligibility, locks, copy and route reconciliation for both adapters.</summary>
+    private async Task<TripCloneResult> CloneCoreAsync(Guid sourceTripId, string destinationUserId,
+        CancellationToken cancellationToken, Func<CancellationToken, Task<bool>>? credential,
+        Action<Trip, Trip, IReadOnlyList<TripCompositionMapping>, bool>? project)
     {
         var sourceOwner = await dbContext.Trips.AsNoTracking().Where(t => t.Id == sourceTripId).Select(t => t.UserId).SingleOrDefaultAsync(cancellationToken);
-        await using var transaction = dbContext.Database.IsRelational()
+        var relational = dbContext.Database.IsRelational();
+        if (project != null && dbContext.Database.CurrentTransaction == null)
+            throw new InvalidOperationException("Protected cloning requires an operation transaction.");
+        await using var transaction = relational && project == null
             ? await dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
             : null;
         var commitStarted = false;
         try
         {
-            if (transaction != null && sourceOwner != null)
+            if (relational && sourceOwner != null)
                 foreach (var owner in new[] { sourceOwner, destinationUserId }.Distinct().Order(StringComparer.Ordinal))
                     await LocationDeletionFence.AcquireAsync(dbContext, owner, cancellationToken);
-            if (transaction != null)
+            if (relational)
                 foreach (var owner in new[] { sourceOwner, destinationUserId }.OfType<string>().Distinct().Order(StringComparer.Ordinal))
                     await dbContext.Users.FromSqlInterpolated($"SELECT * FROM public.\"AspNetUsers\" WHERE \"Id\" = {owner} FOR SHARE")
                         .AsNoTracking().ToListAsync(cancellationToken);
-            if (transaction != null)
+            if (relational)
             {
                 var profiles = await dbContext.Segments.AsNoTracking().Where(s => s.TripId == sourceTripId && s.TransportProfileId != null)
                     .Select(s => s.TransportProfileId!.Value).Distinct().OrderBy(id => id).ToArrayAsync(cancellationToken);
                 await SegmentRouteReconciler.LockProfilesAsync(dbContext, profiles, cancellationToken);
             }
-            if (transaction != null)
+            if (relational)
                 await dbContext.Trips.FromSqlInterpolated($"SELECT * FROM public.\"Trips\" WHERE \"Id\" = {sourceTripId} FOR SHARE")
                     .AsNoTracking().ToListAsync(cancellationToken);
             if (credential != null)
@@ -82,6 +119,8 @@ public sealed partial class TripCloneCoordinator(ApplicationDbContext dbContext)
             if (source == null) return new(TripCloneStatus.NotFound);
             if (!source.IsPublic) return new(TripCloneStatus.NotPublic);
             if (source.UserId == destinationUserId) return new(TripCloneStatus.AlreadyOwned);
+            if (project != null && source.UserId != sourceOwner)
+                return new(TripCloneStatus.Contention);
             if (!TripReusePolicy.GrantsReuse(source)
                 || !await dbContext.Users.AnyAsync(u => u.Id == source.UserId && u.IsActive, cancellationToken)
                 || !await dbContext.Users.AnyAsync(u => u.Id == destinationUserId && u.IsActive, cancellationToken))
@@ -90,10 +129,16 @@ public sealed partial class TripCloneCoordinator(ApplicationDbContext dbContext)
             if (source.Regions.Count(region => region.Name == "Unassigned Places") > 1)
                 throw new InvalidOperationException("Duplicate Unassigned Places Regions require reconciliation.");
 
-            var clone = await ConstructCloneAsync(source, destinationUserId, cancellationToken);
+            var mappings = project == null ? null : new List<TripCompositionMapping>();
+            var clone = await ConstructCloneAsync(source, destinationUserId, cancellationToken, identities: mappings);
             var mediaOmitted = TripCopyMedia.OmitUnqualified(clone);
             TripRichNotes.NormalizeDestination(clone);
             await PersistConstructedAsync(clone, cancellationToken);
+            if (project != null)
+            {
+                var saved = await LoadSourceAsync(clone.Id, cancellationToken) ?? throw TripMetadataOperations.Unavailable();
+                project(source, saved, mappings!, mediaOmitted);
+            }
             commitStarted = true;
             if (transaction != null) await transaction.CommitAsync(cancellationToken);
 

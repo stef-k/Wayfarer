@@ -115,7 +115,7 @@ internal sealed class TripLifecycleOperations(ApplicationDbContext db, TripMetad
             await tx.CommitAsync(token);
             return (evidence, true);
         }
-        catch (TripMetadataMutationRejected rejection) when (!committing && rejection.Status is 400 or 403 or 404 or 409
+        catch (TripMetadataMutationRejected rejection) when (!committing && rejection.Status is 400 or 403 or 404 or 409 or 422
             && rejection.Code != "trip-attempt-mismatch")
         {
             await RollBackAsync(tx, rejection);
@@ -162,7 +162,16 @@ internal sealed class TripLifecycleOperations(ApplicationDbContext db, TripMetad
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(TimeSpan.FromSeconds(3));
-        token = budget.Token;
+        try { return await ReadPageFencedAsync(permit, page, budget.Token); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && budget.IsCancellationRequested)
+        {
+            throw TripMetadataOperations.Unavailable();
+        }
+    }
+
+    /// <summary>Does not query effect bytes until the enclosing receipt and active actor have been confirmed.</summary>
+    private async Task<byte[]> ReadPageFencedAsync(TripMetadataPermit permit, int page, CancellationToken token)
+    {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
         if (!await _store.FenceAsync(subject, permit.Identity.OperationId, wait: false, token))
             throw TripMetadataOperations.Unavailable();

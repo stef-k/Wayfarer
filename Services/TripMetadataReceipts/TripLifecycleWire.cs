@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Net.Http.Headers;
@@ -26,7 +27,7 @@ internal static class TripLifecycleWire
     }
 
     /// <summary>Reads exact bytes while enforcing a limit even for a streamed request with no Content-Length.</summary>
-    internal static async Task<byte[]> ReadBytesAsync(Stream stream, int limit, CancellationToken token)
+    internal static async Task<byte[]> ReadBytesAsync(Stream stream, long limit, CancellationToken token)
     {
         using var buffer = new MemoryStream();
         var chunk = new byte[8192];
@@ -95,6 +96,17 @@ internal static class TripLifecycleWire
         var values = request.Headers[TripMetadataIdentity.ProofHeader];
         return values.Count == 1 && values[0] is { Length: > 0 and <= 4096 } proof && !proof.Contains(',')
             ? proof : throw Invalid();
+    }
+
+    /// <summary>Allows only one canonical zero-based page parameter on effect lookup.</summary>
+    internal static int? ReadPage(HttpRequest request)
+    {
+        if (!request.QueryString.HasValue) return null;
+        if (request.Query["page"] is not { Count: 1 } query
+            || !int.TryParse(query[0], NumberStyles.None, CultureInfo.InvariantCulture, out var page)
+            || request.QueryString.Value != "?page=" + page.ToString(CultureInfo.InvariantCulture))
+            throw Invalid();
+        return page;
     }
 
     /// <summary>Frames the selected transport after the common scope prefix.</summary>

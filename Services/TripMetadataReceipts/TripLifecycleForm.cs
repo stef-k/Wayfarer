@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Net.Http.Headers;
+using Wayfarer.Util;
 
 namespace Wayfarer.Services.TripMetadataReceipts;
 
@@ -19,7 +20,9 @@ internal sealed class TripLifecycleForm(Dictionary<string, List<string>> fields)
             || type.Parameters.Any(p => !p.Name.Equals("charset", StringComparison.OrdinalIgnoreCase))
             || type.Parameters.Count > 1 || type.Charset.HasValue && !type.Charset.Equals("utf-8", StringComparison.OrdinalIgnoreCase))
             throw TripLifecycleWire.Invalid();
-        var data = await TripLifecycleWire.ReadBytesAsync(request.Body, TripLifecycleWire.ActionLimit, token);
+        var maximum = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize
+            ?? UploadRequestPolicy.MaximumRequestBytes;
+        var data = await TripLifecycleWire.ReadBytesAsync(request.Body, maximum, token);
         var fields = Decode(data, limits, names);
         return new(fields);
     }
