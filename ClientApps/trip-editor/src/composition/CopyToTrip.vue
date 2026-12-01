@@ -29,20 +29,26 @@ const preview = ref<CopyPreview | null>(null); const options = ref<EditorOptions
 const map = ref<InstanceType<typeof CompositionMap> | null>(null); const mapStatus = ref('');
 const visible = ref({ a: false, b: true, c: true });
 const loading = ref(false); const error = ref(''); const expanded = ref<string[]>([]);
+const restoredNeedsReview = ref(false);
 let generation = 0; let disposed = false;
 interface Original { kind: string; id: string; value: string; children?: string }
 interface CopyPreview { sourceTripId: string; tripId: string; source: Workspace['sourceB']; current: Workspace['current']; context: string; originals: Original[] }
-const draft = computed(() => state.value.view.block);
-type RetainedCopy = { source: string; destination: string; view: RetainedView };
+type CopyPair = { source: string; destination: string };
+type RetainedCopy = CopyPair & { reviewed?: CopyPair | null; view: RetainedView };
 let restored: RetainedCopy | null = null;
+const draft = computed(() => state.value.view.block);
+/** Selection can change without transferring the authored view to a different preview. */
 const readDraft = () => JSON.stringify({ source: sourceId.value, destination: destinationId.value,
+  reviewed: preview.value ? { source: preview.value.sourceTripId, destination: preview.value.tripId } : restored?.reviewed ?? null,
   view: preview.value ? state.value.view : restored?.view ?? state.value.view });
 const retainedView = useCompositionDraft(props.account, `copy/${props.source}/${props.destination}`, readDraft, serialized => {
-  const draft: RetainedCopy = JSON.parse(serialized);
-  sourceId.value = draft.source; destinationId.value = draft.destination; restored = draft;
+  const saved: RetainedCopy = JSON.parse(serialized);
+  // Keep choices with ambiguous ownership held until the user deliberately replaces the preview.
+  if (saved.reviewed && saved.view.block && saved.view.block.baseline.graph.id !== saved.reviewed.destination) saved.reviewed = null;
+  sourceId.value = saved.source; destinationId.value = saved.destination; restored = saved;
 }, () => { error.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); });
 useCompositionLanguage(
-  () => Boolean(draft.value?.items.length || sourceId.value !== props.source || destinationId.value !== props.destination),
+  () => Boolean(draft.value?.items.length || restored?.view.block?.items.length || sourceId.value !== props.source || destinationId.value !== props.destination),
   () => state.value.pending || state.value.needsInspection
 );
 const editUrl = computed(() => preview.value ? `/User/Trip/Edit/${preview.value.tripId}` : '/User/Trip');
@@ -59,21 +65,29 @@ async function search(owned: boolean): Promise<void> {
     if (owned) destinations.value = values; else sources.value = values;
   } catch (e) { error.value = e instanceof Error ? e.message : tr('Editor.CompositionTripSearchUnavailable', 'Trip search unavailable.'); }
 }
-/** Explicit preview replacement renews source originals; neither refusal nor acknowledgement silently renews them. */
-async function load(): Promise<void> {
-  if (state.value.pending || loading.value || !sourceId.value || !destinationId.value) return;
-  const source = sourceId.value; const destination = destinationId.value; const owner = store;
+/** Restores only the reviewed pair. A deliberate preview may replace it after confirmation. */
+async function load(restoreReview = false): Promise<void> {
+  if (state.value.pending || loading.value) return;
+  const selectedPair = { source: sourceId.value, destination: destinationId.value };
+  const saved = restored;
+  const savedPair = saved?.reviewed;
+  const restoring = Boolean(savedPair && (restoreReview || savedPair.source === selectedPair.source && savedPair.destination === selectedPair.destination));
+  const { source, destination } = (restoring ? savedPair : null) ?? selectedPair;
+  if (!source || !destination) return;
+  const owner = store;
   const same = pairMatches.value;
-  const retained = restored?.source === source && restored.destination === destination ? restored.view : null;
+  const retained = restoring ? saved?.view : null;
+  const isCurrent = () => !disposed && store === owner && (restoring || sourceId.value === source && destinationId.value === destination);
   // Only the explicit review of the submitted pair can retire its inspection requirement.
   if (owner.state.needsInspection && !same) return;
   // Replacement consent belongs to this pair and these choices, including selection and expansion.
   const reviewState = () => JSON.stringify({ view: state.value.view, expanded: expanded.value });
   const confirmed = reviewState();
-  if (draft.value?.items.length && !await confirm({ title: same ? tr('Editor.CompositionReviewCurrentSourceAndDestination', 'Review current source and destination?') : tr('Editor.CompositionChangeTheCopyContext', 'Change the copy context?'),
+  const choicesToReplace = draft.value?.items ?? restored?.view.block?.items;
+  if (!restoring && choicesToReplace?.length && !await confirm({ title: same ? tr('Editor.CompositionReviewCurrentSourceAndDestination', 'Review current source and destination?') : tr('Editor.CompositionChangeTheCopyContext', 'Change the copy context?'),
     message: same ? tr('Editor.CompositionReplaceTheReviewedOriginalsWithCurrent', 'Replace the reviewed originals with current source and destination values. Keep your choices for inspection; review changed values before applying.') : tr('Editor.CompositionClearTheseUnappliedChoicesAndPreview', 'Clear these unapplied choices and preview the selected source and destination?'),
     confirmLabel: tr('Editor.CompositionReviewCurrentValues', 'Review current values'), cancelLabel: tr('Editor.CompositionKeepChoices', 'Keep choices') })) return;
-  if (disposed || store !== owner || sourceId.value !== source || destinationId.value !== destination) return;
+  if (!isCurrent()) return;
   if (!same && reviewState() !== confirmed) {
     error.value = tr('Editor.CompositionCopyChoicesChangedDuringConfirmationThey', 'Copy choices changed during confirmation. They remain in the previous context. Preview again to confirm replacement.');
     return;
@@ -82,7 +96,7 @@ async function load(): Promise<void> {
   loading.value = true; error.value = '';
   try {
     const value = await api.request<CopyPreview>(`/api/trip-compositions/copy-preview?${new URLSearchParams({ sourceTripId: source, destinationTripId: destination })}`);
-    if (disposed || attempt !== generation || sourceId.value !== source || destinationId.value !== destination) return;
+    if (!isCurrent() || attempt !== generation) return;
     if (value.sourceTripId !== source || value.tripId !== destination || !Array.isArray(value.originals) || !value.context)
       throw new Error(tr('Editor.CompositionThePreviewDoesNotMatchThe', 'The preview does not match the selected Trips. Review again.'));
     if (same && draft.value?.items.flatMap(c => [c, ...c.children]).some(c => !find(value.source, c.kind, c.sourceId)))
@@ -92,17 +106,15 @@ async function load(): Promise<void> {
     const next = createCompositionState(props.account, 'copy', tr('Editor.CompositionDestinationTrip2', 'destination Trip'));
     const workspace: Workspace = { compositionId: 'copy', tripId: value.tripId, sourceA: value.source, sourceB: value.source, current: value.current, mappings: [] };
     if (!await next.read(async () => workspace)) throw new Error(next.state.error);
-    if (disposed || store !== owner || attempt !== generation || sourceId.value !== source || destinationId.value !== destination) { next.dispose(); return; }
+    if (!isCurrent() || attempt !== generation) { next.dispose(); return; }
     if (!same && reviewState() !== confirmed) {
       next.dispose();
       throw new Error(tr('Editor.CompositionCopyChoicesChangedWhileThePreview', 'Copy choices changed while the preview loaded. They remain in the previous context. Preview again to confirm replacement.'));
     }
     const review = newReview(workspace, 'b'); review.items = choices; next.state.view.block = review; next.state.view.blockMode = true;
     next.state.view.selection = selection;
-    if (retained) {
-      next.state.view = retained;
-      next.state.needsInspection = !!retained.block?.items.length;
-    }
+    if (retained) next.state.view = retained;
+    restoredNeedsReview.value = !!retained?.block?.items.length;
     restored = null;
     store.dispose(); store = next; state.value = store.state; preview.value = value;
     state.value.status = tr('Editor.CompositionPreviewReadyChooseObjectsDestinationsDependencies', 'Preview ready. Choose objects, destinations, dependencies and selected fields.');
@@ -128,7 +140,7 @@ function expand(key: string, open: boolean): void {
 }
 /** One apply sends reviewed source originals plus the existing composition intent; never retries an unconfirmed copy. */
 async function apply(): Promise<void> {
-  if (!draft.value?.items.length || !preview.value || !state.value.workspace || !pairMatches.value) return;
+  if (!draft.value?.items.length || !preview.value || !state.value.workspace || !pairMatches.value || restoredNeedsReview.value) return;
   const owned = store; const submittedPreview = copy(preview.value); const submittedDraft = draft.value;
   const workspace = state.value.workspace;
   const authored = readDraft();
@@ -174,7 +186,9 @@ async function apply(): Promise<void> {
 onMounted(async () => {
   await retainedView.ready().catch(() => {});
   await Promise.all([search(false), search(true)]);
-  if (sourceId.value && destinationId.value) await load();
+  if (restored?.reviewed) await load(true);
+  // An older row with choices and no reviewed pair awaits explicit replacement consent.
+  else if (!restored?.view.block?.items.length) await load();
 });
 onUnmounted(() => { disposed = true; ++generation; store.dispose(); disposeConfirmDialogHost(); });
 </script>
@@ -188,7 +202,7 @@ onUnmounted(() => { disposed = true; ++generation; store.dispose(); disposeConfi
       <fieldset><legend>{{ tr('Editor.CompositionExistingOwnedDestination', 'Existing owned destination') }}</legend><form @submit.prevent="search(true)"><label class="composition-field">{{ tr('Editor.CompositionFindDestinationTrip', 'Find destination Trip') }}<input v-model="destinationSearch" type="search" maxlength="200" /></label><button>{{ tr('Editor.CompositionSearchDestinations', 'Search destinations') }}</button></form>
         <label class="composition-field">{{ tr('Editor.CompositionDestinationTrip', 'Destination Trip') }}<select v-model="destinationId" :aria-label="tr('Editor.CompositionDestinationTrip', 'Destination Trip')"><option value="">{{ tr('Editor.CompositionSelectDestination', 'Select destination') }}</option><option v-if="destinationId && !destinations.some(x => x.id === destinationId)" :value="destinationId">{{ tr('Editor.CompositionSelectedDestination', 'Selected destination') }}</option><option v-for="item in destinations" :key="item.id" :value="item.id">{{ item.name }}</option></select></label></fieldset>
     </div>
-    <button type="button" :disabled="loading || state.pending || state.needsInspection && !pairMatches || !sourceId || !destinationId" @click="load">{{ loading ? tr('Editor.CompositionLoadingPreview', 'Loading preview…') : preview && pairMatches ? tr('Editor.CompositionRefreshAndReviewCurrentValues', 'Refresh and review current values') : tr('Editor.CompositionPreviewCopyChoices', 'Preview copy choices') }}</button>
+    <button type="button" :disabled="loading || state.pending || state.needsInspection && !pairMatches || !sourceId || !destinationId" @click="load()">{{ loading ? tr('Editor.CompositionLoadingPreview', 'Loading preview…') : preview && pairMatches ? tr('Editor.CompositionRefreshAndReviewCurrentValues', 'Refresh and review current values') : tr('Editor.CompositionPreviewCopyChoices', 'Preview copy choices') }}</button>
     <div aria-live="polite"><p v-if="error || state.error" role="alert">{{ error || state.error }} <a :href="editUrl">{{ tr('Editor.CompositionInspectDestinationTrip', 'Inspect destination Trip') }}</a></p><p>{{ state.status }}</p>
       <p v-if="state.needsInspection" role="status">{{ tr('Editor.CompositionTheSubmittedCopyMayStillFinish', 'The submitted copy may still finish. Review the current values for the original pair before switching language.') }}</p>
       <p v-if="state.pending">{{ tr('Editor.CompositionSavingTheSubmittedChoices', 'Saving the submitted choices…') }}</p><p v-if="preview && !pairMatches">{{ tr('Editor.CompositionTripSelectionChangedPreviewTheSelected', 'Trip selection changed. Preview the selected pair before applying choices.') }}</p></div>
@@ -219,7 +233,7 @@ onUnmounted(() => { disposed = true; ++generation; store.dispose(); disposeConfi
             <p v-for="(credit, index) in preview.source.graph.credits" :key="index">{{ credit.contributor }} · {{ credit.sourceTitle }} · {{ credit.licence }} · {{ credit.notices }} {{ credit.modifications }}</p>
             <p>{{ tr('Editor.CompositionApplicableNoticesAccompanyCopiedContentOr', 'Applicable notices accompany copied content or selected source fields. Existing destination notices stay.') }}</p>
           </details>
-          <button type="button" :disabled="state.pending || state.needsInspection || loading || !pairMatches || !draft.items.length" @click="apply">{{ state.pending ? tr('Editor.CompositionSavingSubmittedCopy', 'Saving submitted copy…') : tr('Editor.CompositionApplyReviewedCopyToDestination', 'Apply reviewed copy to destination') }}</button>
+          <button type="button" :disabled="state.pending || state.needsInspection || restoredNeedsReview || loading || !pairMatches || !draft.items.length" @click="apply">{{ state.pending ? tr('Editor.CompositionSavingSubmittedCopy', 'Saving submitted copy…') : tr('Editor.CompositionApplyReviewedCopyToDestination', 'Apply reviewed copy to destination') }}</button>
         </section>
       </div>
     </template>

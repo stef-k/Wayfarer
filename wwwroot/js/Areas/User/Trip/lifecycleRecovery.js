@@ -75,7 +75,7 @@ async function showOutcome(status, actions, attempt, evidence, current) {
     }
 }
 
-/** Mounts read-only lookup on Save Recovery and optional deliberate retry on writer surfaces. */
+/** Mounts lookup on all recovery surfaces. Delete remains lookup-only even on its writer surface. */
 export function mountLifecycleRecovery(root, filter = () => true) {
     if (!root) return () => {};
     const scope = browserLifecycleScope();
@@ -132,7 +132,7 @@ function recoveryRow(attempt, importRaw, scope, active, readOnly) {
             }
             if (!current()) return;
             await showOutcome(status, actions, attempt, evidence, current);
-            if (!readOnly && evidence.state === 'unobserved' && evidence.futureEffects === true && !attempt.evidence) {
+            if (!readOnly && attempt.permit.kind !== 'trip-delete' && evidence.state === 'unobserved' && evidence.futureEffects === true && !attempt.evidence) {
                 actions.append(button(tr('Editor.LifecycleExactRetry', 'Retry the original submission'), async () => {
                     try {
                         if (!current() || !window.confirm(tr('Editor.LifecycleRetryConfirmation', 'Send the original Trip submission with its earlier choices?'))) return;

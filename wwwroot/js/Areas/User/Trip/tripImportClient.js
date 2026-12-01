@@ -47,6 +47,7 @@ export const createTripImporter = (handlers, { storage, owner = '', scopeCurrent
         cancelled: false, reviewStale: false, message: '', recoverable: false, retryable: false, recoveredTripId: '' };
     let held = null;
     let retryFile = null;
+    let fileOperationId = null;
     const token = () => document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
     const send = (url, init) => handlers.fetchImpl.call(globalThis, url, init);
     const publish = () => handlers.onState?.(state);
@@ -59,6 +60,15 @@ export const createTripImporter = (handlers, { storage, owner = '', scopeCurrent
         else storage.removeItem(holdKey);
         held = raw;
     };
+    /** A historical result can clear mounted input only if that operation submitted it. */
+    const showRecovered = (attempt, tripId) => {
+        state.recoveredTripId = tripId;
+        retryFile = null;
+        if (fileOperationId === attempt.permit.operationId) {
+            state.file = null; state.review = null; state.choices.clear(); fileOperationId = null;
+        }
+        if (!state.file) state.message = tr('Editor.LifecycleRecovered', 'Recovered result for Trip {0}.', tripId);
+    };
     const refreshHold = () => {
         try {
             held = readHold();
@@ -66,11 +76,9 @@ export const createTripImporter = (handlers, { storage, owner = '', scopeCurrent
             state.uncertain = !!held && !attempt?.evidence;
             state.recoverable = state.uncertain && !!attempt;
             state.retryable = false;
-            state.recoveredTripId = attempt?.evidence?.result?.tripId ?? '';
-            if (state.recoveredTripId) {
-                state.message = tr('Editor.LifecycleRecovered', 'Recovered result for Trip {0}.', state.recoveredTripId);
-                state.file = null; state.review = null; state.choices.clear(); retryFile = null;
-            }
+            const tripId = attempt?.evidence?.result?.tripId;
+            if (tripId) showRecovered(attempt, tripId);
+            else state.recoveredTripId = '';
         } catch { state.uncertain = true; }
     };
     refreshHold();
@@ -88,11 +96,8 @@ export const createTripImporter = (handlers, { storage, owner = '', scopeCurrent
         state.uncertain = false; state.recoverable = false; state.retryable = false;
         const result = evidence.result;
         if (!result) { refuse(evidence.code, attempt.input.scope[0] !== null); return; }
-        if (!foreground) {
-            state.recoveredTripId = result.tripId;
-            state.message = tr('Editor.LifecycleRecovered', 'Recovered result for Trip {0}.', result.tripId);
-            state.file = null; state.review = null; state.choices.clear(); retryFile = null;
-        } else if (result.outcome === 'duplicate') handlers.onDuplicate();
+        if (!foreground) showRecovered(attempt, result.tripId);
+        else if (result.outcome === 'duplicate') handlers.onDuplicate();
         else {
             handlers.showNotices?.(Array.isArray(result.notices) ? result.notices.slice(0, 20) : []);
             handlers.onRedirect(`/User/Trip/Edit/${result.tripId}`);
@@ -119,6 +124,7 @@ export const createTripImporter = (handlers, { storage, owner = '', scopeCurrent
             await checkImportScope(owner, attempt, current);
             const marker = JSON.stringify(attempt);
             store(marker);
+            fileOperationId = attempt.permit.operationId;
             raw = marker;
             state.recoverable = true;
             finish(raw, attempt, await writeLifecycle(attempt.permit, attempt.input, token(), send, file), true);
@@ -156,7 +162,7 @@ export const createTripImporter = (handlers, { storage, owner = '', scopeCurrent
         upload: async (file, mode = 'Auto') => {
             if (state.busy || state.uncertain) return;
             state.file = file; state.review = null; state.choices.clear(); state.cancelled = false; state.reviewStale = false;
-            state.recoveredTripId = ''; retryFile = null;
+            state.recoveredTripId = ''; retryFile = null; fileOperationId = null;
             await run(() => runWrite(mode));
         },
         update: () => run(runReview, true),
@@ -174,13 +180,13 @@ export const createTripImporter = (handlers, { storage, owner = '', scopeCurrent
         recover: () => recover(false),
         retry: () => recover(true),
         selectRetryFile: file => { if (!state.busy && state.uncertain) retryFile = file; },
-        refresh: () => { if (!state.busy) { refreshHold(); publish(); } },
+        refresh: () => { if (scopeCurrent()) { refreshHold(); publish(); } },
         /** Explicit confirmation retires local intent only; no server outcome or cancellation is inferred. */
         abandon: confirmed => {
             if (confirmed !== true || !state.uncertain || state.busy) return false;
             try { if (!currentHold(held)) return false; store(null); }
             catch { return false; }
-            state.file = null; state.review = null; state.choices.clear(); retryFile = null;
+            state.file = null; state.review = null; state.choices.clear(); retryFile = null; fileOperationId = null;
             state.uncertain = false; state.cancelled = false; state.reviewStale = false; state.recoverable = false; state.retryable = false;
             state.message = abandonedImport; publish();
             return true;

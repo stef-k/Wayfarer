@@ -155,10 +155,30 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
             compositionId = workspace.Id, tripId = current.Id, status = "inProgress",
             sourceA = JsonSerializer.Deserialize<JsonElement>(workspace.SnapshotA!),
             sourceB = JsonSerializer.Deserialize<JsonElement>(workspace.SnapshotB!),
-            mappings = mappings.Select(m => new { source = m.Source, kind = m.Kind, sourceId = m.SourceId, destinationId = m.DestinationId, decision = m.Decision }).ToArray(),
+            mappings = ProjectMappings(mappings),
             current = TripCompositionSnapshot.Project(current, true)
         };
     }
+
+    /// <summary>Reads the owned open comparison and C from one snapshot without updating any decisions.</summary>
+    public async Task<object> ReadCurrentAsync(string owner, Guid id, CancellationToken token)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        if (!await db.Users.AnyAsync(u => u.Id == owner && u.IsActive, token)) throw Unavailable();
+        var workspace = await OwnedAsync(owner, id, token);
+        if (workspace.FinishedAt != null) throw Closed();
+        var current = await new TripCloneCoordinator(db).LoadSourceAsync(workspace.TripId, token) ?? throw Unavailable();
+        var mappings = JsonSerializer.Deserialize<List<TripCompositionMapping>>(workspace.Mappings!, TripCompositionSnapshot.Json)!;
+        return new
+        {
+            compositionId = workspace.Id, tripId = current.Id, mappings = ProjectMappings(mappings),
+            current = TripCompositionSnapshot.Project(current, true)
+        };
+    }
+
+    /// <summary>Exposes the same mapping fields for both saved C and deliberate comparison review.</summary>
+    private static object[] ProjectMappings(List<TripCompositionMapping> mappings) => mappings
+        .Select(m => new { source = m.Source, kind = m.Kind, sourceId = m.SourceId, destinationId = m.DestinationId, decision = m.Decision }).ToArray();
 
     /// <summary>Closes comparison under a destination row barrier; changes no Trip field or public freshness.</summary>
     public async Task<TripConstructionResult> FinishAsync(string owner, Guid id,

@@ -52,6 +52,10 @@ public sealed class TripCompositionController(ApplicationDbContext db) : Control
     [HttpGet("{id:guid}")]
     public Task<IActionResult> Read(Guid id, CancellationToken token) => Execute(owner => new TripCompositionService(db).ReadAsync(owner, id, token));
 
+    /// <summary>Reads saved C and its comparison status without reconciling mappings or returning captured sources.</summary>
+    [HttpGet("{id:guid}/current")]
+    public Task<IActionResult> ReadCurrent(Guid id, CancellationToken token) => Execute(owner => new TripCompositionService(db).ReadCurrentAsync(owner, id, token));
+
     /// <summary>Returns bounded captured-source suggestions or manual current-C search; never confirms a match.</summary>
     [HttpGet("{id:guid}/candidates")]
     public Task<IActionResult> Candidates(Guid id, string source, string kind, Guid sourceId, string? search, CancellationToken token) => Execute(owner =>

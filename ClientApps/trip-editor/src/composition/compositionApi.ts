@@ -46,6 +46,8 @@ export const compositionApi = (token: string, send: typeof fetch = fetch) => {
   return {
     request,
     read: (id: string) => request<Workspace>(`${root}/${encodeURIComponent(id)}`),
+    /** Acknowledgement reads only saved C and its mappings, without reconciling the comparison. */
+    readCurrent: (id: string) => request<Pick<Workspace, 'compositionId' | 'tripId' | 'current' | 'mappings'>>(`${root}/${encodeURIComponent(id)}/current`),
     list: (a?: string, b?: string) => request<SavedComparison[]>(`${root}?${new URLSearchParams({ ...(a ? { sourceA: a } : {}), ...(b ? { sourceB: b } : {}) })}`),
     sources: (search: string, ownedOnly: boolean) => request<SourceOption[]>(`${root}/sources?${new URLSearchParams({ search, ownedOnly: String(ownedOnly) })}`),
     /** Returns the correlated historical result. Current content is read by the caller separately. */

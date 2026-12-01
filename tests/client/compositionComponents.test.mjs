@@ -7,6 +7,7 @@ import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 import { createSSRApp, createRenderer, nextTick } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { enableWorkspaceLanguage, hasLanguageDraft, isLanguageNavigationHeld } from '../../wwwroot/js/localization/languageNavigation.js';
+import { readLifecycleDraft } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 
 // Compile the actual hierarchy/choice components at the existing in-memory Vue seam.
 const bundle = await build({ stdin: { contents: `export { default as FieldChoices } from './FieldChoices.vue'; export { default as CopyToTrip } from './CopyToTrip.vue'; export { default as CompositionApp } from './CompositionApp.vue'; export { settleConfirmDialog } from '../composables/useConfirmDialog'; export { default as SourceTree } from './SourceTree.vue'; export { default as ChoiceControls } from './ChoiceControls.vue'; export { default as CompositionStart } from './CompositionStart.vue';`,
@@ -224,14 +225,14 @@ function createWorkspaceRenderer() {
 }
 
 // Mount the production workspace/fields/shared Notes at the existing host seam, without a browser environment.
-const withWorkspace = async (action, lightweight = false, component = lightweight ? CopyToTrip : CompositionApp) => {
+const withWorkspace = async (action, lightweight = false, component = lightweight ? CopyToTrip : CompositionApp, reuse = {}) => {
   const prior = Object.fromEntries(['window', 'document', 'localStorage', 'indexedDB', 'fetch', 'compositionNotes', 'captureComposition', 'HTMLElement'].map(k => [k, globalThis[k]]));
-  const captured = {}; const errors = []; const sent = []; const requests = []; let saved = workspace(); let readReply = null; let finishReply = { tripId: ids.C, outcome: 'finished', compositionId: composeId }; let copyReply = null; let previewReply = null;
+  const captured = {}; const errors = []; const sent = []; const requests = []; let saved = workspace(); let readReply = null; let finishReply = { tripId: ids.C, outcome: 'finished', compositionId: composeId }; let copyReply = null; let previewReply = reuse.preview;
   let prepareReply = null; let applyReply = null; let permit;
   globalThis.captureComposition = (name, value) => { captured[name] = value; };
   globalThis.window = { location: { origin: 'https://component.invalid' }, addEventListener() {}, removeEventListener() {}, dispatchEvent() {} };
   globalThis.HTMLElement = class {};
-  const custody = tripCustodyFixture();
+  const custody = reuse.custody ?? tripCustodyFixture();
   globalThis.indexedDB = custody.indexedDB;
   const mountRoot = { isConnected: true, dataset: { accountId: 'owner' } };
   globalThis.document = { activeElement: null, contains: () => false, getElementById: id => id === 'trip-composition-app' ? mountRoot : null };
@@ -239,7 +240,7 @@ const withWorkspace = async (action, lightweight = false, component = lightweigh
   globalThis.fetch = async (url, init) => {
     requests.push(url);
     if (url.includes('/sources?')) return Response.json([]);
-    if (url.includes('/copy-preview?')) return previewReply ? await previewReply() : Response.json({ sourceTripId: ids.B, tripId: ids.C, source: saved.sourceB, current: saved.current, context: 'reviewed', originals: [] });
+    if (url.includes('/copy-preview?')) return previewReply ? await previewReply(url) : Response.json({ sourceTripId: ids.B, tripId: ids.C, source: saved.sourceB, current: saved.current, context: 'reviewed', originals: [] });
     if (url.startsWith('/api/trip-lifecycle/web/')) {
       const kind = url.split('/')[4];
       if (url.endsWith('/operations')) { permit = lifecyclePermit(init.body, kind); return Response.json(permit); }
@@ -257,6 +258,9 @@ const withWorkspace = async (action, lightweight = false, component = lightweigh
     }
     if (url.endsWith('/coordinates/prepare')) return prepareReply ? await prepareReply() : Response.json({ tripId: ids.C, targetId: 'CP', operation: 'coordinates', conditionToken: 'reviewed', affectedSegmentIds: [] });
     if (url === `/api/trip-compositions/${composeId}`) return readReply ? await readReply() : Response.json(saved);
+    if (url === `/api/trip-compositions/${composeId}/current`) return readReply ? await readReply() : Response.json({
+      compositionId: saved.compositionId, tripId: saved.tripId, current: saved.current, mappings: saved.mappings
+    });
     if (url.includes('/candidates')) return Response.json({ candidates: [] });
     if (url.endsWith('/editor')) return Response.json({ tripId: ids.C, options: { iconNames: [], markerColorClasses: [], transportModes: [] } });
     assert.fail(`Unexpected request ${url}`);
@@ -554,6 +558,60 @@ test('changing the destination while copy waits keeps that newer context and nev
   assert.equal(app.draft.value, retained); assert.equal(app.draft.value.items.length, 1);
   assert.match(app.state.value.status, /Earlier action saved.*Newer choices remain unsaved/);
 }, true));
+
+/** Remount after a Copy acknowledgement with the same account's IndexedDB. */
+test('Copy reload preserves the selected pair and restores choices only with their reviewed pair', async () => {
+  const reuse = { custody: tripCustodyFixture() };
+  await withWorkspace(async ({ captured, sent, copyWith, saved }) => {
+    const app = captured.CopyToTrip;
+    app.select({ side: 'b', kind: 'place', id: 'BP' });
+    Object.assign(app.draft.value.items[0], { customName: true, name: 'Old pair only' });
+    const reply = deferred(); const dispatch = deferred();
+    copyWith(() => { dispatch.resolve(); return reply.promise; });
+    const submission = app.apply(); await dispatch.promise;
+    app.destinationId.value = ids.D; await flush();
+    reply.resolve(Response.json({ ...saved, status: 'copied' }));
+    await submission; await flush();
+    assert.equal(sent[0].destinationTripId, ids.C);
+    const row = JSON.parse((await readLifecycleDraft('owner', `copy/${ids.B}/${ids.C}`)).body);
+    assert.equal(row.destination, ids.D);
+    assert.deepEqual(row.reviewed, { source: ids.B, destination: ids.C });
+  }, true, CopyToTrip, reuse);
+  reuse.preview = url => {
+    const destination = new URL(url, 'https://component.invalid').searchParams.get('destinationTripId');
+    return Response.json({ sourceTripId: ids.B, tripId: destination, source: snapshot('B'),
+      current: snapshot(destination === ids.C ? 'C' : 'D'), context: 'preview', originals: [] });
+  };
+  await withWorkspace(async ({ captured, sent }) => {
+    const app = captured.CopyToTrip;
+    assert.equal(app.destinationId.value, ids.D);
+    assert.equal(app.preview.value.tripId, ids.C);
+    assert.equal(app.draft.value.baseline.graph.id, ids.C);
+    assert.equal(app.draft.value.items[0].name, 'Old pair only');
+    await app.apply(); assert.equal(sent.length, 0);
+    const replace = app.load(); settleConfirmDialog(true); await replace;
+    assert.equal(app.preview.value.tripId, ids.D);
+    assert.equal(app.draft.value.items.length, 0);
+  }, true, CopyToTrip, reuse);
+});
+
+/** Simulates a successful Apply followed by a Finish in another tab before the current read. */
+test('Apply acknowledges through the read-only route and hides closed workspace sources while retaining choices',
+  () => withWorkspace(async ({ captured, sent, applyWith, requests, readWith, host }) => {
+    const app = captured.CompositionApp;
+    await app.select({ side: 'b', kind: 'place', id: 'BP' });
+    const choice = app.draft.value.items[0];
+    Object.assign(choice, { customName: true, name: 'Keep my choice after Finish' });
+    applyWith(() => readWith(() => Response.json({ code: 'composition-closed' }, { status: 409 })));
+    await app.apply(); await flush();
+    assert.equal(sent.length, 1);
+    const write = requests.indexOf('/api/trip-lifecycle/web/compose-apply/write');
+    assert.deepEqual(requests.slice(write + 1), [`/api/trip-compositions/${composeId}/current`]);
+    assert.equal(app.state.workspace, null);
+    assert.equal(app.draft.value.items[0].name, 'Keep my choice after Finish');
+    assert.match(textOf(host), /Comparison finished/);
+    assert.doesNotMatch(textOf(host), /B Place|Read-only source/);
+  }));
 
 
 test('explicit same-pair refresh retains newer selection, expansion and local choices while its preview waits', () => withWorkspace(async ({ captured, previewWith, saved }) => {

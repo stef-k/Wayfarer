@@ -144,7 +144,20 @@ async function apply(): Promise<void> {
     const generation = await retainedView.stage(retainedBody);
     await api.write(account, 'compose-apply', [compositionId], { compositionId, ...frozen },
       () => live() && selected(), generation, compositionPlanningScopes(trip, frozen), trip, retainedView.slot, false);
-    const current = await api.read(compositionId);
+    if (!live()) return null;
+    let current;
+    try { current = await api.readCurrent(compositionId); }
+    catch (error) {
+      if (!live()) return null;
+      if (!(error instanceof CompositionError) || error.code !== 'composition-closed' && error.status !== 404) throw error;
+      // The write is confirmed. A closed or missing workspace must stop displaying its captured sources.
+      state.workspace = null;
+      if (error.code === 'composition-closed') {
+        finishedTripId.value = trip; finished.value = true;
+      } else state.error = error.message;
+      return null;
+    }
+    if (!live()) return null;
     ownsSavedDraft = await retainedView.owns(generation).catch(() => false);
     return current;
   }, () => {
@@ -168,6 +181,7 @@ async function apply(): Promise<void> {
       }));
     }
   } });
+  if (finished.value && !disposed) { await nextTick(); completionElement.value?.focus(); }
 }
 /** Blocks keep each list/destination independent; the inspector shows the resulting placement for every item. */
 function addToBlock(): void {
