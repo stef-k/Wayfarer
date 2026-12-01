@@ -171,6 +171,7 @@ public sealed class StableIdentityCryptographyTests
             "Wayfarer.TripEditor.SegmentRoute.v1",
             "Wayfarer.TripEditor.SegmentRouteClear.v1",
             // Transient Trip permits bind the operation to the issuing authority and version.
+            "Wayfarer.TripLifecycle.Permit.v1",
             "Wayfarer.TripMetadata.Permit.v1",
             "Wayfarer.TripMetadata.Permit.v2",
             "Wayfarer.TripPlanning.Permit.v1",

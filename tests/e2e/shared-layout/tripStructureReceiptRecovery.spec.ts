@@ -6,7 +6,7 @@ async function regionCustody(page: Page, tripId: string, id: string) {
   return page.evaluate(({ tripId, id }) => new Promise<{
     name: string | null; originals: Record<string, unknown> | null; generation: number; attempts: number;
   }>((resolve, reject) => {
-    const open = indexedDB.open('wayfarer-trip-metadata', 3);
+    const open = indexedDB.open('wayfarer-trip-metadata');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;

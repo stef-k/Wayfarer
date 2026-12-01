@@ -8,6 +8,7 @@ namespace Wayfarer.Services.TripMetadataReceipts;
 /// <summary>Captures typed allocation, replacement and actual FK effects at the native import owner.</summary>
 internal sealed class TripLifecycleImport(ApplicationDbContext db, bool web)
 {
+    private static readonly string[] ReplacementFields = ["name", "notes", "coverImage", "center", "zoom"];
     private Trip? previous;
     private string formatClass = "generic";
     private IReadOnlyDictionary<string, string> choices = new Dictionary<string, string>();
@@ -93,7 +94,11 @@ internal sealed class TripLifecycleImport(ApplicationDbContext db, bool web)
         var tags = saved.Tags.Select(tag => tag.Id).ToArray();
         rows.Add(new { kind = "tags", addedJoins = tags.Except(priorTags).Order().ToArray(),
             removedJoins = priorTags.Except(tags).Order().ToArray(), createdCatalogue = catalogue.Distinct().Order().ToArray() });
-        if (previous != null) await ProjectLinksAsync(rows, token);
+        if (previous != null)
+        {
+            rows.AddRange(ProjectTripFields(previous, saved));
+            await ProjectLinksAsync(rows, token);
+        }
         var result = new Dictionary<string, object?>
         {
             ["format"] = 1, ["outcome"] = previous == null ? "importCreated" : "importReplaced",
@@ -106,6 +111,18 @@ internal sealed class TripLifecycleImport(ApplicationDbContext db, bool web)
         if (saved.Regions.SingleOrDefault(row => row.Name == "Unassigned Places") is { } fallback)
             result.Add("fallbackRegionId", fallback.Id);
         return new(true, result, rows);
+    }
+
+    /// <summary>Compares locked originals with the persisted replacement, retaining no field content.</summary>
+    private static IEnumerable<object> ProjectTripFields(Trip previous, Trip saved)
+    {
+        foreach (var field in ReplacementFields)
+        {
+            var beforeDigest = TripMetadataResultDigests.For(field, previous);
+            var afterDigest = TripMetadataResultDigests.For(field, saved);
+            if (beforeDigest != afterDigest)
+                yield return new { kind = "tripField", field, beforeDigest, afterDigest };
+        }
     }
 
     /// <summary>Includes physical replacement of members and waypoint associations alongside saved state.</summary>

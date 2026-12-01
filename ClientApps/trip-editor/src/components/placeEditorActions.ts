@@ -1,4 +1,4 @@
-import { saveStructureIntent } from '../recovery/structureMutation';
+import { saveStructureIntent, StructureRefused } from '../recovery/structureMutation';
 import { StaleStructureDraft } from '../recovery/structureCustody';
 import { structureContract } from '../recovery/structureRoutes';
 import { message, plural } from '../../../../wwwroot/js/localization/messages.js';
@@ -194,7 +194,7 @@ export function usePlaceEditorActions(context: any) {
           segmentIds = preview.affectedSegmentIds;
       }
       if (structure) {
-        attemptIntent = JSON.stringify(structure);
+        attemptIntent = crypto.randomUUID();
         owner.structuralHolds.value.push({ targetId: placeId!, regionIds: Object.keys(structure.placeIdsByRegion ?? { [completeRegion(structure)]: [] }), intent: attemptIntent });
       }
       dispatched = true;
@@ -228,7 +228,7 @@ export function usePlaceEditorActions(context: any) {
       context.props.editorSurface.replaceActiveTarget(context.activePlaceTarget.value);
       if (!owner.creationUncertain.value && !owner.structural() && Object.keys(owner.request().changes).length === 0) context.markSaved(result.warnings.map(warning => editorWarningText(warning.code)), 'Place saved');
     } catch (error) {
-      const rejected = error instanceof StaleStructureDraft || error instanceof EditorValidationError || error instanceof EditorLifecycleConfirmationError
+      const rejected = error instanceof StructureRefused || error instanceof StaleStructureDraft || error instanceof EditorValidationError || error instanceof EditorLifecycleConfirmationError
         || error instanceof EditorMutationHttpError && [401, 403, 404, 405, 409, 429].includes(error.status);
       if (rejected) releaseAttempt();
       if (!currentAttempt()) return;
@@ -299,7 +299,7 @@ export function usePlaceEditorActions(context: any) {
         context.markSaved();
       }
     } catch (error) {
-      const rejected = error instanceof EditorValidationError || error instanceof EditorMutationHttpError && [401, 403, 404, 405, 409, 429].includes(error.status);
+      const rejected = error instanceof StructureRefused || error instanceof EditorValidationError || error instanceof EditorMutationHttpError && [401, 403, 404, 405, 409, 429].includes(error.status);
       if (!dispatched || rejected) release();
       if (!current()) return;
       if (dispatched && !rejected) {
@@ -361,7 +361,7 @@ export function usePlaceEditorActions(context: any) {
       }
       if (!currentAttempt()) return;
       request = { ...request, conditionToken: preview.conditionToken, reviewed: true };
-      attemptIntent = JSON.stringify(request);
+      attemptIntent = crypto.randomUUID();
       owner.structuralHolds.value.push({ targetId: regionId, regionIds: [regionId], intent: attemptIntent });
       dispatched = true;
       const result = await orderPlaces(context.props.editorEndpoint, regionId, context.props.antiforgeryToken, request);
@@ -371,7 +371,7 @@ export function usePlaceEditorActions(context: any) {
       context.emit('mutationApplied', result as EditorMutationResult<unknown>);
       context.markSaved();
     } catch (error) {
-      const rejected = error instanceof EditorValidationError || error instanceof EditorMutationHttpError && [401, 403, 404, 405, 409, 429].includes(error.status);
+      const rejected = error instanceof StructureRefused || error instanceof EditorValidationError || error instanceof EditorMutationHttpError && [401, 403, 404, 405, 409, 429].includes(error.status);
       if (rejected || !dispatched) releaseAttempt();
       if (!currentAttempt()) return;
       context.applyError(error, 'Place reorder failed.');

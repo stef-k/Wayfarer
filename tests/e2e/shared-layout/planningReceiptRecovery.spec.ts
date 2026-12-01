@@ -8,7 +8,7 @@ function planningCustody(page: Page, tripId: string) {
     attempts: number; generation: number; original: unknown; desired: { entries?: { label?: string }[] } | null;
   }>((resolve, reject) => {
     const root = document.querySelector<HTMLElement>('#trip-editor-app, #trip-metadata-recovery');
-    const opened = indexedDB.open('wayfarer-trip-metadata', 4);
+    const opened = indexedDB.open('wayfarer-trip-metadata');
     opened.onerror = () => reject(opened.error);
     opened.onsuccess = () => {
       const db = opened.result;
@@ -69,7 +69,7 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
     attempts: 1, original: null, desired: { entries: [{ label: 'Authored C' }] }
   });
   release.resolve();
-  await expect(form.getByRole('alert')).toContainText('Planning save unconfirmed');
+  await expect(form.getByRole('alert').filter({ hasText: 'Planning save unconfirmed' }).first()).toBeVisible();
 
   const writes: string[] = [];
   context.on('request', request => {

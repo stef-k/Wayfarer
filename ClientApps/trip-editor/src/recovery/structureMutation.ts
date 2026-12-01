@@ -2,6 +2,7 @@ import type { EditorMutationResult, EditorTripState } from '../types';
 import { CustodyRefusal, readCustody } from './custody';
 import { issueStructure, KnownUnsentStructure, sendStructure } from './receiptStructure';
 import { object } from './receiptStructureResults';
+import { receiptStatus } from './recoverMetadata';
 import { discardUnsentReview, persistStructure, readStagedStructure, rememberStructure, releaseUnsentStructure, reserveStructure, settleStructure, StaleStructureDraft,
   structureDraftKey, targetRow, type StructureDraftVersion } from './structureCustody';
 import { readStructureOwner, StructureOwnerUnavailable } from './structureOwner';
@@ -26,8 +27,9 @@ function notifyStructureCustody(): void {
 const revisionKey = (scope: { account: string; tripId: string }, route: StructureRoute, localId?: string): string =>
   JSON.stringify([scope.account, scope.tripId, structureDraftKey(route, localId)]);
 
+/** Durable correlated evidence that the submitted attempt cannot execute again. */
 export class StructureRefused extends Error {
-  constructor(readonly code: string) { super('The earlier Trip save was refused. Review current values before saving again.'); }
+  constructor(readonly code: string, readonly state: 'terminalUnapplied' | 'retired') { super(receiptStatus(state)); }
 }
 
 /** Verifies the staged intent, obtains its exact permit, then reserves the final dispatch in one transaction. */
@@ -67,20 +69,22 @@ export async function sendStructureMutation<T>(endpoint: string, token: string, 
   const before = await rememberStructure(scope, attempt, evidence);
   if (!before.structure?.outcomes[attempt.permit.operationId]) throw new CustodyRefusal('held');
 
+  const refusal = evidence.state === 'terminalUnapplied' || evidence.state === 'retired'
+    ? new StructureRefused(String(evidence.code ?? evidence.state), evidence.state) : null;
   let graph: EditorTripState;
   try { graph = await readStructureOwner(endpoint, scope.account, scope.tripId, route.kind.startsWith('segment-')); }
   catch (error) {
     if (error instanceof StructureOwnerUnavailable && current()) window.dispatchEvent(new Event(structureOwnerLost));
-    throw new Error(evidence.state === 'applied' || evidence.state === 'checkedNoOp'
-      ? 'Saved, current details unavailable. Use Check server.' : 'Current Trip details are unavailable. Use Check server.');
+    throw refusal ?? new Error('Saved, current details unavailable. Use Check server.');
   }
   try {
     await settleStructure(before, graph, current);
+  } catch (error) {
+    throw refusal ?? error;
   } finally {
     notifyStructureCustody();
   }
-  if (evidence.state !== 'applied' && evidence.state !== 'checkedNoOp')
-    throw new StructureRefused(String(evidence.code ?? evidence.state));
+  if (refusal) throw refusal;
   const updated = await readCustody(scope.account, scope.tripId);
   if (!current() || updated.structure?.drafts[attempt.key] && updated.structure.drafts[attempt.key].generation > attempt.generation)
     throw new CustodyRefusal('stale');
@@ -199,9 +203,18 @@ export function submitRegionDeletion<T>(endpoint: string, tripId: string, source
   return sendStructureMutation(endpoint, token, route, payload);
 }
 
+/** Pins the retained Region order generation before a deliberate fresh reorder review. */
+export async function regionOrderReview(endpoint: string): Promise<number | undefined> {
+  const scope = dispatchAuthority(endpoint);
+  const route = structureRoute(endpoint, scope.tripId, 'region-order', { type: 'trip', id: scope.tripId });
+  const row = await readCustody(scope.account, scope.tripId);
+  const draft = row.structure?.drafts[structureDraftKey(route)];
+  return draft?.review ? draft.generation : undefined;
+}
+
 /** Queues authored edits for this form, advancing only from a committed stage. */
 export async function saveStructureIntent(endpoint: string, kind: string, target: StructureRoute['target'],
-  payload: object, draftId?: string, formSession?: symbol): Promise<StructureDraftVersion> {
+  payload: object, draftId?: string, formSession?: symbol, reviewedGeneration?: number): Promise<StructureDraftVersion> {
   const scope = dispatchAuthority(endpoint);
   const route = structureRoute(endpoint, scope.tripId, kind, target);
   const revision = revisionKey(scope, route, draftId);
@@ -209,10 +222,10 @@ export async function saveStructureIntent(endpoint: string, kind: string, target
   const intent: StagedIntent = prior && prior.formSession === formSession ? prior : { formSession };
   const ready = prior?.latest?.catch(error => {
     // A storage error can be retried from the last committed generation. A stale form must be reviewed.
-    if (prior === intent && error instanceof StaleStructureDraft) throw error;
+    if (reviewedGeneration === undefined && prior === intent && error instanceof StaleStructureDraft) throw error;
   });
   const staged = Promise.resolve(ready).then(async () => {
-    const { key, generation } = await persistStructure(scope, route, payload, draftId, intent.generation);
+    const { key, generation } = await persistStructure(scope, route, payload, draftId, reviewedGeneration ?? intent.generation, reviewedGeneration !== undefined);
     intent.generation = generation;
     return { key, generation };
   });

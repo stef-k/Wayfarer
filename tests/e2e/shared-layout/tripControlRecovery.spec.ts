@@ -53,7 +53,7 @@ async function dispatch(page: Page, token: string, url: string, method: string, 
 /** Reads the account/Trip record from Chromium's real object store. */
 async function custody(page: Page, subject: string): Promise<Custody> {
   return page.evaluate(({ account, id }) => new Promise((resolve, reject) => {
-    const request = indexedDB.open('wayfarer-trip-metadata', 2);
+    const request = indexedDB.open('wayfarer-trip-metadata');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;

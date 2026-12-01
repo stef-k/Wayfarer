@@ -31,20 +31,26 @@ Start with a Region, add two Places, then connect them with a Segment. Add more
 detail as you need it. An Area in a Trip is planning content; it does not have the
 privacy effect of a Timeline Hidden Area.
 
-Trip settings saves retain your draft if another device changed an edited field.
-The save error stays visible; unrelated settings can change independently. Copy
-any notes or other edits you want to keep before reloading to review current
-values. **Cancel / Reset** discards the draft and adopts the values currently
-shown by the editor. Saving again still checks the original values; it does not
-force an overwrite. Older applications and already-open older editor tabs do not
-provide this protection.
+Trip Settings retains your draft and its original values in this browser if
+another device changes an edited field. Use **Recover Trip save** to check the
+result and compare your draft with current settings. If a field changed,
+explicitly adopt the current comparison for that field before saving again.
+Unrelated settings can still be saved independently. Use **Cancel / Reset**
+to discard your local changes and return to the values shown by the editor.
 
 ## Check an unconfirmed Trip submission
 
-Open **Save Recovery** from the signed-in menu and select **Check saved result**.
-Use the same account and browser that submitted the action. You can check the
-result after your role changes. If you still have access to the saved Trip,
-choose **Edit Trip** to open it. Your newer drafts stay available for review.
+For Trip creation, deletion, cloning, versioning, comparison, copying or KML
+import, open **Save Recovery** from the signed-in menu and select **Check saved
+result**. Use the same account and browser that submitted the action. You can
+check the result after your role changes. If you still have access to the saved
+Trip, choose **Edit Trip** to open it. Your newer drafts stay available for review.
+
+For Trip Settings, Region, Place, Area, Segment or Planning saves, open
+**Recover Trip saves and drafts** in **My Trips** or use the recovery controls in
+the Trip Editor. Select **Check server** for structure or Planning, or
+**Recover Trip save** for Trip Settings. When asked, review the current values
+and explicitly accept a new comparison before saving again.
 
 For an unconfirmed KML import, keep the original browser tab open through recovery.
 You can check the result after reloading the tab without selecting the file. To
@@ -111,16 +117,17 @@ A conflict retains your draft and its original comparison. **Review current
 comparison** explicitly adopts a fresh comparison while retaining your draft;
 saving then replaces that object's complete planning, including all entries.
 
-If a save cannot be confirmed, your draft stays in the open workspace and further
-planning saves pause. Opening another editor or docking retains that draft. A page
-reload or leaving loses these in-memory drafts and does not undo the earlier
-request; inspecting equal saved values does not confirm its outcome. If a target
-is deleted, its affected Planning draft remains available in an editor for copying
-and **Discard this Planning draft**. Discard requires confirmation and affects
-only that draft. If an earlier save succeeds after deletion, recovery still needs
-that explicit discard: the earlier save succeeded, but the target remains deleted.
-Exit protection stays active until recovery is resolved. Pending/unconfirmed
-attempts cannot be discarded this way.
+If a save cannot be confirmed, Wayfarer retains the attempt, draft and original
+comparison in this browser for the same account. You can switch editors, reload,
+or return through **My Trips**. Use **Check server** in Planning recovery to check
+the earlier result and load current values. Overlapping saves stay paused while
+the outcome is unconfirmed. When the current values differ, explicitly review
+and adopt the new comparison before saving again.
+
+If the target was deleted, use the retained draft to copy your Planning entries.
+**Discard this Planning draft** requires confirmation and affects only that draft.
+Pending attempts stay held until there is a known outcome. Exit protection stays
+active while the editor has unresolved work.
 
 Planning stays private even on public Trips and does not appear on public URLs,
 downloads or another user's copy. Dates written into ordinary Notes keep the
@@ -286,10 +293,11 @@ can leave that estimate unavailable. **Manual** lets you enter a duration, inclu
 zero; it remains your choice when the route or profile changes until you explicitly
 select automatic estimation again. Provider travel-time estimates and planning
 estimates are guidance rather than a promised arrival time.
-Manual intent also survives generating a new provider route. If you switch a
-saved provider route from Manual back to Automatic, regenerate its routed path
-to obtain a fresh provider duration; Wayfarer does not keep a competing hidden
-automatic estimate behind your Manual value.
+Manual intent also survives generating a new provider route. For a saved provider
+route with a qualified estimate for its current route and transport profile,
+**Use automatic estimate** restores that saved provider duration without contacting
+the provider. If the editor reports that the original Automatic estimate is
+unavailable, generate and save a new provider route to obtain one.
 
 ## Record and review visits
 
@@ -351,20 +359,16 @@ be copied by signed-in users and be retained in exported or downloaded files.
 when you also want visitors to see your visits and journey progress. Public
 Timeline delays and Hidden Areas do not protect this Trip content or progress.
 
-If Trip Settings reports **Sharing change not confirmed**, the earlier change
-may have saved or may still finish. Your latest sharing choice is retained in
-the open editor, including a disable chosen during or after the failed save.
-Saving settings is paused to avoid repeating the uncertain change. Closing and
-reopening Trip Settings keeps this hold; it does not confirm the server outcome.
+If Trip Settings reports **Sharing change not confirmed**, use **Recover Trip
+save** in the Editor or **Recover Trip saves and drafts** on **My Trips**. The
+browser retains the earlier attempt, its originals, and your latest sharing
+choice for the same account across reloads. That includes a disable chosen
+during or after the unconfirmed save. Conflicting writes stay paused while the
+outcome is unconfirmed. Recovery checks the earlier result, then loads current
+settings for review. Explicitly adopt a fresh comparison if prompted and save
+any newer sharing choice in a separate action.
 
-Keep the editor open to retain your choice, or choose **Leave without saving**
-and review its warning. Leaving or reloading loses the retained choice and other
-unsaved edits without undoing the earlier request. It is not a successful save
-or recovery. A refreshed value, even one matching your choice, cannot prove that
-the earlier request has finished. This editor cannot safely complete an uncertain
-sharing change automatically. After an acknowledged successful save, a newer
-sharing choice remains unsaved and can be saved explicitly in the usual way.
-Switching away from Trip Settings cancels its pending **Save & Exit** navigation,
+Switching away from Trip Settings cancels its pending **Save & Exit** navigation
 so a later successful reply cannot discard a newer editor draft. Any save-triggered
 exit also checks the current unsaved drafts before leaving.
 

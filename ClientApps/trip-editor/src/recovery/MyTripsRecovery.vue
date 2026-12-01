@@ -29,7 +29,15 @@ async function refresh(): Promise<void> {
     const rows = await listCustody(account);
     if (!mounted || account !== props.account) return;
     const displayed = new Map(entries.value.map(entry => [entry.row.tripId, entry]));
-    entries.value = rows.map(row => ({ current: null, ...displayed.get(row.tripId), row }));
+    entries.value = rows.map(row => {
+      const prior = displayed.get(row.tripId);
+      // The owner values are only a comparison for the generation that was checked.
+      if (prior && prior.row.generation > row.generation) return prior;
+      if (prior?.row.generation === row.generation && prior.row.attempts.length === row.attempts.length &&
+          row.attempts.every((attempt, index) => attempt.permit.operationId === prior.row.attempts[index].permit.operationId) &&
+          JSON.stringify(prior.row.review) === JSON.stringify(row.review)) return { ...prior, row };
+      return { row, current: null, settled: prior?.settled };
+    });
     const prefix = legacyRegionHoldKey(account, '');
     legacyTrips.value = Object.keys(localStorage).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length))
       .filter(id => isId(id) && !entries.value.some(entry => entry.row.tripId === id));
@@ -46,28 +54,32 @@ onUnmounted(() => {
 });
 watch(() => props.account, () => {
   entries.value = [];
+  busy.value = '';
   legacyTrips.value = [];
   void refresh();
 }, { flush: 'sync' });
 
 /** Fetches one historical attempt and current owner values without opening its graph. */
 async function recover(tripId: string): Promise<void> {
+  const account = props.account;
   busy.value = tripId;
   error.value = '';
   try {
-    const result = await recoverMetadata(props.account, tripId, endpoint(tripId));
-    entries.value = entries.value.map(entry => entry.row.tripId === tripId ? result : entry);
+    const result = await recoverMetadata(account, tripId, endpoint(tripId));
+    if (!mounted || account !== props.account) return;
+    entries.value = entries.value.map(entry =>
+      entry.row.tripId === tripId && entry.row.generation <= result.row.generation ? result : entry);
     if (!result.current && (knownHistory(result.row).length || !heldFields(result.row).length && Object.keys(result.row.fields).length))
       error.value = custodyMessage('owner');
     else if (heldFields(result.row).length) error.value = custodyMessage('held');
-  } catch { error.value = custodyMessage('storage'); }
-  finally { busy.value = ''; }
+  } catch { if (mounted && account === props.account) error.value = custodyMessage('storage'); }
+  finally { if (account === props.account) busy.value = ''; }
 }
 
 /** Changes only the explicitly reviewed local base and preserves the saved draft generation on stale interactions. */
 async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
   const value = entry.row.fields[field];
-  if (!value || !entry.current) return;
+  if (!value || !entry.current || !entries.value.includes(entry)) return;
   try {
     const row = await adoptBases(entry.row, { [field]: adoptedDraft(field, value, entry.current) });
     entries.value = entries.value.map(prior => prior === entry ? { ...entry, row } : prior);

@@ -4880,7 +4880,7 @@
     <value>Το αποτέλεσμα του προηγούμενου προγραμματισμού είναι άγνωστο. Το αποσυρμένο αίτημα δεν μπορεί πλέον να αλλάξει τον αποθηκευμένο προγραμματισμό.</value>
   </data>
   <data name="Editor.LifecycleRecovery" xml:space="preserve"><value>Ανάκτηση αποθηκεύσεων</value></data>
-  <data name="Editor.LifecycleRecoveryDescription" xml:space="preserve"><value>Ελέγξτε το αποτέλεσμα προηγούμενων υποβολών ταξιδιού από αυτό το πρόγραμμα περιήγησης.</value></data>
+  <data name="Editor.LifecycleRecoveryDescription" xml:space="preserve"><value>Ελέγξτε προηγούμενες υποβολές δημιουργίας, διαγραφής, κλωνοποίησης, σύγκρισης, αντιγραφής και εισαγωγής KML από αυτό το πρόγραμμα περιήγησης. Για πρόχειρα ρυθμίσεων, δομής ή σχεδιασμού, ανοίξτε τα Ταξίδια μου ή τον Επεξεργαστή ταξιδιού.</value></data>
   <data name="Editor.LifecycleOriginalFile" xml:space="preserve"><value>Αρχικό αρχείο KML</value></data>
   <data name="Editor.LifecycleDraftChanged" xml:space="preserve"><value>Οι επιλογές σας άλλαξαν πριν από την αποστολή. Ελέγξτε και υποβάλετέ τις ξανά.</value></data>
   <data name="Editor.LifecycleSessionUnavailable" xml:space="preserve"><value>Συνδεθείτε ξανά με πρόσβαση σε αυτή την ενέργεια. Οι επιλογές σας διατηρούνται.</value></data>

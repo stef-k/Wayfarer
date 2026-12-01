@@ -26,7 +26,7 @@ public sealed partial class NativePlanningPostgresTests
 {
     private const string ImportPath = "/api/trip-lifecycle/bearer/kml-import";
 
-    /// <summary>Same-ID replacement records old links and reinserted waypoints, and replays its exact effects.</summary>
+    /// <summary>Same-ID replacement replays its scalar and association effects after a later independent edit.</summary>
     [PostgresFact]
     public async Task LifecycleImport_LostReplyRecoversPhysicalReplacementAndRefusesChangedBytes()
     {
@@ -45,6 +45,12 @@ public sealed partial class NativePlanningPostgresTests
         verify.PlaceVisitCandidates.Add(new PlaceVisitCandidate { Id = Guid.NewGuid(), UserId = trip.UserId, PlaceId = place.Id });
         verify.ApiTokens.Add(new ApiToken { UserId = trip.UserId, User = null!, Name = "native import", TokenHash = ApiTokenService.HashToken(trip.UserId) });
         await verify.SaveChangesAsync();
+        incoming.Name = "Imported scalar name";
+        incoming.Notes = "<p>Private imported receipt sentinel</p>";
+        incoming.CoverImageUrl = "https://example.test/import-cover.jpg";
+        incoming.CenterLat = 37.987654321;
+        incoming.CenterLon = 23.765432198;
+        incoming.Zoom = 12;
         incoming.Planning = new(1, [new(Guid.NewGuid(), new("at", new("date", "2028-02-29")), "Replacement")]);
         var bytes = Encoding.UTF8.GetBytes(TripWayfarerKmlExporter.BuildKml(incoming, true));
 
@@ -80,9 +86,19 @@ public sealed partial class NativePlanningPostgresTests
         using var lost = await SendImportAsync(client, permit, Multipart(bytes, trip.Id, approval));
         Assert.Equal(HttpStatusCode.InternalServerError, lost.StatusCode);
         Assert.Equal(200, writerStatus);
+        var replaced = await verify.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
+        using var edit = await client.PatchAsJsonAsync($"/api/trips/{trip.Id}/conditional", new
+        {
+            expected = new { name = replaced.Name, notesHtml = replaced.Notes },
+            changes = new { name = "Independent owner edit", notesHtml = "<p>Later Notes</p>" }
+        });
+        Assert.True(edit.StatusCode == HttpStatusCode.OK, await edit.Content.ReadAsStringAsync());
+        var laterFreshness = await verify.Trips.AsNoTracking().Where(t => t.Id == trip.Id).Select(t => t.UpdatedAt).SingleAsync();
+        Assert.True(laterFreshness > replaced.UpdatedAt);
         using var lookup = await SendImportAsync(client, permit);
         Assert.Equal(HttpStatusCode.OK, lookup.StatusCode);
         var saved = await lookup.Content.ReadFromJsonAsync<JsonElement>();
+        AssertScalarReplacement(saved, trip, replaced);
         await AssertReplacementAsync(verify, saved, trip.Id, place.Id, visit.Id, incoming.Planning);
         await AssertWaypointReplacementAsync(verify, saved, fallback.Id, deletedVia, []);
         await AssertWaypointReplacementAsync(verify, saved, custom.Id, reinsertedVia, [reinsertedVia]);
@@ -94,7 +110,12 @@ public sealed partial class NativePlanningPostgresTests
         Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", replacement);
         using var replay = await SendImportAsync(client, permit, Multipart(bytes, trip.Id, approval));
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal(saved.GetRawText(), await replay.Content.ReadAsStringAsync());
+        var current = await verify.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
+        Assert.Equal("Independent owner edit", current.Name);
+        Assert.Equal("<p>Later Notes</p>", current.Notes);
+        Assert.Equal(laterFreshness, current.UpdatedAt);
         using var altered = await SendImportAsync(client, permit, Multipart([.. bytes, (byte)'\n'], trip.Id, approval));
         Assert.Equal(HttpStatusCode.Conflict, altered.StatusCode);
         Assert.Equal("trip-attempt-digest-mismatch", (await altered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
@@ -102,6 +123,28 @@ public sealed partial class NativePlanningPostgresTests
         using var changedOrder = await SendImportAsync(client, permit, Multipart(bytes, trip.Id, reversed));
         Assert.Equal(HttpStatusCode.Conflict, changedOrder.StatusCode);
         Assert.Equal("trip-attempt-digest-mismatch", (await changedOrder.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+    }
+
+    /// <summary>Checks canonical values from the import commit and their bounded representation.</summary>
+    private static void AssertScalarReplacement(JsonElement evidence, Trip before, Trip imported)
+    {
+        Assert.Equal("Imported scalar name", imported.Name);
+        Assert.Equal("<p>Private imported receipt sentinel</p>", imported.Notes);
+        Assert.Equal("https://example.test/import-cover.jpg", imported.CoverImageUrl);
+        Assert.Equal(37.987654321, imported.CenterLat);
+        Assert.Equal(23.765432198, imported.CenterLon);
+        Assert.Equal(12, imported.Zoom);
+        var rows = evidence.GetProperty("result").GetProperty("effects").EnumerateArray()
+            .Where(row => row.GetProperty("kind").GetString() == "tripField").ToArray();
+        string[] fields = ["name", "notes", "coverImage", "center", "zoom"];
+        Assert.Equal(fields, rows.Select(row => row.GetProperty("field").GetString()));
+        foreach (var (field, row) in fields.Zip(rows))
+        {
+            Assert.Equal(TripMetadataResultDigests.For(field, before), row.GetProperty("beforeDigest").GetString());
+            Assert.Equal(TripMetadataResultDigests.For(field, imported), row.GetProperty("afterDigest").GetString());
+        }
+        Assert.DoesNotContain("Private imported receipt sentinel", evidence.GetRawText());
+        Assert.DoesNotContain("<kml", evidence.GetRawText());
     }
 
     /// <summary>Confirms physical deletion and insertion evidence independently of the final same-ID route.</summary>

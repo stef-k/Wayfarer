@@ -54,6 +54,15 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         Api.Backfill.Apply Api.Backfill.Clear Api.ExternalRouteProposals.Generate Api.Groups.Create
         Api.Groups.ToggleOrgPeerVisibility Api.Groups.SetMemberOrgPeerVisibilityAccess Api.Groups.Leave Api.Groups.RemoveMember
         Api.Invitations.Create Api.Invitations.Accept Api.Invitations.Decline Api.Location.BulkDelete
+        Api.TripLifecycleWeb.IssueCreate Api.TripLifecycleWeb.WriteCreate
+        Api.TripLifecycleWeb.IssueDelete Api.TripLifecycleWeb.WriteDelete
+        Api.TripLifecycleWeb.IssueClone Api.TripLifecycleWeb.WriteClone
+        Api.TripLifecycleWeb.IssueVersion Api.TripLifecycleWeb.WriteVersion
+        Api.TripLifecycleWeb.IssueStart Api.TripLifecycleWeb.WriteStart
+        Api.TripLifecycleWeb.IssueApply Api.TripLifecycleWeb.WriteApply
+        Api.TripLifecycleWeb.IssueCopy Api.TripLifecycleWeb.WriteCopy
+        Api.TripLifecycleWeb.IssueFinish Api.TripLifecycleWeb.WriteFinish
+        Api.TripLifecycleWeb.IssueImport Api.TripLifecycleWeb.WriteImport
         Api.TripComposition.Version Api.TripComposition.Start Api.TripComposition.Finish Api.TripComposition.Apply Api.TripComposition.Copy
         Api.TripEditor.PrepareCompositionCoordinates
         Api.TripEditor.CreateArea Api.TripEditor.UpdateArea Api.TripEditor.UpdateAreaGeometry Api.TripEditor.DeleteArea
@@ -103,6 +112,14 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         Api.Trips.DeletePlace Api.Trips.CreateConditionalRegion Api.Trips.UpdateTrip Api.Trips.UpdateSegmentNotes
         Api.Trips.RejectUnconditionalRegionCreation Api.Trips.RejectUnconditionalPlaceCreation
         Api.Trips.UpdateRegion Api.Trips.UpdateArea Api.Trips.DeleteRegion Api.Trips.CloneTrip
+        Api.TripLifecycle.IssuePrivateCreate Api.TripLifecycle.WritePrivateCreate
+        Api.TripLifecycle.IssueClone Api.TripLifecycle.WriteClone
+        Api.TripLifecycle.IssueVersion Api.TripLifecycle.WriteVersion
+        Api.TripLifecycle.IssueStart Api.TripLifecycle.WriteStart
+        Api.TripLifecycle.IssueApply Api.TripLifecycle.WriteApply
+        Api.TripLifecycle.IssueCopy Api.TripLifecycle.WriteCopy
+        Api.TripLifecycle.IssueFinish Api.TripLifecycle.WriteFinish
+        Api.TripLifecycle.IssueImport Api.TripLifecycle.WriteImport
         Api.Trips.CreateVersion Api.Trips.StartComposition Api.Trips.FinishComposition Api.Trips.ApplyComposition Api.Trips.CopyToExisting Api.Trips.ImportNative Api.Trips.ReviewNative
         Api.Trips.PreviewRegionDeletion Api.Trips.ConfirmRegionDeletion
         Api.Trips.PreviewPlaceDeletion Api.Trips.ConfirmPlaceDeletion
