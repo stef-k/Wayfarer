@@ -146,7 +146,8 @@ public sealed partial class NativePlanningPostgresTests
         // A trusted Planning-only proxy still cannot admit the protected lifecycle writer.
         web.DefaultRequestHeaders.Remove("X-Wayfarer-Verified-Trip-Ingress");
         web.DefaultRequestHeaders.Add("X-Wayfarer-Verified-Trip-Ingress", "5");
-        var digest = await MultipartDigestAsync(webInput, user.Id, "web");
+        using var floorFiveInput = Multipart(file, null, null, protectedInput: true);
+        var digest = await MultipartDigestAsync(floorFiveInput, user.Id, "web");
         using var upgrade = await web.PostAsJsonAsync(webPath + "/operations",
             new { contract = TripLifecycleWire.Contract, scope = new Guid?[] { null }, requestDigest = digest });
         Assert.Equal(HttpStatusCode.Conflict, upgrade.StatusCode);
