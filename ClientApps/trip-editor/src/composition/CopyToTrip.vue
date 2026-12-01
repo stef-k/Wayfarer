@@ -34,17 +34,18 @@ let generation = 0; let disposed = false;
 interface Original { kind: string; id: string; value: string; children?: string }
 interface CopyPreview { sourceTripId: string; tripId: string; source: Workspace['sourceB']; current: Workspace['current']; context: string; originals: Original[] }
 type CopyPair = { source: string; destination: string };
-type RetainedCopy = CopyPair & { reviewed?: CopyPair | null; view: RetainedView };
+type RetainedCopy = CopyPair & { reviewed: CopyPair | null; view: RetainedView };
 let restored: RetainedCopy | null = null;
 const draft = computed(() => state.value.view.block);
 /** Selection can change without transferring the authored view to a different preview. */
 const readDraft = () => JSON.stringify({ source: sourceId.value, destination: destinationId.value,
   reviewed: preview.value ? { source: preview.value.sourceTripId, destination: preview.value.tripId } : restored?.reviewed ?? null,
-  view: preview.value ? state.value.view : restored?.view ?? state.value.view });
+  view: preview.value ? state.value.view : restored?.view ?? state.value.view } satisfies RetainedCopy);
 const retainedView = useCompositionDraft(props.account, `copy/${props.source}/${props.destination}`, readDraft, serialized => {
   const saved: RetainedCopy = JSON.parse(serialized);
-  // Keep choices with ambiguous ownership held until the user deliberately replaces the preview.
-  if (saved.reviewed && saved.view.block && saved.view.block.baseline.graph.id !== saved.reviewed.destination) saved.reviewed = null;
+  // Reject unsupported rows and keep authored choices bound to their reviewed destination.
+  if (saved.reviewed === undefined || saved.view.block && saved.view.block.baseline.graph.id !== saved.reviewed?.destination)
+    throw new Error('Invalid retained Copy draft.');
   sourceId.value = saved.source; destinationId.value = saved.destination; restored = saved;
 }, () => { error.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); });
 const { hydrated } = retainedView;
@@ -69,12 +70,12 @@ async function search(owned: boolean): Promise<void> {
   } catch (e) { error.value = e instanceof Error ? e.message : tr('Editor.CompositionTripSearchUnavailable', 'Trip search unavailable.'); }
 }
 /** Restores the reviewed pair or previews the selected pair after any required consent. */
-async function load(mode: 'manual' | 'initial' | 'restore' = 'manual'): Promise<void> {
+async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
   if (!hydrated.value || mode === 'manual' && !startupComplete.value || state.value.pending || loading.value) return;
   const selectedPair = { source: sourceId.value, destination: destinationId.value };
   const saved = restored;
   const savedPair = saved?.reviewed;
-  const restoring = Boolean(savedPair && (mode === 'restore' || savedPair.source === selectedPair.source && savedPair.destination === selectedPair.destination));
+  const restoring = Boolean(savedPair && (mode === 'startup' || savedPair.source === selectedPair.source && savedPair.destination === selectedPair.destination));
   const { source, destination } = (restoring ? savedPair : null) ?? selectedPair;
   if (!source || !destination) return;
   const owner = store;
@@ -193,9 +194,7 @@ onMounted(async () => {
   // Catalogue responses populate selectors independently of the initial preview decision.
   void search(false);
   void search(true);
-  if (restored?.reviewed) await load('restore');
-  // An older row with choices and no reviewed pair awaits explicit replacement consent.
-  else if (!restored?.view.block?.items.length) await load('initial');
+  await load('startup');
   startupComplete.value = true;
 });
 onUnmounted(() => { disposed = true; ++generation; store.dispose(); disposeConfirmDialogHost(); });
