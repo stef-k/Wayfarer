@@ -13,9 +13,9 @@ internal static class ApiLocationCreation
     internal static async Task<(Location Location, bool Created)> PersistAsync(ApplicationDbContext db, ReverseGeocodingService reverse,
         Location location, CancellationToken cancellationToken, bool enrich = true)
     {
+        Prepare(location);
         if (location.IdempotencyKey is not { } key)
         {
-            Prepare(location);
             var legacyResult = await reverse.EnrichAsync(location.UserId, location.Coordinates.Y, location.Coordinates.X,
                 ReverseGeocodingIntent.LocationCreate, cancellationToken);
             legacyResult.ApplyTo(location, DateTimeOffset.UtcNow);
@@ -45,10 +45,9 @@ internal static class ApiLocationCreation
             row => row.UserId == owner && row.IdempotencyKey == key, token);
     }
 
-    /// <summary>Inserts a classified new key under the caller's account fence and transaction.</summary>
+    /// <summary>Inserts a prepared, classified new key under the caller's account fence and transaction.</summary>
     internal static Task InsertKeyedAsync(ApplicationDbContext db, Location location, CancellationToken token, bool enrich = true)
     {
-        Prepare(location);
         location.OriginalCreateAddressToken = enrich ? Guid.NewGuid() : null;
         db.Locations.Add(location);
         return db.SaveChangesAsync(token);
@@ -63,7 +62,7 @@ internal static class ApiLocationCreation
     }
 
     /// <summary>Applies the shared canonical content and clock precision before insertion.</summary>
-    private static void Prepare(Location location)
+    internal static void Prepare(Location location)
     {
         location.Notes = Wayfarer.Util.RichNotes.Normalize(location.Notes);
         location.LocationType = string.IsNullOrEmpty(location.LocationType) ? null : location.LocationType;

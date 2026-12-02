@@ -86,51 +86,55 @@ public partial class LocationController
             var location = await MapCheckInAsync(user.Id, idempotencyKey, dto, latitude, longitude, clock,
                 HttpContext.RequestAborted);
 
+            return await PersistIndividualCheckInAsync(user, location);
+        }
+    }
+
+    /// <summary>Translates single-route persistence and replay outcomes into its legacy HTTP shape.</summary>
+    private async Task<IActionResult> PersistIndividualCheckInAsync(ApplicationUser user, Location location)
+    {
+        var idempotencyKey = location.IdempotencyKey;
+        try
+        {
+            // Keyed creates commit their winner before optional provider admission/contact.
+            var persisted = await ApiLocationCreation.PersistAsync(
+                _dbContext, _reverseGeocodingService, location, HttpContext.RequestAborted);
+            location = persisted.Location;
+            if (!persisted.Created) return CheckInSuccess(location);
+
+            _logger.LogInformation("Check-in location saved with ID {LocationId}", location.Id);
+        }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (LocationDeletedException) { return DeletedLocationResult(); }
+        catch (DbUpdateException ex) when (idempotencyKey.HasValue)
+        {
             try
             {
-                // Keyed creates commit their winner before optional provider admission/contact.
-                var persisted = await ApiLocationCreation.PersistAsync(
-                    _dbContext, _reverseGeocodingService, location, HttpContext.RequestAborted);
-                location = persisted.Location;
-                if (!persisted.Created) return CheckInSuccess(location);
-
-                _logger.LogInformation("Check-in location saved with ID {LocationId}", location.Id);
-            }
-            catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
-            {
-                throw;
+                if (await ApiLocationCreation.FindKeyedWinnerAsync(_dbContext, user.Id, idempotencyKey.Value,
+                        HttpContext.RequestAborted) is { } existingLocation)
+                {
+                    _logger.LogInformation("Check-in idempotency conflict resolved. UserId: {UserId} Failure type: {ExceptionType}",
+                        user.Id, ex.GetType().Name);
+                    return CheckInSuccess(existingLocation);
+                }
             }
             catch (LocationDeletedException) { return DeletedLocationResult(); }
-            catch (DbUpdateException ex) when (idempotencyKey.HasValue)
-            {
-                try
-                {
-                    if (await ApiLocationCreation.FindKeyedWinnerAsync(_dbContext, user.Id, idempotencyKey.Value,
-                            HttpContext.RequestAborted) is { } existingLocation)
-                    {
-                        _logger.LogInformation("Check-in idempotency conflict resolved. UserId: {UserId} Failure type: {ExceptionType}",
-                            user.Id, ex.GetType().Name);
-                        return CheckInSuccess(existingLocation);
-                    }
-                }
-                catch (LocationDeletedException) { return DeletedLocationResult(); }
 
-                _logger.LogError("Failed to save check-in location for user. Failure type: {ExceptionType}", ex.GetType().Name);
-                return StatusCode(500, "Internal server error while saving check-in location.");
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError("Failed to save check-in location for user. Failure type: {ExceptionType}", ex.GetType().Name);
-                return StatusCode(500, "Internal server error while saving check-in location.");
-            }
-
-            if (!await CompleteCheckInAsync(user, location)) return DeletedLocationResult();
-
-            // Note: Statistics are computed on-demand via GetStatsForUserAsync when needed
-
-            // Return same format as log-location
-            return CheckInSuccess(location);
+            _logger.LogError("Failed to save check-in location for user. Failure type: {ExceptionType}", ex.GetType().Name);
+            return StatusCode(500, "Internal server error while saving check-in location.");
         }
+        catch (Exception ex)
+        {
+            _logger.LogError("Failed to save check-in location for user. Failure type: {ExceptionType}", ex.GetType().Name);
+            return StatusCode(500, "Internal server error while saving check-in location.");
+        }
+
+        if (!await CompleteCheckInAsync(user, location)) return DeletedLocationResult();
+
+        return CheckInSuccess(location);
     }
 
     /// <summary>Validates new work after portable key classification, without changing replay eligibility.</summary>

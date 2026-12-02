@@ -37,7 +37,7 @@ public class ApiLocationIdempotencyPostgresTests(PostgresImportTestFixture fixtu
                 // The initial SELECT has executed with no winner; import before the API evaluates filters.
                 await using var before = fixture.CreateContext();
                 Assert.False(await before.Locations.AnyAsync(row => row.UserId == user.Id));
-                await ImportWinner(user.Id, key, dto.Timestamp);
+                await ImportWinner(fixture, user.Id, key, dto.Timestamp);
                 importCommitted = true;
             });
         var visits = new Mock<IPlaceVisitDetectionService>(MockBehavior.Strict);
@@ -242,7 +242,8 @@ public class ApiLocationIdempotencyPostgresTests(PostgresImportTestFixture fixtu
     }
 
     /// <summary>Commits one keyed CSV row through the established staging authority and production worker.</summary>
-    private async Task ImportWinner(string userId, Guid key, DateTime timestamp)
+    /// <summary>Delivers a portable key through the production CSV parser and guarded import execution.</summary>
+    internal static async Task ImportWinner(PostgresImportTestFixture fixture, string userId, Guid key, DateTime timestamp)
     {
         var path = ImportStaging.TempFile();
         try

@@ -303,14 +303,15 @@ public sealed partial class ApiLocationProviderCreatePostgresTests(PostgresImpor
 
     /// <summary>Uses real request-scoped contexts/controllers and substitutes only external transport and noncritical work.</summary>
     private async Task WithHostAsync(IDataProtectionProvider protection, ControlledProvider handler,
-        IInterceptor[] interceptors, Func<HttpClient, Task> run, SseService? sse = null, IPlaceVisitDetectionService? visits = null)
+        IInterceptor[] interceptors, Func<HttpClient, Task> run, SseService? sse = null, IPlaceVisitDetectionService? visits = null,
+        ApiWorkAdmission? ingestion = null)
     {
         var root = Path.Combine(Path.GetTempPath(), $"wayfarer-822-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
         try
         {
             await using var seed = fixture.CreateContext();
-            var workAdmission = new ApiWorkAdmission(64, 8);
+            var workAdmission = ingestion ?? new ApiWorkAdmission(64, 8);
             await using var app = await IdentityRouteHost.StartAsync(seed, root, services =>
             {
                 services.RemoveAll<ApplicationDbContext>();

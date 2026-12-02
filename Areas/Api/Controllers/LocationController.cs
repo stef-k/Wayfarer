@@ -25,7 +25,7 @@ public partial class LocationController : BaseApiController
     private const int DefaultLocationAccuracyThresholdMeters = 50; // Default to 50 meters
     private const string IdempotencyKeyHeaderName = "Idempotency-Key"; // Idempotency header for retries.
 
-    // One process-wide active-work owner shared by both ingestion endpoints.
+    // One process-wide active-work owner shared by all ingestion endpoints.
     private readonly ApiWorkAdmission _ingestionAdmission;
     private readonly IMemoryCache _cache;
     private readonly LocationService _chronologicalLocationService;

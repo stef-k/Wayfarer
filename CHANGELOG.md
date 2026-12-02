@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Bearer clients can deliver up to eight independent queued check-ins in one
+  request, keeping each original capture key and its existing recovery path (#951).
+
 - Select an account-wide Active Trip from My Trips or a bearer client. Fresh
   automatic observations credit Places in that Trip. With the selection clear,
   location history and deliberate Backfill remain available. Returning to a
