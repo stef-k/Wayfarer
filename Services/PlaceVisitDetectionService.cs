@@ -1,8 +1,6 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Geometries;
-using Npgsql;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
 using Wayfarer.Parsers;
@@ -20,12 +18,12 @@ public interface IPlaceVisitDetectionService
     /// This is a side-effect-only operation that does not affect the response.
     /// </summary>
     /// <param name="userId">The user's ID.</param>
-    /// <param name="location">The ping location as a PostGIS Point.</param>
+    /// <param name="observation">The capture used for period and key admission.</param>
     /// <param name="accuracyMeters">Optional GPS accuracy in meters.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task ProcessPingAsync(
+    Task<VisitSseEventDto?> ProcessPingAsync(
         string userId,
-        Point location,
+        AutomaticVisitObservation observation,
         double? accuracyMeters,
         CancellationToken cancellationToken = default);
 }
@@ -38,82 +36,72 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
 {
     private readonly ApplicationDbContext _dbContext;
     private readonly IApplicationSettingsService _settingsService;
-    private readonly SseService _sseService;
     private readonly ILogger<PlaceVisitDetectionService> _logger;
 
     public PlaceVisitDetectionService(
         ApplicationDbContext dbContext,
         IApplicationSettingsService settingsService,
-        SseService sseService,
         ILogger<PlaceVisitDetectionService> logger)
     {
         _dbContext = dbContext;
         _settingsService = settingsService;
-        _sseService = sseService;
         _logger = logger;
     }
 
     /// <inheritdoc />
-    public async Task ProcessPingAsync(
+    public async Task<VisitSseEventDto?> ProcessPingAsync(
         string userId,
-        Point location,
+        AutomaticVisitObservation observation,
         double? accuracyMeters,
         CancellationToken cancellationToken = default)
     {
         var settings = _settingsService.GetSettings();
-        var now = DateTime.UtcNow;
-
-        // Check accuracy rejection threshold
         if (ShouldRejectForAccuracy(accuracyMeters, settings))
         {
-            _logger.LogDebug(
-                "Visit detection skipped for user {UserId}: poor accuracy", userId);
-            return;
+            _logger.LogDebug("Visit detection skipped for user {UserId}: poor accuracy", userId);
+            return null;
         }
-
-        // Calculate effective radius based on GPS accuracy
-        var effectiveRadius = CalculateEffectiveRadius(accuracyMeters, settings);
-
-        // Find the nearest place within search radius
-        var nearestPlace = await FindNearestPlaceWithinRadiusAsync(
-            userId, location, settings.VisitedMaxSearchRadiusMeters, cancellationToken);
-
-        if (nearestPlace == null)
+        var now = DateTime.UtcNow;
+        if (!_dbContext.Database.IsNpgsql())
         {
-            // No place nearby - close any stale visits and clean up candidates
+            // Non-spatial providers can maintain existing records but cannot produce a match.
             await CloseStaleVisitsAsync(userId, now, settings, cancellationToken);
             await CleanupStaleCandidatesAsync(userId, now, settings, cancellationToken);
-            return;
+            return null;
         }
 
-        // Check if the nearest place is within effective radius
-        if (nearestPlace.Distance > effectiveRadius)
+        // All routed callers already hold the account fence. Standalone callers own this transaction.
+        await using var owned = _dbContext.Database.CurrentTransaction == null
+            ? await LocationDeletionFence.BeginAsync(_dbContext, userId, cancellationToken) : null;
+        var tx = _dbContext.Database.CurrentTransaction ?? throw new InvalidOperationException("Missing visit transaction.");
+        var period = new AutomaticVisitPeriod(_dbContext, userId);
+        if (observation.CaptureKey is { } key && await period.SuppressedAsync(key, cancellationToken)) return null;
+        var match = await period.NearestAsync(observation.Coordinates, settings.VisitedMaxSearchRadiusMeters, cancellationToken);
+        if (match == null || match.Distance > CalculateEffectiveRadius(accuracyMeters, settings)) return null;
+
+        var place = await _dbContext.Places.AsNoTracking().Include(p => p.Region).ThenInclude(r => r.Trip)
+            .SingleOrDefaultAsync(p => p.Id == match.PlaceId && p.UserId == userId && p.Region.UserId == userId
+                && p.Region.Trip.UserId == userId && p.Region.Trip.Id == match.TripId
+                && p.Region.Trip.TripInstanceId == match.InstanceId, cancellationToken);
+        if (place == null) return null;
+        now = await _dbContext.Database.SqlQuery<DateTime>($"SELECT clock_timestamp() AS \"Value\"").SingleAsync(cancellationToken);
+        await tx.CreateSavepointAsync("period_visit", cancellationToken);
+        VisitSseEventDto? notice = null;
+        var openVisit = await FindOpenVisitAsync(userId, place.Id, cancellationToken);
+        if (openVisit != null) await HandleOpenVisitAsync(openVisit, now, cancellationToken);
+        else notice = await HandleCandidateConfirmationAsync(userId, place, place.Region, place.Region.Trip, now, settings, cancellationToken);
+        if (observation.Filtered && observation.CaptureKey is { } filteredKey)
+            await period.RememberAsync(filteredKey, cancellationToken);
+
+        // A row/editor/cleanup lock may have consumed the remaining freshness window during SaveChanges.
+        if (!await period.EligibleAsync(observation, match.StartedAt, settings.LocationTimeThresholdMinutes, cancellationToken))
         {
-            // Outside effective radius - close stale visits and clean up
-            await CloseStaleVisitsAsync(userId, now, settings, cancellationToken);
-            await CleanupStaleCandidatesAsync(userId, now, settings, cancellationToken);
-            return;
+            await tx.RollbackToSavepointAsync("period_visit", cancellationToken);
+            _dbContext.ChangeTracker.Clear();
+            return null;
         }
-
-        // Place is within effective radius - process visit detection
-        var openVisit = await FindOpenVisitAsync(userId, nearestPlace.Place.Id, cancellationToken);
-
-        if (openVisit != null)
-        {
-            // Update existing open visit
-            await HandleOpenVisitAsync(openVisit, now, cancellationToken);
-        }
-        else
-        {
-            // No open visit - use candidate confirmation
-            await HandleCandidateConfirmationAsync(
-                userId, nearestPlace.Place, nearestPlace.Region, nearestPlace.Trip,
-                now, settings, cancellationToken);
-        }
-
-        // Close any other stale visits for this user
-        await CloseStaleVisitsAsync(userId, now, settings, cancellationToken);
-        await CleanupStaleCandidatesAsync(userId, now, settings, cancellationToken);
+        if (owned != null) await owned.CommitAsync(cancellationToken);
+        return notice;
     }
 
     /// <summary>
@@ -140,123 +128,6 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
     }
 
     /// <summary>
-    /// Finds the nearest place within the search radius for the given user.
-    /// Uses raw SQL with PostGIS ST_DWithin for efficient spatial filtering.
-    /// The spatial index on Places.Location enables fast queries even with many places.
-    /// </summary>
-    /// <remarks>
-    /// Query strategy:
-    /// 1. ST_DWithin uses the GiST spatial index to efficiently filter places within radius
-    /// 2. ST_Distance calculates exact distance for ordering (only on filtered subset)
-    /// 3. LIMIT 1 returns only the nearest match
-    ///
-    /// Performance: O(log n) with spatial index vs O(n) without
-    /// Works efficiently with 500K+ places per user
-    /// </remarks>
-    private async Task<NearestPlaceResult?> FindNearestPlaceWithinRadiusAsync(
-        string userId,
-        Point location,
-        double searchRadiusMeters,
-        CancellationToken cancellationToken)
-    {
-        // Step 1: Use raw SQL with PostGIS to find the nearest place ID within radius
-        // ST_DWithin leverages the GiST spatial index for efficient filtering
-        // ST_SetSRID + ST_MakePoint constructs the ping location as geography
-        const string sql = """
-            SELECT
-                p."Id" AS "PlaceId",
-                ST_Distance(
-                    p."Location",
-                    ST_SetSRID(ST_MakePoint(@lon, @lat), 4326)::geography
-                ) AS "Distance"
-            FROM "Places" p
-            INNER JOIN "Regions" r ON p."RegionId" = r."Id"
-            INNER JOIN "Trips" t ON r."TripId" = t."Id"
-            WHERE t."UserId" = @userId
-              AND p."Location" IS NOT NULL
-              AND ST_DWithin(
-                    p."Location",
-                    ST_SetSRID(ST_MakePoint(@lon, @lat), 4326)::geography,
-                    @radius
-                  )
-            ORDER BY "Distance"
-            LIMIT 1
-            """;
-
-        Guid? nearestPlaceId = null;
-        double distance = 0;
-
-        try
-        {
-            var connection = _dbContext.Database.GetDbConnection();
-            var connectionWasOpen = connection.State == System.Data.ConnectionState.Open;
-
-            if (!connectionWasOpen)
-            {
-                await _dbContext.Database.OpenConnectionAsync(cancellationToken);
-            }
-
-            try
-            {
-                await using var command = connection.CreateCommand();
-                command.CommandText = sql;
-                command.Parameters.Add(new NpgsqlParameter("@userId", userId));
-                command.Parameters.Add(new NpgsqlParameter("@lon", location.X));
-                command.Parameters.Add(new NpgsqlParameter("@lat", location.Y));
-                command.Parameters.Add(new NpgsqlParameter("@radius", searchRadiusMeters));
-
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-                if (await reader.ReadAsync(cancellationToken))
-                {
-                    nearestPlaceId = reader.GetGuid(0);
-                    distance = reader.GetDouble(1);
-                }
-            }
-            finally
-            {
-                // Only close if we opened it
-                if (!connectionWasOpen)
-                {
-                    await _dbContext.Database.CloseConnectionAsync();
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning("Spatial query failed for user {UserId}. Falling back to no match. Failure type: {ExceptionType}", userId, ex.GetType().Name);
-            return null;
-        }
-
-        if (nearestPlaceId == null)
-        {
-            return null;
-        }
-
-        // Step 2: Load the full Place entity with navigation properties using EF Core
-        // This is a simple primary key lookup - very fast
-        var place = await _dbContext.Places
-            .Include(p => p.Region)
-            .ThenInclude(r => r.Trip)
-            .FirstOrDefaultAsync(p => p.Id == nearestPlaceId.Value, cancellationToken);
-
-        if (place == null)
-        {
-            _logger.LogWarning(
-                "Place {PlaceId} found by spatial query but not found by EF Core lookup",
-                nearestPlaceId);
-            return null;
-        }
-
-        return new NearestPlaceResult
-        {
-            Place = place,
-            Region = place.Region,
-            Trip = place.Region.Trip,
-            Distance = distance
-        };
-    }
-
-    /// <summary>
     /// Finds an open (not ended) visit for the given user and place.
     /// </summary>
     private async Task<PlaceVisitEvent?> FindOpenVisitAsync(
@@ -267,7 +138,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
         return await _dbContext.PlaceVisitEvents
             .Where(e => e.UserId == userId)
             .Where(e => e.PlaceId == placeId)
-            .Where(e => e.EndedAtUtc == null)
+            .Where(e => e.EndedAtUtc == null && (e.Source == null || e.Source == "realtime"))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -289,7 +160,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
     /// <summary>
     /// Handles the two-hit candidate confirmation logic.
     /// </summary>
-    private async Task HandleCandidateConfirmationAsync(
+    private async Task<VisitSseEventDto?> HandleCandidateConfirmationAsync(
         string userId,
         Place place,
         Region region,
@@ -321,7 +192,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
             _logger.LogDebug(
                 "Created visit candidate for user {UserId}, place {PlaceId} (hit 1)",
                 userId, place.Id);
-            return;
+            return null;
         }
 
         // Check if within hit window
@@ -337,7 +208,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
             _logger.LogDebug(
                 "Reset visit candidate for user {UserId}, place {PlaceId} (window expired)",
                 userId, place.Id);
-            return;
+            return null;
         }
 
         // Within window - increment hits
@@ -347,7 +218,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
         if (candidate.ConsecutiveHits >= settings.VisitedRequiredHits)
         {
             // Confirmed! Create visit event
-            await CreateVisitEventAsync(candidate, place, region, trip, now, settings, cancellationToken);
+            var notice = await CreateVisitEventAsync(candidate, place, region, trip, now, settings, cancellationToken);
 
             // Remove candidate
             _dbContext.PlaceVisitCandidates.Remove(candidate);
@@ -356,6 +227,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
             _logger.LogDebug(
                 "Confirmed visit for user {UserId}, place {PlaceId} after {Hits} hits",
                 userId, place.Id, candidate.ConsecutiveHits);
+            return notice;
         }
         else
         {
@@ -364,13 +236,14 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
             _logger.LogDebug(
                 "Updated visit candidate for user {UserId}, place {PlaceId} (hit {Hits}/{Required})",
                 userId, place.Id, candidate.ConsecutiveHits, settings.VisitedRequiredHits);
+            return null;
         }
     }
 
     /// <summary>
     /// Creates a new PlaceVisitEvent with snapshot data.
     /// </summary>
-    private async Task CreateVisitEventAsync(
+    private async Task<VisitSseEventDto?> CreateVisitEventAsync(
         PlaceVisitCandidate candidate,
         Place place,
         Region region,
@@ -387,6 +260,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
             ArrivedAtUtc = candidate.FirstHitUtc,
             LastSeenAtUtc = now,
             EndedAtUtc = null,
+            Source = "realtime",
 
             // Snapshots
             TripIdSnapshot = trip.Id,
@@ -412,23 +286,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
         var shouldNotify = await ShouldBroadcastVisitNotificationAsync(
             candidate.UserId, place.Id, visitEvent.Id, settings, cancellationToken);
 
-        if (shouldNotify)
-        {
-            var sseEvent = VisitSseEventDto.FromVisitEvent(visitEvent);
-            await _sseService.BroadcastAsync(
-                $"user-visits-{candidate.UserId}",
-                JsonSerializer.Serialize(sseEvent));
-
-            _logger.LogInformation(
-                "Created visit event {VisitId} for user {UserId}, place {PlaceId} in trip {TripId} (notification sent)",
-                visitEvent.Id, candidate.UserId, place.Id, trip.Id);
-        }
-        else
-        {
-            _logger.LogInformation(
-                "Created visit event {VisitId} for user {UserId}, place {PlaceId} in trip {TripId} (notification skipped - within cooldown)",
-                visitEvent.Id, candidate.UserId, place.Id, trip.Id);
-        }
+        return shouldNotify ? VisitSseEventDto.FromVisitEvent(visitEvent) : null;
     }
 
     /// <summary>
@@ -545,14 +403,4 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
         }
     }
 
-    /// <summary>
-    /// Result of finding the nearest place within search radius.
-    /// </summary>
-    private class NearestPlaceResult
-    {
-        public required Place Place { get; init; }
-        public required Region Region { get; init; }
-        public required Trip Trip { get; init; }
-        public required double Distance { get; init; }
-    }
 }

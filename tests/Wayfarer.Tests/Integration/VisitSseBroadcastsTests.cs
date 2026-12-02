@@ -126,7 +126,7 @@ public class VisitSseBroadcastsTests
         var logger = NullLogger<PlaceVisitDetectionService>.Instance;
 
         // Act
-        var service = new PlaceVisitDetectionService(db, settingsService, sseService, logger);
+        var service = new PlaceVisitDetectionService(db, settingsService, logger);
 
         // Assert
         Assert.NotNull(service);

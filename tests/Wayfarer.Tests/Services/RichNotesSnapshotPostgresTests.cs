@@ -43,9 +43,9 @@ public sealed class RichNotesSnapshotPostgresTests(PostgresImportTestFixture fix
         }
         else
         {
-            var service = new PlaceVisitDetectionService(db, settingsService, new SseService(), NullLogger<PlaceVisitDetectionService>.Instance);
-            await service.ProcessPingAsync(user.Id, place.Location, 1);
-            await service.ProcessPingAsync(user.Id, place.Location, 1);
+            var service = new PlaceVisitDetectionService(db, settingsService, NullLogger<PlaceVisitDetectionService>.Instance);
+            await service.ProcessPingAsync(user.Id, new(place.Location, DateTime.UtcNow), 1);
+            await service.ProcessPingAsync(user.Id, new(place.Location, DateTime.UtcNow), 1);
         }
         var visit = await db.PlaceVisitEvents.SingleAsync(item => item.UserId == user.Id);
         Assert.Equal("<p><s>safe</s></p>", visit.NotesHtml);

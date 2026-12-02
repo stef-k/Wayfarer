@@ -121,7 +121,7 @@ public sealed class ApiLocationVisitRetryPostgresTests(PostgresImportTestFixture
     {
         var user = await SeedPlaceAsync();
         var visits = new Mock<IPlaceVisitDetectionService>(MockBehavior.Strict);
-        visits.Setup(service => service.ProcessPingAsync(user.Id, It.IsAny<NetTopologySuite.Geometries.Point>(),
+        visits.Setup(service => service.ProcessPingAsync(user.Id, It.IsAny<AutomaticVisitObservation>(),
                 It.IsAny<double?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Synthetic visit failure"));
         await using var db = fixture.CreateContext();
@@ -158,8 +158,7 @@ public sealed class ApiLocationVisitRetryPostgresTests(PostgresImportTestFixture
     {
         var settings = new Mock<IApplicationSettingsService>();
         settings.Setup(service => service.GetSettings()).Returns(new ApplicationSettings { Id = 1 });
-        var visits = new PlaceVisitDetectionService(db, settings.Object, new SseService(),
-            NullLogger<PlaceVisitDetectionService>.Instance);
+        var visits = new PlaceVisitDetectionService(db, settings.Object, NullLogger<PlaceVisitDetectionService>.Instance);
         var controller = ApiLocationAdmissionTests.Controller(db, new ApiWorkAdmission(64, 8), visits,
             settingsService: settings.Object);
         controller.Request.Headers.Authorization = $"Bearer {userId}";

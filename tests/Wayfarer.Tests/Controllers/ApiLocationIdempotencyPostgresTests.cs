@@ -125,8 +125,8 @@ public class ApiLocationIdempotencyPostgresTests(PostgresImportTestFixture fixtu
         });
         await using var apiDb = fixture.CreateContext();
         var visits = new Mock<IPlaceVisitDetectionService>(MockBehavior.Strict);
-        visits.Setup(service => service.ProcessPingAsync(user.Id, It.IsAny<Point>(), dto.Accuracy,
-            It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        visits.Setup(service => service.ProcessPingAsync(user.Id, It.IsAny<AutomaticVisitObservation>(), dto.Accuracy,
+            It.IsAny<CancellationToken>())).ReturnsAsync((Wayfarer.Models.Dtos.VisitSseEventDto?)null);
         var sse = new Mock<SseService>(MockBehavior.Strict);
         var controller = ApiLocationAdmissionTests.Controller(apiDb, new ApiWorkAdmission(64, 8),
             visits.Object, sse.Object, settingsService: settings.Object);
@@ -142,7 +142,7 @@ public class ApiLocationIdempotencyPostgresTests(PostgresImportTestFixture fixtu
             await verify.Locations.CountAsync(row => row.UserId == user.Id || row.UserId == winnerOwner.Id));
         if (outcome is not ("absent" or "deleted"))
             Assert.Equal("Concurrent winner", (await verify.Locations.AsNoTracking().SingleAsync(row => row.Id == winner.Id)).Notes);
-        visits.Verify(service => service.ProcessPingAsync(user.Id, It.IsAny<Point>(), dto.Accuracy,
+        visits.Verify(service => service.ProcessPingAsync(user.Id, It.IsAny<AutomaticVisitObservation>(), dto.Accuracy,
             It.IsAny<CancellationToken>()), outcome is "winner" or "deleted" || filter == "accuracy" ? Times.Never() : Times.Once());
         sse.VerifyNoOtherCalls();
     }
@@ -191,8 +191,8 @@ public class ApiLocationIdempotencyPostgresTests(PostgresImportTestFixture fixtu
         var gate = new ApiWorkAdmission(64, 8);
         var barrier = new SaveBarrier();
         var visits = new Mock<IPlaceVisitDetectionService>(MockBehavior.Strict);
-        visits.Setup(service => service.ProcessPingAsync(user.Id, It.IsAny<Point>(), It.IsAny<double?>(),
-            It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        visits.Setup(service => service.ProcessPingAsync(user.Id, It.IsAny<AutomaticVisitObservation>(), It.IsAny<double?>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync((Wayfarer.Models.Dtos.VisitSseEventDto?)null);
         await using var firstDb = fixture.CreateContext(barrier);
         await using var secondDb = fixture.CreateContext(barrier);
         var first = ApiLocationAdmissionTests.Controller(firstDb, gate, visits.Object);
@@ -207,7 +207,7 @@ public class ApiLocationIdempotencyPostgresTests(PostgresImportTestFixture fixtu
         Assert.All(results, result => Assert.IsType<OkObjectResult>(result));
         await using var verify = fixture.CreateContext();
         Assert.Equal(1, await verify.Locations.CountAsync(l => l.UserId == user.Id && l.IdempotencyKey == key));
-        visits.Verify(service => service.ProcessPingAsync(user.Id, It.IsAny<Point>(), It.IsAny<double?>(),
+        visits.Verify(service => service.ProcessPingAsync(user.Id, It.IsAny<AutomaticVisitObservation>(), It.IsAny<double?>(),
             It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(0, gate.IdentityCount);
 
@@ -220,7 +220,7 @@ public class ApiLocationIdempotencyPostgresTests(PostgresImportTestFixture fixtu
         var winnerId = await verify.Locations.Where(l => l.UserId == user.Id && l.IdempotencyKey == key)
             .Select(l => l.Id).SingleAsync();
         AssertLogResponse(await replay.LogLocation(ApiLocationAdmissionTests.Dto()), winnerId);
-        visits.Verify(service => service.ProcessPingAsync(user.Id, It.IsAny<Point>(), It.IsAny<double?>(),
+        visits.Verify(service => service.ProcessPingAsync(user.Id, It.IsAny<AutomaticVisitObservation>(), It.IsAny<double?>(),
             It.IsAny<CancellationToken>()), Times.Once);
 
         var other = await fixture.CreateUserAsync();

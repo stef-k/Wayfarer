@@ -431,7 +431,7 @@ public partial class LocationController : BaseApiController
 
             // Keyless pings keep their existing pre-filter visit behavior; keyed writes wait for persistence.
             if (!idempotencyKey.HasValue)
-                await ProcessAutomaticVisitAsync(user.Id, coordinates, dto.Accuracy);
+                await NotifyVisitAsync(user.Id, await ProcessAutomaticVisitAsync(user.Id, new(coordinates, utcTimestamp), dto.Accuracy));
 
             // The cache is advisory: a persisted historical arrival or another process cannot poison admission.
             var lastLocation = await LocationPresence.Current(_dbContext.Locations.AsNoTracking()
@@ -444,7 +444,7 @@ public partial class LocationController : BaseApiController
                 {
                     _logger.LogInformation(
                         "Location skipped due to time threshold for user {UserId}", user.Id);
-                    return await SkipOrReplayAsync(user.Id, idempotencyKey, dto, coordinates);
+                    return await SkipOrReplayAsync(user.Id, idempotencyKey, dto, coordinates, utcTimestamp);
                 }
 
                 var distanceDifference = DistanceChecker.HaversineDistance(lastLocation.Coordinates.Y,
@@ -455,7 +455,7 @@ public partial class LocationController : BaseApiController
                 {
                     _logger.LogInformation(
                         "Location skipped due to distance threshold for user {UserId}", user.Id);
-                    return await SkipOrReplayAsync(user.Id, idempotencyKey, dto, coordinates);
+                    return await SkipOrReplayAsync(user.Id, idempotencyKey, dto, coordinates, utcTimestamp);
                 }
             }
 
@@ -467,7 +467,7 @@ public partial class LocationController : BaseApiController
             {
                 _logger.LogInformation(
                     "Location skipped due to duplicate LocalTimestamp. UserId: {UserId}", user.Id);
-                return await SkipOrReplayAsync(user.Id, idempotencyKey, dto, coordinates);
+                return await SkipOrReplayAsync(user.Id, idempotencyKey, dto, coordinates, utcTimestamp);
             }
 
             var location = new Location
@@ -595,49 +595,24 @@ public partial class LocationController : BaseApiController
         var retainedForEffects = await _dbContext.Locations.AsNoTracking().SingleOrDefaultAsync(
             row => row.UserId == user.Id && row.Id == location.Id, ct);
         if (retainedForEffects == null) return true;
+        var capturedUtc = location.LocalTimestamp;
         location = retainedForEffects;
+        VisitSseEventDto? notice = null;
         // Automatic Visits describe the arriving capture, even when an owner edited its stored row during HTTP.
         if (!processVisit && location.IdempotencyKey.HasValue)
-            await ProcessAutomaticVisitAsync(user.Id, automaticCoordinates ?? location.Coordinates, location.Accuracy, effects);
+            notice = await ProcessAutomaticVisitAsync(user.Id, new(automaticCoordinates ?? location.Coordinates, capturedUtc, location.IdempotencyKey), location.Accuracy, effects);
         var current = await LocationPresence.Current(_dbContext.Locations.AsNoTracking()
             .Where(row => row.UserId == user.Id)).FirstOrDefaultAsync(ct);
         var isCurrent = current?.Id == location.Id;
         if (isCurrent && processVisit && LocationPresence.IsLive(current!, windowMinutes, DateTime.UtcNow))
-            await ProcessAutomaticVisitAsync(user.Id, current!.Coordinates, current.Accuracy, effects);
+            notice = await ProcessAutomaticVisitAsync(user.Id, new(current!.Coordinates, current.PresenceObservedAtUtc!.Value, current.IdempotencyKey), current.Accuracy, effects);
         if (current != null) _cache.Set($"lastLocation_{user.Id}", current, TimeSpan.FromMinutes(30));
         else _cache.Remove($"lastLocation_{user.Id}");
         await BroadcastLocationUpdatesAsync(user, location, windowMinutes, location.IsUserInvoked == true, isCurrent, ct);
         if (effects != null) await effects.CommitAsync(ct);
+        await NotifyVisitAsync(user.Id, notice);
         return true;
     }
-
-    /// <summary>Evaluates an eligible automatic ping while preserving best-effort visit failure handling.</summary>
-    private async Task ProcessAutomaticVisitAsync(string userId, Point coordinates, double? accuracy,
-        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = null)
-    {
-        // A provider/database visit failure must not abort the durable presence decision or history acknowledgement.
-        if (transaction != null) await transaction.CreateSavepointAsync("arrival_visit", HttpContext.RequestAborted);
-        try
-        {
-            await _placeVisitDetectionService.ProcessPingAsync(userId, coordinates, accuracy, HttpContext.RequestAborted);
-        }
-        catch (Exception ex)
-        {
-            if (transaction != null)
-            {
-                try { await transaction.RollbackToSavepointAsync("arrival_visit", CancellationToken.None); }
-                catch (Exception cleanup)
-                {
-                    ex.Data["VisitRollbackFailure"] = cleanup.GetType().Name;
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw();
-                }
-            }
-            // Failed automatic visit entries must not be retried by the subsequent presence/history save.
-            _dbContext.ChangeTracker.Clear();
-            _logger.LogWarning("Visit detection failed for user {UserId} Failure type: {ExceptionType}", userId, ex.GetType().Name);
-        }
-    }
-
 
     /// <summary>
     ///     Gets the authenticated user's locations filtered by zoom and map bounds.

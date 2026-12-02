@@ -40,8 +40,8 @@ public sealed partial class LocationCoordinatesPostgresTests(PostgresImportTestF
         await using var db = fixture.CreateContext();
         var visits = new Mock<IPlaceVisitDetectionService>(MockBehavior.Strict);
         if (route == "log-location")
-            visits.Setup(service => service.ProcessPingAsync(owner, It.IsAny<Point>(), null, It.IsAny<CancellationToken>()))
-                .Returns(Task.CompletedTask);
+            visits.Setup(service => service.ProcessPingAsync(owner, It.IsAny<AutomaticVisitObservation>(), null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Wayfarer.Models.Dtos.VisitSseEventDto?)null);
         await using var app = await HostAsync(db, visits);
         using var client = Client(app, owner);
         var key = Guid.NewGuid();
@@ -65,7 +65,7 @@ public sealed partial class LocationCoordinatesPostgresTests(PostgresImportTestF
         Assert.Null(row.PresenceObservedAtUtc);
         // Automatic arrival Visit evaluation is unchanged; map-selected check-ins assert no sensor presence.
         if (route == "log-location")
-            visits.Verify(service => service.ProcessPingAsync(owner, It.IsAny<Point>(), null, It.IsAny<CancellationToken>()), Times.Once);
+            visits.Verify(service => service.ProcessPingAsync(owner, It.IsAny<AutomaticVisitObservation>(), null, It.IsAny<CancellationToken>()), Times.Once);
         visits.VerifyNoOtherCalls();
         if (lat != 0 || lon != 0) return;
 
@@ -144,8 +144,8 @@ public sealed partial class LocationCoordinatesPostgresTests(PostgresImportTestF
         await using var db = fixture.CreateContext();
         var visits = new Mock<IPlaceVisitDetectionService>(MockBehavior.Strict);
         if (route == "log-location")
-            visits.Setup(service => service.ProcessPingAsync(owner, It.IsAny<Point>(), null, It.IsAny<CancellationToken>()))
-                .Returns(Task.CompletedTask);
+            visits.Setup(service => service.ProcessPingAsync(owner, It.IsAny<AutomaticVisitObservation>(), null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Wayfarer.Models.Dtos.VisitSseEventDto?)null);
         await using var app = await HostAsync(db, visits);
         using var client = Client(app, owner);
         client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -178,7 +178,7 @@ public sealed partial class LocationCoordinatesPostgresTests(PostgresImportTestF
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.Locations.AnyAsync(row => row.UserId == owner || row.UserId == other));
         if (route == "log-location")
-            visits.Verify(service => service.ProcessPingAsync(owner, It.IsAny<Point>(), null, It.IsAny<CancellationToken>()), Times.Once);
+            visits.Verify(service => service.ProcessPingAsync(owner, It.IsAny<AutomaticVisitObservation>(), null, It.IsAny<CancellationToken>()), Times.Once);
         visits.VerifyNoOtherCalls();
     }
 

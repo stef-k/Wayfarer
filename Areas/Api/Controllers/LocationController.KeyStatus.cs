@@ -60,7 +60,7 @@ public partial class LocationController
 
     /// <summary>Serializes a terminal passive skip and its optional Visit with deletion and keyed winner insertion.</summary>
     private async Task<IActionResult> SkipOrReplayAsync(string userId, Guid? key, GpsLoggerLocationDto dto,
-        Point? coordinates = null)
+        Point? coordinates = null, DateTime? capturedUtc = null)
     {
         await using var transaction = key.HasValue
             ? await LocationDeletionFence.BeginAsync(_dbContext, userId, HttpContext.RequestAborted) : null;
@@ -69,9 +69,11 @@ public partial class LocationController
         var locationId = key.HasValue
             ? await _dbContext.Locations.AsNoTracking().Where(row => row.UserId == userId && row.IdempotencyKey == key.Value)
                 .Select(row => (int?)row.Id).FirstOrDefaultAsync(HttpContext.RequestAborted) : null;
-        if (key.HasValue && locationId == null && coordinates != null)
-            await ProcessAutomaticVisitAsync(userId, coordinates, dto.Accuracy, transaction);
+        VisitSseEventDto? notice = null;
+        if (key.HasValue && locationId == null && coordinates != null && capturedUtc.HasValue)
+            notice = await ProcessAutomaticVisitAsync(userId, new(coordinates, capturedUtc.Value, key, Filtered: true), dto.Accuracy, transaction);
         if (transaction != null) await transaction.CommitAsync(HttpContext.RequestAborted);
+        await NotifyVisitAsync(userId, notice);
         return Ok(new { success = true, skipped = !locationId.HasValue, locationId });
     }
 

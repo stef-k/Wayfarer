@@ -1,3 +1,4 @@
+import { mountActiveTrip } from './activeTrip.js';
 import { allPlanning } from './planningPreflight.js';
 import { confirmTripInstance, deleteInput, lifecycleMessage, submitLifecycle } from './lifecycleClient.js';
 import { browserLifecycleScope } from './lifecycleRecovery.js';
@@ -15,7 +16,7 @@ import { mountTripImport } from './tripImportControls.js';
 import { copyWithFeedback, escapeEmbedAttribute, handleEmbedCopy } from '../../../embedSharing.js';
 
 (() => {
-    /* ------------------------------------------------ Pagination state */
+    mountActiveTrip(document.getElementById('active-trip'));
 
     /** @type {number} Current page number (1-based) */
     let currentPage = 1;
@@ -136,6 +137,7 @@ import { copyWithFeedback, escapeEmbedAttribute, handleEmbedCopy } from '../../.
                 <td>${safeNotes}</td>
                 <td>${publicCell}</td>
                 <td>
+                    <button class="btn btn-sm btn-outline-primary" type="button" data-select-active-trip data-id="${t.id}" data-instance="${t.tripInstanceId}" data-name="${nameForAttr}">${htmlText('Editor.ActiveTripSelect', 'Set as active')}</button>
                     <a href="/User/Trip/View/${t.id}" title="${htmlText('Editor.TripsViewExportTrip', 'View/Export Trip')}" class="btn btn-sm btn-primary">${htmlText('Editor.TripsView', 'View')}</a>
                     <a href="/User/Trip/Edit/${t.id}" title="${htmlText('Editor.EditTrip', 'Edit Trip')}" class="btn btn-sm btn-secondary">${htmlText('Editor.Edit', 'Edit')}</a>
                     <div class="dropdown d-inline-block">
