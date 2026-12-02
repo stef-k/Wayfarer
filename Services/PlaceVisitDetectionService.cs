@@ -61,30 +61,34 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
             _logger.LogDebug("Visit detection skipped for user {UserId}: poor accuracy", userId);
             return null;
         }
-        var now = DateTime.UtcNow;
-        if (!_dbContext.Database.IsNpgsql())
-        {
-            // Non-spatial providers can maintain existing records but cannot produce a match.
-            await CloseStaleVisitsAsync(userId, now, settings, cancellationToken);
-            await CleanupStaleCandidatesAsync(userId, now, settings, cancellationToken);
-            return null;
-        }
-
-        // All routed callers already hold the account fence. Standalone callers own this transaction.
+        // Post-admission and filtered callers already own the fence. Keyless pre-filter pings acquire it here.
         await using var owned = _dbContext.Database.CurrentTransaction == null
             ? await LocationDeletionFence.BeginAsync(_dbContext, userId, cancellationToken) : null;
-        var tx = _dbContext.Database.CurrentTransaction ?? throw new InvalidOperationException("Missing visit transaction.");
         var period = new AutomaticVisitPeriod(_dbContext, userId);
-        if (observation.CaptureKey is { } key && await period.SuppressedAsync(key, cancellationToken)) return null;
-        var match = await period.NearestAsync(observation.Coordinates, settings.VisitedMaxSearchRadiusMeters, cancellationToken);
-        if (match == null || match.Distance > CalculateEffectiveRadius(accuracyMeters, settings)) return null;
+        if (observation.CaptureKey is { } key && _dbContext.Database.IsNpgsql()
+            && await period.SuppressedAsync(key, cancellationToken)) return null;
+        var match = _dbContext.Database.IsNpgsql()
+            ? await period.NearestAsync(observation.Coordinates, settings.VisitedMaxSearchRadiusMeters, cancellationToken) : null;
+        VisitSseEventDto? notice = null;
+        if (match != null && match.Distance <= CalculateEffectiveRadius(accuracyMeters, settings))
+            notice = await ApplyMatchAsync(userId, observation, match, period, settings, cancellationToken);
 
+        else await ExpireInactiveAsync(userId, DateTime.UtcNow, settings, cancellationToken);
+        if (owned != null) await owned.CommitAsync(cancellationToken);
+        return notice;
+    }
+
+    /// <summary>Rechecks membership and makes candidate, visit and capture-key effects one decision.</summary>
+    private async Task<VisitSseEventDto?> ApplyMatchAsync(string userId, AutomaticVisitObservation observation,
+        AutomaticVisitPeriod.Match match, AutomaticVisitPeriod period, ApplicationSettings settings, CancellationToken cancellationToken)
+    {
+        var tx = _dbContext.Database.CurrentTransaction ?? throw new InvalidOperationException("Missing visit transaction.");
         var place = await _dbContext.Places.AsNoTracking().Include(p => p.Region).ThenInclude(r => r.Trip)
             .SingleOrDefaultAsync(p => p.Id == match.PlaceId && p.UserId == userId && p.Region.UserId == userId
                 && p.Region.Trip.UserId == userId && p.Region.Trip.Id == match.TripId
                 && p.Region.Trip.TripInstanceId == match.InstanceId, cancellationToken);
         if (place == null) return null;
-        now = await _dbContext.Database.SqlQuery<DateTime>($"SELECT clock_timestamp() AS \"Value\"").SingleAsync(cancellationToken);
+        var now = await _dbContext.Database.SqlQuery<DateTime>($"SELECT clock_timestamp() AS \"Value\"").SingleAsync(cancellationToken);
         await tx.CreateSavepointAsync("period_visit", cancellationToken);
         VisitSseEventDto? notice = null;
         var openVisit = await FindOpenVisitAsync(userId, place.Id, cancellationToken);
@@ -93,6 +97,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
         if (observation.Filtered && observation.CaptureKey is { } filteredKey)
             await period.RememberAsync(filteredKey, cancellationToken);
 
+        await ExpireInactiveAsync(userId, now, settings, cancellationToken);
         // A row/editor/cleanup lock may have consumed the remaining freshness window during SaveChanges.
         if (!await period.EligibleAsync(observation, match.StartedAt, settings.LocationTimeThresholdMinutes, cancellationToken))
         {
@@ -100,7 +105,6 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
             _dbContext.ChangeTracker.Clear();
             return null;
         }
-        if (owned != null) await owned.CommitAsync(cancellationToken);
         return notice;
     }
 
@@ -343,6 +347,13 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
             return notes;
 
         return notes[..(maxChars - 1)] + "…";
+    }
+
+    /// <summary>Maintains inactive state independently of whether a ping has a spatial match.</summary>
+    private async Task ExpireInactiveAsync(string userId, DateTime now, ApplicationSettings settings, CancellationToken token)
+    {
+        await CloseStaleVisitsAsync(userId, now, settings, token);
+        await CleanupStaleCandidatesAsync(userId, now, settings, token);
     }
 
     /// <summary>

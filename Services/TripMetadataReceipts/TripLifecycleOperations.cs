@@ -121,7 +121,8 @@ internal sealed class TripLifecycleOperations(ApplicationDbContext db, TripMetad
             await RollBackAsync(tx, rejection);
             throw new TripLifecycleTransactionAborted(rejection);
         }
-        catch (Exception error) when (!committing && CheckedCreationService.IsUnappliedContention(error))
+        catch (Exception error) when (!committing && permit.Identity.Contract != ActiveTripChange.Contract
+            && CheckedCreationService.IsUnappliedContention(error))
         {
             await RollBackAsync(tx, error);
             throw new TripLifecycleTransactionAborted(new(409, "mutation-contention", "Trip state changed while saving."), error);

@@ -375,6 +375,10 @@ public sealed class LocationPresencePostgresTests(PostgresImportTestFixture fixt
         db.AddRange(trip, region, place);
         db.ApiTokens.Add(new ApiToken { User = null!, UserId = user.Id, Name = "presence", Token = user.Id });
         await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO public.active_trip_selections(subject_id, trip_id, instance_id, started_at)
+            VALUES ({trip.UserId}, {trip.Id}, {trip.TripInstanceId}, clock_timestamp() - interval '1 hour')
+            """);
         return user;
     }
 

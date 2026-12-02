@@ -62,9 +62,17 @@ public sealed class ApiLocationVisitRetryPostgresTests(PostgresImportTestFixture
             Assert.Equal(1, (await afterReplay.PlaceVisitCandidates.SingleAsync(row => row.UserId == user.Id)).ConsecutiveHits);
         }
 
+        async Task AgeLastAdmissionAsync()
+        {
+            await using var seed = fixture.CreateContext();
+            await seed.Locations.Where(row => row.UserId == user.Id)
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.Timestamp, dto.Timestamp.AddMinutes(-10)));
+            dto.Timestamp = DateTime.UtcNow;
+        }
+
         // About 22 metres apart: outside the 15m storage threshold and inside the 35m visit radius.
         dto.Longitude += 0.0002;
-        dto.Timestamp = dto.Timestamp.AddMinutes(6);
+        await AgeLastAdmissionAsync();
         await using (var distinctDb = fixture.CreateContext())
             AssertSaved(await Controller(distinctDb, user.Id, Guid.NewGuid()).LogLocation(dto));
         await using var verify = fixture.CreateContext();
@@ -87,15 +95,16 @@ public sealed class ApiLocationVisitRetryPostgresTests(PostgresImportTestFixture
         await using (var firstDb = fixture.CreateContext())
             AssertSaved(await Controller(firstDb, user.Id, keyed ? Guid.NewGuid() : null).LogLocation(dto));
 
-        if (filter == "duplicate")
+        if (filter is "duplicate" or "distance")
         {
             // Keep the original capture timestamp but pass the server-time and distance filters.
             await using var seed = fixture.CreateContext();
             await seed.Locations.Where(row => row.UserId == user.Id)
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.Timestamp, dto.Timestamp.AddMinutes(-10)));
-            dto.Longitude += 0.0002;
+            if (filter == "duplicate") dto.Longitude += 0.0002;
+            else dto.Timestamp = DateTime.UtcNow;
         }
-        else dto.Timestamp = dto.Timestamp.AddMinutes(filter == "time" ? 1 : 6);
+        else dto.Timestamp = DateTime.UtcNow;
         if (filter == "accuracy") dto.Accuracy = 51;
 
         await using (var filteredDb = fixture.CreateContext())
@@ -150,6 +159,10 @@ public sealed class ApiLocationVisitRetryPostgresTests(PostgresImportTestFixture
         db.Regions.Add(region);
         db.Places.Add(place);
         await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO public.active_trip_selections(subject_id, trip_id, instance_id, started_at)
+            VALUES ({trip.UserId}, {trip.Id}, {trip.TripInstanceId}, clock_timestamp() - interval '1 hour')
+            """);
         return user;
     }
 

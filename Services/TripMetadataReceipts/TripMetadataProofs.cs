@@ -66,7 +66,9 @@ internal sealed class TripMetadataProofs(IDataProtectionProvider provider, IKeyM
         if (bytes.Length < 20 || System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes) != KeyRingHeader)
             return null;
         var id = new Guid(bytes.AsSpan(4, 16));
-        return keys.GetAllKeys().SingleOrDefault(key => key.KeyId == id);
+        // A failed key service provides no evidence about the submitted proof.
+        try { return keys.GetAllKeys().SingleOrDefault(key => key.KeyId == id); }
+        catch (Exception error) when (IsKeyFailure(error)) { throw TripMetadataOperations.Unavailable(); }
     }
 
     /// <summary>Separates Trip permit formats and continuous database authorities from other protectors.</summary>

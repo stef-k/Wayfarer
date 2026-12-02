@@ -43,6 +43,10 @@ public sealed class RichNotesSnapshotPostgresTests(PostgresImportTestFixture fix
         }
         else
         {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO public.active_trip_selections(subject_id, trip_id, instance_id, started_at)
+            VALUES ({trip.UserId}, {trip.Id}, {trip.TripInstanceId}, clock_timestamp() - interval '1 hour')
+            """);
             var service = new PlaceVisitDetectionService(db, settingsService, NullLogger<PlaceVisitDetectionService>.Instance);
             await service.ProcessPingAsync(user.Id, new(place.Location, DateTime.UtcNow), 1);
             await service.ProcessPingAsync(user.Id, new(place.Location, DateTime.UtcNow), 1);

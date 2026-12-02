@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Select an account-wide Active Trip from My Trips or a bearer client. Fresh
+  automatic observations credit Places in that Trip. With the selection clear,
+  location history and deliberate Backfill remain available. My Trips retains
+  pending changes across reload and checks the current choice after recovery
+  (#1030).
+
 - Protect Web Trip creation, deletion, cloning, KML import and Compose actions
   with retained attempts. Check saved results from **Save Recovery**, including
   after a role change. Recover KML imports in the original tab without the file
