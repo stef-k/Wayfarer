@@ -132,5 +132,11 @@ export function mountActiveTrip(panel) {
     window.addEventListener('online', resume);
     window.addEventListener('offline', () => { ++read; confirmed = false; render(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void resume(); });
-    window.addEventListener('storage', event => { if (!event.key || event.key.startsWith(attemptsPrefix)) void resume(); });
+    window.addEventListener('storage', event => {
+        if (!active || event.storageArea !== localStorage || (event.key && !event.key.startsWith(attemptsPrefix))) return;
+        // Another tab's durable attempt already changes the display, even if recovery requests stall.
+        confirmed = false;
+        render();
+        void resume();
+    });
 }

@@ -62,6 +62,10 @@ public class PlaceVisitEvent
     [ValidateNever]
     public string? Source { get; set; }
 
+    /// <summary>Selection period that confirmed this automatic visit. Null when no period was recorded.</summary>
+    [BindNever, JsonIgnore]
+    public Guid? AutomaticSelectionRevision { get; set; }
+
     // === Snapshot Fields (Durability) ===
 
     /// <summary>Snapshot of Trip.Id at time of visit (not a FK, preserved after deletion).</summary>

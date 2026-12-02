@@ -43,9 +43,7 @@ public sealed partial class TripMetadataConditionalPostgresTests
         finally { visit.Release.TrySetResult(); }
         await ping;
         var switched = await switching;
-        var cutoff = await db.Database.SqlQuery<DateTime>($"""
-            SELECT started_at AS "Value" FROM public.active_trip_selections WHERE subject_id = {a.UserId}
-            """).SingleAsync();
+        var cutoff = await ActiveCutoffAsync(db, a.UserId);
         Assert.True(capturedDuringWait < cutoff);
         await SendCapture(phone, capturedDuringWait);
         await SendCapture(phone, cutoff);
@@ -66,6 +64,54 @@ public sealed partial class TripMetadataConditionalPostgresTests
         Assert.Equal((placeB.Id, 1), (candidate.PlaceId, candidate.ConsecutiveHits));
         var prior = await db.PlaceVisitEvents.AsNoTracking().SingleAsync(row => row.UserId == a.UserId);
         Assert.Equal(original.LastSeenAtUtc, prior.EndedAtUtc);
+    }
+
+    /// <summary>Only a visit recorded in the selected period may extend, even if an owner reopens an older visit.</summary>
+    [PostgresTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ActiveTrip_OpenVisitMustBelongToCurrentPeriod(bool reactivate)
+    {
+        var a = await SeedAsync();
+        await using var db = fixture.CreateContext();
+        var (b, placeA, _) = await SeedMatchingAsync(db, a);
+        await using var app = await StartAsync(db, servicesOverride: IdentityRouteHost.WithStartupSettings);
+        using var phone = Bearer(app, a.UserId);
+        using var web = await WebAsync(app, a.UserId);
+        var empty = await phone.GetFromJsonAsync<JsonElement>(Active);
+        var selected = (await ActiveSend(phone, Active, await ActivePermit(phone, Active, empty, a))).GetProperty("selectionAtCommit");
+        await SendCapture(phone, await DatabaseNow(db));
+        await SendCapture(phone, await DatabaseNow(db));
+        var visit = await db.PlaceVisitEvents.AsNoTracking().SingleAsync(row => row.UserId == a.UserId);
+        Assert.Equal(placeA.Id, visit.PlaceId);
+        Assert.Equal(selected.GetProperty("revision").GetGuid(), visit.AutomaticSelectionRevision);
+
+        await SendCapture(phone, await DatabaseNow(db));
+        var extended = await db.PlaceVisitEvents.AsNoTracking().SingleAsync(row => row.UserId == a.UserId);
+        Assert.Equal(visit.Id, extended.Id);
+        Assert.True(extended.LastSeenAtUtc > visit.LastSeenAtUtc);
+        Assert.Empty(await db.PlaceVisitCandidates.Where(row => row.UserId == a.UserId).ToListAsync());
+        if (reactivate)
+        {
+            var switched = (await ActiveSend(web, WebActive, await ActivePermit(web, WebActive, selected, b))).GetProperty("selectionAtCommit");
+            await ActiveSend(phone, Active, await ActivePermit(phone, Active, switched, a));
+            Assert.Equal(extended.LastSeenAtUtc, await db.PlaceVisitEvents.Where(row => row.Id == visit.Id)
+                .Select(row => row.EndedAtUtc).SingleAsync());
+            await ReopenVisitAsync(web, extended);
+        }
+        else
+        {
+            // An unmarked visit must not match even when its timestamps are inside this period.
+            await db.PlaceVisitEvents.Where(row => row.Id == visit.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.AutomaticSelectionRevision, (Guid?)null));
+        }
+
+        await SendCapture(phone, await DatabaseNow(db));
+        var hit = await db.PlaceVisitCandidates.AsNoTracking().SingleAsync(row => row.UserId == a.UserId);
+        Assert.Equal((placeA.Id, 1), (hit.PlaceId, hit.ConsecutiveHits));
+        var prior = await db.PlaceVisitEvents.AsNoTracking().SingleAsync(row => row.UserId == a.UserId);
+        Assert.Equal((visit.Id, extended.LastSeenAtUtc), (prior.Id, prior.LastSeenAtUtc));
+        Assert.Null(prior.EndedAtUtc);
     }
 
     /// <summary>Concurrent filtered sends, restart, changed payload and a later stored winner have a single visit effect.</summary>
@@ -144,6 +190,25 @@ public sealed partial class TripMetadataConditionalPostgresTests
 
     private static Task<DateTime> DatabaseNow(ApplicationDbContext db) =>
         db.Database.SqlQuery<DateTime>($"SELECT clock_timestamp() AS \"Value\"").SingleAsync();
+
+    /// <summary>Reads the cutoff actually persisted for the current period.</summary>
+    private static Task<DateTime> ActiveCutoffAsync(ApplicationDbContext db, string subject) =>
+        db.Database.SqlQuery<DateTime>($"""
+            SELECT started_at AS "Value" FROM public.active_trip_selections WHERE subject_id = {subject}
+            """).SingleAsync();
+
+    /// <summary>Clears the end time using the owner-facing Visit editor rather than editing the event directly.</summary>
+    private static async Task ReopenVisitAsync(HttpClient web, PlaceVisitEvent visit)
+    {
+        using var edit = await web.PostAsync("/User/Visit/Edit/" + visit.Id, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Id"] = visit.Id.ToString(), ["PlaceNameSnapshot"] = visit.PlaceNameSnapshot,
+            ["TripNameSnapshot"] = visit.TripNameSnapshot, ["RegionNameSnapshot"] = visit.RegionNameSnapshot,
+            ["ArrivedAtUtc"] = visit.ArrivedAtUtc.ToString("yyyy-MM-ddTHH:mm:ss"), ["EndedAtUtc"] = "",
+            ["Latitude"] = "10", ["Longitude"] = "20"
+        }));
+        Assert.Equal(HttpStatusCode.Redirect, edit.StatusCode);
+    }
 
     /// <summary>Routes the capture through normal authentication, storage admission and the real PostGIS detector.</summary>
     private static async Task<JsonElement> SendCapture(HttpClient client, DateTime captured, Guid? key = null, double longitude = 20)

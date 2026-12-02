@@ -90,9 +90,9 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
         var now = await _dbContext.Database.SqlQuery<DateTime>($"SELECT clock_timestamp() AS \"Value\"").SingleAsync(cancellationToken);
         await tx.CreateSavepointAsync("period_visit", cancellationToken);
         VisitSseEventDto? notice = null;
-        var openVisit = await FindOpenVisitAsync(userId, place.Id, cancellationToken);
+        var openVisit = await FindOpenVisitAsync(userId, place.Id, match.Revision, cancellationToken);
         if (openVisit != null) await HandleOpenVisitAsync(openVisit, now, cancellationToken);
-        else notice = await HandleCandidateConfirmationAsync(userId, place, place.Region, place.Region.Trip, now, settings, cancellationToken);
+        else notice = await HandleCandidateConfirmationAsync(userId, place, match.Revision, now, settings, cancellationToken);
         if (observation.Filtered && observation.CaptureKey is { } filteredKey)
             await period.RememberAsync(filteredKey, cancellationToken);
 
@@ -131,17 +131,18 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
     }
 
     /// <summary>
-    /// Finds an open (not ended) visit for the given user and place.
+    /// Finds an open automatic visit confirmed in this exact selection period.
     /// </summary>
     private async Task<PlaceVisitEvent?> FindOpenVisitAsync(
         string userId,
         Guid placeId,
+        Guid selectionRevision,
         CancellationToken cancellationToken)
     {
         return await _dbContext.PlaceVisitEvents
             .Where(e => e.UserId == userId)
             .Where(e => e.PlaceId == placeId)
-            .Where(e => e.EndedAtUtc == null && (e.Source == null || e.Source == "realtime"))
+            .Where(e => e.EndedAtUtc == null && e.AutomaticSelectionRevision == selectionRevision)
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -161,13 +162,12 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
     }
 
     /// <summary>
-    /// Handles the two-hit candidate confirmation logic.
+    /// Confirms candidate hits and stamps new visits with the locked selection revision.
     /// </summary>
     private async Task<VisitSseEventDto?> HandleCandidateConfirmationAsync(
         string userId,
         Place place,
-        Region region,
-        Trip trip,
+        Guid selectionRevision,
         DateTime now,
         ApplicationSettings settings,
         CancellationToken cancellationToken)
@@ -221,7 +221,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
         if (candidate.ConsecutiveHits >= settings.VisitedRequiredHits)
         {
             // Confirmed! Create visit event
-            var notice = await CreateVisitEventAsync(candidate, place, region, trip, now, settings, cancellationToken);
+            var notice = await CreateVisitEventAsync(candidate, place, selectionRevision, now, settings, cancellationToken);
 
             // Remove candidate
             _dbContext.PlaceVisitCandidates.Remove(candidate);
@@ -244,17 +244,18 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
     }
 
     /// <summary>
-    /// Creates a new PlaceVisitEvent with snapshot data.
+    /// Creates an automatic visit with its selection period and place snapshot.
     /// </summary>
     private async Task<VisitSseEventDto?> CreateVisitEventAsync(
         PlaceVisitCandidate candidate,
         Place place,
-        Region region,
-        Trip trip,
+        Guid selectionRevision,
         DateTime now,
         ApplicationSettings settings,
         CancellationToken cancellationToken)
     {
+        var region = place.Region;
+        var trip = region.Trip;
         var visitEvent = new PlaceVisitEvent
         {
             Id = Guid.NewGuid(),
@@ -264,6 +265,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
             LastSeenAtUtc = now,
             EndedAtUtc = null,
             Source = "realtime",
+            AutomaticSelectionRevision = selectionRevision,
 
             // Snapshots
             TripIdSnapshot = trip.Id,

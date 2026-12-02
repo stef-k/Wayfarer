@@ -11,13 +11,13 @@ public sealed record AutomaticVisitObservation(Point Coordinates, DateTime Obser
 /// <summary>Selection and membership locked through the candidate/visit transaction.</summary>
 internal sealed class AutomaticVisitPeriod(ApplicationDbContext db, string subject)
 {
-    internal sealed record Match(Guid PlaceId, Guid TripId, Guid InstanceId, DateTime StartedAt, double Distance);
+    internal sealed record Match(Guid PlaceId, Guid TripId, Guid InstanceId, Guid Revision, DateTime StartedAt, double Distance);
 
     /// <summary>Filters the owned Trip lifetime before spatial ranking and locks membership before entity loading.</summary>
     internal Task<Match?> NearestAsync(Point location, double radius, CancellationToken token) =>
         db.Database.SqlQuery<Match>($$"""
             SELECT p."Id" AS "PlaceId", t."Id" AS "TripId", t."TripInstanceId" AS "InstanceId",
-                s.started_at AS "StartedAt",
+                s.revision AS "Revision", s.started_at AS "StartedAt",
                 ST_Distance(p."Location", ST_SetSRID(ST_MakePoint({{location.X}}, {{location.Y}}), 4326)::geography) AS "Distance"
             FROM public.active_trip_selections s
             JOIN "Trips" t ON (t."UserId", t."Id", t."TripInstanceId") = (s.subject_id, s.trip_id, s.instance_id)

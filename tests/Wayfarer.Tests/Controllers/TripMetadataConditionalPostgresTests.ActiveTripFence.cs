@@ -73,6 +73,71 @@ public sealed partial class TripMetadataConditionalPostgresTests
         Assert.True(JsonElement.DeepEquals(empty, await fresh.GetFromJsonAsync<JsonElement>(WebActive)));
     }
 
+    /// <summary>A Web rename wins the root lock and the bearer no-op receipts the committed name without starting a new period.</summary>
+    [PostgresFact]
+    public async Task ActiveTrip_NoOpReceiptsNameAfterConcurrentRename()
+    {
+        var trip = await SeedAsync();
+        await using var db = fixture.CreateContext();
+        var gate = new ActiveRenameGate();
+        await using var app = await StartAsync(db, [gate]);
+        using var phone = Bearer(app, trip.UserId);
+        using var web = await WebAsync(app, trip.UserId);
+        var empty = await phone.GetFromJsonAsync<JsonElement>(Active);
+        var selected = (await ActiveSend(phone, Active, await ActivePermit(phone, Active, empty, trip))).GetProperty("selectionAtCommit");
+        var noOp = await ActivePermit(phone, Active, selected, trip);
+        var cutoff = await ActiveCutoffAsync(db, trip.UserId);
+
+        const string editedName = "Renamed during checked no-op";
+        var rename = PatchAsync(web, trip.Id, true, new { name = trip.Name }, new { name = editedName });
+        Task<JsonElement> pending;
+        try
+        {
+            await gate.Updated.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            pending = ActiveSend(phone, Active, noOp);
+            await WaitForBlockAsync(await gate.Waiter.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        finally { gate.Release.TrySetResult(); }
+        using var renamed = await rename;
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+
+        var receipt = await pending;
+        Assert.Equal("checkedNoOp", receipt.GetProperty("state").GetString());
+        var atCommit = receipt.GetProperty("selectionAtCommit");
+        Assert.Equal(editedName, atCommit.GetProperty("trip").GetProperty("name").GetString());
+        Assert.Equal(selected.GetProperty("revision").GetGuid(), atCommit.GetProperty("revision").GetGuid());
+        Assert.Equal(cutoff, await ActiveCutoffAsync(db, trip.UserId));
+        Assert.True(JsonElement.DeepEquals(receipt, await ActiveSend(phone, Active, noOp, lookup: true)));
+        Assert.True(JsonElement.DeepEquals(receipt, await ActiveSend(phone, Active, noOp)));
+    }
+
+    /// <summary>Pauses the actual Web rename before commit and identifies the bearer connection waiting on its root lock.</summary>
+    private sealed class ActiveRenameGate : DbCommandInterceptor
+    {
+        internal TaskCompletionSource Updated { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<int> Waiter { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData data, int result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("UPDATE \"Trips\"") && command.CommandText.Contains("\"Name\""))
+            {
+                Updated.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData data,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (Updated.Task.IsCompletedSuccessfully && command.CommandText.Contains("FOR SHARE") && command.CommandText.Contains("\"TripInstanceId\""))
+                Waiter.TrySetResult(((NpgsqlConnection)command.Connection!).ProcessID);
+            return ValueTask.FromResult(result);
+        }
+    }
+
     /// <summary>Per-request test clock and fault injection without mutating the shared database authority singleton.</summary>
     private sealed class ActiveReceiptProbe : DbCommandInterceptor
     {

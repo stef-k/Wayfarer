@@ -82,7 +82,10 @@ internal sealed class ActiveTripSelection(ApplicationDbContext db, string subjec
             """).AnyAsync(token))
             throw new TripMetadataMutationRejected(404, "active-trip-unavailable", "This Trip is unavailable.");
         if (current.Trip?.Id == change.TripId && current.Trip?.TripInstanceId == change.InstanceId)
-            return new(false, current);
+        {
+            // A rename can commit while the root lock is pending. Read the projection again under that lock.
+            return new(false, change.TripId == null ? current : await ReadAsync(token));
+        }
 
         // First activation also discards legacy hits and closes open automatic visits at their recorded last sighting.
         await db.PlaceVisitCandidates.Where(row => row.UserId == subject).ExecuteDeleteAsync(token);

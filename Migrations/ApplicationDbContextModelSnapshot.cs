@@ -2009,6 +2009,9 @@ namespace Wayfarer.Migrations
                     b.Property<DateTime>("ArrivedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("AutomaticSelectionRevision")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime?>("EndedAtUtc")
                         .HasColumnType("timestamp with time zone");
 

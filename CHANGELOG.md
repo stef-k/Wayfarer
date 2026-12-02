@@ -4,9 +4,10 @@
 
 - Select an account-wide Active Trip from My Trips or a bearer client. Fresh
   automatic observations credit Places in that Trip. With the selection clear,
-  location history and deliberate Backfill remain available. My Trips retains
-  pending changes across reload and checks the current choice after recovery
-  (#1030).
+  location history and deliberate Backfill remain available. Returning to a
+  previously active Trip starts a new visit confirmation period. My Trips shows
+  pending changes across tabs and reloads, then checks the current choice after
+  recovery (#1030).
 
 - Protect Web Trip creation, deletion, cloning, KML import and Compose actions
   with retained attempts. Check saved results from **Save Recovery**, including

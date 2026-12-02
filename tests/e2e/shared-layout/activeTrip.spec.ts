@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Route } from '@playwright/test';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
-test('Active Trip retains a timed-out Set across reload and checks current after late settlement', async ({ page }) => {
+test('Active Trip retains a timed-out Set across reload and surfaces pending changes across tabs', async ({ context, page }) => {
   const config = loadSharedLayoutConfig();
   await page.goto('/Identity/Account/Login');
   await page.getByLabel('Username').fill(config.username);
@@ -20,20 +20,33 @@ test('Active Trip retains a timed-out Set across reload and checks current after
   let atCommit: typeof a;
   let puts = 0;
   let lookups = 0;
+  const held = new Set<string>();
+  const network = Promise.withResolvers<void>();
+  let holdFirstTab = false;
+  // Keep both recovery responses unresolved so only the storage event can explain the display.
+  const hold = async (route: Route, kind: string) => {
+    if (!holdFirstTab || route.request().frame().page() !== page) return;
+    held.add(kind);
+    await network.promise;
+  };
   // Route the delayed transport at the real mounted My Trips control. Issuance and picker remain live.
-  await page.route('**' + path + '/operations', async route => {
+  await context.route('**' + path + '/operations', async route => {
     const reply = await route.fetch();
     permit = await reply.json();
     await route.fulfill({ response: reply });
   });
-  await page.route('**' + path, async route => {
-    if (route.request().method() === 'GET') return route.fulfill({ headers, json: current });
+  await context.route('**' + path, async route => {
+    if (route.request().method() === 'GET') {
+      await hold(route, 'current');
+      return route.fulfill({ headers, json: current });
+    }
     const body = route.request().postDataJSON();
     atCommit = { revision: 'r-b', trip: { ...body.trip, name: 'Historic B' } };
     puts++;
     return route.abort('timedout');
   });
-  await page.route('**' + path + '/operations/*', async route => {
+  await context.route('**' + path + '/operations/*', async route => {
+    await hold(route, 'lookup');
     lookups++;
     return route.fulfill({ json: { operationId: permit.operationId, requestDigest: permit.requestDigest,
       state: settled ? 'applied' : 'unobserved', code: null, selectionAtCommit: settled ? atCommit : null } });
@@ -59,4 +72,16 @@ test('Active Trip retains a timed-out Set across reload and checks current after
   await expect(panel.locator('[data-pending]')).toBeEmpty();
   await expect(panel.locator('[data-current]')).toHaveText('Coast C');
   expect(puts).toBe(1);
+
+  const other = await context.newPage();
+  await other.goto('/User/Trip');
+  await expect(other.locator('#active-trip [data-current]')).toHaveText('Coast C');
+  settled = false;
+  holdFirstTab = true;
+  try {
+    await other.locator('[data-select-active-trip]').first().click();
+    await expect.poll(() => held.size).toBe(2);
+    expect(await panel.locator('[data-current]').textContent()).toBe('Last checked: Coast C');
+    expect(await panel.locator('[data-pending]').textContent()).toContain('Change pending: ' + b);
+  } finally { network.resolve(); }
 });
