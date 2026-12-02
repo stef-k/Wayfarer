@@ -121,9 +121,11 @@ public sealed partial class ApiLocationProviderCreatePostgresTests(PostgresImpor
         });
     }
 
-    /// <summary>Request cancellation after transport entry propagates while its committed row remains replayable.</summary>
-    [PostgresFact(Timeout = 30000)]
-    public async Task ProviderCancellation_PreservesWinnerWithoutSuccessProvenance()
+    /// <summary>Both individual capture actions propagate cancellation during provider contact and preserve the replayable winner.</summary>
+    [PostgresTheory(Timeout = 30000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProviderCancellation_PreservesWinnerWithoutSuccessProvenance(bool checkIn)
     {
         var protection = new EphemeralDataProtectionProvider();
         var (userId, token) = await SeedAsync("geoapify", protection);
@@ -143,14 +145,16 @@ public sealed partial class ApiLocationProviderCreatePostgresTests(PostgresImpor
         controller.Request.Headers.Authorization = $"Bearer {token}";
         controller.Request.Headers["Idempotency-Key"] = key.ToString("D");
         controller.HttpContext.RequestAborted = cancellation.Token;
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => controller.CheckIn(ApiLocationAdmissionTests.Dto()));
+        var dto = ApiLocationAdmissionTests.Dto();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => checkIn ? controller.CheckIn(dto) : controller.LogLocation(dto));
         var saved = await LocationEnrichmentProgressQuery.WhollyUnenriched(
             db.Locations.AsNoTracking().Where(row => row.UserId == userId)).SingleAsync();
         await WithHostAsync(protection, handler, [], async client =>
         {
-            using var request = Request("log-location", token, key);
+            var replayRoute = checkIn ? "log-location" : "check-in";
+            using var request = Request(replayRoute, token, key);
             using var replay = await client.SendAsync(request);
-            await AssertResponseAsync(replay, "log-location", saved.Id);
+            await AssertResponseAsync(replay, replayRoute, saved.Id);
         });
         Assert.Equal(1, handler.Calls);
         Assert.Equal(1, await AdmissionCountAsync(userId, "geoapify"));

@@ -13,7 +13,7 @@ using Xunit;
 
 namespace Wayfarer.Tests.Services;
 
-/// <summary>Locks the three bounded corrections discovered by the final #501 review.</summary>
+/// <summary>Covers Mapbox response parsing and credential-bound verification from the final #501 review.</summary>
 public sealed class MapboxGeocodingCorrectionTests
 {
     [Fact]
@@ -141,15 +141,6 @@ public sealed class MapboxGeocodingCorrectionTests
         Assert.Equal(snapshot.CapabilityGeneration, profile.GeocodingVerifiedConfigurationGeneration);
     }
 
-    [Fact]
-    public void ApiCaptureFlows_RethrowRequestCancellationBeforeSaveFailureCatch()
-    {
-        var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "Areas", "Api", "Controllers", "LocationController.cs"));
-
-        // The two ingestion handlers retain request cancellation; unconditional PUT has been retired.
-        Assert.Equal(2, source.Split("catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)").Length - 1);
-    }
-
     private static ReverseGeocodingService CreateParser(string json) => new(
         new HttpClient(new JsonHandler(json)), NullLogger<BaseApiController>.Instance);
 
@@ -157,13 +148,6 @@ public sealed class MapboxGeocodingCorrectionTests
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(name).Options;
         return new ApplicationDbContext(options, new ServiceCollection().BuildServiceProvider());
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Wayfarer.csproj"))) directory = directory.Parent;
-        return Assert.IsType<DirectoryInfo>(directory).FullName;
     }
 
     private sealed class JsonHandler(string json) : HttpMessageHandler
