@@ -43,6 +43,7 @@ internal sealed record ActiveTripChange(string ExpectedRevision, Guid? TripId, G
 
 /// <summary>Private account state and the lifetime-qualified owner picker representation.</summary>
 internal sealed record ActiveTripSnapshot(string Revision, ActiveTripRow? Trip);
+/// <summary>Both identifiers refer to the displayed owned Trip lifetime.</summary>
 internal sealed record ActiveTripRow(Guid Id, Guid TripInstanceId, string Name);
 
 /// <summary>Serializes account transitions with location effects and atomic root loss.</summary>

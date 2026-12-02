@@ -31,7 +31,7 @@ public sealed partial class TripMetadataConditionalPostgresTests
         visit.Armed = true;
         // B is closer, but this write is limited to A before ranking.
         var ping = SendCapture(phone, DateTime.UtcNow);
-        await visit.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(placeA.Id, await visit.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         fence.AccountWait = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var switching = ActiveSend(web, WebActive, switchToB);
         DateTime capturedDuringWait;
@@ -96,7 +96,8 @@ public sealed partial class TripMetadataConditionalPostgresTests
             captured = DateTime.UtcNow;
             var replies = await Task.WhenAll(SendCapture(phone, captured, key), SendCapture(phone, captured, key));
             Assert.All(replies, reply => Assert.True(reply.GetProperty("skipped").GetBoolean()));
-            Assert.Equal(1, (await db.PlaceVisitCandidates.AsNoTracking().SingleAsync(row => row.UserId == a.UserId)).ConsecutiveHits);
+            var hit = await db.PlaceVisitCandidates.AsNoTracking().SingleAsync(row => row.UserId == a.UserId);
+            Assert.Equal((placeA.Id, 1), (hit.PlaceId, hit.ConsecutiveHits));
             using var status = await phone.PostAsJsonAsync("/api/location/key-status", new { keys = new[] { key } });
             Assert.Equal("unknown", (await status.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("results")[0].GetProperty("state").GetString());
             if (switchTrip) await ActiveSend(phone, Active, await ActivePermit(phone, Active, active.GetProperty("selectionAtCommit"), b));
@@ -174,15 +175,17 @@ public sealed partial class TripMetadataConditionalPostgresTests
     private sealed class CandidateGate : SaveChangesInterceptor
     {
         internal bool Armed;
-        internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<Guid> Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData data,
             InterceptionResult<int> result, CancellationToken token = default)
         {
-            if (!Armed || !data.Context!.ChangeTracker.Entries<PlaceVisitCandidate>().Any(entry => entry.State == EntityState.Added)) return result;
+            if (!Armed) return result;
+            var candidate = data.Context!.ChangeTracker.Entries<PlaceVisitCandidate>().SingleOrDefault(entry => entry.State == EntityState.Added);
+            if (candidate == null) return result;
             Armed = false;
-            Reached.TrySetResult();
+            Reached.TrySetResult(candidate.Entity.PlaceId);
             await Release.Task.WaitAsync(token);
             return result;
         }

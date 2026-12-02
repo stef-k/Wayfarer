@@ -13,14 +13,13 @@ namespace Wayfarer.Services;
 public interface IPlaceVisitDetectionService
 {
     /// <summary>
-    /// Process a location ping for visit detection.
-    /// Called before timeline threshold checks in log-location.
-    /// This is a side-effect-only operation that does not affect the response.
+    /// Evaluates a capture in the current selection period. Filtered captures may earn a visit hit.
     /// </summary>
     /// <param name="userId">The user's ID.</param>
     /// <param name="observation">The capture used for period and key admission.</param>
     /// <param name="accuracyMeters">Optional GPS accuracy in meters.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A confirmed visit to publish after the caller commits, or null.</returns>
     Task<VisitSseEventDto?> ProcessPingAsync(
         string userId,
         AutomaticVisitObservation observation,
@@ -38,6 +37,7 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
     private readonly IApplicationSettingsService _settingsService;
     private readonly ILogger<PlaceVisitDetectionService> _logger;
 
+    /// <summary>Uses the location writer’s scoped context for atomic visit decisions.</summary>
     public PlaceVisitDetectionService(
         ApplicationDbContext dbContext,
         IApplicationSettingsService settingsService,
@@ -72,7 +72,6 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
         VisitSseEventDto? notice = null;
         if (match != null && match.Distance <= CalculateEffectiveRadius(accuracyMeters, settings))
             notice = await ApplyMatchAsync(userId, observation, match, period, settings, cancellationToken);
-
         else await ExpireInactiveAsync(userId, DateTime.UtcNow, settings, cancellationToken);
         if (owned != null) await owned.CommitAsync(cancellationToken);
         return notice;

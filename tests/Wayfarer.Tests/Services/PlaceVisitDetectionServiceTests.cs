@@ -25,7 +25,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
     /// <summary>
     /// Creates a test service with default settings.
     /// </summary>
-    private (PlaceVisitDetectionService Service, ApplicationDbContext Db, SseService Sse) CreateService(
+    private (PlaceVisitDetectionService Service, ApplicationDbContext Db) CreateService(
         ApplicationSettings? settings = null, ILogger<PlaceVisitDetectionService>? logger = null)
     {
         var db = CreateDbContext();
@@ -36,11 +36,10 @@ public class PlaceVisitDetectionServiceTests : TestBase
         db.SaveChanges();
 
         var settingsService = new ApplicationSettingsService(db, cache);
-        var sseService = new SseService();
         logger ??= NullLogger<PlaceVisitDetectionService>.Instance;
         var service = new PlaceVisitDetectionService(db, settingsService, logger);
 
-        return (service, db, sseService);
+        return (service, db);
     }
 
     /// <summary>
@@ -69,7 +68,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
     {
         using var logs = new TestLogProvider();
         using var factory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
-        var (service, db, _) = CreateService(logger: factory.CreateLogger<PlaceVisitDetectionService>());
+        var (service, db) = CreateService(logger: factory.CreateLogger<PlaceVisitDetectionService>());
         using (db)
         {
             await service.ProcessPingAsync("user-663", new(new Point(23.663, 37.663) { SRID = 4326 }, DateTime.UtcNow), 9876.663);
@@ -92,7 +91,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         settings.VisitedAccuracyRejectMeters = 100; // 100m threshold
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -115,7 +114,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         settings.VisitedAccuracyRejectMeters = 100;
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -138,7 +137,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         settings.VisitedAccuracyRejectMeters = 0; // Disabled
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -160,7 +159,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         settings.VisitedAccuracyRejectMeters = 100;
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -186,7 +185,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         // With LocationTimeThresholdMinutes=5, VisitedEndVisitAfterMinutes = 5 * 9 = 45
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -225,7 +224,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
     {
         // Arrange
         var settings = CreateDefaultSettings();
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -268,7 +267,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         // With LocationTimeThresholdMinutes=5, VisitedCandidateStaleMinutes = 5 * 12 = 60
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         var trip = TestDataFixtures.CreateTrip(user);
@@ -310,7 +309,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
     {
         // Arrange
         var settings = CreateDefaultSettings();
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         var trip = TestDataFixtures.CreateTrip(user);
@@ -465,7 +464,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
     public void Constructor_InitializesSuccessfully()
     {
         // Arrange & Act
-        var (service, _, _) = CreateService();
+        var (service, _) = CreateService();
 
         // Assert
         Assert.NotNull(service);

@@ -42,6 +42,7 @@ internal sealed class AutomaticVisitPeriod(ApplicationDbContext db, string subje
             SELECT EXISTS (SELECT FROM public.automatic_visit_keys WHERE subject_id = {subject} AND capture_key = {key}) AS "Value"
             """).SingleAsync(token);
 
+    /// <summary>Records only owner and key in the same transaction as the filtered effect.</summary>
     internal Task RememberAsync(Guid key, CancellationToken token) => db.Database.ExecuteSqlInterpolatedAsync($"""
         INSERT INTO public.automatic_visit_keys(subject_id, capture_key) VALUES ({subject}, {key})
         """, token);
