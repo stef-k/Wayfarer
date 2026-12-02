@@ -149,6 +149,7 @@ public sealed class StableIdentityCryptographyTests
                 .Select(match => match.Groups[1].Value)).Distinct().Order().ToArray();
         Assert.Equal(new[]
         {
+            "Wayfarer.ActiveTrip.Permit.v1",
             "Wayfarer.DataProtection.StartupProbe.v1",
             "Wayfarer.ExternalRouting.ProposalContext.v1",
             // Transient invitation cursors bind the actor and the inbox or managed Group.
