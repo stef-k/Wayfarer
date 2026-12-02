@@ -16,6 +16,18 @@
 
 @Html.AntiForgeryToken()
 
+<section id="active-trip" class="mb-3" data-account="@User.FindFirstValue(ClaimTypes.NameIdentifier)">
+    <h3>@T["Editor.ActiveTripTitle"]</h3>
+    <div aria-live="polite">
+        <div data-current>@T["Editor.ActiveTripUnknown"]</div>
+        <div data-pending></div>
+        <div data-feedback></div>
+    </div>
+    <p data-backfill hidden>@T["Editor.ActiveTripBackfill"]</p>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-refresh>@T["Editor.ActiveTripRefresh"]</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-clear>@T["Editor.ActiveTripClear"]</button>
+</section>
+
 @* Recovery is account scoped and independent of the current Trip list and graph. *@
 <div data-trip-lifecycle-recovery data-import aria-live="polite"></div>
 <div id="trip-metadata-recovery" data-account-id="@User.FindFirstValue(ClaimTypes.NameIdentifier)"

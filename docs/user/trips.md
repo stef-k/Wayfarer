@@ -306,8 +306,19 @@ entry, then review detected visits to compare the plan with your journey. Trip
 progress shows visited and unvisited Places; visit history lets you inspect and
 correct the evidence. For journeys already in your Timeline, use backfill below.
 
-As location observations arrive, Wayfarer checks whether they are near your
-planned Places. With default settings, two nearby observations within the detection
+On **My Trips**, choose **Set as active** beside the Trip you are traveling.
+The selection applies across your account. **Clear Active Trip** pauses automatic
+visits while location recording continues. You can still run Backfill for any
+owned Trip. Switching starts a fresh confirmation period. Observations captured
+before or at the switch remain available for Backfill if recorded.
+
+If a change loses its reply, **Change pending** identifies the request. **Last
+checked** shows the last selection read from the server. Reopen My Trips or use
+**Check current selection** to recover the result. A retry applies the original
+request with its original revision.
+
+As fresh location observations arrive, Wayfarer checks whether they are near
+Places in the selected Trip. With default settings, two nearby observations within the detection
 rules confirm a visit; they need not become two saved Timeline rows. Your
 administrator controls detection settings. Sparse or inaccurate observations and
 closely spaced Places can miss or misidentify a visit. Arrival, departure and

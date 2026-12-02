@@ -21,6 +21,24 @@ Wayfarer has three API access patterns:
 
 `api/mobile/*` controllers use the shared incoming token authority, normally via the mobile token accessor, and are bearer/API-token paths. They do not create an ASP.NET authentication principal merely from the token.
 
+### Active Trip selection
+
+Bearer clients discover the account via `GET /api/mobile/me` and the owned Trip
+pair (`id`, `tripInstanceId`) via `GET /api/trips/search`. Read the current
+`{revision, trip}` from `GET /api/trips/active`. Freeze the UTF-8 JSON bytes of
+`{"expectedRevision":"…","trip":{"id":"…","tripInstanceId":"…"}}`, or supply
+`"trip":null` to clear. POST those bytes to `/api/trips/active/operations`.
+Check the returned digest and persist the permit and bytes before sending PUT
+to `/api/trips/active` with the same bytes and `X-Wayfarer-Trip-Attempt` proof.
+
+Recover using that proof at `GET /api/trips/active/operations/{operationId}`.
+Match both the operation ID and digest. A retained receipt describes that
+operation's commit. Refresh current state independently after settlement.
+Keep pending attempts scoped to server origin and account. My Trips uses the
+same service at `/api/web/trips/active` with a current cookie and antiforgery
+on writes. The [wire contract and digest vector](https://github.com/stef-k/Wayfarer/issues/1030)
+describe refusal, replay, expiry, retention and retirement.
+
 ### Acquire and replace a connection token
 
 Users obtain the canonical incoming credential through

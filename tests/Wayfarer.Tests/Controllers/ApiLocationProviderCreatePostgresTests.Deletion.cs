@@ -258,15 +258,15 @@ public sealed partial class ApiLocationProviderCreatePostgresTests
             }
         };
         var visits = new Mock<IPlaceVisitDetectionService>();
-        visits.Setup(service => service.ProcessPingAsync(owner.UserId, It.IsAny<Point>(), It.IsAny<double?>(),
-            It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        visits.Setup(service => service.ProcessPingAsync(owner.UserId, It.IsAny<AutomaticVisitObservation>(), It.IsAny<double?>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync((Wayfarer.Models.Dtos.VisitSseEventDto?)null);
         await WithHostAsync(protection, handler, [], async client =>
         {
             using var request = Request("log-location", owner.Token, Guid.NewGuid());
             using var response = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             visits.Verify(service => service.ProcessPingAsync(owner.UserId,
-                It.Is<Point>(point => point.X == 20 && point.Y == 10), 5, It.IsAny<CancellationToken>()), Times.Once);
+                It.Is<AutomaticVisitObservation>(ping => ping.Coordinates.X == 20 && ping.Coordinates.Y == 10), 5, It.IsAny<CancellationToken>()), Times.Once);
             await using var verify = fixture.CreateContext();
             var saved = await verify.Locations.SingleAsync(row => row.UserId == owner.UserId);
             Assert.Equal((21d, 11d), (saved.Coordinates.X, saved.Coordinates.Y));

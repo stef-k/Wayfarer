@@ -25,7 +25,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
     /// <summary>
     /// Creates a test service with default settings.
     /// </summary>
-    private (PlaceVisitDetectionService Service, ApplicationDbContext Db, SseService Sse) CreateService(
+    private (PlaceVisitDetectionService Service, ApplicationDbContext Db) CreateService(
         ApplicationSettings? settings = null, ILogger<PlaceVisitDetectionService>? logger = null)
     {
         var db = CreateDbContext();
@@ -36,11 +36,10 @@ public class PlaceVisitDetectionServiceTests : TestBase
         db.SaveChanges();
 
         var settingsService = new ApplicationSettingsService(db, cache);
-        var sseService = new SseService();
         logger ??= NullLogger<PlaceVisitDetectionService>.Instance;
-        var service = new PlaceVisitDetectionService(db, settingsService, sseService, logger);
+        var service = new PlaceVisitDetectionService(db, settingsService, logger);
 
-        return (service, db, sseService);
+        return (service, db);
     }
 
     /// <summary>
@@ -69,10 +68,10 @@ public class PlaceVisitDetectionServiceTests : TestBase
     {
         using var logs = new TestLogProvider();
         using var factory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
-        var (service, db, _) = CreateService(logger: factory.CreateLogger<PlaceVisitDetectionService>());
+        var (service, db) = CreateService(logger: factory.CreateLogger<PlaceVisitDetectionService>());
         using (db)
         {
-            await service.ProcessPingAsync("user-663", new Point(23.663, 37.663) { SRID = 4326 }, 9876.663);
+            await service.ProcessPingAsync("user-663", new(new Point(23.663, 37.663) { SRID = 4326 }, DateTime.UtcNow), 9876.663);
             var entry = Assert.Single(logs.Entries);
             Assert.Null(entry.Exception);
             var text = entry.Message + string.Join(",", entry.Fields.Values);
@@ -92,7 +91,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         settings.VisitedAccuracyRejectMeters = 100; // 100m threshold
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -101,7 +100,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         var location = new Point(23.72, 37.98) { SRID = 4326 };
 
         // Act - accuracy 150m exceeds 100m threshold
-        await service.ProcessPingAsync(user.Id, location, accuracyMeters: 150);
+        await service.ProcessPingAsync(user.Id, new(location, DateTime.UtcNow), accuracyMeters: 150);
 
         // Assert - no candidates or visits should be created
         Assert.Empty(db.PlaceVisitCandidates);
@@ -115,7 +114,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         settings.VisitedAccuracyRejectMeters = 100;
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -124,7 +123,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         var location = new Point(23.72, 37.98) { SRID = 4326 };
 
         // Act - accuracy 50m is within 100m threshold
-        await service.ProcessPingAsync(user.Id, location, accuracyMeters: 50);
+        await service.ProcessPingAsync(user.Id, new(location, DateTime.UtcNow), accuracyMeters: 50);
 
         // Assert - detection ran (even if no place found, no exception thrown)
         // This test just verifies the accuracy check doesn't block
@@ -138,7 +137,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         settings.VisitedAccuracyRejectMeters = 0; // Disabled
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -147,7 +146,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         var location = new Point(23.72, 37.98) { SRID = 4326 };
 
         // Act - even with very high accuracy (bad GPS), should not reject
-        await service.ProcessPingAsync(user.Id, location, accuracyMeters: 5000);
+        await service.ProcessPingAsync(user.Id, new(location, DateTime.UtcNow), accuracyMeters: 5000);
 
         // Assert - no exception thrown, detection attempted
         Assert.True(true);
@@ -160,7 +159,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         settings.VisitedAccuracyRejectMeters = 100;
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -169,7 +168,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         var location = new Point(23.72, 37.98) { SRID = 4326 };
 
         // Act - null accuracy should not trigger rejection
-        await service.ProcessPingAsync(user.Id, location, accuracyMeters: null);
+        await service.ProcessPingAsync(user.Id, new(location, DateTime.UtcNow), accuracyMeters: null);
 
         // Assert - no exception thrown
         Assert.True(true);
@@ -186,7 +185,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         // With LocationTimeThresholdMinutes=5, VisitedEndVisitAfterMinutes = 5 * 9 = 45
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -211,7 +210,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         var location = new Point(23.72, 37.98) { SRID = 4326 };
 
         // Act
-        await service.ProcessPingAsync(user.Id, location, accuracyMeters: 10);
+        await service.ProcessPingAsync(user.Id, new(location, DateTime.UtcNow), accuracyMeters: 10);
 
         // Assert - visit should be closed
         await db.Entry(oldVisit).ReloadAsync();
@@ -225,7 +224,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
     {
         // Arrange
         var settings = CreateDefaultSettings();
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         db.Users.Add(user);
@@ -250,7 +249,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         var location = new Point(23.72, 37.98) { SRID = 4326 };
 
         // Act
-        await service.ProcessPingAsync(user.Id, location, accuracyMeters: 10);
+        await service.ProcessPingAsync(user.Id, new(location, DateTime.UtcNow), accuracyMeters: 10);
 
         // Assert - visit should remain open
         await db.Entry(recentVisit).ReloadAsync();
@@ -268,7 +267,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         // Arrange
         var settings = CreateDefaultSettings();
         // With LocationTimeThresholdMinutes=5, VisitedCandidateStaleMinutes = 5 * 12 = 60
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         var trip = TestDataFixtures.CreateTrip(user);
@@ -298,7 +297,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         var location = new Point(-74.0, 40.7) { SRID = 4326 }; // New York area
 
         // Act
-        await service.ProcessPingAsync(user.Id, location, accuracyMeters: 10);
+        await service.ProcessPingAsync(user.Id, new(location, DateTime.UtcNow), accuracyMeters: 10);
 
         // Assert - candidate should be removed
         Assert.Empty(db.PlaceVisitCandidates.Where(c => c.Id == staleCandidate.Id));
@@ -310,7 +309,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
     {
         // Arrange
         var settings = CreateDefaultSettings();
-        var (service, db, _) = CreateService(settings);
+        var (service, db) = CreateService(settings);
 
         var user = TestDataFixtures.CreateUser();
         var trip = TestDataFixtures.CreateTrip(user);
@@ -338,7 +337,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
         var location = new Point(100, 100) { SRID = 4326 }; // Far from place
 
         // Act
-        await service.ProcessPingAsync(user.Id, location, accuracyMeters: 10);
+        await service.ProcessPingAsync(user.Id, new(location, DateTime.UtcNow), accuracyMeters: 10);
 
         // Assert - candidate should remain
         Assert.Single(db.PlaceVisitCandidates.Where(c => c.Id == recentCandidate.Id));
@@ -465,7 +464,7 @@ public class PlaceVisitDetectionServiceTests : TestBase
     public void Constructor_InitializesSuccessfully()
     {
         // Arrange & Act
-        var (service, _, _) = CreateService();
+        var (service, _) = CreateService();
 
         // Assert
         Assert.NotNull(service);

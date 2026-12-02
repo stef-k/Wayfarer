@@ -4904,4 +4904,46 @@
   <data name="Editor.LifecycleImportUnconfirmed" xml:space="preserve"><value>The import is unconfirmed and may have succeeded. Check its saved result in this tab. The selected file is needed only for a deliberate retry.</value></data>
   <data name="Editor.LifecycleImportFileMismatch" xml:space="preserve"><value>Select the original byte-identical KML file to retry.</value></data>
   <data name="Editor.LifecycleRecoveredComparison" xml:space="preserve"><value>Recovered result for Trip {0} and comparison {1}.</value></data>
+  <data name="Editor.ActiveTripTitle" xml:space="preserve">
+    <value>Active Trip</value>
+  </data>
+  <data name="Editor.ActiveTripBackfill" xml:space="preserve">
+    <value>Location recording continues. Use Analyze History to backfill visits for a Trip.</value>
+  </data>
+  <data name="Editor.ActiveTripUnknown" xml:space="preserve">
+    <value>Active Trip unknown</value>
+  </data>
+  <data name="Editor.ActiveTripNone" xml:space="preserve">
+    <value>No active Trip</value>
+  </data>
+  <data name="Editor.ActiveTripLast" xml:space="preserve">
+    <value>Last checked: {0}</value>
+  </data>
+  <data name="Editor.ActiveTripPending" xml:space="preserve">
+    <value>Change pending: {0}</value>
+  </data>
+  <data name="Editor.ActiveTripClear" xml:space="preserve">
+    <value>Clear Active Trip</value>
+  </data>
+  <data name="Editor.ActiveTripRefresh" xml:space="preserve">
+    <value>Check current selection</value>
+  </data>
+  <data name="Editor.ActiveTripRetry" xml:space="preserve">
+    <value>Retry this change</value>
+  </data>
+  <data name="Editor.ActiveTripRetired" xml:space="preserve">
+    <value>The past result is unknown.</value>
+  </data>
+  <data name="Editor.ActiveTripRefused" xml:space="preserve">
+    <value>The change was declined. Check the current selection.</value>
+  </data>
+  <data name="Editor.ActiveTripFailed" xml:space="preserve">
+    <value>Could not start the change. Refresh and try again.</value>
+  </data>
+  <data name="Editor.ActiveTripStorage" xml:space="preserve">
+    <value>Recovery storage is unavailable.</value>
+  </data>
+  <data name="Editor.ActiveTripSelect" xml:space="preserve">
+    <value>Set as active</value>
+  </data>
 </root>

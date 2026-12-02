@@ -4904,4 +4904,46 @@
   <data name="Editor.LifecycleImportUnconfirmed" xml:space="preserve"><value>Η εισαγωγή δεν έχει επιβεβαιωθεί και μπορεί να έχει ολοκληρωθεί. Ελέγξτε το αποτέλεσμα σε αυτή την καρτέλα. Το αρχείο χρειάζεται μόνο για ρητή επανάληψη.</value></data>
   <data name="Editor.LifecycleImportFileMismatch" xml:space="preserve"><value>Επιλέξτε το αρχικό, πανομοιότυπο αρχείο KML για επανάληψη.</value></data>
   <data name="Editor.LifecycleRecoveredComparison" xml:space="preserve"><value>Ανακτήθηκε το αποτέλεσμα για το ταξίδι {0} και τη σύγκριση {1}.</value></data>
+  <data name="Editor.ActiveTripTitle" xml:space="preserve">
+    <value>Ενεργό ταξίδι</value>
+  </data>
+  <data name="Editor.ActiveTripBackfill" xml:space="preserve">
+    <value>Η καταγραφή τοποθεσίας συνεχίζεται. Χρησιμοποιήστε την ανάλυση ιστορικού για να προσθέσετε επισκέψεις σε ένα ταξίδι.</value>
+  </data>
+  <data name="Editor.ActiveTripUnknown" xml:space="preserve">
+    <value>Άγνωστο ενεργό ταξίδι</value>
+  </data>
+  <data name="Editor.ActiveTripNone" xml:space="preserve">
+    <value>Δεν υπάρχει ενεργό ταξίδι</value>
+  </data>
+  <data name="Editor.ActiveTripLast" xml:space="preserve">
+    <value>Τελευταίος έλεγχος: {0}</value>
+  </data>
+  <data name="Editor.ActiveTripPending" xml:space="preserve">
+    <value>Εκκρεμεί αλλαγή: {0}</value>
+  </data>
+  <data name="Editor.ActiveTripClear" xml:space="preserve">
+    <value>Κατάργηση ενεργού ταξιδιού</value>
+  </data>
+  <data name="Editor.ActiveTripRefresh" xml:space="preserve">
+    <value>Έλεγχος τρέχουσας επιλογής</value>
+  </data>
+  <data name="Editor.ActiveTripRetry" xml:space="preserve">
+    <value>Επανάληψη αυτής της αλλαγής</value>
+  </data>
+  <data name="Editor.ActiveTripRetired" xml:space="preserve">
+    <value>Το αποτέλεσμα της προηγούμενης αλλαγής είναι άγνωστο.</value>
+  </data>
+  <data name="Editor.ActiveTripRefused" xml:space="preserve">
+    <value>Η αλλαγή απορρίφθηκε. Ελέγξτε την τρέχουσα επιλογή.</value>
+  </data>
+  <data name="Editor.ActiveTripFailed" xml:space="preserve">
+    <value>Η αλλαγή δεν ξεκίνησε. Ανανεώστε και δοκιμάστε ξανά.</value>
+  </data>
+  <data name="Editor.ActiveTripStorage" xml:space="preserve">
+    <value>Ο χώρος αποθήκευσης ανάκτησης δεν είναι διαθέσιμος.</value>
+  </data>
+  <data name="Editor.ActiveTripSelect" xml:space="preserve">
+    <value>Ορισμός ως ενεργό</value>
+  </data>
 </root>

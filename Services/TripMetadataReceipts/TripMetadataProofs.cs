@@ -41,6 +41,7 @@ internal sealed class TripMetadataProofs(IDataProtectionProvider provider, IKeyM
                     ?? Unprotect(bytes, authority, TripMetadataIdentity.SegmentVersion)
                     ?? Unprotect(bytes, authority, TripMetadataIdentity.PlanningVersion)
                     ?? Unprotect(bytes, authority, TripMetadataIdentity.LifecycleVersion)
+                    ?? Unprotect(bytes, authority, ActiveTripChange.Contract)
                     ?? throw new CryptographicException("Trip permit version mismatch.");
             }
         }
@@ -65,7 +66,9 @@ internal sealed class TripMetadataProofs(IDataProtectionProvider provider, IKeyM
         if (bytes.Length < 20 || System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes) != KeyRingHeader)
             return null;
         var id = new Guid(bytes.AsSpan(4, 16));
-        return keys.GetAllKeys().SingleOrDefault(key => key.KeyId == id);
+        // A failed key service provides no evidence about the submitted proof.
+        try { return keys.GetAllKeys().SingleOrDefault(key => key.KeyId == id); }
+        catch (Exception error) when (IsKeyFailure(error)) { throw TripMetadataOperations.Unavailable(); }
     }
 
     /// <summary>Separates Trip permit formats and continuous database authorities from other protectors.</summary>
@@ -78,6 +81,7 @@ internal sealed class TripMetadataProofs(IDataProtectionProvider provider, IKeyM
             TripMetadataIdentity.SegmentVersion => "Wayfarer.TripSegment.Permit.v1",
             TripMetadataIdentity.PlanningVersion => "Wayfarer.TripPlanning.Permit.v1",
             TripMetadataIdentity.LifecycleVersion => "Wayfarer.TripLifecycle.Permit.v1",
+            ActiveTripChange.Contract => "Wayfarer.ActiveTrip.Permit.v1",
             _ => throw new CryptographicException("Trip permit version mismatch.")
         }, authority.ToString("D"));
 

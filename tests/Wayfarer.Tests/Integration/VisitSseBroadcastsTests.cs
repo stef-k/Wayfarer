@@ -122,11 +122,10 @@ public class VisitSseBroadcastsTests
         db.SaveChanges();
 
         var settingsService = new ApplicationSettingsService(db, cache);
-        var sseService = new TestSseService();
         var logger = NullLogger<PlaceVisitDetectionService>.Instance;
 
         // Act
-        var service = new PlaceVisitDetectionService(db, settingsService, sseService, logger);
+        var service = new PlaceVisitDetectionService(db, settingsService, logger);
 
         // Assert
         Assert.NotNull(service);

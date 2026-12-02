@@ -228,9 +228,9 @@ public sealed class LocationPresencePostgresTests(PostgresImportTestFixture fixt
         var user = await SeedAsync();
         await using var db = fixture.CreateContext();
         var visits = new Mock<IPlaceVisitDetectionService>();
-        visits.Setup(service => service.ProcessPingAsync(user.Id, It.IsAny<NetTopologySuite.Geometries.Point>(),
+        visits.Setup(service => service.ProcessPingAsync(user.Id, It.IsAny<AutomaticVisitObservation>(),
             It.IsAny<double?>(), It.IsAny<CancellationToken>())).Returns(async () =>
-                await db.Database.ExecuteSqlRawAsync("SELECT 1 / 0"));
+                { await db.Database.ExecuteSqlRawAsync("SELECT 1 / 0"); return null; });
         var controller = ApiLocationAdmissionTests.Controller(db, new ApiWorkAdmission(64, 8), visits.Object);
         controller.Request.Headers.Authorization = $"Bearer {user.Id}";
         controller.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("D");
@@ -375,6 +375,10 @@ public sealed class LocationPresencePostgresTests(PostgresImportTestFixture fixt
         db.AddRange(trip, region, place);
         db.ApiTokens.Add(new ApiToken { User = null!, UserId = user.Id, Name = "presence", Token = user.Id });
         await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO public.active_trip_selections(subject_id, trip_id, instance_id, started_at)
+            VALUES ({trip.UserId}, {trip.Id}, {trip.TripInstanceId}, clock_timestamp() - interval '1 hour')
+            """);
         return user;
     }
 
@@ -384,7 +388,7 @@ public sealed class LocationPresencePostgresTests(PostgresImportTestFixture fixt
         var settings = new Mock<IApplicationSettingsService>();
         settings.Setup(service => service.GetSettings()).Returns(new ApplicationSettings { Id = 1 });
         var locations = new LocationService(db);
-        var visits = new PlaceVisitDetectionService(db, settings.Object, sse, NullLogger<PlaceVisitDetectionService>.Instance);
+        var visits = new PlaceVisitDetectionService(db, settings.Object, NullLogger<PlaceVisitDetectionService>.Instance);
         var controller = new LocationController(db, NullLogger<BaseApiController>.Instance, cache, settings.Object,
             new ReverseGeocodingService(new HttpClient(), NullLogger<BaseApiController>.Instance), locations, sse,
             new LocationStatsService(db), locations, visits, new ApiWorkAdmission(64, 8));

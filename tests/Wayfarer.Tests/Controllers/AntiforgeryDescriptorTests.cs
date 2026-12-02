@@ -18,6 +18,7 @@ public sealed class AntiforgeryDescriptorTests : TestBase
 {
     // Explicit cookie contracts, not a blanket rule that treats read-only POSTs as mutations.
     private const string CookieActions = """
+        Api.ActiveTrip.Web
         .Language.Set
         Admin.ActivityType.Create Admin.ActivityType.Edit Admin.ActivityType.DeleteConfirmed Admin.ActivityType.ConsolidateConfirmed
         Admin.ApiToken.Create Admin.ApiToken.Regenerate Admin.ApiToken.Delete
@@ -95,6 +96,7 @@ public sealed class AntiforgeryDescriptorTests : TestBase
     // These routes have their own credential authority; cookie tokens must not become a mobile requirement.
     // KeyStatus is a read-only POST under the same active bearer authority as Location ingestion.
     private const string BearerActions = """
+        Api.ActiveTrip.Bearer
         Api.Trips.ProtectedSegmentFields Api.Trips.ProtectedSegmentDuration Api.Trips.ProtectedSegmentOrder
         Api.Trips.ProtectedSegmentDeletion Api.Trips.PreviewProtectedSegmentDeletion
         Api.Trips.ProtectedPlaceCoordinates Api.Trips.ProtectedPlaceMove Api.Trips.ProtectedPlaceOrder

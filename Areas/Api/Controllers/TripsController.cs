@@ -108,7 +108,7 @@ public partial class TripsController : BaseApiController
     /// <param name="q">Optional search text matched against trip name and notes</param>
     /// <param name="visibility">Visibility filter: "all" (default), "public", or "private"</param>
     /// <returns>Paginated trip list with stats counts for the summary bar.</returns>
-    [HttpGet("search")]
+    [HttpGet("search"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Search(
         int page = 1,
         int pageSize = 10,
@@ -193,7 +193,7 @@ public partial class TripsController : BaseApiController
 
                 return new
                 {
-                    t.Id,
+                    t.Id, t.TripInstanceId,
                     t.Name,
                     Notes = notesPreview,
                     t.IsPublic,
