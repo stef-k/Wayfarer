@@ -13,14 +13,8 @@ internal static class ApiLocationCreation
     internal static async Task<(Location Location, bool Created)> PersistAsync(ApplicationDbContext db, ReverseGeocodingService reverse,
         Location location, CancellationToken cancellationToken, bool enrich = true)
     {
-        // One canonical creation boundary for shared content and generated/shared clock precision.
-        location.Notes = Wayfarer.Util.RichNotes.Normalize(location.Notes);
-        location.LocationType = string.IsNullOrEmpty(location.LocationType) ? null : location.LocationType;
-        location.Timestamp = ObservationEvidence.Truncate(location.Timestamp);
-        location.LocalTimestamp = ObservationEvidence.Truncate(location.LocalTimestamp);
-        if (location.ObservedAtUtc is { } observed) location.ObservedAtUtc = new(ObservationEvidence.Truncate(observed.UtcDateTime));
-        if (location.SubmittedAtUtc is { } submitted) location.SubmittedAtUtc = new(ObservationEvidence.Truncate(submitted.UtcDateTime));
-        if (!location.IdempotencyKey.HasValue)
+        Prepare(location);
+        if (location.IdempotencyKey is not { } key)
         {
             var legacyResult = await reverse.EnrichAsync(location.UserId, location.Coordinates.Y, location.Coordinates.X,
                 ReverseGeocodingIntent.LocationCreate, cancellationToken);
@@ -33,18 +27,49 @@ internal static class ApiLocationCreation
         // Serialize the final classification and insert. HTTP and provider preparation never hold this transaction.
         await using (var creation = await LocationDeletionFence.BeginAsync(db, location.UserId, cancellationToken))
         {
-            await LocationDeletionFence.ThrowIfDeletedAsync(db, location, cancellationToken);
-            var winner = await db.Locations.AsNoTracking().FirstOrDefaultAsync(
-                row => row.UserId == location.UserId && row.IdempotencyKey == location.IdempotencyKey, cancellationToken);
+            var winner = await FindKeyedWinnerAsync(db, location.UserId, key, cancellationToken);
             if (winner != null) return (winner, false);
-            location.OriginalCreateAddressToken = enrich ? Guid.NewGuid() : null;
-            db.Locations.Add(location);
-            await db.SaveChangesAsync(cancellationToken);
+            await InsertKeyedAsync(db, location, cancellationToken, enrich);
             if (creation != null) await creation.CommitAsync(cancellationToken);
         }
         if (!enrich) return (location, true);
+        return (await EnrichWinnerAsync(db, reverse, location, cancellationToken), true);
+    }
+
+    /// <summary>Looks up the owner/key winner, giving deletion priority. The caller owns any required fence.</summary>
+    internal static async Task<Location?> FindKeyedWinnerAsync(ApplicationDbContext db, string owner, Guid key,
+        CancellationToken token)
+    {
+        if (await LocationDeletionFence.IsDeletedAsync(db, owner, key, token)) throw new LocationDeletedException();
+        return await db.Locations.AsNoTracking().FirstOrDefaultAsync(
+            row => row.UserId == owner && row.IdempotencyKey == key, token);
+    }
+
+    /// <summary>Inserts a prepared, classified new key under the caller's account fence and transaction.</summary>
+    internal static Task InsertKeyedAsync(ApplicationDbContext db, Location location, CancellationToken token, bool enrich = true)
+    {
+        location.OriginalCreateAddressToken = enrich ? Guid.NewGuid() : null;
+        db.Locations.Add(location);
+        return db.SaveChangesAsync(token);
+    }
+
+    /// <summary>Enriches only a committed insert; the owner/provider checks bracket unlocked HTTP.</summary>
+    internal static async Task<Location> EnrichWinnerAsync(ApplicationDbContext db, ReverseGeocodingService reverse,
+        Location location, CancellationToken cancellationToken)
+    {
         var result = await reverse.EnrichRetainedAsync(db, location, cancellationToken);
-        return (await ApplyToWinnerAsync(db, location, result, cancellationToken), true);
+        return await ApplyToWinnerAsync(db, location, result, cancellationToken);
+    }
+
+    /// <summary>Applies the shared canonical content and clock precision before insertion.</summary>
+    internal static void Prepare(Location location)
+    {
+        location.Notes = Wayfarer.Util.RichNotes.Normalize(location.Notes);
+        location.LocationType = string.IsNullOrEmpty(location.LocationType) ? null : location.LocationType;
+        location.Timestamp = ObservationEvidence.Truncate(location.Timestamp);
+        location.LocalTimestamp = ObservationEvidence.Truncate(location.LocalTimestamp);
+        if (location.ObservedAtUtc is { } observed) location.ObservedAtUtc = new(ObservationEvidence.Truncate(observed.UtcDateTime));
+        if (location.SubmittedAtUtc is { } submitted) location.SubmittedAtUtc = new(ObservationEvidence.Truncate(submitted.UtcDateTime));
     }
 
     /// <summary>Locks only after HTTP, then validates current row and provider authority before applying the tuple.</summary>

@@ -383,6 +383,97 @@ the actual `Retry-After` header. Invalid credentials need correction, and malfor
 JSON/coordinates need a corrected request. Basic GPSLogger setup does not require
 an idempotency key or claim its queue implements Wayfarer's retry strategy.
 
+### Queued check-in batch (#951)
+
+Use `POST /api/location/check-in/batch` with `Authorization: Bearer <connection-token>`
+and `Content-Type: application/json`. Send UTF-8 with no content encoding or
+`Content-Encoding: identity`. Supply 1–8 independent queued check-in creates in
+processing order, at most 65,536 bytes including the envelope. Each `key` is a
+nonempty canonical hyphenated UUID, unique by value in the batch and scoped to the
+authenticated account. Do not send a batch-level `Idempotency-Key`.
+
+~~~json
+{
+  "items": [
+    {"key":"d20b0bf9-1059-4ad0-9e0f-a0ab138f5344","capture":{"latitude":37.98,"longitude":23.72,"timestamp":"2026-12-01T10:00:00Z","isUserInvoked":false}},
+    {"key":"a32df939-a62e-4d64-b4b2-c23a24cd7e03","capture":{"latitude":38.02,"longitude":23.89,"timestamp":"2026-12-01T11:00:00Z","isUserInvoked":true}}
+  ]
+}
+~~~
+
+The only envelope member is `items`. Each wrapper contains exactly one `key` and
+one `capture` object, with exact lower-camel-case names. The server checks the
+entire envelope before admitting any item, including duplicate decoded member
+names anywhere, compared case-insensitively. For example, `latitude` and
+`Latitude` in one capture are a whole-request error. Invalid framing, wrapper,
+count, keys or batch-level idempotency header return **400**, oversized bodies
+**413** even without Content-Length, and unsupported media or encoding **415**.
+
+Embed each frozen check-in payload without restamping it. New work requires
+`timestamp`, `latitude` and `longitude` and accepts the same optional fields and
+precision as individual check-in. Deferred GPS captures carry
+`"isUserInvoked":false`. Manual check-ins carry `true` or use the existing
+default if omitted. Fresh passive GPS still uses `log-location`. Keep previously
+bound single sends, file imports, corrections and deletions on their original
+routes. Only batch records that qualify under every relevant outcome of the
+earlier items. If two stops both pass against yesterday's last confirmed stop
+but are too close to each other, send the first and then re-evaluate the second.
+
+A complete response is **200** with `application/json` and
+`Cache-Control: no-store`. There is exactly one result per input key, in input
+order. A mixed response to the example could be:
+
+~~~json
+{
+  "results": [
+    {"key":"d20b0bf9-1059-4ad0-9e0f-a0ab138f5344","state":"stored","locationId":42},
+    {"key":"a32df939-a62e-4d64-b4b2-c23a24cd7e03","state":"notAttempted","code":"account-capacity"}
+  ],
+  "retryAfterSeconds":12
+}
+~~~
+
+| `state` | Other fields | Meaning and recovery |
+| --- | --- | --- |
+| `stored` | `locationId`, positive integer | The owner's key had a committed winning row. This proves identity, not matching field values. An earlier individual or file winner may have different fields. |
+| `deleted` | None | A committed owner/key deletion marker was observed. Suppress this original's creation retry. |
+| `rejected` | `code: "invalid-capture"` | New work failed validation or a known input constraint, such as a missing activity after a confirmed rollback. Retain the original for deliberate handling. The next independent item may proceed. |
+| `notAttempted` | `code` is `account-capacity`, `server-capacity`, `time-budget` or `stopped` | This request admitted no work for the item. Preserve the binding for a later eligible send. Other transports may already have recorded its key. |
+| `unknown` | None | The item commit is uncertain. Use key-status. Untouched items after it report `notAttempted` with code `stopped`. |
+
+Items commit independently. Deletion wins over an existing row, and both are
+classified before new-capture validation. On shared ingestion saturation, the
+unadmitted item and remaining suffix report the applicable capacity reason and
+the envelope includes `retryAfterSeconds: 12`. Honor a longer applicable server
+delay. The server stops starting items after four seconds of item processing,
+but an admitted item may finish later. There is no filtered skip or batch receipt.
+Invalid bearer authority returns **401** without per-key evidence, even after a
+prefix committed. Initial token lookup overload can return **429** or **503**
+with `Retry-After`.
+
+Persist possible attempts for all items before sending. Validate the entire reply
+before acknowledging any item, including decoded duplicate member detection and
+each state's exact fields, types and allowed values. A repeated `results` or
+`state`, `stored` without a positive integer `locationId`, or any missing,
+duplicate, reordered or mismatched key invalidates the entire exchange. The same
+applies to a disconnect, truncated JSON or unexpected HTTP status. Acknowledge
+zero items, retain every submitted binding, and query **all** submitted keys on
+the original server and account using the
+[published key-status request and response shapes](#deleted-location-identities-and-key-status).
+For the example above, a lost reply requires sending:
+
+~~~json
+{"keys":["d20b0bf9-1059-4ad0-9e0f-a0ab138f5344","a32df939-a62e-4d64-b4b2-c23a24cd7e03"]}
+~~~
+
+`present` proves identity, `deleted` suppresses resurrection, and `unknown` is
+inconclusive. Retry eligible unresolved items only with the original owner, key,
+operation and frozen capture object. Original batch items may be regrouped, but
+do not issue a fresh key or switch operations. A single oversized original can
+use individual check-in **before** any batch handoff. No delivery acknowledgement
+settles a separate correction or authorizes discarding the only original.
+Never log coordinates, notes, tokens or raw request bodies.
+
 ### Web creation and native files (#971)
 
 Web Create uses the shared first-winner creation owner with one owner-bound UUID
@@ -448,7 +539,7 @@ record markers atomically with row removal. Unknown or foreign IDs cannot create
 markers. Deleting all Locations retains existing markers; a genuinely new UUID
 can still be stored. There is no automatic restore or replacement-key bypass.
 
-Both ingest routes return HTTP **410** for a confirmed deleted owner/key:
+Both individual ingest routes return HTTP **410** for a confirmed deleted owner/key:
 
 ~~~json
 {"success":false,"code":"location_deleted","message":"Location was deleted."}
