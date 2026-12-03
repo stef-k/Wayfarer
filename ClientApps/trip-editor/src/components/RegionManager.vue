@@ -246,7 +246,7 @@ const activeAreaTarget = computed<EditorTarget>(() => ({
   parentRegionId: areaDraft.regionId ?? undefined
 }));
 // Resolve shared save-state text at each visible status sink.
-const { applyError, fieldErrors, formSummaryErrors, markSaved, resetFeedback, saveError, saveWarning, statusText } = useEditorMutationFeedback({
+const { applyError, fieldErrors, formSummaryErrors, markSaved, regionCoverActionError, resetFeedback, saveError, saveWarning, statusText } = useEditorMutationFeedback({
   isDirty,
   isAreaDraftOpen,
   isOrdering: computed(() => isOrdering.value),
@@ -551,7 +551,8 @@ async function selectAndOpenPlaceEdit(place: EditorPlace): Promise<void> {
 
     <RegionPlaceList :active-area-id="activeArea?.id ?? null" :active-place-editor-id="activePlaceEditorId" :active-place-id="selectedPlaceId" :active-region-id="activeRegion?.id ?? null" :force-expanded-region-ids="forcedExpandedRegionIds" :forced-expansion-reason-by-region-id="forcedExpansionReasonByRegionId" :is-ordering="isOrdering" :is-saving="isSaving" :place-ids-by-region-id="renderedPlaceIdsByRegionId" :place-preview-by-id="placePreviewById" :area-ids-by-region-id="renderedAreaIdsByRegionId" :rebuild-signal="regionListRebuildSignal" :regions="renderedRegions" :search-active="searchActive" :state="state" @add-area="openAreaCreate" @add-place="openPlaceCreate" @area-reorder="reorderAreas" @edit-area="openAreaEdit" @edit-place="selectAndOpenPlaceEdit" @edit-region="openEdit" @place-reorder="reorderPlaces" @region-reorder="reorderRegions" @select-place="selectPlace">
       <template #region-editor="{ region }">
-        <RegionEditorSurface @cover-saved="regionDraftState.acknowledgeCover" :notes-adoption="regionDraftState.notesAdoption.value" :notes-session="regionDraftState.session()" v-if="isRegionEditOpen(region)" :active-region="activeRegion" :controller="editorSurface" :draft="draft" :field-errors="fieldErrors" :form-id="regionFormId" :form-summary-errors="formSummaryErrors" :is-dirty="regionDirty" :is-saving="isSaving" :status-text="statusText" :target="activeRegionTarget" @cancel="cancelDraft" @delete="deleteDraftRegion" @reset="resetDraft" @save="saveDraft" />
+        <!-- A confirmed cover change resolves only the cover refusal, not other Region feedback or drafts. -->
+        <RegionEditorSurface @cover-saved="regionDraftState.acknowledgeCover($event); regionCoverActionError = null" :cover-action-error="regionCoverActionError" :notes-adoption="regionDraftState.notesAdoption.value" :notes-session="regionDraftState.session()" v-if="isRegionEditOpen(region)" :active-region="activeRegion" :controller="editorSurface" :draft="draft" :field-errors="fieldErrors" :form-id="regionFormId" :form-summary-errors="formSummaryErrors" :is-dirty="regionDirty" :is-saving="isSaving" :status-text="statusText" :target="activeRegionTarget" @cancel="cancelDraft" @delete="deleteDraftRegion" @reset="resetDraft" @save="saveDraft" />
       </template>
 
       <template #place-editor="{ place }">

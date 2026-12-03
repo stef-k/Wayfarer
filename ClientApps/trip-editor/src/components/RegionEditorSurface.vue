@@ -18,6 +18,8 @@ defineProps<{
   /** An explicit reset/session change retires the mounted Notes instance. */
   notesSession?: number;
   formSummaryErrors: string[];
+  /** Localized cover refusal for the saved Region's save controls. */
+  coverActionError?: string | null;
   isDirty: boolean;
   isSaving: boolean;
   statusText: string;
@@ -53,6 +55,8 @@ defineEmits<{
     </template>
 
     <template #footer>
+      <!-- Keep the corrective action readable in its own row beside the save controls. -->
+      <div v-if="coverActionError" class="trip-editor-form-error w-100" role="alert">{{ coverActionError }}</div>
       <button v-if="activeRegion?.capabilities.canDelete" type="button" class="btn btn-outline-danger btn-sm me-auto" :disabled="isSaving" @click="$emit('delete')">
         {{ localize("Editor.Delete", "Delete") }}
       </button>
