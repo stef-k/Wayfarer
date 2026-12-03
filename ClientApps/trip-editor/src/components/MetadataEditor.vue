@@ -356,7 +356,7 @@ const creditErrors = computed(() => fieldErrors('credits'));
           <small v-for="message in fieldErrors('zoom')" :key="message">{{ message }}</small>
         </label>
       </form>
-      <PlanningPhotos :target="metadata.id" kind="trip-cover" v-model:cover-url="draft.coverImageRawUrl" />
+      <PlanningPhotos :target="metadata.id" kind="trip-cover"  :cover-url="draft.coverImageRawUrl" @update:cover-url="draftState.acknowledgeCover" />
     </template>
 
     <template #footer>

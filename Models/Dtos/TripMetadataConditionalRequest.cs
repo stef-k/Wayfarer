@@ -124,7 +124,7 @@ internal sealed record TripMetadataConditionalRequest(Dictionary<string, object?
         if (!desired) return url;
         if (string.IsNullOrWhiteSpace(url)) return null;
         url = url.Trim();
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https") || ImageProxyHelper.IsLiveTripPhoto(uri))
             throw Invalid("coverImage.rawUrl", "Cover image URL must be an absolute HTTP or HTTPS URL.");
         return url;
     }

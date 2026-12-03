@@ -156,6 +156,13 @@ export function createMetadataDraftState(metadata: EditorTripMetadata, tagOrder:
     }
   };
 
+  /** Adopts only the cover field confirmed by a separate protected cover write and fresh current read. */
+  const acknowledgeCover = (url: string): void => {
+    draft.coverImageRawUrl = baseline.coverImageRawUrl = url;
+    originals.coverImage = url ? { rawUrl: url } : null;
+    retained.delete('coverImage');
+  };
+
   /** Builds the protected request from dirty intent; older server payloads fail closed. */
   const request = (): EditorMetadataConditionalRequest => {
     const current = buildMetadataRequest(draft);
@@ -222,7 +229,7 @@ export function createMetadataDraftState(metadata: EditorTripMetadata, tagOrder:
     if (draft.notesHtml !== previousNotes) notesAdoption.value++;
   };
 
-  return { draft, baseline, notesAdoption, refresh, request, capture, restore, retained };
+  return { draft, baseline, notesAdoption, refresh, request, capture, restore, retained, acknowledgeCover };
 
 }
 

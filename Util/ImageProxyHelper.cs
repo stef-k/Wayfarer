@@ -40,6 +40,9 @@ public static class ImageProxyHelper
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
             return false;
 
+        if (IsLiveTripPhoto(uri))
+            return false;
+
         var host = uri.Host;
 
         // Block localhost hostnames
@@ -51,6 +54,16 @@ public static class ImageProxyHelper
             return false;
 
         return true;
+    }
+
+    /// <summary>Wayfarer live photo routes must never be treated as ordinary cached imagery.</summary>
+    internal static bool IsLiveTripPhoto(Uri uri)
+    {
+        var segments = Uri.UnescapeDataString(uri.AbsolutePath).Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments is ["trip-photos", var trip, "image" or "owner-image", var photo] &&
+                Guid.TryParse(trip, out _) && Guid.TryParse(photo, out _) ||
+            segments is ["trip-photos", var parent, "planning", _, var target, "image" or "owner-image", var use] &&
+                Guid.TryParse(parent, out _) && Guid.TryParse(target, out _) && Guid.TryParse(use, out _);
     }
 
     /// <summary>

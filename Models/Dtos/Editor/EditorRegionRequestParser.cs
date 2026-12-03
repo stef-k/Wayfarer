@@ -1,3 +1,4 @@
+using Wayfarer.Util;
 using System.Text.Json;
 
 namespace Wayfarer.Models.Dtos.Editor;
@@ -218,7 +219,7 @@ internal static class EditorRegionRequestParser
         }
 
         if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || ImageProxyHelper.IsLiveTripPhoto(uri))
         {
             errors["coverImage.rawUrl"] = new[] { "Cover image URL must be an absolute HTTP or HTTPS URL." };
         }

@@ -12,7 +12,7 @@ const refusals: Readonly<Record<string, number>> = {
   'planning-request-invalid': 400, 'planning-value-invalid': 400, 'mutation-request-invalid': 400, 'region-deletion-request-invalid': 400, 'place-deletion-request-invalid': 400,
   'mutation-region-protected': 403, 'mutation-operation-forbidden': 403, 'mutation-scope-unavailable': 404,
   'mutation-base-stale': 409, 'mutation-scope-stale': 409, 'mutation-dependency-stale': 409,
-  'mutation-contention': 409, 'mutation-review-required': 409, 'region-deletion-preview-stale': 409,
+  'photo_loss_web_review_required': 409, 'mutation-contention': 409, 'mutation-review-required': 409, 'region-deletion-preview-stale': 409,
   'place-deletion-preview-stale': 409, 'area-deletion-preview-stale': 409, 'unassigned_region_conflict': 409,
   'segment-deletion-preview-stale': 409, 'segment-route-clear-confirmation-stale': 409,
   'route-proposal-stale': 409, 'route-proposal-invalid-or-expired': 409, 'segment-duration-unavailable': 409

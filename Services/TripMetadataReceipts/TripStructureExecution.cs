@@ -221,7 +221,7 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
         "mutation-scope-unavailable" => 404,
         "mutation-base-stale" or "mutation-scope-stale" or "mutation-dependency-stale" or "mutation-contention"
             or "mutation-review-required" or "region-deletion-preview-stale" or "place-deletion-preview-stale"
-            or "area-deletion-preview-stale" or "unassigned_region_conflict" or "segment-deletion-preview-stale"
+            or "photo_loss_web_review_required" or "area-deletion-preview-stale" or "unassigned_region_conflict" or "segment-deletion-preview-stale"
             or "segment-route-clear-confirmation-stale" or "route-proposal-stale"
             or "route-proposal-invalid-or-expired" or "segment-duration-unavailable" => 409,
         _ => null

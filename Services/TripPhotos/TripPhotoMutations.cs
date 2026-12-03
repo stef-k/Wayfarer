@@ -1,3 +1,4 @@
+using Wayfarer.Util;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
@@ -260,7 +261,7 @@ public sealed class TripPhotoMutations
     {
         "cover-photo" when edit.Selections is [ { Length: > 0 and <= 4096 } ] => edit,
         "cover-url" when Uri.TryCreate(edit.Url?.Trim(), UriKind.Absolute, out var url) &&
-            (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp) => edit,
+            (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp) && !ImageProxyHelper.IsLiveTripPhoto(url) => edit,
         "clear-cover" when edit.Url == null => edit,
         "share" when edit.Attachment is { } id && id != Guid.Empty && edit.Shared.HasValue => edit,
         _ => null

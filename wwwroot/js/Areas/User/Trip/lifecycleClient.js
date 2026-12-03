@@ -22,6 +22,8 @@ export class LifecycleError extends Error {
 /** Preserves actionable feedback without displaying request or proof data. */
 export function lifecycleMessage(error) {
     switch (error?.code ?? error?.message) {
+        case 'photo_loss_web_review_required': return 'Review this action in Wayfarer Web.';
+        case 'photo_loss_review_stale': return 'The saved photos changed. Review the current deletion preview.';
         case 'stale': return message('Editor.LifecycleDraftChanged', 'Your choices changed before sending. Review them and submit again.');
         case 'attempt-held': return message('Editor.LifecycleUnconfirmed', 'The Trip save is unconfirmed. Use Save Recovery to check its outcome.');
         case 'held': return message('Editor.PlanningPreflightHeld', 'Check server for the earlier Planning save and verify your current Trip before trying again.');

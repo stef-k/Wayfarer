@@ -82,3 +82,54 @@ Trip galleries and exact-attempt receipts, plus a trigger to retire a gallery
 if its Trip owner or lifetime changes. Existing Trips need no backfill. The
 down migration removes all three tables and the trigger, dropping saved
 connections, gallery entries and receipts without changing existing Trips.
+
+## Planning photos and covers
+
+Saved Places, normal Regions and Areas have independent ordered galleries.
+All photos and Albums include images without GPS. A single underlying photo
+can be used in several galleries and covers. Each use starts owner-only and
+has an independent share choice. No attachment changes Visits or progress.
+The gallery has its own save and does not submit the open entity form.
+
+A saved Trip or normal Region can have an authored HTTP(S) URL, a single Immich
+photo, or no cover. Selecting a photo stages it until **Save cover**. Dismissing
+the picker leaves the previous draft intact. **Save URL cover** and **Clear
+cover** replace an Immich cover without needing an Immich read. Separately saved
+sharing applies only to the Immich use. Public grid/list slots recheck on
+re-entry, foreground return and reload. The ordinary map or placeholder stays
+as the fallback. Quick View keeps map priority. Public API summaries and
+details expose admitted previews separately as `liveCoverPreviewUrl`. The
+`/images` display slot can return the live URL. Authored URL fields stay
+separate. Live photo links don't go through the ordinary cache or snapshot
+pipeline, and they aren't transferred by copy, clone, import, export, or print.
+
+### Nearby
+
+Search explicitly from a Place with a saved pin. The default radius is 500 m.
+Set `TripPhotos:NearbyMinimumMetres`, `NearbyMaximumMetres` or
+`NearbyDefaultMetres` within the supported 50–5,000 m range. Nearby can be
+disabled in the picker. It checks up to three sequential pages of 100 metadata
+rows per step, for up to 12 seconds total and six seconds or 2 MiB per
+provider request. There is no Trip-date or album filter. Continuations expire
+after 15 idle minutes. Changing the saved pin, source profile, policy or radius
+invalidates a continuation, without discarding deliberate selections. Immich
+uses an offset, so a changing library may change a scan's coverage.
+
+### Loss approval and migration
+
+Web deletion and native Upsert review the exact saved references before
+permanent loss, even without Immich. Kept children retain their galleries.
+Native Upsert reconstructs children even when the file repeats their UUIDs. A
+surviving Trip keeps its Immich cover when the file omits a cover URL, but an
+ordinary URL cover is cleared. A competing imported URL requires an explicit
+source choice. Affected media is retired only in the same transaction as the
+reviewed destructive write. Unsupported callers receive a no-change refusal.
+
+`20261203123000_PlanningPhotos` adds saved entity lifetimes, saved-pin and URL
+cover generations, the independent-use table and database guards. PostgreSQL
+assigns lifetime/version UUIDs to existing rows. The migration does not copy
+credentials, change authored URLs or modify Slice 1 photo records. Rolling
+back drops Slice 2 galleries and cover references and does not restore a
+previous authored URL that an owner replaced. Schedule schema changes using
+the normal PostgreSQL migration workflow because existing entity tables are
+altered.

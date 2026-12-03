@@ -119,7 +119,7 @@ public sealed partial class TripPhotoPostgresTests
     public async Task NativeUpsertAndPhotoSaveCannotBothUseTheOldIncarnation()
     {
         await using var scenario = await StartAsync();
-        var (region, place) = await scenario.AddPlanningAsync();
+        var (_, place) = await scenario.AddPlanningAsync();
         await using var db = fixture.CreateContext();
         var importer = new TripImportService(db, NullLogger<TripImportService>.Instance);
         var file = await NativeFileAsync(db, scenario.Trip.Id);
@@ -146,10 +146,21 @@ public sealed partial class TripPhotoPostgresTests
             importer.ImportReviewedNativeAsync(StreamOf(file), owner, new(fresh.Token, [])));
 
         var original = await scenario.OwnerAsync(scope);
-        var regionCover = new PlanningPhotoScope("region-cover", region.Id);
-        var pending = await scenario.PrepareAsync("cover-photo", scope: regionCover, selections: await scenario.SelectionsAsync(regionCover));
-        await importer.ImportReviewedNativeAsync(StreamOf(file), owner, new(fresh.Token, [Assert.Single(loss.Choices).Token]));
-        using var delayed = await scenario.SendAsync(pending, regionCover);
+        var extra = scenario.Provider.Add();
+        var available = await scenario.SelectionsAsync(scope);
+        var pending = await scenario.PrepareAsync("add", scope: scope,
+            selections: [available[Array.IndexOf(scenario.LastSelectionIds, extra)]]);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scenario.Provider.PausePreview = async () => { entered.TrySetResult(); await release.Task; };
+        var saving = scenario.SendAsync(pending, scope);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await importer.ImportReviewedNativeAsync(StreamOf(file), owner, new(fresh.Token, [Assert.Single(loss.Choices).Token]));
+        }
+        finally { release.TrySetResult(); }
+        using var delayed = await saving;
         Assert.Equal("refused", (await delayed.Content.ReadFromJsonAsync<PhotoOutcome>())?.State);
         var replacement = await scenario.OwnerAsync(scope);
         Assert.NotEqual(original.Instance, replacement.Instance);

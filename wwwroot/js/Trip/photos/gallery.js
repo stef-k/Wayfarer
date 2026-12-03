@@ -127,6 +127,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     const useUrl = root.querySelector('[data-cover-url]');
     const clear = root.querySelector('[data-cover-clear]');
     let staged = null;
+    let coverAcknowledgement = null;
+    let coverPickerBase = null;
     const add = root.querySelector('[data-photo-add]');
     const config = root.querySelector('[data-photo-settings]');
     const check = root.querySelector('[data-photo-refresh]');
@@ -134,6 +136,16 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     const retry = root.querySelector('[data-photo-retry]');
     const { owner, trip, photoKind, photoTarget, instance } = root.dataset;
     const storageKey = `wayfarer.trip-photos.1/${owner}/${trip}/${photoKind ? `${photoKind}/${photoTarget}` : instance}`;
+    const stagedKey = `${storageKey}/cover-draft`;
+    if (cover) {
+        try { staged = JSON.parse(sessionStorage.getItem(stagedKey) ?? 'null'); }
+        catch { /* Nothing recoverable from local draft storage. */ }
+    }
+    const rememberStage = (value) => {
+        staged = value;
+        if (value) sessionStorage.setItem(stagedKey, JSON.stringify(value));
+        else sessionStorage.removeItem(stagedKey);
+    };
     let saved;
     let generation = 0;
     let message = '';
@@ -173,6 +185,9 @@ const mountOwner = (root, request, open, coverDraft = null) => {
                 throw new Error('Invalid owner gallery');
             const rows = ownerRows(result, edit, open, cover);
             saved = result;
+            if (coverAcknowledgement?.revision === saved.revision && coverDraft?.read() === coverAcknowledgement.input)
+                coverDraft?.write(saved.coverUrl ?? '');
+            coverAcknowledgement = null;
             stale = false;
             root.hidden = !saved.enabled && !saved.connected && !saved.photos.length;
             root.querySelector('[data-photo-gallery]').replaceChildren(...rows);
@@ -199,7 +214,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
             edit('add', { selections }, revision, draft);
             return;
         }
-        staged = { key: crypto.randomUUID(), revision, instance: saved.instance, coverBase: saved.coverUrl, coverVersion: saved.coverVersion, selections };
+        rememberStage({ key: crypto.randomUUID(), revision, instance: coverPickerBase.instance,
+            coverBase: coverPickerBase.coverUrl, coverVersion: coverPickerBase.coverVersion, selections });
         root.querySelector('[data-photo-picker]').close();
         updateEditControls();
         report('');
@@ -209,7 +225,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         report(text);
         picker.status(text);
         updateEditControls();
-    }, (result, attempt) => {
+    }, (result, attempt, historical) => {
         const text = result.state === 'unknown' ? 'The previous save result is no longer retained. Its outcome is unknown.' :
             result.state === 'applied' ? 'Photo change saved.' :
                 `Photo change not saved. ${refusals[result.reason] ?? 'Check the current gallery and try again.'}`;
@@ -217,18 +233,21 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         picker.status(text);
         if (!cover && result.state !== 'unknown') picker.outcome(result, attempt);
         if (cover && result.state === 'applied') {
-            if (staged?.key === attempt.draft?.key) staged = null;
+            if (staged && staged.key === attempt.draft?.key) rememberStage(null);
             const committed = JSON.parse(attempt.body);
-            if (attempt.draft && coverDraft?.read() === attempt.draft.input && committed.kind !== 'share')
-                coverDraft?.write(committed.url ?? '');
+            if (!historical && attempt.draft && committed.kind !== 'share')
+                coverAcknowledgement = { revision: result.savedRevision, input: attempt.draft.input };
         }
         if (cover && result.state === 'refused' && attempt.draft?.stage && !staged)
-            staged = attempt.draft.stage;
+            rememberStage(attempt.draft.stage);
         updateEditControls();
         void refresh();
     });
 
-    add.addEventListener('click', () => picker.open(saved.revision));
+    add.addEventListener('click', () => {
+        if (cover) coverPickerBase = saved;
+        picker.open(saved.revision);
+    });
     config?.addEventListener('click', () => settings?.open(saved));
     saveCover?.addEventListener('click', () => {
         if (!staged) return;

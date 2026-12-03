@@ -29,6 +29,7 @@ defineEmits<{
   delete: [];
   reset: [];
   save: [];
+  coverSaved: [url: string];
 }>();
 </script>
 
@@ -47,7 +48,7 @@ defineEmits<{
         @save="$emit('save')"
       />
       <PlanningPhotos v-if="activeRegion && !activeRegion.isShadow" :key="activeRegion.id + ':cover'"
-        :target="activeRegion.id" kind="region-cover" v-model:cover-url="draft.coverImageRawUrl" />
+        :target="activeRegion.id" kind="region-cover"  :cover-url="draft.coverImageRawUrl" @update:cover-url="$emit('coverSaved', $event)" />
       <PlanningPhotos v-if="activeRegion && !activeRegion.isShadow" :key="activeRegion.id" :target="activeRegion.id" kind="region" />
     </template>
 
