@@ -294,7 +294,7 @@ public sealed partial class ApiTripSnapshotPostgresTests
         using var response = await client.GetAsync($"/api/trips/{trip.Id}");
         using var document = await ReadJsonAsync(response);
         var json = document.RootElement;
-        Assert.Equal(new[] { "id", "name", "notes", "isPublic", "centerLat", "centerLon", "zoom", "coverImageUrl", "updatedAt", "regions", "segments", "tags", "contributionPolicy", "credits" }.Order(),
+        Assert.Equal(new[] { "id", "name", "notes", "isPublic", "centerLat", "centerLon", "zoom", "coverImageUrl", "liveCoverPreviewUrl", "updatedAt", "regions", "segments", "tags", "contributionPolicy", "credits" }.Order(),
             json.EnumerateObject().Select(property => property.Name).Order());
         // Additive portable fields retain legacy absence without manufacturing a reuse grant.
         Assert.Equal(JsonValueKind.Null, json.GetProperty("contributionPolicy").ValueKind);
@@ -305,9 +305,12 @@ public sealed partial class ApiTripSnapshotPostgresTests
         Assert.Equal(longitude, json.GetProperty("centerLon").Deserialize<double?>());
         Assert.Equal("<p>Safe</p>", json.GetProperty("notes").GetString());
         Assert.Equal(stored.CoverImageUrl, json.GetProperty("coverImageUrl").GetString());
+        // An authored cover does not populate the public live-preview slot.
+        Assert.Equal(JsonValueKind.Null, json.GetProperty("liveCoverPreviewUrl").ValueKind);
         Assert.Equal(tag.Id, json.GetProperty("tags")[0].GetProperty("id").GetGuid());
         Assert.Equal(new[] { "id", "name", "slug" }, json.GetProperty("tags")[0].EnumerateObject().Select(p => p.Name).Order());
         var regions = json.GetProperty("regions").EnumerateArray().ToArray();
+        Assert.All(regions, region => Assert.Equal(JsonValueKind.Null, region.GetProperty("liveCoverPreviewUrl").ValueKind));
         var empty = regions.Single(region => region.GetProperty("name").GetString() == "Empty");
         Assert.Equal(0, empty.GetProperty("places").GetArrayLength());
         Assert.Equal(0, empty.GetProperty("areas").GetArrayLength());

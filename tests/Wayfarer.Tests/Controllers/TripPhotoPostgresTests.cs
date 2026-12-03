@@ -247,6 +247,8 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
         await db.SaveChangesAsync();
         var provider = await TripPhotoImmichFixture.StartAsync();
         var factory = new FixtureFactory(fixture);
+        // Editor icon discovery needs an asset root separate from private fixture storage.
+        var webRoot = CreateTestDirectory();
         var app = await IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
             IdentityRouteHost.WithStartupSettings(services);
@@ -257,7 +259,7 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
             services.AddScoped(_ => factory.CreateDbContext());
             services.AddSingleton(provider.Options);
             services.AddSingleton(sp => provider.Transport(factory, sp.GetRequiredService<PhotoOutboundPolicy>()));
-        });
+        }, app => app.Environment.WebRootPath = webRoot);
         var owner = app.GetTestClient();
         var cookie = IdentityRouteHost.Cookie(app.Services, user.Id);
         owner.DefaultRequestHeaders.Add("Cookie", cookie);

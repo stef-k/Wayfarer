@@ -111,6 +111,8 @@ public sealed class TripPagingHttpPostgresTests(PostgresImportTestFixture fixtur
         IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
             services.AddScoped(_ => fixture.CreateContext());
+            // Public cover admission resolves the provider transport through the production context-factory seam.
+            services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(new ManagedImportTestScope.Contexts(fixture));
             services.AddSingleton(Mock.Of<ICacheWarmupScheduler>());
         });
 
