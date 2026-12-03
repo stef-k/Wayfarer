@@ -7,6 +7,8 @@ const origin = 'http://localhost:34193';
 async function mountPhotos(page: Page, kind: string, respond: (route: Route, url: URL) => Promise<void>, cover?: { input: string; attempt: object }) {
   const picker = (await readFile('Views/Trip/Partials/_TripPhotoPicker.cshtml', 'utf8')).replace(/@\*.*?\*@/gs, '');
   const section = (await readFile('Views/Trip/Partials/_PlanningPhotoEditorTemplate.cshtml', 'utf8'))
+    // This mounted transport fixture bypasses Razor localization.
+    .replace(/^@inject[^\n]*\n/m, '').replace('@T["Editor.SaveUrlCover"]', 'Save URL cover')
     .replace(/@\*.*?\*@/gs, '').replace(/.*<\/?template.*\n/g, '').replace(/<partial[^>]+\/>/, picker)
     .replace('<section ', `<section data-trip="trip" data-owner="owner" data-photo-kind="${kind}" data-photo-target="target" `);
   const key = `wayfarer.trip-photos.1/owner/trip/${kind}/target`;

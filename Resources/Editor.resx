@@ -192,6 +192,13 @@
   <data name="Editor.CoverImageURL" xml:space="preserve">
     <value>Cover Image URL</value>
   </data>
+  <data name="Editor.SaveUrlCover" xml:space="preserve">
+    <value>Save URL cover</value>
+  </data>
+  <data name="Editor.RegionCoverActionRequired" xml:space="preserve">
+    <value>Use {0} to replace the saved Immich cover. Your other Region edits are still unsaved.</value>
+    <comment>{0} is the visible Editor.SaveUrlCover button label.</comment>
+  </data>
   <data name="Editor.CenterLatitude" xml:space="preserve">
     <value>Center Latitude</value>
   </data>

@@ -192,6 +192,12 @@
   <data name="Editor.CoverImageURL" xml:space="preserve">
     <value>Σύνδεσμος εικόνας εξωφύλλου</value>
   </data>
+  <data name="Editor.SaveUrlCover" xml:space="preserve">
+    <value>Αποθήκευση εξωφύλλου από URL</value>
+  </data>
+  <data name="Editor.RegionCoverActionRequired" xml:space="preserve">
+    <value>Επιλέξτε «{0}» για να αντικαταστήσετε το αποθηκευμένο εξώφυλλο Immich. Οι υπόλοιπες αλλαγές στην περιοχή δεν έχουν αποθηκευτεί.</value>
+  </data>
   <data name="Editor.CenterLatitude" xml:space="preserve">
     <value>Γεωγραφικό πλάτος κέντρου</value>
   </data>

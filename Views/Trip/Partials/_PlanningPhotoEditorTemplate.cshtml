@@ -1,9 +1,10 @@
+@inject Wayfarer.Localization.WebMessages T
 @* Cloned by the saved-entity editor. It has no provider data and never nests the structural form. *@
 <template id="planning-photo-editor-template">
     <section class="trip-photos px-2 py-3 border-top" hidden>
         <div class="d-flex flex-wrap gap-2 mb-2">
             <button type="button" class="btn btn-primary btn-sm" data-photo-add>Add photos</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-cover-url hidden>Save URL cover</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-cover-url hidden>@T["Editor.SaveUrlCover"]</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-cover-save hidden>Save cover</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-cover-clear hidden>Clear cover</button>
         </div>
