@@ -19,6 +19,34 @@ namespace Wayfarer.Tests.Controllers;
 [Collection(PostgresImportTestCollection.Name)]
 public sealed class TripPhotoPostgresTests(PostgresImportTestFixture fixture) : TestBase
 {
+    /// <summary>Invalid path-like edits cannot revoke a working policy, unlike a deliberate deny-all edit.</summary>
+    [PostgresFact]
+    public async Task InvalidDirectoryRulePreservesPolicyAndPublicImage()
+    {
+        await using var scenario = await StartAsync();
+        scenario.Provider.Add();
+        await scenario.ConnectAsync("original-key");
+        var selection = Assert.Single(await scenario.SelectionsAsync());
+        var attached = Assert.Single((await scenario.EditAsync("add", selections: [selection])).Changed);
+        Assert.Equal("applied", (await scenario.EditAsync("share", attached, true)).State);
+        await scenario.RulesAsync(true);
+        var original = await scenario.OwnerAsync();
+        var warm = Assert.Single(await scenario.PublicAsync());
+        await scenario.AssertImageAsync(warm.Url, HttpStatusCode.OK, conditional: false);
+
+        var invalid = original.FolderRules with { Rules = [new("Crete/post", null)] };
+        var response = await scenario.SaveRulesAsync(original.ProfileRevision, invalid);
+        var after = await scenario.OwnerAsync();
+        var gallery = await scenario.PublicAsync();
+        using var image = await scenario.Visitor.GetAsync(warm.Url);
+        Assert.Equal((HttpStatusCode.BadRequest, original.ProfileRevision, warm, HttpStatusCode.OK),
+            (response, after.ProfileRevision, gallery.SingleOrDefault(), image.StatusCode));
+
+        await scenario.RulesAsync(false);
+        Assert.Empty(await scenario.PublicAsync());
+        await scenario.AssertImageAsync(warm.Url, HttpStatusCode.NotFound, conditional: false);
+    }
+
     /// <summary>A warm URL and consecutive visitor positions follow current path, digest, lifecycle and deny-all policy.</summary>
     [PostgresFact]
     public async Task WarmGalleryAndConditionalUrlWithholdRevokedImages()

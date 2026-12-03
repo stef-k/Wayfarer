@@ -12,13 +12,23 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
     let context;
     let revision;
     let selectionVersion = 0;
-    let session = 0;
+    let session;
     let refusedDraft = null;
+    let held = false;
+    let unconfirmed = false;
+
+    /** A retired attempt allows browsing but holds saves until the owner gallery is fresh. */
+    const renderSaveControls = () => {
+        read('save').disabled = held || selected.size === 0;
+        read('check').hidden = !held && !unconfirmed;
+        read('check').textContent = held ? 'Refresh gallery' : 'Check original save';
+        read('retry').hidden = held || !unconfirmed;
+    };
 
     /** Dropping a selection from the ordered list also updates its current-page switch. */
     const renderSelection = () => {
         read('count').textContent = `(${selected.size})`;
-        read('save').disabled = selected.size === 0;
+        renderSaveControls();
         read('selected').replaceChildren(...Array.from(selected, ([key, item]) => {
             const row = element('li', null, 'mb-1');
             row.append(item.name, ' ', button('Remove', () => {
@@ -124,7 +134,8 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
     /** Opening or canceling starts a fresh session, except an explicitly refused draft recovered after reload. */
     const open = (galleryRevision) => {
         revision = galleryRevision;
-        session += 1;
+        // The recovered draft can come from a different page load, so a local counter is not enough.
+        session = crypto.randomUUID();
         selectionVersion = 0;
         selected.clear();
         if (refusedDraft) {
@@ -143,11 +154,9 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
         const draft = attempt.draft;
         if (!draft) return;
         if (!dialog.open) {
-            if (result.state === 'refused' && session === 0) refusedDraft = draft;
+            if (result.state === 'refused' && !session) refusedDraft = draft;
             return;
         }
-        read('check').hidden = true;
-        read('retry').hidden = true;
         if (draft.session !== session) return;
         const newerSelection = draft.version !== selectionVersion;
         if (result.state === 'applied' && !newerSelection) {
@@ -186,8 +195,14 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
     /** The dialog can recover its own unconfirmed save without discarding the selection. */
     const status = (message) => {
         read('save-status').textContent = message;
-        read('check').hidden = !message.startsWith('Save unconfirmed');
-        read('retry').hidden = read('check').hidden;
+        unconfirmed = message.startsWith('Save unconfirmed');
+        renderSaveControls();
     };
-    return { open, outcome, status };
+
+    /** Updates the freshness fence without overwriting the selection or its status. */
+    const hold = (value) => {
+        held = value;
+        renderSaveControls();
+    };
+    return { open, outcome, status, hold };
 };

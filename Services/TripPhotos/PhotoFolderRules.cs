@@ -68,7 +68,7 @@ public sealed partial record PhotoFolderRules(PhotoFolderRoot[] Roots, PhotoFold
         while (!remaining.IsEmpty)
         {
             if (Rune.DecodeFromUtf16(remaining, out var rune, out var length) != OperationStatus.Done ||
-                Rune.IsControl(rune) || rune.Value == '\\') return false;
+                Rune.IsControl(rune) || rune.Value is '/' or '\\') return false;
             remaining = remaining[length..];
         }
         return true;

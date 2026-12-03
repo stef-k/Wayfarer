@@ -48,8 +48,14 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
     {
         var current = await OwnerAsync();
         var policy = new PhotoFolderRules([new("photos", "/library/photos")], enabled ? [new("post", ["photos"])] : []);
-        using var result = await owner.PostAsJsonAsync("/trip-photos/settings/rules", new PhotoRulesRequest(current.ProfileRevision, policy));
-        Assert.Equal(HttpStatusCode.NoContent, result.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, await SaveRulesAsync(current.ProfileRevision, policy));
+    }
+
+    /// <summary>Submits the complete draft through the owner settings route.</summary>
+    internal async Task<HttpStatusCode> SaveRulesAsync(Guid revision, PhotoFolderRules policy)
+    {
+        using var result = await owner.PostAsJsonAsync("/trip-photos/settings/rules", new PhotoRulesRequest(revision, policy));
+        return result.StatusCode;
     }
 
     /// <summary>Only owned album and asset results are visible through protected paging and preview routes.</summary>

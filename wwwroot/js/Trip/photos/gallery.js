@@ -103,7 +103,8 @@ const ownerRows = (state, edit, open) => {
         } else if (item.availability === 'media-unavailable') {
             row.append(element('p', 'Media unavailable.', 'small'));
         }
-        const controls = element('div', null, 'd-flex flex-wrap gap-1 mt-1');
+        const controls = element('fieldset', null, 'd-flex flex-wrap gap-1 mt-1');
+        controls.dataset.photoEdits = '';
         const move = (offset) => {
             const next = [...order];
             [next[index], next[index + offset]] = [next[index + offset], next[index]];
@@ -140,29 +141,39 @@ const mountOwner = (root, request, open) => {
         status.textContent = [message, stale ? (saved ? 'Showing the last checked gallery.' :
             'Current gallery unavailable.') : ''].filter(Boolean).join(' ');
         retry.hidden = !message.startsWith('Save unconfirmed');
-        check.hidden = !stale && retry.hidden;
+        check.hidden = !stale && retry.hidden && !recovery.awaitingGallery;
+    };
+
+    /** Hold gallery edits, but leave the last checked photos and separate settings available. */
+    const updateEditControls = () => {
+        const held = recovery.awaitingGallery;
+        add.disabled = held || !saved || (!stale && (!saved.enabled || !saved.connected));
+        root.querySelectorAll('[data-photo-edits]').forEach(controls => { controls.disabled = held; });
+        picker.hold(held);
     };
 
     /** A fresh read never acts as proof of the outcome of an earlier write. */
     const refresh = async () => {
         const reading = ++generation;
+        const releasesHold = recovery.awaitingGallery;
         try {
             const result = await (await request('owner')).json();
             if (reading !== generation) return;
-            if (result.instance !== root.dataset.instance) throw new Error('Trip lifetime changed');
+            if (result.instance !== root.dataset.instance || !result.revision || !Array.isArray(result.photos))
+                throw new Error('Invalid owner gallery');
+            const rows = ownerRows(result, edit, open);
             saved = result;
             stale = false;
             root.hidden = !saved.enabled && !saved.connected && !saved.photos.length;
-            add.disabled = !saved.enabled || !saved.connected;
-            root.querySelector('[data-photo-gallery]').replaceChildren(...ownerRows(saved, edit, open));
+            root.querySelector('[data-photo-gallery]').replaceChildren(...rows);
+            if (releasesHold) recovery.galleryRefreshed();
         } catch {
             if (reading !== generation) return;
             stale = true;
             root.hidden = false;
-            add.disabled = !saved;
-            config.disabled = !saved;
         }
         config.disabled = !saved;
+        updateEditControls();
         report();
     };
 
@@ -172,15 +183,19 @@ const mountOwner = (root, request, open) => {
         void recovery.send({ operation: crypto.randomUUID(), instance: saved.instance, revision, kind, ...fields }, draft);
     };
     const picker = photoPicker(root, request, (revision, draft, selections) => edit('add', { selections }, revision, draft),
-        add, () => recovery.check(), () => recovery.retry());
+        add, () => recovery.awaitingGallery ? refresh() : recovery.check(), () => recovery.retry());
     const settings = photoSettings(root, request, refresh, config);
     const recovery = photoRecovery(request, storageKey, (text) => {
         report(text);
         picker.status(text);
     }, (result, attempt) => {
-        report(result.state === 'applied' ? 'Photo change saved.' :
-            `Photo change not saved. ${refusals[result.reason] ?? 'Check the current gallery and try again.'}`);
-        picker.outcome(result, attempt);
+        const text = result.state === 'unknown' ? 'The previous save result is no longer retained. Its outcome is unknown.' :
+            result.state === 'applied' ? 'Photo change saved.' :
+                `Photo change not saved. ${refusals[result.reason] ?? 'Check the current gallery and try again.'}`;
+        report(text);
+        picker.status(text);
+        if (result.state !== 'unknown') picker.outcome(result, attempt);
+        updateEditControls();
         void refresh();
     });
 

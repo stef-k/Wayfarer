@@ -1,6 +1,7 @@
 /** One per-tab attempt survives reload. Saving exact bytes locally is required before dispatch. */
 export const photoRecovery = (request, key, report, onOutcome) => {
     let busy = false;
+    let awaitingGallery = false;
 
     /** Reads the exact pending attempt without guessing from current gallery state. */
     const current = () => {
@@ -11,22 +12,22 @@ export const photoRecovery = (request, key, report, onOutcome) => {
     /** A matching terminal outcome settles history only. The caller separately refreshes the gallery. */
     const settle = async (response, attempt) => {
         const outcome = response.status === 204 ? null : await response.json();
-        if (outcome?.operation === attempt.operation && outcome.state === 'unknown') {
-            report('Save result is no longer retained. The current gallery cannot confirm that save.');
-            return;
-        }
-        if (!outcome || outcome.operation !== attempt.operation ||
-            !['applied', 'refused'].includes(outcome.state)) {
+        if (current()?.operation !== attempt.operation) return;
+        // The current Trip photo endpoint serializes its outcome code as reason.
+        const retired = outcome?.state === 'unknown' && (outcome.code ?? outcome.reason) === 'receipt-retired';
+        if (outcome?.operation !== attempt.operation ||
+            (!retired && !['applied', 'refused'].includes(outcome.state))) {
             report('Save unconfirmed. Check the original save before making another saved change.');
             return;
         }
         sessionStorage.removeItem(key);
+        awaitingGallery = retired;
         onOutcome(outcome, attempt);
     };
 
     /** Sends exactly once. Failure after persisting the attempt remains ambiguous. */
     const send = async (edit, draft = null) => {
-        if (busy) return;
+        if (busy || awaitingGallery) return;
         busy = true;
         let dispatched = false;
         try {
@@ -82,5 +83,8 @@ export const photoRecovery = (request, key, report, onOutcome) => {
         }
     };
 
-    return { send, check, retry };
+    /** Only an accepted owner read started after retirement can release the new-write hold. */
+    const galleryRefreshed = () => { awaitingGallery = false; };
+
+    return { send, check, retry, galleryRefreshed, get awaitingGallery() { return awaitingGallery; } };
 };

@@ -53,7 +53,8 @@ Choose **Add photos** to pick ordered images from **All photos** or **Albums**.
 New photos are owner-only. **Show on public Trip** is a separate saved choice.
 
 In **Publication folders**, add named roots using Immich's reported absolute
-POSIX paths. A rule for `post` matches a complete parent-directory component below
+POSIX paths. A rule is a single directory name, such as `post`, not a path such
+as `Crete/post`. It matches a complete parent-directory component below
 a configured root and never matches `post-old` or a filename. Rules can apply to
 all roots or only named roots. Preview a draft against the Trip's attachments,
 or against the first owned catalog page when the Trip has none. Remove all
@@ -71,6 +72,8 @@ lifetime and gallery revision and has an exact-request receipt. A write permit
 expires after 15 minutes. A retained outcome can be checked for seven days. The
 original browser tab keeps the exact unconfirmed attempt across reload. Receipt
 lookup does not resend a write or replace the separate current gallery read.
+If the receipt is no longer retained, the previous outcome remains unknown.
+Refresh the owner gallery successfully before making another photo edit.
 
 ## Database migration
 
