@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.EntityFrameworkCore;
+using NetTopologySuite.Geometries;
 using Wayfarer.Areas.User.Controllers;
 using Wayfarer.Models;
 using Wayfarer.Services.TripPhotos;
@@ -16,10 +18,27 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
     internal Trip Trip => trip;
     internal TripPhotoImmichFixture Provider => provider;
     internal HttpClient Visitor => visitor;
+    internal HttpClient OwnerClient => owner;
     internal Guid[] LastSelectionIds { get; private set; } = [];
 
     /// <summary>Only Wayfarer's Trip ID identifies the routed aggregate.</summary>
-    private string Prefix => $"/trip-photos/{trip.Id:D}";
+    private string Prefix => Path();
+    internal string Path(PlanningPhotoScope? scope = null) => $"/trip-photos/{trip.Id:D}/{scope?.Route}".TrimEnd('/');
+
+    /// <summary>Seeds an ordinary Region and its saved Place under the focused authenticated Trip.</summary>
+    internal async Task<(Region Region, Place Place)> AddPlanningAsync()
+    {
+        var region = new Region { Id = Guid.NewGuid(), TripId = trip.Id, UserId = trip.UserId, Name = "Crete" };
+        var place = new Place { Id = Guid.NewGuid(), UserId = trip.UserId, RegionId = region.Id, Name = "Knossos",
+            Location = new Point(25.16, 35.30) { SRID = 4326 } };
+        seedContext.AddRange(region, place);
+        await seedContext.SaveChangesAsync();
+        return (region, place);
+    }
+
+    /// <summary>Changes the saved pin from a separate request's perspective.</summary>
+    internal Task MovePinAsync(Guid place, double latitude) => seedContext.Places.Where(p => p.Id == place)
+        .ExecuteUpdateAsync(setters => setters.SetProperty(p => p.Location, new Point(25.16, latitude) { SRID = 4326 }));
 
     /// <summary>Starts or renews through the protected candidate-credential route.</summary>
     internal async Task ConnectAsync(string key, HttpStatusCode expected = HttpStatusCode.NoContent)
@@ -69,15 +88,15 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
     }
 
     /// <summary>Returns the tokens shipped with each raster, rather than fabricating a selected provider ID.</summary>
-    internal async Task<string[]> SelectionsAsync()
+    internal async Task<string[]> SelectionsAsync(PlanningPhotoScope? scope = null)
     {
-        var page = await GetAsync<PickerPage>(owner, $"{Prefix}/picker?page=1");
+        var page = await GetAsync<PickerPage>(owner, $"{Path(scope)}/picker?page=1");
         LastSelectionIds = provider.Assets.Where(pair => pair.Value.Owner == TripPhotoImmichFixture.Account)
             .Select(pair => pair.Key).Order().ToArray();
         var selected = new List<string>();
         foreach (var item in page.Items)
         {
-            using var response = await owner.GetAsync($"{Prefix}/picker-image?handle={Uri.EscapeDataString(item.Handle)}");
+            using var response = await owner.GetAsync($"{Path(scope)}/picker-image?handle={Uri.EscapeDataString(item.Handle)}");
             Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
             Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
             Assert.True(response.Headers.CacheControl?.NoStore);
@@ -87,7 +106,17 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
     }
 
     /// <summary>Fresh owner gallery; the historical receipt endpoint is never used for current reads.</summary>
-    internal Task<OwnerPhotoGallery> OwnerAsync() => GetAsync<OwnerPhotoGallery>(owner, $"{Prefix}/owner");
+    internal Task<OwnerPhotoGallery> OwnerAsync(PlanningPhotoScope? scope = null) =>
+        GetAsync<OwnerPhotoGallery>(owner, $"{Path(scope)}/owner");
+
+    /// <summary>Reads scoped visitor media without a cookie-owner upgrade.</summary>
+    internal Task<VisitorPhoto[]> PublicPlanningAsync(PlanningPhotoScope scope) =>
+        GetAsync<VisitorPhoto[]>(visitor, $"{Path(scope)}/visitor");
+
+    /// <summary>Invokes a whole-library single-step request with an optional opaque continuation.</summary>
+    internal Task<NearbyBatch> NearbyAsync(PlanningPhotoScope scope, string? continuation = null, int radius = 500) =>
+        GetAsync<NearbyBatch>(owner, $"{Path(scope)}/nearby?radius={radius}" +
+            (continuation == null ? "" : $"&continuation={Uri.EscapeDataString(continuation)}"));
 
     /// <summary>Uses the separately signed-in visitor projection and checks the wire body for no provider text.</summary>
     internal async Task<VisitorPhoto[]> PublicAsync()
@@ -103,33 +132,33 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
 
     /// <summary>Prepares a permit from the exact retained JSON, including the reviewed Trip and gallery state.</summary>
     internal async Task<(string Body, string Proof)> PrepareAsync(string kind, Guid? id = null, bool? shared = null,
-        string[]? selections = null, Guid[]? order = null)
+        string[]? selections = null, Guid[]? order = null, PlanningPhotoScope? scope = null, string? url = null)
     {
-        var state = await OwnerAsync();
+        var state = await OwnerAsync(scope);
         var body = TripPhotoStore.Json(new PhotoEdit(Guid.NewGuid(), state.Instance, state.Revision,
-            kind, selections, order, id, shared));
-        using var response = await owner.PostAsync($"{Prefix}/prepare", new StringContent(body, Encoding.UTF8, "application/json"));
+            kind, selections, order, id, shared, state.CoverUrl, url, state.CoverVersion));
+        using var response = await owner.PostAsync($"{Path(scope)}/prepare", new StringContent(body, Encoding.UTF8, "application/json"));
         var result = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>() ?? throw new InvalidOperationException();
         return (body, result["proof"]);
     }
 
     /// <summary>Executes a protected gallery edit and reads its terminal outcome.</summary>
     internal async Task<PhotoOutcome> EditAsync(string kind, Guid? id = null, bool? shared = null,
-        string[]? selections = null, Guid[]? order = null)
+        string[]? selections = null, Guid[]? order = null, PlanningPhotoScope? scope = null, string? url = null)
     {
-        var attempt = await PrepareAsync(kind, id, shared, selections, order);
-        using var response = await SendAsync(attempt);
+        var attempt = await PrepareAsync(kind, id, shared, selections, order, scope, url);
+        using var response = await SendAsync(attempt, scope);
         Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         return await response.Content.ReadFromJsonAsync<PhotoOutcome>() ?? throw new InvalidOperationException();
     }
 
     /// <summary>Sends the exact protected write, allowing the caller to discard its result.</summary>
-    internal Task<HttpResponseMessage> SendAsync((string Body, string Proof) attempt) =>
-        AttemptAsync(HttpMethod.Post, "save", attempt);
+    internal Task<HttpResponseMessage> SendAsync((string Body, string Proof) attempt, PlanningPhotoScope? scope = null) =>
+        AttemptAsync(HttpMethod.Post, "save", attempt, scope);
 
     /// <summary>Reads operation evidence without any gallery or provider mutation.</summary>
-    internal Task<HttpResponseMessage> LookupAsync((string Body, string Proof) attempt) =>
-        AttemptAsync(HttpMethod.Get, "receipt", attempt);
+    internal Task<HttpResponseMessage> LookupAsync((string Body, string Proof) attempt, PlanningPhotoScope? scope = null) =>
+        AttemptAsync(HttpMethod.Get, "receipt", attempt, scope);
 
     /// <summary>Verifies direct and conditional reads do not share stale browser/proxy entries.</summary>
     internal async Task AssertImageAsync(string url, HttpStatusCode status, bool conditional = true)
@@ -150,13 +179,19 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
         visitor.Dispose();
         await app.DisposeAsync();
         await provider.DisposeAsync();
+        await using (var tx = await new TripPhotoStore(seedContext).BeginAsync(CancellationToken.None))
+        {
+            await PlanningPhotoLoss.EraseAccountMediaAsync(seedContext, trip.UserId, CancellationToken.None);
+            await tx.CommitAsync();
+        }
         await seedContext.DisposeAsync();
     }
 
     /// <summary>Route binding does not move opaque permits into URLs.</summary>
-    private async Task<HttpResponseMessage> AttemptAsync(HttpMethod method, string route, (string Body, string Proof) attempt)
+    private async Task<HttpResponseMessage> AttemptAsync(HttpMethod method, string route, (string Body, string Proof) attempt,
+        PlanningPhotoScope? scope)
     {
-        using var request = new HttpRequestMessage(method, $"{Prefix}/{route}");
+        using var request = new HttpRequestMessage(method, $"{Path(scope)}/{route}");
         request.Headers.Add(TripPhotoMutations.ProofHeader, attempt.Proof);
         if (method == HttpMethod.Post) request.Content = new StringContent(attempt.Body, Encoding.UTF8, "application/json");
         return await owner.SendAsync(request);

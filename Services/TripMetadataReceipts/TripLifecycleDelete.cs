@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using Wayfarer.Models.Planning;
@@ -9,9 +10,11 @@ internal sealed class TripLifecycleDelete(ApplicationDbContext db)
 {
     /// <summary>Keeps the workspace and graph lock order and projects effect keys before cascades erase them.</summary>
     internal async Task<TripLifecycleResult> ApplyAsync(string owner, Guid id, Guid instance, string continuation,
-        Func<CancellationToken, Task> authority, CancellationToken token)
+        Func<CancellationToken, Task> authority, CancellationToken token,
+        TripDeletePhotoApproval? photoApproval = null, string? photoToken = null)
     {
         await LocationDeletionFence.AcquireAsync(db, owner, token);
+        await PlanningPhotoLoss.FenceAsync(db, owner, token);
         await TripCompositionLifecycle.LockAsync(db, owner, id, null, token);
         var graphs = new TripCloneCoordinator(db);
         var discovery = await graphs.LoadSourceAsync(id, token);
@@ -25,6 +28,9 @@ internal sealed class TripLifecycleDelete(ApplicationDbContext db)
         if (!TripCompositionService.Identities(current).IsSubsetOf(TripCompositionService.Identities(discovery)))
             throw new TripMetadataMutationRejected(409, "mutation-contention", "Trip membership changed while locking deletion.");
 
+        var photos = await PlanningPhotoLoss.ReadAsync(db, id, token, rootGallery: true);
+        photoApproval?.Require(owner, id, instance, photos, photoToken);
+        await PlanningPhotoLoss.RetireApprovedAsync(db, photos, photoApproval != null && photoToken != null, token);
         var effects = await CaptureAsync(current, token);
         var deleted = await db.Trips.Where(trip => trip.Id == id && trip.UserId == owner && trip.TripInstanceId == instance)
             .ExecuteDeleteAsync(token);

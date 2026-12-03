@@ -18,6 +18,7 @@
     var shareProgressEnabled = ViewBag.ShareProgressEnabled == true;
     var showVisitStatus = isOwner || shareProgressEnabled;
     var regionOrdinal = ViewData["RegionOrdinal"] as int? ?? 0;
+    var livePhotos = ViewData["PlanningPhotoViewer"] is true;
     var orderedPlaces = ItineraryPresentation.OrderPlaces(Model.Places);
 }
 
@@ -56,6 +57,16 @@
                 <div class="region-cover-image px-2 py-1 border-bottom">
                     <img src="@ImageProxyHelper.ToProxyUrl(Model.CoverImageUrl)" alt="@regionName" class="img-fluid rounded" style="max-height: 150px; object-fit: cover; width: 100%;" />
                 </div>
+            }
+            @if (livePhotos && !ItineraryPresentation.IsShadowRegion(Model))
+            {
+                @if (string.IsNullOrWhiteSpace(Model.CoverImageUrl))
+                {
+                    <div class="region-cover-image px-2 py-1 border-bottom" data-live-cover="@Model.TripId" data-cover-region="@Model.Id" hidden>
+                        <img data-live-image alt="@regionName" class="img-fluid rounded" style="max-height: 150px; object-fit: cover; width: 100%;" hidden />
+                    </div>
+                }
+                <div data-planning-gallery data-photo-trip="@Model.TripId" data-photo-kind="region" data-photo-target="@Model.Id" hidden></div>
             }
             @* Region notes - shown if present, scrollable like trip notes *@
             @if (HtmlHelpers.HasVisibleContent(Model.Notes))
@@ -127,6 +138,10 @@
                                 {
                                     <small class="d-block text-muted" role="note">@precisionNotice</small>
                                 }
+                                @if (livePhotos)
+                                {
+                                    <span data-planning-gallery data-photo-trip="@Model.TripId" data-photo-kind="place" data-photo-target="@p.Id" hidden></span>
+                                }
                             </span>
 
                             @if (HtmlHelpers.HasVisibleContent(p.Notes))
@@ -166,6 +181,10 @@
                                         <strong class="area-name ms-2">@area.Name</strong>
                                     </div>
 
+                                    @if (livePhotos)
+                                    {
+                                        <div data-planning-gallery data-photo-trip="@Model.TripId" data-photo-kind="area" data-photo-target="@area.Id" hidden></div>
+                                    }
                                     <!-- second row: rich-text notes (scrollable) -->
                                     @if (HtmlHelpers.HasVisibleContent(area.Notes))
                                     {

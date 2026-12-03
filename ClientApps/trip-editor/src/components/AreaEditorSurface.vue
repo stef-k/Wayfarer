@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PlanningPhotos from "./PlanningPhotos.vue";
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import type { EditorSurfaceController, EditorTarget } from '../composables/useEditorSurface';
 import type { EditorArea, EditorAreaDraft } from '../types';
@@ -43,6 +44,7 @@ defineEmits<{
         :form-summary-errors="formSummaryErrors"
         @save="$emit('save')"
       />
+      <PlanningPhotos v-if="activeArea" :key="activeArea.id" :target="activeArea.id" kind="area" />
     </template>
 
     <template #footer>

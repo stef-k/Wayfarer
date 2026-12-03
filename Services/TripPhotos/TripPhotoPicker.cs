@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+using Wayfarer.Models;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.DataProtection;
@@ -5,30 +7,34 @@ using Microsoft.AspNetCore.DataProtection;
 namespace Wayfarer.Services.TripPhotos;
 
 /// <summary>Only server-protected picker handles can name assets or albums. Digests originate from bytes served to the picker.</summary>
-public sealed class TripPhotoPicker
+public sealed partial class TripPhotoPicker
 {
     private readonly PhotoReadAuthority authority;
     private readonly PhotoProfileService profiles;
     private readonly ImmichMediaProvider provider;
     private readonly PhotoAdmission admission;
     private readonly IDataProtector tokens;
+    private readonly IDataProtector nearbyTokens;
+    private readonly IDbContextFactory<ApplicationDbContext> factory;
 
     internal TripPhotoPicker(PhotoReadAuthority authority, PhotoProfileService profiles, ImmichMediaProvider provider,
-        PhotoAdmission admission, IDataProtectionProvider protection)
+        PhotoAdmission admission, IDataProtectionProvider protection, IDbContextFactory<ApplicationDbContext> factory)
     {
         this.authority = authority;
         this.profiles = profiles;
         this.provider = provider;
         this.admission = admission;
         tokens = protection.CreateProtector("Wayfarer.TripPhotos.Picker.1");
+        nearbyTokens = protection.CreateProtector("Wayfarer.TripPhotos.Nearby.1");
+        this.factory = factory;
     }
 
     /// <summary>Returns the next owned catalog page without exposing provider IDs, server URLs, or storage paths.</summary>
     internal async Task<PickerPage?> BrowseAsync(Guid trip, string owner, int page, bool albums, string? album,
-        CancellationToken ct)
+        CancellationToken ct, PlanningPhotoScope? scope = null)
     {
         if (page is < 1 or > 10000) return null;
-        var read = await authority.ReadAsync(trip, null, owner, ct);
+        var read = await authority.ReadAsync(trip, null, owner, ct, scope);
         var access = read == null ? null : profiles.Access(owner, read.Profile, read.Policy);
         if (read == null || access == null) return null;
         var albumBinding = album == null ? null : Resolve(album, read, "album");
@@ -43,9 +49,9 @@ public sealed class TripPhotoPicker
     }
 
     /// <summary>Serves normalized preview bytes and a token tied to that exact source digest in the same response.</summary>
-    internal async Task<PickerPreview?> PreviewAsync(Guid trip, string owner, string handle, CancellationToken ct)
+    internal async Task<PickerPreview?> PreviewAsync(Guid trip, string owner, string handle, CancellationToken ct, PlanningPhotoScope? scope = null)
     {
-        var read = await authority.ReadAsync(trip, null, owner, ct);
+        var read = await authority.ReadAsync(trip, null, owner, ct, scope);
         var reference = read == null ? null : Resolve(handle, read, "asset");
         if (read == null || reference == null) return null;
         var result = await admission.CheckAsync(profiles.Access(owner, read.Profile, read.Policy), reference.Id,
@@ -102,7 +108,7 @@ public sealed class TripPhotoPicker
         {
             var binding = TripPhotoStore.FromJson<PickerBinding>(tokens.Unprotect(handle));
             return binding.Owner == read.Trip.Owner && binding.Trip == read.TripId &&
-                binding.Instance == read.Trip.InstanceId && binding.Connection == read.Profile.ConnectionId &&
+                binding.Instance == read.Instance && binding.Scope == read.Scope && binding.Connection == read.Profile.ConnectionId &&
                 binding.Kind == kind ? binding : null;
         }
         catch (Exception exception) when (exception is CryptographicException or System.Text.Json.JsonException) { return null; }
@@ -111,7 +117,7 @@ public sealed class TripPhotoPicker
     /// <summary>Returns an opaque browser binding with stable, non-provider identity for UI deduplication.</summary>
     private PickerItem Item(PhotoRead read, Guid id, string name, string kind) => new(
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{read.Profile.ConnectionId:D}/{id:D}"))),
-        name, Protect(new(read.Trip.Owner, read.TripId, read.Trip.InstanceId, read.Profile.ConnectionId, id, kind, null)));
+        name, Protect(new(read.Trip.Owner, read.TripId, read.Instance, read.Profile.ConnectionId, id, kind, null, read.Scope)));
 
     /// <summary>Wraps the server-only provider reference.</summary>
     private string Protect(PickerBinding binding) => tokens.Protect(TripPhotoStore.Json(binding));
@@ -132,7 +138,7 @@ public sealed class TripPhotoPicker
 }
 
 /// <summary>An authenticated reference bound to one owner, Trip instance, profile connection and optional preview digest.</summary>
-internal sealed record PickerBinding(string Owner, Guid Trip, Guid Instance, Guid Connection, Guid Id, string Kind, string? Digest);
+internal sealed record PickerBinding(string Owner, Guid Trip, Guid Instance, Guid Connection, Guid Id, string Kind, string? Digest, PlanningPhotoScope? Scope = null);
 
 /// <summary>Safe owner picker metadata, not a provider ID or remote URL.</summary>
 internal sealed record PickerItem(string Key, string Name, string Handle);

@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -49,16 +50,19 @@ public sealed partial class PlaceRegionLifecycleService
         await using var transaction = adapter == null ? await BeginTransactionAsync(token, IsolationLevel.ReadCommitted) : null;
         try
         {
+            await PlanningPhotoLoss.FenceAsync(_dbContext, userId, token);
             await LockRegionDeletionAsync(candidates, token);
             if (adapter != null && request.Places == "delete")
                 await LockVisitLinksAsync(candidates.Places.Select(place => place.Id).ToArray(), token);
             await LockDeletionAuthorityAsync(tripId, userId, authority, token);
             var current = await ReadRegionDeletionAsync(tripId, regionId, userId, request,
                 approval.Destination.RegionId ?? Guid.NewGuid(), token, adapter != null);
+            if (authority != null && current.Photos.Any(row => row.Count > 0)) throw PlanningPhotoLoss.ReviewRequired();
             if (_confirmation.IsRegionDeletionExpired(approval) || current.Locks.RequiresLocksOutside(candidates.Locks) || current.AreaIds.Except(candidates.AreaIds).Any()
                 || current.Destination != approval.Destination || RegionConsentFingerprint(current, adapter) != approval.Fingerprint)
                 throw StaleRegionDeletion();
 
+            await PlanningPhotoLoss.RetireApprovedAsync(_dbContext, current.Photos, authority == null, token);
             // Caller-owned pending work cannot be implicitly saved with this operation, nor supply stale scalar inputs.
             foreach (var entry in _dbContext.ChangeTracker.Entries().ToArray()) entry.State = EntityState.Detached;
             trackerIsolated = true;

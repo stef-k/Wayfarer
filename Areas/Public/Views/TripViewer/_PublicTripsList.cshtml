@@ -32,7 +32,12 @@ else
                                     <img class="w-100 h-100 object-fit-cover js-lazy" data-src="/Public/Trips/@item.Id/CoverImage?v=@item.UpdatedAt.Ticks"
                                         alt="@item.Name" style="background-color: #e9ecef;" />
                                 }
-                                else if (item.CenterLat.HasValue && item.CenterLon.HasValue)
+                                else
+                        {
+                            <div class="w-100 h-100" data-live-cover="@item.Id">
+                                <img class="w-100 h-100 object-fit-cover" data-live-image alt="@item.Name" hidden />
+                                <div class="w-100 h-100" data-cover-fallback>
+                                    @if (item.CenterLat.HasValue && item.CenterLon.HasValue)
                                 {
                                     <!-- Show map thumbnail via async thumbnail system if no cover image but has coordinates -->
                                     <img class="w-100 h-100 object-fit-cover" data-thumb-placeholder
@@ -44,7 +49,11 @@ else
                                         <i class="bi bi-image text-secondary"></i>
                                     </div>
                                 }
+                                </div>
                             </div>
+                        }
+
+                        </div>
                         </td>
 
                         <!-- Map Thumbnail Column -->

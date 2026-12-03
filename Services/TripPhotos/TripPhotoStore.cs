@@ -30,7 +30,7 @@ internal sealed record PhotoGallery(Guid Revision, PhotoAttachment[] Photos)
 internal sealed record PhotoReceiptRow(string Correlation, string Outcome);
 
 /// <summary>PostgreSQL root, profile and gallery fencing shared by protected writes and final read admission.</summary>
-internal sealed class TripPhotoStore(ApplicationDbContext db)
+internal sealed partial class TripPhotoStore(ApplicationDbContext db)
 {
     /// <summary>Web JSON is stable across protected tokens, database values and the owner API.</summary>
     internal static string Json<T>(T value) => JsonSerializer.Serialize(value, JsonSerializerOptions.Web);

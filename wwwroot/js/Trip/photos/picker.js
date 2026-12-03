@@ -1,11 +1,18 @@
+import { nearbyPicker } from './nearby.js';
 import { button, element } from './http.js';
 
 /** The ordered selection belongs to the entire dialog, not the current provider page. */
 export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
     const dialog = root.querySelector('[data-photo-picker]');
     const large = root.querySelector('[data-photo-picker-preview]');
+    for (const modal of [dialog, large]) {
+        const heading = modal.querySelector('h3');
+        heading.id = `photo-dialog-${crypto.randomUUID()}`;
+        modal.setAttribute('aria-labelledby', heading.id);
+    }
     const read = (part) => dialog.querySelector(`[data-picker-${part}]`);
     const selected = new Map();
+    const isCover = root.dataset.photoKind?.endsWith('-cover');
     const urls = new Set();
     let previewOpener;
     let pending;
@@ -45,6 +52,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
     /** Map insertion order is the owner's explicit selection order. */
     const change = (key, item, select) => {
         if (select && !selected.has(key)) {
+            if (isCover) selected.clear();
             if (selected.size === 30) {
                 read('save-status').textContent = 'Select at most 30 photos.';
             } else {
@@ -55,6 +63,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
         }
         selectionVersion += 1;
         renderSelection();
+        if (isCover) dialog.querySelectorAll('input[data-key]').forEach(choice => { choice.checked = selected.has(choice.dataset.key); });
     };
 
     /** Provider previews are same-origin responses. The selection token comes from the same bytes. */
@@ -99,6 +108,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
 
     /** Switching albums or pages never resets the ordered selection. */
     const browse = async (next, focus = true) => {
+        nearby.leave();
         clearPage();
         context = next;
         const controller = new AbortController();
@@ -131,6 +141,21 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
         }
     };
 
+    /** Nearby results use the same checked preview and ordered selection as manual browsing. */
+    const nearby = nearbyPicker(dialog, request, (items, message) => {
+        clearPage();
+        pending = new AbortController();
+        read('context').textContent = 'Nearby';
+        read('status').textContent = message;
+        read('back').disabled = true;
+        read('next').disabled = true;
+        for (const item of items) {
+            const tile = element('div', item.name, 'trip-photo-tile border rounded p-2');
+            read('grid').append(tile);
+            void loadTile(item, tile, pending.signal);
+        }
+    });
+
     /** Opening or canceling starts a fresh session, except an explicitly refused draft recovered after reload. */
     const open = (galleryRevision) => {
         revision = galleryRevision;
@@ -145,6 +170,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
         if (read('retry').hidden) read('save-status').textContent = '';
         read('review').hidden = true;
         renderSelection();
+        if (isCover) read('save').textContent = 'Use selected photo';
         dialog.showModal();
         void browse({ page: 1, albums: false, name: 'All photos' }, false);
     };
@@ -172,6 +198,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
     large.addEventListener('close', () => previewOpener?.focus());
     dialog.addEventListener('close', () => {
         clearPage();
+        nearby.reset();
         selected.clear();
         opener.focus();
     });
@@ -204,5 +231,5 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
         held = value;
         renderSaveControls();
     };
-    return { open, outcome, status, hold };
+    return { open, outcome, status, hold, configureNearby: nearby.configure };
 };

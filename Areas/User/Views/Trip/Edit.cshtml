@@ -35,6 +35,8 @@
 @* Copy opens a lightweight destination-bound flow; no comparison workspace is required. *@
 <p><a asp-area="User" asp-controller="Trip" asp-action="Copy" asp-route-destination="@Model.TripId">@T["Editor.CopyIdeas"]</a></p>
 
+<link rel="stylesheet" href="~/css/trip-photos.css" asp-append-version="true" />
+<partial name="~/Views/Trip/Partials/_PlanningPhotoEditorTemplate.cshtml" />
 <form id="trip-editor-antiforgery" class="d-none">
     @Html.AntiForgeryToken()
 </form>

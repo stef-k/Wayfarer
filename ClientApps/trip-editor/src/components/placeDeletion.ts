@@ -1,3 +1,4 @@
+import { photoLossMessage } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { message, plural } from '../../../../wwwroot/js/localization/messages.js';
 import type { EditorMutationResult, EditorTripMetadata } from '../types';
 import { completePlace } from './placeStructuralEditing';
@@ -12,6 +13,7 @@ export type PlaceDeletionPreview = {
   deletedSegments: Effects; updatedSegments: Effects;
   detachedWaypoints: { count: number; ids: Association[]; hasMore: boolean };
   unlinkedVisits: number; deletedCandidates: number; placeOrderIds: string[]; segmentOrderIds: string[] | null;
+  photoLoss?: string[];
   confirmation: { token: string; expiresAt: string };
 };
 export type PlaceDeletionResult = { tripId: string; placeId: string; regionId: string;
@@ -70,7 +72,7 @@ export const placeDeletionMessage = (p: PlaceDeletionPreview): string =>
     [
       plural('Editor.DeletePlaceUnlinkedVisits', p.unlinkedVisits, 'Retain and unlink {0} visit history record.', 'Retain and unlink {0} visit history records.'),
       plural('Editor.DeletePlaceVisitCandidates', p.deletedCandidates, 'Remove {0} visit candidate.', 'Remove {0} visit candidates.'),
-    ].join(' '));
+    ].join(' ')) + photoLossMessage(p.photoLoss);
 
 /** Destructive envelopes publish current metadata, never a foreign or partially shaped Trip baseline. */
 export const completeDeletionMetadata = (value: EditorTripMetadata | null, tripId: string): boolean => Boolean(value

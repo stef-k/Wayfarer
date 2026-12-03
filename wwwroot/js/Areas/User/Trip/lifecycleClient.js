@@ -192,6 +192,13 @@ export async function confirmTripInstance(id, send = fetch) {
 }
 
 /** Freezes the confirmed root identity and the caller's intended continuation. */
-export function deleteInput(id, tripInstanceId, returnMode) {
-    return lifecycleForm('trip-delete', new URLSearchParams({ id, tripInstanceId, returnMode }), [id, tripInstanceId]);
+export function deleteInput(id, tripInstanceId, returnMode, photoLossToken = '') {
+    const fields = new URLSearchParams({ id, tripInstanceId, returnMode });
+    if (photoLossToken) fields.set('photoLossToken', photoLossToken);
+    return lifecycleForm('trip-delete', fields, [id, tripInstanceId]);
+}
+
+/** Text only. The caller renders this with the existing confirmation's escaping rules. */
+export function photoLossMessage(loss) {
+    return Array.isArray(loss) && loss.length ? ` This removes saved media: ${loss.join('; ')}.` : '';
 }

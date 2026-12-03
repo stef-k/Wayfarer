@@ -8,6 +8,9 @@ namespace Wayfarer.Services.TripMetadataReceipts;
 /// <summary>Captures typed allocation, replacement and actual FK effects at the native import owner.</summary>
 internal sealed class TripLifecycleImport(ApplicationDbContext db, bool web)
 {
+    /// <summary>Only the Web workflow can accept destructive private photo loss.</summary>
+    internal bool IsWeb => web;
+
     private static readonly string[] ReplacementFields = ["name", "notes", "coverImage", "center", "zoom"];
     private Trip? previous;
     private string formatClass = "generic";

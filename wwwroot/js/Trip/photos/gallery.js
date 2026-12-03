@@ -3,8 +3,6 @@ import { photoPicker } from './picker.js';
 import { photoSettings } from './settings.js';
 import { photoRecovery } from './recovery.js';
 
-const root = document.querySelector('#trip-photos');
-
 const visibility = {
     visible: 'Visible',
     'owner-only': 'Hidden — owner only',
@@ -88,7 +86,7 @@ const mountVisitor = async (root, request, open) => {
 };
 
 /** Owner list shows saved consent independently from the current availability and last visitor check. */
-const ownerRows = (state, edit, open) => {
+const ownerRows = (state, edit, open, cover) => {
     const photos = state.photos.map((item, index) => ({ ...item, position: index + 1, count: state.photos.length }));
     const previewable = photos.filter((item) => item.url);
     const order = photos.map((photo) => photo.id);
@@ -115,21 +113,27 @@ const ownerRows = (state, edit, open) => {
         up.disabled = index === 0;
         down.disabled = index === photos.length - 1;
         controls.append(button(item.shared ? 'Stop sharing' : 'Show on public Trip',
-            () => edit('share', { attachment: item.id, shared: !item.shared })),
-        up, down, button('Remove photo', () => edit('remove', { attachment: item.id })));
+            () => edit('share', { attachment: item.id, shared: !item.shared })));
+        if (!cover) controls.append(up, down, button('Remove photo', () => edit('remove', { attachment: item.id })));
         row.append(controls);
         return row;
     });
 };
 
 /** Tracks independent historical outcome and fresh gallery state. Out-of-order refreshes cannot replace newer reads. */
-const mountOwner = (root, request, open) => {
+const mountOwner = (root, request, open, coverDraft = null) => {
+    const cover = root.dataset.photoKind?.endsWith('-cover');
+    const saveCover = root.querySelector('[data-cover-save]');
+    const useUrl = root.querySelector('[data-cover-url]');
+    const clear = root.querySelector('[data-cover-clear]');
+    let staged = null;
     const add = root.querySelector('[data-photo-add]');
     const config = root.querySelector('[data-photo-settings]');
     const check = root.querySelector('[data-photo-refresh]');
     const status = root.querySelector('[data-photo-status]');
     const retry = root.querySelector('[data-photo-retry]');
-    const storageKey = `wayfarer.trip-photos.1/${root.dataset.owner}/${root.dataset.trip}/${root.dataset.instance}`;
+    const { owner, trip, photoKind, photoTarget, instance } = root.dataset;
+    const storageKey = `wayfarer.trip-photos.1/${owner}/${trip}/${photoKind ? `${photoKind}/${photoTarget}` : instance}`;
     let saved;
     let generation = 0;
     let message = '';
@@ -141,15 +145,21 @@ const mountOwner = (root, request, open) => {
         status.textContent = [message, stale ? (saved ? 'Showing the last checked gallery.' :
             'Current gallery unavailable.') : ''].filter(Boolean).join(' ');
         retry.hidden = !message.startsWith('Save unconfirmed');
+        if (cover) status.textContent += staged ? ' Immich photo selected. Save cover to replace the saved source.' : '';
         check.hidden = !stale && retry.hidden && !recovery.awaitingGallery;
     };
 
     /** Hold gallery edits, but leave the last checked photos and separate settings available. */
     const updateEditControls = () => {
-        const held = recovery.awaitingGallery;
+        const held = recovery.awaitingGallery || message.startsWith("Save unconfirmed");
         add.disabled = held || !saved || (!stale && (!saved.enabled || !saved.connected));
         root.querySelectorAll('[data-photo-edits]').forEach(controls => { controls.disabled = held; });
         picker.hold(held);
+        if (!cover) return;
+        add.textContent = 'Choose Immich cover';
+        saveCover.hidden = !staged;
+        useUrl.hidden = clear.hidden = !saved?.photos.length && !staged;
+        saveCover.disabled = useUrl.disabled = clear.disabled = held || stale;
     };
 
     /** A fresh read never acts as proof of the outcome of an earlier write. */
@@ -159,20 +169,21 @@ const mountOwner = (root, request, open) => {
         try {
             const result = await (await request('owner')).json();
             if (reading !== generation) return;
-            if (result.instance !== root.dataset.instance || !result.revision || !Array.isArray(result.photos))
+            if ((!photoKind && result.instance !== instance) || !result.instance || !result.revision || !Array.isArray(result.photos))
                 throw new Error('Invalid owner gallery');
-            const rows = ownerRows(result, edit, open);
+            const rows = ownerRows(result, edit, open, cover);
             saved = result;
             stale = false;
             root.hidden = !saved.enabled && !saved.connected && !saved.photos.length;
             root.querySelector('[data-photo-gallery]').replaceChildren(...rows);
+            picker.configureNearby(photoKind === 'place' ? result : null);
             if (releasesHold) recovery.galleryRefreshed();
         } catch {
             if (reading !== generation) return;
             stale = true;
             root.hidden = false;
         }
-        config.disabled = !saved;
+        if (config) config.disabled = !saved;
         updateEditControls();
         report();
     };
@@ -180,36 +191,81 @@ const mountOwner = (root, request, open) => {
     /** Sends an edit scoped to the precise gallery revision the owner saw. */
     const edit = (kind, fields, revision = saved?.revision, draft = null) => {
         if (!saved || !revision) return;
-        void recovery.send({ operation: crypto.randomUUID(), instance: saved.instance, revision, kind, ...fields }, draft);
+        void recovery.send({ operation: crypto.randomUUID(), instance: saved.instance, revision, kind,
+            ...(cover ? { coverBase: saved.coverUrl, coverVersion: saved.coverVersion } : {}), ...fields }, draft);
     };
-    const picker = photoPicker(root, request, (revision, draft, selections) => edit('add', { selections }, revision, draft),
-        add, () => recovery.awaitingGallery ? refresh() : recovery.check(), () => recovery.retry());
-    const settings = photoSettings(root, request, refresh, config);
+    const picker = photoPicker(root, request, (revision, draft, selections) => {
+        if (!cover) {
+            edit('add', { selections }, revision, draft);
+            return;
+        }
+        staged = { key: crypto.randomUUID(), revision, instance: saved.instance, coverBase: saved.coverUrl, coverVersion: saved.coverVersion, selections };
+        root.querySelector('[data-photo-picker]').close();
+        updateEditControls();
+        report('');
+    }, add, () => recovery.awaitingGallery ? refresh() : recovery.check(), () => recovery.retry());
+    const settings = config ? photoSettings(root, request, refresh, config) : null;
     const recovery = photoRecovery(request, storageKey, (text) => {
         report(text);
         picker.status(text);
+        updateEditControls();
     }, (result, attempt) => {
         const text = result.state === 'unknown' ? 'The previous save result is no longer retained. Its outcome is unknown.' :
             result.state === 'applied' ? 'Photo change saved.' :
                 `Photo change not saved. ${refusals[result.reason] ?? 'Check the current gallery and try again.'}`;
         report(text);
         picker.status(text);
-        if (result.state !== 'unknown') picker.outcome(result, attempt);
+        if (!cover && result.state !== 'unknown') picker.outcome(result, attempt);
+        if (cover && result.state === 'applied') {
+            if (staged?.key === attempt.draft?.key) staged = null;
+            const committed = JSON.parse(attempt.body);
+            if (attempt.draft && coverDraft?.read() === attempt.draft.input && committed.kind !== 'share')
+                coverDraft?.write(committed.url ?? '');
+        }
+        if (cover && result.state === 'refused' && attempt.draft?.stage && !staged)
+            staged = attempt.draft.stage;
         updateEditControls();
         void refresh();
     });
 
     add.addEventListener('click', () => picker.open(saved.revision));
-    config.addEventListener('click', () => settings.open(saved));
+    config?.addEventListener('click', () => settings?.open(saved));
+    saveCover?.addEventListener('click', () => {
+        if (!staged) return;
+        if (staged.instance !== saved.instance || staged.revision !== saved.revision || staged.coverVersion !== saved.coverVersion) {
+            report('The saved cover changed. Choose a photo again to review the current cover.');
+            return;
+        }
+        edit('cover-photo', { selections: staged.selections, coverBase: staged.coverBase, coverVersion: staged.coverVersion }, staged.revision,
+            { key: staged.key, stage: staged, input: coverDraft?.read() });
+    });
+    useUrl?.addEventListener('click', () => {
+        const input = coverDraft?.read();
+        if (!input || !/^https?:\/\//i.test(input.trim())) {
+            report('Enter a supported HTTP or HTTPS cover image URL.');
+            return;
+        }
+        edit('cover-url', { url: input }, saved.revision, { key: staged?.key, input });
+    });
+    clear?.addEventListener('click', () => edit('clear-cover', {}, saved.revision,
+        { key: staged?.key, input: coverDraft?.read() }));
     check.addEventListener('click', () => { void recovery.check(); void refresh(); });
     retry.addEventListener('click', () => { void recovery.retry(); });
     void refresh();
     void recovery.check();
 };
 
-if (root) {
+/**
+ * Mounts one editor without mutating its surrounding structural draft.
+ * @param {HTMLElement} root
+ * @param {{read: () => string, write: (url: string) => void} | null} coverDraft
+ */
+export const mountPhotoGallery = (root, coverDraft = null) => {
     const request = photoHttp(root);
     const open = lightbox(root);
-    if (root.dataset.owner) mountOwner(root, request, open);
+    if (root.dataset.owner) mountOwner(root, request, open, coverDraft);
     else void mountVisitor(root, request, open);
-}
+};
+
+const tripGallery = document.querySelector('#trip-photos');
+if (tripGallery) mountPhotoGallery(tripGallery);

@@ -15,34 +15,35 @@ public sealed class TripPhotoProjection
     }
 
     /// <summary>Revalidates the ordered batch after provider I/O. Visitor failures yield an empty projection.</summary>
-    internal async Task<VisitorPhoto[]> VisitorAsync(Guid trip, Guid instance, CancellationToken ct)
+    internal async Task<VisitorPhoto[]> VisitorAsync(Guid trip, Guid? instance, CancellationToken ct, PlanningPhotoScope? scope = null)
     {
-        var read = await authority.ReadAsync(trip, instance, null, ct);
+        var read = await authority.ReadAsync(trip, instance, null, ct, scope);
         if (read == null || !read.Gallery.Photos.Any(photo => photo.Shared)) return [];
         var items = await CheckGalleryAsync(read, true, ct);
         if (!await authority.IsCurrentAsync(read, ct)) return [];
         var visible = items.Where(row => PhotoAdmission.VisitorState(read.Trip.IsPublic,
             row.Photo.Shared, row.Check) == "visible").Select(row => row.Photo.Id).ToArray();
-        return visible.Select((id, index) => new VisitorPhoto(PublicImageUrl(trip, id), index + 1, visible.Length)).ToArray();
+        return visible.Select((id, index) => new VisitorPhoto($"{read.Route}image/{id:D}", index + 1, visible.Length)).ToArray();
     }
 
     /// <summary>Returns current saved owner state. If authority changed mid-read the client refreshes independently.</summary>
-    internal async Task<OwnerPhotoGallery?> OwnerAsync(Guid trip, string owner, CancellationToken ct)
+    internal async Task<OwnerPhotoGallery?> OwnerAsync(Guid trip, string owner, CancellationToken ct, PlanningPhotoScope? scope = null)
     {
-        var read = await authority.ReadAsync(trip, null, owner, ct);
+        var read = await authority.ReadAsync(trip, null, owner, ct, scope);
         if (read == null) return null;
         var items = await CheckGalleryAsync(read, false, ct);
         if (!await authority.IsCurrentAsync(read, ct)) return null;
-        return new(read.Trip.InstanceId, read.Gallery.Revision, read.Profile.Revision, read.Policy.Options.Enabled,
+        return new(read.Instance, read.Gallery.Revision, read.Profile.Revision, read.Policy.Options.Enabled,
             read.Profile.Endpoint != null, read.Profile.Rules, items.Select(row => new OwnerPhoto(row.Photo.Id,
                 row.Photo.Shared, row.Check.State, PhotoAdmission.VisitorState(read.Trip.IsPublic, row.Photo.Shared, row.Check),
-                row.HasPreview ? $"/trip-photos/{trip:D}/owner-image/{row.Photo.Id:D}" : null)).ToArray());
+                row.HasPreview ? $"{read.Route}owner-image/{row.Photo.Id:D}" : null)).ToArray(), read.Target?.CoverUrl,
+            read.Target?.Latitude != null && read.Target.Longitude != null, read.Policy.Options.NearbySettings, read.Target?.CoverVersion);
     }
 
     /// <summary>No cache, range or conditional result bypasses admission of the URL's exact attachment.</summary>
-    internal async Task<byte[]?> ImageAsync(Guid trip, Guid attachment, string? owner, CancellationToken ct)
+    internal async Task<byte[]?> ImageAsync(Guid trip, Guid attachment, string? owner, CancellationToken ct, PlanningPhotoScope? scope = null)
     {
-        var read = await authority.ReadAsync(trip, null, owner, ct);
+        var read = await authority.ReadAsync(trip, null, owner, ct, scope);
         var photo = read?.Gallery.Photos.SingleOrDefault(item => item.Id == attachment);
         if (read == null || photo == null || owner == null && !photo.Shared) return null;
         var result = await CheckAsync(read, profiles.Access(read.Trip.Owner, read.Profile, read.Policy), photo, owner == null, ct);
@@ -84,8 +85,10 @@ public sealed class TripPhotoProjection
         CancellationToken ct) => admission.CheckAsync(photo.ConnectionId == read.Profile.ConnectionId ? access : null,
         photo.AssetId, photo.Digest, read.Profile.Rules, visitor, ct);
 
-    /// <summary>Public URLs contain only Wayfarer identifiers; replacement retires the old attachment identifier.</summary>
-    private static string PublicImageUrl(Guid trip, Guid attachment) => $"/trip-photos/{trip:D}/image/{attachment:D}";
+    /// <summary>Dedicated live cover slot. No public response substitutes an owner preview.</summary>
+    internal async Task<string?> CoverAsync(Guid trip, Guid? region, CancellationToken ct) =>
+        (await VisitorAsync(trip, null, ct, new PlanningPhotoScope(region.HasValue ? "region-cover" : "trip-cover",
+            region ?? trip))).SingleOrDefault()?.Url;
 
     /// <summary>Internal admission results in saved order.</summary>
     private sealed record CheckedPhoto(PhotoAttachment Photo, PhotoAssessment Check, bool HasPreview);
@@ -99,4 +102,4 @@ internal sealed record OwnerPhoto(Guid Id, bool Shared, string Availability, str
 
 /// <summary>The owner's gallery revision and private settings controls.</summary>
 internal sealed record OwnerPhotoGallery(Guid Instance, Guid Revision, Guid ProfileRevision, bool Enabled, bool Connected,
-    PhotoFolderRules FolderRules, OwnerPhoto[] Photos);
+    PhotoFolderRules FolderRules, OwnerPhoto[] Photos, string? CoverUrl, bool HasPin, NearbyLimits Nearby, Guid? CoverVersion);

@@ -2,19 +2,29 @@ namespace Wayfarer.Services.TripPhotos;
 
 /// <summary>One initial candidate snapshot. It must still be current after provider I/O.</summary>
 internal sealed record PhotoRead(Guid TripId, PhotoTrip Trip, PhotoProfile Profile, PhotoGallery Gallery,
-    PhotoOutboundPolicy.Snapshot Policy);
+    PhotoOutboundPolicy.Snapshot Policy, PlanningPhotoScope? Scope, PlanningPhotoTarget? Target)
+{
+    /// <summary>The comparison lifetime is the saved entity for planning media, otherwise the Trip.</summary>
+    internal Guid Instance => Target?.Instance ?? Trip.InstanceId;
+
+    /// <summary>Owner and visitor paths route back to this exact gallery or cover.</summary>
+    internal string Route => $"/trip-photos/{TripId:D}/{Scope?.Route}";
+}
 
 /// <summary>Checks current local authority before any provider I/O, then again before disclosure or commit.</summary>
 internal sealed class PhotoReadAuthority(TripPhotoStore store, PhotoOutboundPolicy outbound)
 {
     /// <summary>A visitor request is never upgraded to an owner projection based on its cookie.</summary>
-    internal async Task<PhotoRead?> ReadAsync(Guid tripId, Guid? instance, string? owner, CancellationToken ct)
+    internal async Task<PhotoRead?> ReadAsync(Guid tripId, Guid? instance, string? owner, CancellationToken ct, PlanningPhotoScope? scope = null)
     {
         var trip = await store.TripAsync(tripId, false, ct);
-        if (trip == null || instance.HasValue && instance != trip.InstanceId ||
-            (owner == null ? !trip.IsPublic : trip.Owner != owner)) return null;
-        return new(tripId, trip, await store.ProfileAsync(trip.Owner, ct),
-            await store.GalleryAsync(tripId, trip, ct), await outbound.ReadAsync(ct));
+        if (trip == null || (owner == null ? !trip.IsPublic : trip.Owner != owner)) return null;
+        var target = scope == null ? null : await store.TargetAsync(scope, false, ct);
+        if (scope != null && (target == null || target.TripId != tripId || target.Owner != trip.Owner)) return null;
+        if (instance.HasValue && instance != (target?.Instance ?? trip.InstanceId)) return null;
+        var gallery = scope != null && target != null
+            ? await store.PlanningGalleryAsync(scope, target.Instance, ct) : await store.GalleryAsync(tripId, trip, ct);
+        return new(tripId, trip, await store.ProfileAsync(trip.Owner, ct), gallery, await outbound.ReadAsync(ct), scope, target);
     }
 
     /// <summary>Pins local authority across the final decision. A superseded response is never reused.</summary>
@@ -31,7 +41,23 @@ internal sealed class PhotoReadAuthority(TripPhotoStore store, PhotoOutboundPoli
 
     /// <summary>Reloads current state after acquiring the account and Trip locks.</summary>
     internal async Task<bool> MatchesUnderFenceAsync(PhotoRead initial, CancellationToken ct) =>
-        await store.TripAsync(initial.TripId, true, ct) == initial.Trip &&
-        (await store.ProfileAsync(initial.Trip.Owner, ct)).Revision == initial.Profile.Revision &&
-        (await store.GalleryAsync(initial.TripId, initial.Trip, ct)).Revision == initial.Gallery.Revision;
+        await SameTargetUnderFenceAsync(initial, includePin: true, ct) is { } trip && trip == initial.Trip &&
+        (await store.ProfileAsync(trip.Owner, ct)).Revision == initial.Profile.Revision;
+
+    /// <summary>Locks the saved target before the Trip, matching structural replacement's child-before-parent order.</summary>
+    internal async Task<PhotoTrip?> SameTargetUnderFenceAsync(PhotoRead initial, bool includePin, CancellationToken ct)
+    {
+        if (initial.Scope is { } scope)
+        {
+            var target = await store.TargetAsync(scope, true, ct);
+            if (target == null || target.Instance != initial.Instance || target.TripId != initial.TripId ||
+                target.Owner != initial.Trip.Owner || target.CoverVersion != initial.Target?.CoverVersion ||
+                includePin && target.PinVersion != initial.Target?.PinVersion) return null;
+        }
+        var trip = await store.TripAsync(initial.TripId, true, ct);
+        if (trip == null || trip.InstanceId != initial.Trip.InstanceId || trip.Owner != initial.Trip.Owner) return null;
+        var gallery = initial.Scope is { } use
+            ? await store.PlanningGalleryAsync(use, initial.Instance, ct) : await store.GalleryAsync(initial.TripId, trip, ct);
+        return gallery.Revision == initial.Gallery.Revision ? trip : null;
+    }
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PlanningPhotos from "./PlanningPhotos.vue";
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import type { EditorSurfaceController, EditorTarget } from '../composables/useEditorSurface';
 import type { EditorRegion } from '../types';
@@ -45,6 +46,9 @@ defineEmits<{
         :is-saving="isSaving"
         @save="$emit('save')"
       />
+      <PlanningPhotos v-if="activeRegion && !activeRegion.isShadow" :key="activeRegion.id + ':cover'"
+        :target="activeRegion.id" kind="region-cover" v-model:cover-url="draft.coverImageRawUrl" />
+      <PlanningPhotos v-if="activeRegion && !activeRegion.isShadow" :key="activeRegion.id" :target="activeRegion.id" kind="region" />
     </template>
 
     <template #footer>

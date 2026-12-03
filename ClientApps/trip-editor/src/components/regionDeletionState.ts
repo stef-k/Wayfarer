@@ -14,6 +14,7 @@ export type RegionDeletionPreview = RegionDeletionChoices & {
   destination: { mode: 'existing' | 'create' | 'not-required'; regionId: Guid | null; name: string | null };
   consequences: { movedPlaces: Sample; deletedPlaces: Sample; movedAreas: Sample; deletedAreas: Sample;
     deletedSegments: Sample; updatedSegments: Sample; unlinkedVisits: number; deletedCandidates: number; detachedWaypoints: { count: number; ids: { segmentId: string; placeId: string }[]; hasMore: boolean } };
+  photoLoss?: string[];
   confirmation: { token: string; expiresAt: string };
 };
 export type RegionDeletionResult = RegionDeletionChoices & { tripId: Guid; sourceRegionId: Guid; destinationRegionId: Guid | null;

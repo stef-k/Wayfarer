@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using System.Security.Cryptography;
 using Wayfarer.Parsers;
+using Wayfarer.Services.TripPhotos;
 
 namespace Wayfarer.Services;
 
@@ -31,12 +32,16 @@ public partial class TripImportService
             var profiles = await _dbContext.Set<TransportProfile>().AsNoTracking().ToDictionaryAsync(p => p.Key, cancellationToken);
             var incoming = WayfarerKmlAggregateMapper.Map(source, owner, profiles, false);
             TripRichNotes.NormalizeDestination(incoming);
+            await FenceImportPhotosAsync(owner, cancellationToken);
             var current = await LockReplacementAsync(source.TripId, owner, cancellationToken);
             await ValidateReplacementIdentitiesAsync(incoming, cancellationToken);
             PreservePortableOmissions(source, current, incoming);
             TripImportTagReconciler.ValidateTokens(source.Tags);
             if (credential != null && !await credential(cancellationToken)) throw new UnauthorizedAccessException("The incoming credential is no longer valid.");
-            return _review.Preview(current, incoming, NativeImportReviewProtection.Binding(current, owner, digest));
+            var photos = await PlanningPhotoLoss.ReadAsync(_dbContext, current.Id, cancellationToken, rootCover: !string.IsNullOrWhiteSpace(incoming.CoverImageUrl));
+            if (credential != null && photos.Any(loss => loss.Count > 0 && !loss.IsCompetingCover))
+                throw new NativeImportReviewException("photo_loss_web_review_required");
+            return _review.Preview(current, incoming, NativeImportReviewProtection.Binding(current, owner, digest, photos), photos);
         }
         finally { _dbContext.ChangeTracker.Clear(); }
     }
@@ -59,6 +64,25 @@ public partial class TripImportService
         var (classification, digest) = await ReadInputAsync(file, token);
         var source = classification.Document ?? throw new TripImportValidationException("This endpoint requires native Wayfarer KML.");
         return await ImportNativeAsync(source, owner, mode, digest, approval, token, credential);
+    }
+
+    /// <summary>Applies owner-reviewed media loss and retires only exact uses under replacement's shared fence.</summary>
+    private async Task<IReadOnlyDictionary<string, string>> ApplyPhotoLossReviewAsync(Trip current, Trip incoming,
+        string owner, string digest, NativeImportApproval? approval, bool web, CancellationToken ct)
+    {
+        var photos = await PlanningPhotoLoss.ReadAsync(_dbContext, current.Id, ct, rootCover: !string.IsNullOrWhiteSpace(incoming.CoverImageUrl));
+        if (photos.Any(row => row.Count > 0 && (!row.IsCompetingCover || approval == null)) && (!web || approval == null))
+            throw new NativeImportReviewException("photo_loss_web_review_required");
+        var binding = NativeImportReviewProtection.Binding(current, owner, digest, photos);
+        var accepted = _review.Apply(current, incoming, binding, approval, photos);
+        var retired = photos.Where(row => row.Count > 0 &&
+            accepted.GetValueOrDefault(row.Key) == (row.IsCompetingCover ? "use" : "remove"));
+        foreach (var row in retired)
+        {
+            if (!web) throw new NativeImportReviewException("photo_loss_web_review_required");
+            await row.RetireAsync(_dbContext, ct);
+        }
+        return accepted;
     }
 
     /// <summary>Older envelopes omit portable intent; retain root and same-type Segment fields across reconstruction.</summary>
@@ -101,6 +125,13 @@ public partial class TripImportService
         stored.AddRange(await _dbContext.Segments.Where(s => ids.Contains(s.Id)).Select(s => new { s.Id, s.TripId, Kind = "segment" }).ToListAsync(token));
         if (stored.Any(item => targets.Contains((item.Kind, item.Id)) && item.TripId != incoming.Id))
             throw new TripImportValidationException("The imported identities cannot be applied to this Trip.");
+    }
+
+    /// <summary>Serializes even absent photo state before structural replacement's child and root locks.</summary>
+    private async Task FenceImportPhotosAsync(string owner, CancellationToken token)
+    {
+        if (_dbContext.Database.IsNpgsql() && !await new TripPhotoStore(_dbContext).FenceAsync(owner, token))
+            throw new UnauthorizedAccessException("Import authority is no longer valid.");
     }
 
     /// <summary>Fences current writers, then reads complete current owner originals after all lock waits.</summary>

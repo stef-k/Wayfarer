@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models.Dtos.Editor;
@@ -38,12 +39,15 @@ public sealed partial class PlaceRegionLifecycleService
         await using var transaction = capture == null ? await BeginTransactionAsync(token, IsolationLevel.ReadCommitted) : null;
         try
         {
+            await PlanningPhotoLoss.FenceAsync(_dbContext, userId, token);
             await LockAsync(candidates.Locks, token);
             if (capture != null) await LockVisitLinksAsync([placeId], token);
             await LockDeletionAuthorityAsync(tripId, userId, authority, token);
             var current = await ReadPlaceDeletionAsync(tripId, placeId, userId, token);
+            if (authority != null && current.Photos.Any(row => row.Count > 0)) throw PlanningPhotoLoss.ReviewRequired();
             if (current.Locks.RequiresLocksOutside(candidates.Locks) || _confirmation.IsPlaceDeletionExpired(approval)
                 || PlaceDeletionFingerprint(current) != approval.Fingerprint) throw StalePlaceDeletion();
+            await PlanningPhotoLoss.RetireApprovedAsync(_dbContext, current.Photos, authority == null, token);
             foreach (var entry in _dbContext.ChangeTracker.Entries().ToArray()) entry.State = EntityState.Detached;
             isolated = true;
             var result = await ApplyPlaceDeletionAsync(current, userId, token);

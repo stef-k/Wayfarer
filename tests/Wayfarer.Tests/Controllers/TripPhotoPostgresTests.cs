@@ -17,7 +17,7 @@ namespace Wayfarer.Tests.Controllers;
 
 /// <summary>Routed Trip-photo policy against PostgreSQL, actual protected writes and a controlled TLS provider.</summary>
 [Collection(PostgresImportTestCollection.Name)]
-public sealed class TripPhotoPostgresTests(PostgresImportTestFixture fixture) : TestBase
+public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fixture) : TestBase
 {
     /// <summary>Invalid path-like edits cannot revoke a working policy, unlike a deliberate deny-all edit.</summary>
     [PostgresFact]

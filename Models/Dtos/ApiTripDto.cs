@@ -13,6 +13,8 @@ public class ApiTripDto
     public double? CenterLon { get; set; }
     public int? Zoom { get; set; }
     public string? CoverImageUrl { get; set; }
+    /// <summary>Separate revocable visitor preview, never an authored or transferable URL.</summary>
+    public string? LiveCoverPreviewUrl { get; set; }
     public DateTime UpdatedAt { get; set; }
 
     public List<ApiTripRegionDto>? Regions { get; set; }

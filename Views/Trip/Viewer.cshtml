@@ -18,6 +18,7 @@
     bool hideSidebar = ViewContext.HttpContext.Request.Query["print"] == "1";
     // Embeds and print do not acquire a photo projection.
     bool mountTripPhotos = !hideSidebar && !(ViewBag.IsEmbed as bool? ?? false);
+    ViewData["PlanningPhotoViewer"] = mountTripPhotos && Model.IsPublic;
     ViewData["BodyClass"] = "container-fluid d-flex flex-column flex-fill p-0";
     ViewBag.Title = Model.Name;
 
@@ -92,6 +93,13 @@
                     {
                         <img src="@ImageProxyHelper.ToProxyUrl(Model.CoverImageUrl)" class="img-fluid object-fit-cover w-100 h-100" alt="@T["Viewer.CoverFor", Model.Name]"/>
                     }
+                </div>
+            }
+
+            @if (mountTripPhotos && Model.IsPublic && string.IsNullOrWhiteSpace(Model.CoverImageUrl))
+            {
+                <div class="ratio ratio-21x9" data-live-cover="@Model.Id" hidden>
+                    <img data-live-image class="img-fluid object-fit-cover w-100 h-100" alt="@T["Viewer.CoverFor", Model.Name]" hidden />
                 </div>
             }
 
@@ -761,6 +769,7 @@
     @if (mountTripPhotos)
     {
         <script type="module" src="~/js/Trip/photos/gallery.js" asp-append-version="true"></script>
+        <script type="module" src="~/js/Trip/photos/publicPlanning.js" asp-append-version="true"></script>
     }
     <script type="module" src="~/js/Trip/viewerPrint.js" asp-append-version="true"></script>
     @Html.FrontendViewScripts()

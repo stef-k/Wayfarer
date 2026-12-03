@@ -16,7 +16,7 @@ import { displayLabel, tripKind } from './compositionPresentation';
 import type { Candidate, Selection } from './compositionTypes';
 import type { EditorOptions } from '../types';
 import { allPlanning } from '../../../../wwwroot/js/Areas/User/Trip/planningPreflight.js';
-import { confirmTripInstance, deleteInput, lifecycleMessage, submitLifecycle } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
+import { confirmTripInstance, photoLossMessage, deleteInput, lifecycleMessage, submitLifecycle } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { useCompositionDraft } from './useCompositionDraft';
 import { useCompositionLanguage } from './useCompositionLanguage';
 import './composition.css';
@@ -247,8 +247,8 @@ async function remove(): Promise<void> {
   finishing.value = true;
   try {
     const confirmed = await confirmTripInstance(trip);
-    if (!current() || !await confirm({ title: tr('Editor.CompositionDeleteTripC', 'Delete Trip C?'), message: tr('Editor.CompositionPermanentlyDelete0AllItsContent', 'Permanently delete “{0}”, all its content and this comparison. A, B and independent copies remain unchanged. This cannot be undone.', confirmed.name), confirmLabel: tr('Editor.CompositionDeleteC', 'Delete C'), cancelLabel: tr('Editor.CompositionKeepC', 'Keep C'), variant: 'danger' })) return;
-    await submitLifecycle({ account, token, current, input: deleteInput(trip, confirmed.tripInstanceId, 'index'), scopes: [[trip, allPlanning]] });
+    if (!current() || !await confirm({ title: tr('Editor.CompositionDeleteTripC', 'Delete Trip C?'), message: tr('Editor.CompositionPermanentlyDelete0AllItsContent', 'Permanently delete “{0}”, all its content and this comparison. A, B and independent copies remain unchanged. This cannot be undone.', confirmed.name) + photoLossMessage(confirmed.photoLoss), confirmLabel: tr('Editor.CompositionDeleteC', 'Delete C'), cancelLabel: tr('Editor.CompositionKeepC', 'Keep C'), variant: 'danger' })) return;
+    await submitLifecycle({ account, token, current, input: deleteInput(trip, confirmed.tripInstanceId, 'index', confirmed.photoLossToken), scopes: [[trip, allPlanning]] });
     if (current()) window.location.assign('/User/Trip');
   } catch (error) { if (current()) lifecycleError.value = lifecycleMessage(error); }
   finally { finishing.value = false; }

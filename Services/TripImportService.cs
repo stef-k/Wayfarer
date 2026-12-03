@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Wayfarer.Models;
 using Wayfarer.Parsers;
 using Wayfarer.Services.TripMetadataReceipts;
+using Wayfarer.Services.TripPhotos;
 
 namespace Wayfarer.Services;
 
@@ -112,11 +113,13 @@ public partial class TripImportService : ITripImportService
 
             if (!createNew)
             {
+                await FenceImportPhotosAsync(userId, cancellationToken);
                 if (capture != null) await capture.LockProfilesAsync(mapped, cancellationToken);
                 var current = await LockReplacementAsync(mapped.Id, userId, cancellationToken);
                 await ValidateReplacementIdentitiesAsync(mapped, cancellationToken);
                 PreservePortableOmissions(source, current, mapped);
-                var accepted = _review.Apply(current, mapped, NativeImportReviewProtection.Binding(current, userId, digest), approval);
+                var accepted = await ApplyPhotoLossReviewAsync(current, mapped, userId, digest, approval,
+                    capture?.IsWeb ?? credential == null, cancellationToken);
                 if (capture != null) await capture.BeforeReplaceAsync(current, accepted, cancellationToken);
             }
             else
