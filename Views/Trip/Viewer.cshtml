@@ -16,6 +16,8 @@
         ? Wayfarer.Services.ProfilePhotoReference.Public(Model.User.ProfilePhotoVersion, Model.Id) : null;
     bool owner = ViewBag.IsOwner as bool? ?? false;
     bool hideSidebar = ViewContext.HttpContext.Request.Query["print"] == "1";
+    // Embeds and print do not acquire a photo projection.
+    bool mountTripPhotos = !hideSidebar && !(ViewBag.IsEmbed as bool? ?? false);
     ViewData["BodyClass"] = "container-fluid d-flex flex-column flex-fill p-0";
     ViewBag.Title = Model.Name;
 
@@ -42,6 +44,10 @@
 
 @* Layout controls stay contained to the live Viewer, including embedded workspaces. *@
 <link rel="stylesheet" href="~/css/trip-sidebar.css" asp-append-version="true" />
+@if (mountTripPhotos)
+{
+    <link rel="stylesheet" href="~/css/trip-photos.css" asp-append-version="true" />
+}
 <!-- wrapper that stretches between navbar & footer -->
 <div id="trip-view"
      data-embed="@( (ViewBag.IsEmbed as bool? ?? false).ToString().ToLower() )"
@@ -324,6 +330,11 @@
                 </div>
             }
         </section>
+
+        @if (mountTripPhotos)
+        {
+            <partial name="~/Views/Trip/Partials/_TripPhotos.cshtml" model="Model" />
+        }
 
         <!-- regions accordion -->
         <div id="regions-accordion" class="accordion accordion-flush ">
@@ -747,6 +758,10 @@
 }
 
 @section Scripts {
+    @if (mountTripPhotos)
+    {
+        <script type="module" src="~/js/Trip/photos/gallery.js" asp-append-version="true"></script>
+    }
     <script type="module" src="~/js/Trip/viewerPrint.js" asp-append-version="true"></script>
     @Html.FrontendViewScripts()
     @if (owner && User.IsInRole("User"))

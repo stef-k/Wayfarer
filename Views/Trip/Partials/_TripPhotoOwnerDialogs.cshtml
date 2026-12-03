@@ -1,0 +1,54 @@
+@* Native dialogs provide modal focus containment while the scripts restore the opener on every close. *@
+<dialog class="trip-photo-dialog" data-photo-picker aria-labelledby="trip-photo-picker-title">
+    <h3 id="trip-photo-picker-title" class="h5">Add photos</h3>
+    <div class="d-flex gap-2 mb-3">
+        <button type="button" class="btn btn-outline-primary" data-picker-all autofocus>All photos</button>
+        <button type="button" class="btn btn-outline-primary" data-picker-albums>Albums</button>
+        <button type="button" class="btn btn-outline-secondary ms-auto" data-picker-cancel>Cancel</button>
+    </div>
+    <h4 data-picker-context class="h6" tabindex="-1">All photos</h4>
+    <p data-picker-status role="status" class="small"></p>
+    <div data-picker-grid class="trip-photo-picker-grid"></div>
+    <div class="d-flex gap-2 mt-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-picker-back>Previous page</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-picker-next>Next page</button>
+    </div>
+    <h4 class="h6 mt-3">Selected, in order <span data-picker-count></span></h4>
+    <ol data-picker-selected class="small"></ol>
+    <p data-picker-save-status role="status" class="small"></p>
+    <button type="button" class="btn btn-primary" data-picker-save>Add selected</button>
+</dialog>
+<dialog class="trip-photo-dialog" data-photo-picker-preview aria-labelledby="trip-picker-preview-title">
+    <h3 id="trip-picker-preview-title" class="h5" data-picker-preview-title>Photo preview</h3>
+    <img class="trip-photo-large" data-picker-preview-image alt="" />
+    <form method="dialog" class="mt-3"><button class="btn btn-secondary" autofocus>Back to picker</button></form>
+</dialog>
+<dialog class="trip-photo-dialog" data-photo-config aria-labelledby="trip-photo-config-title">
+    <h3 class="h5" id="trip-photo-config-title">Immich settings</h3>
+    <p data-config-status role="status" class="small"></p>
+    <form data-config-connect autocomplete="off">
+        <label class="form-label d-block">Immich HTTPS address
+            <input data-config-endpoint type="url" required maxlength="512" class="form-control" autofocus />
+        </label>
+        <label class="form-label d-block">Immich API key
+            <input data-config-key type="password" required maxlength="512" autocomplete="new-password" class="form-control" />
+        </label>
+        <p class="form-text">The key needs user.read, asset.read, album.read and asset.view.</p>
+        <button class="btn btn-primary" data-config-submit>Verify and connect</button>
+        <button type="button" class="btn btn-outline-danger" data-config-disconnect>Disconnect</button>
+    </form>
+    <form class="mt-3 border-top pt-3" data-config-rules>
+        <h4 class="h6">Publication folders</h4>
+        <p class="small">Add named roots using the paths reported by Immich. A rule matches a whole directory name, such as <code>post</code> or <code>portfolio</code>, below a root. No rules means no public photos.</p>
+        <div data-config-roots></div>
+        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" data-config-add-root>Add named root</button>
+        <div data-config-conventions></div>
+        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" data-config-add-rule>Add directory rule</button>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-outline-primary" data-config-preview>Preview rule matches</button>
+            <button class="btn btn-primary">Save folder rules</button>
+        </div>
+        <p class="small mt-2" data-config-matches role="status"></p>
+    </form>
+    <form method="dialog" class="mt-3"><button class="btn btn-secondary">Close settings</button></form>
+</dialog>

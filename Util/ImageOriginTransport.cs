@@ -41,7 +41,7 @@ internal static class ImageOriginTransport
     };
 
     /// <summary>Connects to the already validated IP without a second DNS lookup.</summary>
-    private static async Task<Stream> ConnectAsync(IPAddress address, int port, CancellationToken ct)
+    internal static async Task<Stream> ConnectAsync(IPAddress address, int port, CancellationToken ct)
     {
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
         try

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using MvcFrontendKit.Extensions;
 using Microsoft.Extensions.Options;
+using Wayfarer.Services.TripPhotos;
 using Wayfarer.Models.Options;
 using Quartz;
 using Quartz.Impl;
@@ -601,6 +602,7 @@ static void ConfigureServices(WebApplicationBuilder builder)
     builder.Services.AddSingleton<IUserColorService, UserColorService>();
     builder.Services.AddSingleton<ProfilePhotoStorage>();
     builder.Services.AddScoped<ProfilePhotoService>();
+    builder.Services.AddTripPhotos(builder.Configuration);
     builder.Services.AddScoped<ProfilePhotoUpload>();
     builder.Services.AddScoped<ProfilePhotoCleanupJob>();
     builder.Services.AddSingleton<IIconColorProvider, IconColorProvider>();

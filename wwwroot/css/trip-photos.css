@@ -1,0 +1,54 @@
+/* Native modal dialogs stay above the map and scroll independently of the Trip sidebar. */
+.trip-photo-dialog {
+    box-sizing: border-box;
+    inline-size: min(52rem, calc(100vw - 2rem));
+    max-block-size: calc(100dvh - 2rem);
+    padding: 1.25rem;
+    overflow: auto;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+    color: var(--bs-body-color);
+    background-color: var(--bs-body-bg);
+}
+
+.trip-photo-dialog::backdrop {
+    background: rgb(0 0 0 / 65%);
+}
+
+/* Fluid columns collapse within the dialog viewport instead of overflowing the sidebar. */
+.trip-photo-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+    gap: .75rem;
+}
+
+.trip-photo-tile img {
+    display: block;
+    inline-size: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+}
+
+.trip-photo-tile {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.trip-photo-gallery img {
+    inline-size: 5rem;
+    block-size: 3.75rem;
+    object-fit: cover;
+}
+
+.trip-photo-large {
+    display: block;
+    inline-size: 100%;
+    max-block-size: 65dvh;
+    object-fit: contain;
+}
+
+@media print {
+    .trip-photos {
+        display: none !important;
+    }
+}
