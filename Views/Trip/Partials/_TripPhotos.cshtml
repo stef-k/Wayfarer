@@ -1,0 +1,35 @@
+@model Wayfarer.Models.Trip
+@{
+    // Only the owner sees private controls. The Trip shell has no provider data.
+    bool owner = ViewBag.IsOwner as bool? ?? false;
+}
+<section id="trip-photos" class="trip-photos px-2 py-3 border-bottom"
+         data-trip="@Model.Id" data-instance="@Model.TripInstanceId"
+         data-owner="@(owner ? Model.UserId : null)" aria-labelledby="trip-photos-title" hidden>
+    <h2 class="h6 mb-2" id="trip-photos-title">Trip photos</h2>
+    @if (owner)
+    {
+        @Html.AntiForgeryToken()
+        <div class="d-flex flex-wrap gap-2 mb-2">
+            <button type="button" class="btn btn-primary btn-sm" data-photo-add>Add photos</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-photo-settings>Immich settings</button>
+        </div>
+        <p data-photo-status role="status" class="small mb-2"></p>
+        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" data-photo-refresh hidden>Check save and refresh gallery</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" data-photo-retry hidden>Retry original save</button>
+    }
+    <ol class="list-unstyled trip-photo-gallery mb-0" data-photo-gallery></ol>
+    <dialog class="trip-photo-dialog" data-photo-view aria-labelledby="trip-photo-view-title">
+        <h3 id="trip-photo-view-title" class="h5" data-photo-view-title>Trip photo</h3>
+        <img class="trip-photo-large" data-photo-view-image alt="" />
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            <button type="button" class="btn btn-outline-secondary" data-photo-prev>Previous photo</button>
+            <button type="button" class="btn btn-outline-secondary" data-photo-next>Next photo</button>
+            <form method="dialog"><button class="btn btn-secondary" autofocus>Close</button></form>
+        </div>
+    </dialog>
+    @if (owner)
+    {
+        <partial name="~/Views/Trip/Partials/_TripPhotoOwnerDialogs.cshtml" />
+    }
+</section>

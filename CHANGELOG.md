@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Attach ordered Immich photos to owned Trips when enabled by the installation.
+  Photos start owner-only. Public viewing rechecks each attachment's consent,
+  folder, and approved preview without blocking the Trip itself (#493).
+
 - Package the official image-webp 0.2.5 release in place of the temporary Git pin
   for the image helper (#877).
 

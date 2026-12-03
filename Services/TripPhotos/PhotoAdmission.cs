@@ -1,0 +1,37 @@
+namespace Wayfarer.Services.TripPhotos;
+
+/// <summary>One live provider decision, reused across listing, delivery and write validation.</summary>
+internal sealed record PhotoAssessment(string State, ImmichPreview? Preview = null);
+
+/// <summary>Checks the provider's current owner, lifecycle, preview and publication-rule evidence.</summary>
+internal sealed class PhotoAdmission(ImmichMediaProvider provider)
+{
+    internal const string Available = "available";
+    internal const string Ineligible = "folder-ineligible";
+    internal const string Unavailable = "media-unavailable";
+    internal const string Changed = "preview-changed";
+
+    /// <summary>Verifies and normalizes one fixed representation. An expected digest is never updated here.</summary>
+    internal async Task<PhotoAssessment> CheckAsync(ImmichAccess? access, Guid assetId, string? expected,
+        PhotoFolderRules rules, bool publicOnly, CancellationToken ct)
+    {
+        if (access == null) return new(Unavailable);
+        try
+        {
+            var asset = await provider.AssetAsync(access, assetId, ct);
+            if (publicOnly && !rules.Allows(asset.Path)) return new(Ineligible);
+            var (digest, raw) = await provider.RepresentationAsync(access, assetId, ct);
+            if (expected != null && digest != expected) return new(Changed);
+            var preview = await provider.NormalizeAsync(digest, raw, ct);
+            // Metadata can change while the provider sends preview bytes or the helper normalizes them.
+            var latest = await provider.AssetAsync(access, assetId, ct);
+            var state = rules.Allows(latest.Path) ? Available : Ineligible;
+            return new(state, publicOnly && state != Available ? null : preview);
+        }
+        catch (PhotoProviderUnavailable) { return new(Unavailable); }
+    }
+
+    /// <summary>Uses the same visitor visibility decision for owner status, listing admission and image delivery.</summary>
+    internal static string VisitorState(bool tripPublic, bool shared, PhotoAssessment checkedPhoto) => !tripPublic
+        ? "trip-private" : !shared ? "owner-only" : checkedPhoto.State == Available ? "visible" : checkedPhoto.State;
+}
