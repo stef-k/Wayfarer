@@ -360,9 +360,8 @@ Wayfarer Rust image helper
 -------------------------
 Runtime: tools/image-helper/Cargo.lock. The complete dependency license/notice
 inventory is shipped beside the executable as image-helper/THIRD-PARTY-LICENSES.txt.
-WebP decoding uses the unmodified official image-rs/image-webp development revision
-f4d80bd965df2c81e65b6f43c1f70e0750bd4b0f (MIT OR Apache-2.0). This temporary Git
-pin blocks production merge until an official fixed crate is published and qualified.
+WebP decoding uses the unmodified official image-webp 0.2.5 release from
+crates.io (MIT OR Apache-2.0).
 JPEG output bundles libjpeg-turbo 3.1.0 through turbojpeg-sys 1.2.0.
 This software is based in part on the work of the Independent JPEG Group.
 Test-only output verification uses Magick.NET-Q8-AnyCPU / Magick.NET.Core 15.0.0

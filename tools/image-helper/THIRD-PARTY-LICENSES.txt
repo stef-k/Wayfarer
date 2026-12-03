@@ -1,7 +1,7 @@
 Complete notices for the locked Rust image helper and build dependencies.
 Select MIT where offered; retain additional BSD, IJG, Unicode, zlib and Rust stdlib obligations.
 This software is based in part on the work of the Independent JPEG Group.
-The unmodified official WebP Git pin is temporarily approved for production; track its fixed crates.io replacement under #858/#807.
+WebP decoding uses the official image-webp 0.2.5 release from crates.io.
 
 ===== adler2 2.0.1 / LICENSE-0BSD =====
 Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
@@ -9593,7 +9593,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 
-===== image-webp 0.2.4 / LICENSE-APACHE =====
+===== image-webp 0.2.5 / LICENSE-APACHE =====
 
                                  Apache License
                            Version 2.0, January 2004
@@ -9773,7 +9773,7 @@ freely, subject to the following restrictions:
    END OF TERMS AND CONDITIONS
 
 
-===== image-webp 0.2.4 / LICENSE-MIT =====
+===== image-webp 0.2.5 / LICENSE-MIT =====
 MIT License
 
 Permission is hereby granted, free of charge, to any

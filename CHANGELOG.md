@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Package the official image-webp 0.2.5 release in place of the temporary Git pin
+  for the image helper (#877).
+
 - Bearer clients can deliver up to eight independent queued check-ins in one
   request, keeping each original capture key and its existing recovery path (#951).
 
