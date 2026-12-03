@@ -52,8 +52,10 @@ internal sealed class ImmichMediaProvider(ImmichTransport transport) : IDisposab
     {
         if (album is Guid id)
         {
-            var current = await ReadJsonAsync(access, $"albums/{id:D}?withoutAssets=true", ct);
-            if (!OwnedAlbum(current, access) || !Id(current, "id", out var found) || found != id)
+            // The v3.4.2 single-album response includes its assets. Use the index for ownership,
+            // then use the paged search so a large album does not become an unbounded asset read.
+            var index = await ReadJsonAsync(access, "albums", ct);
+            if (!Items(index).Any(item => OwnedAlbum(item, access) && Id(item, "id", out var found) && found == id))
                 throw new PhotoProviderUnavailable();
         }
         var body = new Dictionary<string, object> { ["page"] = page, ["size"] = PageSize, ["type"] = "IMAGE" };
@@ -122,8 +124,13 @@ internal sealed class ImmichMediaProvider(ImmichTransport transport) : IDisposab
     }
 
     /// <summary>Album access alone is insufficient, including when a public/shared album is returned.</summary>
-    private static bool OwnedAlbum(JsonElement album, ImmichAccess access) =>
-        Id(album, "id", out _) && Id(album, "ownerId", out var owner) && owner == access.AccountId;
+    private static bool OwnedAlbum(JsonElement album, ImmichAccess access)
+    {
+        if (!Id(album, "id", out _) || Property(album, "albumUsers") is not { ValueKind: JsonValueKind.Array } users ||
+            users.GetArrayLength() == 0) return false;
+        var owner = users[0]; // v3.4.2 places the owner first and includes the explicit role.
+        return Text(owner, "role") == "owner" && Id(Property(owner, "user"), "id", out var id) && id == access.AccountId;
+    }
 
     /// <summary>Provider arrays are schema-checked before iteration.</summary>
     private static JsonElement.ArrayEnumerator Items(JsonElement value) => value.ValueKind == JsonValueKind.Array

@@ -10,6 +10,8 @@ Development exposes Swagger UI at `/swagger`. Swagger is not enabled by the norm
 
 Optional profile-photo owner/Group/public-Trip routes, mutation preconditions,
 cache policy and client recovery are specified in [Profile photos](profile-photos.md).
+The separate cookie-only gallery and revocable visitor routes are described in
+[Immich Trip photos](trip-photos.md).
 
 ## Authentication modes
 

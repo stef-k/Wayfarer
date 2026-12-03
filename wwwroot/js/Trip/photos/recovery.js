@@ -11,6 +11,10 @@ export const photoRecovery = (request, key, report, onOutcome) => {
     /** A matching terminal outcome settles history only. The caller separately refreshes the gallery. */
     const settle = async (response, attempt) => {
         const outcome = response.status === 204 ? null : await response.json();
+        if (outcome?.operation === attempt.operation && outcome.state === 'unknown') {
+            report('Save result is no longer retained. The current gallery cannot confirm that save.');
+            return;
+        }
         if (!outcome || outcome.operation !== attempt.operation ||
             !['applied', 'refused'].includes(outcome.state)) {
             report('Save unconfirmed. Check the original save before making another saved change.');
@@ -62,5 +66,21 @@ export const photoRecovery = (request, key, report, onOutcome) => {
         }
     };
 
-    return { send, check };
+    /** Only an explicit retry can dispatch the retained bytes and proof again. */
+    const retry = async () => {
+        if (busy) return;
+        busy = true;
+        try {
+            const attempt = current();
+            if (!attempt) return;
+            report('Retrying the original save…');
+            await settle(await request('save', { method: 'POST', body: attempt.body, proof: attempt.proof }), attempt);
+        } catch {
+            report('Save unconfirmed. The original save could not be confirmed.');
+        } finally {
+            busy = false;
+        }
+    };
+
+    return { send, check, retry };
 };

@@ -1,7 +1,7 @@
 import { button, element } from './http.js';
 
 /** The ordered selection belongs to the entire dialog, not the current provider page. */
-export const photoPicker = (root, request, onAdd, opener) => {
+export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
     const dialog = root.querySelector('[data-photo-picker]');
     const large = root.querySelector('[data-photo-picker-preview]');
     const read = (part) => dialog.querySelector(`[data-picker-${part}]`);
@@ -131,7 +131,8 @@ export const photoPicker = (root, request, onAdd, opener) => {
             for (const [key, item] of refusedDraft.items) selected.set(key, item);
             refusedDraft = null;
         }
-        read('save-status').textContent = '';
+        if (read('retry').hidden) read('save-status').textContent = '';
+        read('review').hidden = true;
         renderSelection();
         dialog.showModal();
         void browse({ page: 1, albums: false, name: 'All photos' }, false);
@@ -145,9 +146,18 @@ export const photoPicker = (root, request, onAdd, opener) => {
             if (result.state === 'refused' && session === 0) refusedDraft = draft;
             return;
         }
-        if (draft.session !== session || draft.version !== selectionVersion) return;
-        if (result.state === 'applied') dialog.close();
-        else read('save-status').textContent = 'Nothing was added. Keep or correct your selections and try again.';
+        read('check').hidden = true;
+        read('retry').hidden = true;
+        if (draft.session !== session) return;
+        const newerSelection = draft.version !== selectionVersion;
+        if (result.state === 'applied' && !newerSelection) {
+            dialog.close();
+        } else if (result.reason === 'gallery-changed' || result.state === 'applied') {
+            read('review').hidden = false;
+            read('save-status').textContent = 'Review the current gallery before saving this selection. Your selection can be kept.';
+        } else if (!newerSelection) {
+            read('save-status').textContent = 'Nothing was added. Keep or correct your selections and try again.';
+        }
     };
 
     large.addEventListener('close', () => previewOpener?.focus());
@@ -161,11 +171,23 @@ export const photoPicker = (root, request, onAdd, opener) => {
     read('back').addEventListener('click', () => browse({ ...context, page: context.page - 1 }));
     read('next').addEventListener('click', () => browse({ ...context, page: context.page + 1 }));
     read('cancel').addEventListener('click', () => dialog.close());
+    read('check').addEventListener('click', onCheck);
+    read('retry').addEventListener('click', onRetry);
+    read('review').addEventListener('click', () => {
+        refusedDraft = { items: Array.from(selected) };
+        dialog.close();
+    });
     read('save').addEventListener('click', () => {
         if (!selected.size) return;
         const draft = { session, version: selectionVersion, items: Array.from(selected) };
         onAdd(revision, draft, draft.items.map(([, item]) => item.token));
     });
 
-    return { open, outcome, status: (message) => { if (dialog.open) read('save-status').textContent = message; } };
+    /** The dialog can recover its own unconfirmed save without discarding the selection. */
+    const status = (message) => {
+        read('save-status').textContent = message;
+        read('check').hidden = !message.startsWith('Save unconfirmed');
+        read('retry').hidden = read('check').hidden;
+    };
+    return { open, outcome, status };
 };

@@ -76,8 +76,11 @@ public sealed class TripPhotoMutations
         if (attempt == null) return null;
         await using var tx = await store.BeginAsync(ct);
         if (!await store.FenceAsync(owner, ct)) return null;
-        return await ReadOutcomeAsync(attempt, ct) ??
-            (await store.ClockAsync(ct) >= attempt.ExecuteUntil ? Refused(attempt, "attempt-expired") : null);
+        var outcome = await ReadOutcomeAsync(attempt, ct);
+        if (outcome != null) return outcome;
+        var now = await store.ClockAsync(ct);
+        if (now < attempt.ExecuteUntil) return null;
+        return await SealExpiredAsync(attempt, now, tx, ct);
     }
 
     /// <summary>Uses the shared exact-byte digest framing; JSON normalization cannot turn another request into this one.</summary>
@@ -183,9 +186,7 @@ public sealed class TripPhotoMutations
             if (result.Preview == null) return PhotoEditPlan.Refused(result.State);
         }
         return new(read.Gallery.Photos.Select(photo => photo.Id == row.Id ? photo with { Shared = share } : photo).ToArray(),
-            photoIds(row, share), ProviderDependent: share);
-
-        static Guid[] photoIds(PhotoAttachment photo, bool share) => photo.Shared == share ? [] : [photo.Id];
+            row.Shared == share ? [] : [row.Id], ProviderDependent: share);
     }
 
     /// <summary>Serializes duplicate outcomes with writes. The current gallery is never reconstructed from a receipt.</summary>
@@ -195,7 +196,8 @@ public sealed class TripPhotoMutations
         if (!await store.FenceAsync(attempt.Owner, ct)) return null;
         var prior = await ReadOutcomeAsync(attempt, ct);
         if (prior != null) return prior;
-        if (await store.ClockAsync(ct) >= attempt.ExecuteUntil) return Refused(attempt, "attempt-expired");
+        var now = await store.ClockAsync(ct);
+        if (now >= attempt.ExecuteUntil) return await SealExpiredAsync(attempt, now, tx, ct);
 
         var current = read != null && await SameWriteStateAsync(read, plan.ProviderDependent, ct);
         using var lease = await outbound.EnterAsync(ct);
@@ -205,6 +207,17 @@ public sealed class TripPhotoMutations
         await store.RecordAsync(attempt, result, ct);
         await tx.CommitAsync(ct);
         return result;
+    }
+
+    /// <summary>After retention, never call an unobserved historical result a refusal. Before then, expiry is terminal.</summary>
+    private async Task<PhotoOutcome> SealExpiredAsync(PhotoAttempt attempt, DateTimeOffset now,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx, CancellationToken ct)
+    {
+        if (now >= attempt.RetainUntil) return new(attempt.Operation, "unknown", "receipt-retired", null, []);
+        var expired = Refused(attempt, "attempt-expired");
+        await store.RecordAsync(attempt, expired, ct);
+        await tx.CommitAsync(ct);
+        return expired;
     }
 
     /// <summary>Only provider-dependent edits require the same provider revision; unrelated root presentation is immaterial.</summary>

@@ -76,7 +76,7 @@ const photoButton = (item, items, open) => {
 const mountVisitor = async (root, request, open) => {
     try {
         const items = await (await request(`visitor/${root.dataset.instance}`)).json();
-        if (!items.length) return;
+        if (!items.length) { root.remove(); return; }
         root.querySelector('[data-photo-gallery]').classList.add('d-flex', 'flex-wrap', 'gap-2');
         root.querySelector('[data-photo-gallery]').replaceChildren(...items.map((item) => {
             const row = element('li');
@@ -84,7 +84,7 @@ const mountVisitor = async (root, request, open) => {
             return row;
         }));
         root.hidden = false;
-    } catch { /* The Trip remains the complete surface when photos cannot be checked. */ }
+    } catch { root.remove(); } // The Trip remains the complete surface when photos cannot be checked.
 };
 
 /** Owner list shows saved consent independently from the current availability and last visitor check. */
@@ -127,6 +127,7 @@ const mountOwner = (root, request, open) => {
     const config = root.querySelector('[data-photo-settings]');
     const check = root.querySelector('[data-photo-refresh]');
     const status = root.querySelector('[data-photo-status]');
+    const retry = root.querySelector('[data-photo-retry]');
     const storageKey = `wayfarer.trip-photos.1/${root.dataset.owner}/${root.dataset.trip}/${root.dataset.instance}`;
     let saved;
     let generation = 0;
@@ -138,7 +139,8 @@ const mountOwner = (root, request, open) => {
         message = text;
         status.textContent = [message, stale ? (saved ? 'Showing the last checked gallery.' :
             'Current gallery unavailable.') : ''].filter(Boolean).join(' ');
-        check.hidden = !stale && !/save|pending/i.test(message);
+        retry.hidden = !message.startsWith('Save unconfirmed');
+        check.hidden = !stale && retry.hidden;
     };
 
     /** A fresh read never acts as proof of the outcome of an earlier write. */
@@ -169,7 +171,8 @@ const mountOwner = (root, request, open) => {
         if (!saved || !revision) return;
         void recovery.send({ operation: crypto.randomUUID(), instance: saved.instance, revision, kind, ...fields }, draft);
     };
-    const picker = photoPicker(root, request, (revision, draft, selections) => edit('add', { selections }, revision, draft), add);
+    const picker = photoPicker(root, request, (revision, draft, selections) => edit('add', { selections }, revision, draft),
+        add, () => recovery.check(), () => recovery.retry());
     const settings = photoSettings(root, request, refresh, config);
     const recovery = photoRecovery(request, storageKey, (text) => {
         report(text);
@@ -184,6 +187,7 @@ const mountOwner = (root, request, open) => {
     add.addEventListener('click', () => picker.open(saved.revision));
     config.addEventListener('click', () => settings.open(saved));
     check.addEventListener('click', () => { void recovery.check(); void refresh(); });
+    retry.addEventListener('click', () => { void recovery.retry(); });
     void refresh();
     void recovery.check();
 };

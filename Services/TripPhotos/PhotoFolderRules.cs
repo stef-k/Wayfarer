@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Wayfarer.Services.TripPhotos;
@@ -14,7 +16,8 @@ public sealed partial record PhotoFolderRules(PhotoFolderRoot[] Roots, PhotoFold
     /// <summary>Validates an entire edit before it can replace the policy.</summary>
     internal bool IsValid()
     {
-        if (Roots is not { Length: <= 16 } || Rules is not { Length: <= 32 }) return false;
+        if (Roots is not { Length: <= 16 } || Rules is not { Length: <= 32 } ||
+            (Roots.Length == 0 && Rules.Length != 0)) return false;
         var names = new HashSet<string>(StringComparer.Ordinal);
         var paths = new List<string>();
         foreach (var root in Roots)
@@ -58,9 +61,18 @@ public sealed partial record PhotoFolderRules(PhotoFolderRoot[] Roots, PhotoFold
         value == value.Trim() && ValidComponent(value);
 
     /// <summary>Interior path spaces and valid Unicode are literal, not normalized.</summary>
-    private static bool ValidComponent(string value) => value is not ("" or "." or "..") &&
-        !value.Any(character => char.IsControl(character) || character == '\\') &&
-        !value.EnumerateRunes().Any(rune => rune.Value == 0xfffd);
+    private static bool ValidComponent(string value)
+    {
+        if (value is "" or "." or "..") return false;
+        var remaining = value.AsSpan();
+        while (!remaining.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(remaining, out var rune, out var length) != OperationStatus.Done ||
+                Rune.IsControl(rune) || rune.Value == '\\') return false;
+            remaining = remaining[length..];
+        }
+        return true;
+    }
 
     /// <summary>Gateway-compatible root names.</summary>
     [GeneratedRegex(@"\A[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\z", RegexOptions.CultureInvariant)]

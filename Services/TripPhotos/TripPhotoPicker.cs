@@ -54,8 +54,8 @@ public sealed class TripPhotoPicker
         return new(result.Preview.Bytes, Protect(reference with { Kind = "selection", Digest = result.Preview.Digest }));
     }
 
-    /// <summary>Privately evaluates proposed rules for attached photos without saving a policy or changing choices.</summary>
-    internal async Task<int[]?> RulePreviewAsync(Guid trip, string owner, PhotoFolderRules rules, CancellationToken ct)
+    /// <summary>Privately evaluates proposed rules without saving a policy or changing choices.</summary>
+    internal async Task<PhotoRulePreview?> RulePreviewAsync(Guid trip, string owner, PhotoFolderRules rules, CancellationToken ct)
     {
         if (!rules.IsValid()) return null;
         var read = await authority.ReadAsync(trip, null, owner, ct);
@@ -65,29 +65,33 @@ public sealed class TripPhotoPicker
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
         try
         {
-            var matched = await RuleMatchesAsync(read, access, rules, deadline.Token);
-            return await authority.IsCurrentAsync(read, ct) ? matched : null;
+            var sample = read.Gallery.Photos.Length == 0;
+            var ids = sample ? (await provider.PhotosAsync(access, null, 1, deadline.Token)).Items.Select(item => item.Id).ToArray() :
+                read.Gallery.Photos.Select(item => item.ConnectionId == read.Profile.ConnectionId ? item.AssetId : Guid.Empty).ToArray();
+            var preview = await RuleMatchesAsync(access, ids, rules, sample, deadline.Token);
+            return await authority.IsCurrentAsync(read, ct) ? preview : null;
         }
         catch (PhotoProviderUnavailable) { return null; }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
     }
 
-    /// <summary>Returns only positions, not provider paths. Old connection IDs cannot enter a draft evaluation.</summary>
-    private async Task<int[]> RuleMatchesAsync(PhotoRead read, ImmichAccess access, PhotoFolderRules rules, CancellationToken ct)
+    /// <summary>Inspects current metadata for existing attachments or the first owned catalog page.</summary>
+    private async Task<PhotoRulePreview> RuleMatchesAsync(ImmichAccess access, Guid[] ids, PhotoFolderRules rules,
+        bool sample, CancellationToken ct)
     {
-        var photos = read.Gallery.Photos;
-        var matches = new bool[photos.Length];
-        await Parallel.ForEachAsync(Enumerable.Range(0, photos.Length), new ParallelOptions
+        var checkedAssets = new ImmichAsset?[ids.Length];
+        await Parallel.ForEachAsync(Enumerable.Range(0, ids.Length), new ParallelOptions
         {
             MaxDegreeOfParallelism = 4, CancellationToken = ct
         }, async (index, token) =>
         {
-            var photo = photos[index];
-            if (photo.ConnectionId != read.Profile.ConnectionId) return;
-            try { matches[index] = rules.Allows((await provider.AssetAsync(access, photo.AssetId, token)).Path); }
+            if (ids[index] == Guid.Empty) return;
+            try { checkedAssets[index] = await provider.AssetAsync(access, ids[index], token); }
             catch (PhotoProviderUnavailable) { }
         });
-        return Enumerable.Range(1, matches.Length).Where(position => matches[position - 1]).ToArray();
+        var matches = Enumerable.Range(0, ids.Length).Where(index => rules.Allows(checkedAssets[index]?.Path)).ToArray();
+        return new(sample, checkedAssets.Count(asset => asset != null), sample ? [] : matches.Select(index => index + 1).ToArray(),
+            sample ? matches.Select(index => checkedAssets[index]?.Name ?? "Photo").ToArray() : []);
     }
 
     /// <summary>Validates owner, Trip lifetime, active connection and capability kind, with no browser ID fallback.</summary>
@@ -138,3 +142,7 @@ internal sealed record PickerPage(PickerItem[] Items, bool More);
 
 /// <summary>The approved view and the binding to include when the owner selects it.</summary>
 internal sealed record PickerPreview(byte[] Bytes, string Selection);
+
+
+/// <summary>Private rule evaluation, using either attachment positions or names from the first catalog page.</summary>
+internal sealed record PhotoRulePreview(bool CatalogSample, int CheckedCount, int[] Positions, string[] SampleNames);

@@ -79,6 +79,7 @@ internal sealed class PhotoOutboundPolicy(IOptionsMonitor<TripPhotoOptions> opti
         {
             if (!AllowsOrigin(endpoint)) return false;
             if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+            if (address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId != 0) return false;
             if (IsLan(address))
                 return Grants(endpoint).SelectMany(grant => grant.PrivateNetworks)
                     .Any(network => IPNetwork.TryParse(network, out var range) && range.Contains(address));
@@ -104,9 +105,10 @@ internal sealed class PhotoOutboundPolicy(IOptionsMonitor<TripPhotoOptions> opti
         {
             var b = ip.GetAddressBytes();
             if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-                return ip.ScopeId == 0 && (b[0] & 0xe0) == 0x20 &&
-                    !(b[0] == 0x20 && b[1] is 1 or 2) &&
-                    !(b[0] == 0x3f && b[1] == 0xff);
+                return (b[0] & 0xe0) == 0x20
+                    && !(b[0] == 0x20 && b[1] == 1 && (b[2] <= 1 || b[2] == 0x0d && b[3] == 0xb8))
+                    && !(b[0] == 0x20 && b[1] == 2)
+                    && !(b[0] == 0x3f && b[1] == 0xff && (b[2] & 0xf0) == 0);
             return ip.AddressFamily == AddressFamily.InterNetwork && b[0] is > 0 and < 224 and not 127
                 && !(b[0] == 100 && b[1] is >= 64 and <= 127)
                 && !(b[0] == 169 && b[1] == 254)

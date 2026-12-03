@@ -109,12 +109,14 @@ export const photoSettings = (root, request, refresh, opener) => {
     read('add-rule').addEventListener('click', () => { generation += 1; addRule().focus(); });
     read('preview').addEventListener('click', async () => {
         const checked = generation;
-        read('matches').textContent = 'Checking attached photos…';
+        read('matches').textContent = 'Checking folder matches…';
         try {
-            const positions = await (await request('rule-preview', { method: 'POST', body: JSON.stringify(draft()) })).json();
+            const result = await (await request('rule-preview', { method: 'POST', body: JSON.stringify(draft()) })).json();
             if (!dialog.open || generation !== checked) return;
-            read('matches').textContent = positions.length ? `Matches attached photos ${positions.join(', ')}. Rules not saved.` :
-                'No checked attachments match. Rules not saved.';
+            const source = result.catalogSample ? 'First catalog page' : 'Attached photos';
+            const matches = result.catalogSample ? result.sampleNames : result.positions;
+            const summary = matches.length ? `Matches ${matches.join(', ')}.` : 'No matches among checked images.';
+            read('matches').textContent = `${source} — ${result.checkedCount} checked. ${summary} Rules not saved.`;
         } catch {
             if (dialog.open && generation === checked) read('matches').textContent = 'Could not check these rules.';
         }

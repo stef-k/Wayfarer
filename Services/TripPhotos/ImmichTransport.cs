@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using Wayfarer.Util;
@@ -22,6 +23,9 @@ internal sealed class ImmichTransport(IDbContextFactory<ApplicationDbContext> fa
     /// <summary>Network-only seams exercise real TLS policy and actual pinned destinations in focused tests.</summary>
     internal Func<string, CancellationToken, Task<IPAddress[]>> Resolve { get; init; } = Dns.GetHostAddressesAsync;
     internal Func<IPAddress, int, CancellationToken, Task<Stream>> Connect { get; init; } = ImageOriginTransport.ConnectAsync;
+
+    /// <summary>Optional test CA policy, leaving normal TLS hostname validation intact.</summary>
+    internal X509ChainPolicy? CertificateChainPolicy { get; init; }
 
     /// <summary>Admits, reads and bounds the provider exchange, including DNS, TLS and response body.</summary>
     internal async Task<byte[]> ReadAsync(ImmichAccess access, string route, string accept, int limit,
@@ -56,6 +60,7 @@ internal sealed class ImmichTransport(IDbContextFactory<ApplicationDbContext> fa
             Content = body == null ? null : JsonContent.Create(body)
         };
         request.Headers.ConnectionClose = true;
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
         request.Headers.Add("x-api-key", access.Key);
         using var response = await client.SendAsync(request, ct);
@@ -73,6 +78,7 @@ internal sealed class ImmichTransport(IDbContextFactory<ApplicationDbContext> fa
         {
             UseProxy = false,
             UseCookies = false,
+            SslOptions = new() { CertificateChainPolicy = CertificateChainPolicy },
             AllowAutoRedirect = false,
             PooledConnectionLifetime = TimeSpan.Zero,
             MaxResponseHeadersLength = 32,
