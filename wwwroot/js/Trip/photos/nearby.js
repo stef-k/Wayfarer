@@ -1,5 +1,5 @@
 /** Places can scan the whole library without coupling Nearby offsets to album browsing. */
-export const nearbyPicker = (dialog, request, render) => {
+export const nearbyPicker = (dialog, request, render, restoreCatalog) => {
     const field = dialog.querySelector('[data-picker-nearby]');
     const control = key => field.querySelector(`[data-nearby-${key}]`);
     const enabled = control('enabled');
@@ -33,6 +33,13 @@ export const nearbyPicker = (dialog, request, render) => {
         update();
     };
 
+    /** A visible invalidated scan immediately gives up the grid, including its preview requests. */
+    const invalidate = () => {
+        const wasActive = active;
+        reset();
+        if (wasActive) restoreCatalog();
+    };
+
     /** One explicit request only. A timeout does not imply the library was exhausted. */
     const step = async (continuing) => {
         if (pending || !enabled.checked || !radius.reportValidity()) return;
@@ -61,8 +68,8 @@ export const nearbyPicker = (dialog, request, render) => {
     search.addEventListener('click', () => void step(false));
     more.addEventListener('click', () => void step(true));
     resume.addEventListener('click', () => { active = true; update(); });
-    enabled.addEventListener('change', reset);
-    radius.addEventListener('input', reset);
+    enabled.addEventListener('change', invalidate);
+    radius.addEventListener('input', invalidate);
     return {
         reset,
         leave() { active = false; update(); },

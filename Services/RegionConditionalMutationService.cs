@@ -4,6 +4,7 @@ using NetTopologySuite.Geometries;
 using Npgsql;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
+using Wayfarer.Services.TripPhotos;
 using Wayfarer.Util;
 
 namespace Wayfarer.Services;
@@ -44,6 +45,7 @@ internal sealed class RegionConditionalMutationService(ApplicationDbContext db)
             var canonicalCenter = protectedWrite && !web && region.Name == "Unassigned Places";
             if (reserved && (web || request.Changes.Keys.Any(key => key != "notes" && !(canonicalCenter && key == "center"))))
                 throw new TripMetadataMutationRejected(403, "mutation-region-protected", "The reserved Region cannot be edited by this operation.");
+            await RequireOrdinaryCoverAsync(region, request, token);
             var current = Values(region);
             if (request.Expected.Any(field => !Equals(field.Value, current[field.Key])))
                 throw new TripMetadataMutationRejected(409, "mutation-base-stale",
@@ -68,6 +70,15 @@ internal sealed class RegionConditionalMutationService(ApplicationDbContext db)
                 throw new TripMetadataMutationRejected(409, "mutation-contention", "Region editing contention prevented this attempt. Review current values before saving.");
             throw;
         }
+    }
+
+    /// <summary>The held Region row also fences a concurrent photo save. Reject source replacement before writing any fields.</summary>
+    private async Task RequireOrdinaryCoverAsync(Region region, RegionConditionalRequest request, CancellationToken token)
+    {
+        if (request.Changes.GetValueOrDefault("coverImage") is not string url || url == region.CoverImageUrl) return;
+        var covers = await PlanningPhotoLoss.ReadAsync(db, region.TripId, token, [$"region-cover/{region.Id:D}"]);
+        if (covers.Any(cover => cover.Count > 0))
+            throw new TripMetadataMutationRejected(409, "region-cover-action-required", "Use Save URL cover to replace the saved Immich cover.");
     }
 
     /// <summary>Never attaches an earlier entity or saves unrelated tracked work, children or order.</summary>

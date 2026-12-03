@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using NetTopologySuite.Geometries;
 using Wayfarer.Areas.User.Controllers;
@@ -19,6 +20,19 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
     internal TripPhotoImmichFixture Provider => provider;
     internal HttpClient Visitor => visitor;
     internal HttpClient OwnerClient => owner;
+
+    /// <summary>Uses the same routed host without the owner cookie or antiforgery credential.</summary>
+    internal async Task<HttpClient> BearerAsync()
+    {
+        var token = $"wf_photo_delete_{Guid.NewGuid():N}";
+        var user = await seedContext.Users.SingleAsync(row => row.Id == trip.UserId);
+        seedContext.ApiTokens.Add(new ApiToken { User = user, UserId = trip.UserId, Token = token, Name = "Photo deletion fixture" });
+        await seedContext.SaveChangesAsync();
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        return client;
+    }
+
     internal Guid[] LastSelectionIds { get; private set; } = [];
 
     /// <summary>Only Wayfarer's Trip ID identifies the routed aggregate.</summary>

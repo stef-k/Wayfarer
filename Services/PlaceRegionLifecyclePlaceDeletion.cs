@@ -17,12 +17,12 @@ public sealed partial class PlaceRegionLifecycleService
 
     /// <summary>One locked compare/delete/reconcile transaction; no automatic retry or ambiguous success.</summary>
     public Task<EditorMutationResult<PlaceDeletionResultDto>> ConfirmPlaceDeletionAsync(Guid tripId, Guid placeId,
-        string userId, string? confirmationToken, CancellationToken token, Func<CancellationToken, Task<bool>>? authority = null) =>
-        ConfirmPlaceDeletionCoreAsync(tripId, placeId, userId, confirmationToken, token, authority);
+        string userId, string? confirmationToken, CancellationToken token, bool web, Func<CancellationToken, Task<bool>>? authority = null) =>
+        ConfirmPlaceDeletionCoreAsync(tripId, placeId, userId, confirmationToken, token, web, authority);
 
     /// <summary>Runs durable receipt capture without opening a nested transaction.</summary>
     private async Task<EditorMutationResult<PlaceDeletionResultDto>> ConfirmPlaceDeletionCoreAsync(Guid tripId, Guid placeId,
-        string userId, string? confirmationToken, CancellationToken token, Func<CancellationToken, Task<bool>>? authority,
+        string userId, string? confirmationToken, CancellationToken token, bool web, Func<CancellationToken, Task<bool>>? authority,
         Func<PlaceDeletionSnapshot, EditorMutationResult<PlaceDeletionResultDto>, Task>? capture = null)
     {
         if (string.IsNullOrWhiteSpace(confirmationToken))
@@ -39,15 +39,15 @@ public sealed partial class PlaceRegionLifecycleService
         await using var transaction = capture == null ? await BeginTransactionAsync(token, IsolationLevel.ReadCommitted) : null;
         try
         {
-            await PlanningPhotoLoss.FenceAsync(_dbContext, userId, token);
+            await PlanningPhotoLoss.LockForLifecycleAsync(_dbContext, userId, token);
             await LockAsync(candidates.Locks, token);
             if (capture != null) await LockVisitLinksAsync([placeId], token);
             await LockDeletionAuthorityAsync(tripId, userId, authority, token);
             var current = await ReadPlaceDeletionAsync(tripId, placeId, userId, token);
-            if (authority != null && current.Photos.Any(row => row.Count > 0)) throw PlanningPhotoLoss.ReviewRequired();
+            if (!web && current.Photos.Any(row => row.Count > 0)) throw PlanningPhotoLoss.ReviewRequired();
             if (current.Locks.RequiresLocksOutside(candidates.Locks) || _confirmation.IsPlaceDeletionExpired(approval)
                 || PlaceDeletionFingerprint(current) != approval.Fingerprint) throw StalePlaceDeletion();
-            await PlanningPhotoLoss.RetireApprovedAsync(_dbContext, current.Photos, authority == null, token);
+            await PlanningPhotoLoss.RetireApprovedAsync(_dbContext, current.Photos, web, token);
             foreach (var entry in _dbContext.ChangeTracker.Entries().ToArray()) entry.State = EntityState.Detached;
             isolated = true;
             var result = await ApplyPlaceDeletionAsync(current, userId, token);
@@ -66,7 +66,7 @@ public sealed partial class PlaceRegionLifecycleService
         }
     }
 
-    /// <summary>Retains lifecycle lock classes, then holds current Trip, active account and incoming bearer authority.</summary>
+    /// <summary>Retains lifecycle lock classes, then holds current Trip, active account and incoming credential authority.</summary>
     private async Task LockDeletionAuthorityAsync(Guid tripId, string userId, Func<CancellationToken, Task<bool>>? authority, CancellationToken token)
     {
         if (_dbContext.Database.IsRelational())

@@ -1,6 +1,7 @@
 using NetTopologySuite.Geometries;
 using Wayfarer.Models;
 using Wayfarer.Parsers;
+using Wayfarer.Util;
 
 namespace Wayfarer.Services;
 
@@ -36,7 +37,7 @@ internal static class WayfarerKmlAggregateMapper
             Notes = source.Notes,
             ContributionPolicy = source.ContributionPolicy,
             Credits = source.Credits ?? [],
-            CoverImageUrl = source.CoverImageUrl,
+            CoverImageUrl = PortableCover(source.CoverImageUrl),
             CenterLat = source.CenterLat,
             CenterLon = source.CenterLon,
             Zoom = source.Zoom,
@@ -53,7 +54,7 @@ internal static class WayfarerKmlAggregateMapper
                 Id = regionIds[sourceRegion.Id], TripId = tripId, UserId = userId, Name = sourceRegion.Name,
                 DisplayOrder = remapIdentities ? regionOrder[sourceRegion.Id] : sourceRegion.DisplayOrder,
                 Notes = sourceRegion.Notes, Center = Copy(sourceRegion.Center),
-                CoverImageUrl = sourceRegion.CoverImageUrl,
+                CoverImageUrl = PortableCover(sourceRegion.CoverImageUrl),
                 Planning = CopyPlanning(sourceRegion.Planning, remapIdentities)
             };
             trip.Regions.Add(region);
@@ -147,6 +148,10 @@ internal static class WayfarerKmlAggregateMapper
         }
         return trip;
     }
+
+    /// <summary>Live photo routes are treated as omissions, including when a file contains a relative preview path.</summary>
+    private static string? PortableCover(string? value) =>
+        Uri.TryCreate(new Uri("https://wayfarer.invalid"), value, out var uri) && ImageProxyHelper.IsLiveTripPhoto(uri) ? null : value;
 
     private static Dictionary<Guid, Guid> MapIds(IEnumerable<Guid> ids, bool remap, string label)
     {

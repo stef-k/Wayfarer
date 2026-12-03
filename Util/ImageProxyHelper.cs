@@ -59,7 +59,8 @@ public static class ImageProxyHelper
     /// <summary>Wayfarer live photo routes must never be treated as ordinary cached imagery.</summary>
     internal static bool IsLiveTripPhoto(Uri uri)
     {
-        var segments = Uri.UnescapeDataString(uri.AbsolutePath).Split('/', StringSplitOptions.RemoveEmptyEntries);
+        // Route literals match case-insensitively in MVC, so the exclusion must do the same.
+        var segments = Uri.UnescapeDataString(uri.AbsolutePath).ToLowerInvariant().Split('/', StringSplitOptions.RemoveEmptyEntries);
         return segments is ["trip-photos", var trip, "image" or "owner-image", var photo] &&
                 Guid.TryParse(trip, out _) && Guid.TryParse(photo, out _) ||
             segments is ["trip-photos", var parent, "planning", _, var target, "image" or "owner-image", var use] &&

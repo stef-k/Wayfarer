@@ -32,6 +32,8 @@ export const editorModeText = (kind: string, mode: string): string => {
 
 /** Maps recognized request failures without changing which attempts remain unconfirmed. */
 export const editorErrorText = (error: unknown, fallback: string): string => {
+  if (error instanceof StructureRefused && error.code === 'region-cover-action-required')
+    return message('Editor.RegionCoverActionRequired', 'Use Save URL cover to replace the saved Immich cover. Your Region edits are still unsaved.');
   if (error instanceof StructureRefused) return error.message;
   if (error instanceof StaleStructureDraft)
     return message('Editor.StructureStaleDraft', 'This draft is out of date. Review the retained draft in Trip save recovery before trying again.');

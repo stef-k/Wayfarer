@@ -20,6 +20,10 @@ internal sealed record PlanningPhotoLoss(string Kind, Guid Id, Guid Instance, Gu
             throw new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
     }
 
+    /// <summary>Direct lifecycle writes revalidate the account and credential themselves after their entity locks.</summary>
+    internal static Task LockForLifecycleAsync(ApplicationDbContext db, string owner, CancellationToken ct) =>
+        db.Database.IsNpgsql() ? new TripPhotoStore(db).LockOwnerUsesAsync(owner, ct) : Task.CompletedTask;
+
     /// <summary>An explicitly authorized account erasure includes all of its photo references.</summary>
     internal static async Task EraseAccountMediaAsync(ApplicationDbContext db, string owner, CancellationToken ct)
     {

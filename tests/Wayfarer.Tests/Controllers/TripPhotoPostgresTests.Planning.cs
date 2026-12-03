@@ -62,6 +62,7 @@ public sealed partial class TripPhotoPostgresTests
         const string newUrl = "https://images.example.test/new.jpg";
         Assert.Equal("applied", (await scenario.EditAsync("cover-url", scope: scope, url: firstUrl)).State);
         await scenario.ConnectAsync("original-key");
+        var staleDraft = await scenario.PrepareAsync("cover-url", scope: scope, url: "https://images.example.test/draft.jpg");
         var attempt = await scenario.PrepareAsync("cover-photo", selections: await scenario.SelectionsAsync(scope), scope: scope);
         using (var unobserved = await scenario.LookupAsync(attempt, scope)) Assert.Equal(HttpStatusCode.NoContent, unobserved.StatusCode);
         using (var dropped = await scenario.SendAsync(attempt, scope)) Assert.Equal(HttpStatusCode.OK, dropped.StatusCode);
@@ -74,6 +75,11 @@ public sealed partial class TripPhotoPostgresTests
         Assert.NotEqual(saved.SavedRevision, current.Revision);
         Assert.Equal(newUrl, current.CoverUrl);
         Assert.Empty(current.Photos);
+        using var rejected = await scenario.SendAsync(staleDraft, scope);
+        var refusal = Assert.IsType<PhotoOutcome>(await rejected.Content.ReadFromJsonAsync<PhotoOutcome>());
+        Assert.Equal(("refused", "gallery-changed"), (refusal.State, refusal.Reason));
+        var after = await scenario.OwnerAsync(scope);
+        Assert.Equal((current.Revision, newUrl), (after.Revision, after.CoverUrl));
     }
 
     /// <summary>Warm Trip-cover delivery and all cover-bearing public API surfaces use the same live admission.</summary>

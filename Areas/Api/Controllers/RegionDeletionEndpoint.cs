@@ -12,7 +12,7 @@ internal static class RegionDeletionEndpoint
 {
     /// <summary>Checks ownership before parsing and invokes the same lifecycle implementation for both adapters.</summary>
     internal static async Task<IActionResult> ExecuteAsync(ControllerBase controller, ApplicationDbContext db,
-        PlaceRegionLifecycleService lifecycle, Guid tripId, Guid regionId, string userId, bool mutation, CancellationToken token, Func<CancellationToken, Task<bool>>? authority = null)
+        PlaceRegionLifecycleService lifecycle, Guid tripId, Guid regionId, string userId, bool mutation, CancellationToken token, bool web, Func<CancellationToken, Task<bool>>? authority = null)
     {
         controller.Response.Headers.CacheControl = "no-store";
         if (!await db.Regions.AsNoTracking().AnyAsync(r => r.Id == regionId && r.TripId == tripId
@@ -21,10 +21,10 @@ internal static class RegionDeletionEndpoint
         {
             var request = await RegionDeletionRequestParser.ParseAsync(controller.Request.Body, mutation, token);
             var adapter = !mutation && controller.Request.Query["contract"] is { Count: 1 } version
-                && version[0] == TripMetadataIdentity.StructureVersion ? authority == null ? "web" : "bearer" : null;
+                && version[0] == TripMetadataIdentity.StructureVersion ? web ? "web" : "bearer" : null;
             if (adapter != null) controller.Response.Headers.CacheControl = "private, no-store";
             return mutation
-                ? controller.Ok(await lifecycle.ConfirmRegionDeletionAsync(tripId, regionId, userId, request, token, authority))
+                ? controller.Ok(await lifecycle.ConfirmRegionDeletionAsync(tripId, regionId, userId, request, token, web, authority))
                 : controller.Ok(await lifecycle.PreviewRegionDeletionAsync(tripId, regionId, userId, request, token, adapter));
         }
         catch (TripMetadataMutationRejected rejection) { return rejection.ToActionResult(); }

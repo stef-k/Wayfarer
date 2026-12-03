@@ -15,7 +15,7 @@ public sealed partial class PlaceRegionLifecycleService
             using var body = TripStructureScalars.Body(write.Payload);
             var choices = await RegionDeletionRequestParser.ParseAsync(body, true, write.Token);
             object? effects = null;
-            await ConfirmRegionDeletionCoreAsync(write.TripId, write.TargetId, write.Subject, choices, write.Token, write.Readmit,
+            await ConfirmRegionDeletionCoreAsync(write.TripId, write.TargetId, write.Subject, choices, write.Token, write.Web, write.Readmit,
                 write.Web ? "web" : "bearer", async (snapshot, result) => effects = await CaptureRegionAsync(snapshot, result, write.Token));
             return new(true, effects ?? throw new InvalidOperationException("Missing Region deletion receipt effects."));
         }
@@ -37,7 +37,7 @@ public sealed partial class PlaceRegionLifecycleService
         using var body = TripStructureScalars.Body(write.Payload);
         var confirmation = await PlaceDeletionRequestParser.ParseAsync(body, true, write.Token);
         object? effects = null;
-        await ConfirmPlaceDeletionCoreAsync(write.TripId, write.TargetId, write.Subject, confirmation, write.Token, write.Readmit,
+        await ConfirmPlaceDeletionCoreAsync(write.TripId, write.TargetId, write.Subject, confirmation, write.Token, write.Web, write.Readmit,
             async (snapshot, result) =>
             {
                 var deleted = result.DeletedIds.Segments;

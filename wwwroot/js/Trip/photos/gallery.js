@@ -2,6 +2,7 @@ import { button, element, photoHttp } from './http.js';
 import { photoPicker } from './picker.js';
 import { photoSettings } from './settings.js';
 import { photoRecovery } from './recovery.js';
+import { coverDraftState } from './coverDraft.js';
 
 const visibility = {
     visible: 'Visible',
@@ -126,8 +127,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     const saveCover = root.querySelector('[data-cover-save]');
     const useUrl = root.querySelector('[data-cover-url]');
     const clear = root.querySelector('[data-cover-clear]');
+    const coverState = cover ? coverDraftState(root, coverDraft) : null;
     let staged = null;
-    let coverAcknowledgement = null;
     let coverPickerBase = null;
     const add = root.querySelector('[data-photo-add]');
     const config = root.querySelector('[data-photo-settings]');
@@ -154,24 +155,28 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     /** Keeps last-checked state labeled if a separate refresh fails. */
     const report = (text = message) => {
         message = text;
-        status.textContent = [message, stale ? (saved ? 'Showing the last checked gallery.' :
-            'Current gallery unavailable.') : ''].filter(Boolean).join(' ');
+        const subject = cover ? 'cover' : 'gallery';
+        status.textContent = [message, stale ? (saved ? `Showing the last checked ${subject}.` :
+            `Current ${subject} unavailable.`) : ''].filter(Boolean).join(' ');
         retry.hidden = !message.startsWith('Save unconfirmed');
         if (cover) status.textContent += staged ? ' Immich photo selected. Save cover to replace the saved source.' : '';
-        check.hidden = !stale && retry.hidden && !recovery.awaitingGallery;
+        check.hidden = !cover && !stale && retry.hidden && !recovery.awaitingGallery;
     };
 
     /** Hold gallery edits, but leave the last checked photos and separate settings available. */
     const updateEditControls = () => {
-        const held = recovery.awaitingGallery || message.startsWith("Save unconfirmed");
+        const held = recovery.awaitingGallery || message.startsWith('Save unconfirmed');
         add.disabled = held || !saved || (!stale && (!saved.enabled || !saved.connected));
         root.querySelectorAll('[data-photo-edits]').forEach(controls => { controls.disabled = held; });
         picker.hold(held);
         if (!cover) return;
         add.textContent = 'Choose Immich cover';
         saveCover.hidden = !staged;
-        useUrl.hidden = clear.hidden = !saved?.photos.length && !staged;
-        saveCover.disabled = useUrl.disabled = clear.disabled = held || stale;
+        useUrl.hidden = !saved;
+        clear.hidden = !saved?.photos.length && !saved?.coverUrl && !staged;
+        const coverHeld = held || stale || /^(Checking the original save|Retrying the original save|Pending change)/.test(message);
+        saveCover.disabled = useUrl.disabled = clear.disabled = coverHeld;
+        coverState.render(coverHeld);
     };
 
     /** A fresh read never acts as proof of the outcome of an earlier write. */
@@ -185,9 +190,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
                 throw new Error('Invalid owner gallery');
             const rows = ownerRows(result, edit, open, cover);
             saved = result;
-            if (coverAcknowledgement?.revision === saved.revision && coverDraft?.read() === coverAcknowledgement.input)
-                coverDraft?.write(saved.coverUrl ?? '');
-            coverAcknowledgement = null;
+            coverState?.observe(saved);
             stale = false;
             root.hidden = !saved.enabled && !saved.connected && !saved.photos.length;
             root.querySelector('[data-photo-gallery]').replaceChildren(...rows);
@@ -232,12 +235,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         report(text);
         picker.status(text);
         if (!cover && result.state !== 'unknown') picker.outcome(result, attempt);
-        if (cover && result.state === 'applied') {
-            if (staged && staged.key === attempt.draft?.key) rememberStage(null);
-            const committed = JSON.parse(attempt.body);
-            if (!historical && attempt.draft && committed.kind !== 'share')
-                coverAcknowledgement = { revision: result.savedRevision, input: attempt.draft.input };
-        }
+        coverState?.outcome(result, attempt, historical);
+        if (cover && result.state === 'applied' && staged && staged.key === attempt.draft?.key) rememberStage(null);
         if (cover && result.state === 'refused' && attempt.draft?.stage && !staged)
             rememberStage(attempt.draft.stage);
         updateEditControls();
@@ -258,16 +257,24 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         edit('cover-photo', { selections: staged.selections, coverBase: staged.coverBase, coverVersion: staged.coverVersion }, staged.revision,
             { key: staged.key, stage: staged, input: coverDraft?.read() });
     });
+    /** URL and clear actions stay on the original comparison until deliberate review. */
+    const replaceCover = (kind, fields) => {
+        const base = coverState.base;
+        if (!base || base.instance !== saved?.instance) {
+            report('Review the saved cover before replacing it.');
+            return;
+        }
+        edit(kind, { ...base, ...fields }, base.revision, { key: staged?.key, input: coverDraft?.read() });
+    };
     useUrl?.addEventListener('click', () => {
         const input = coverDraft?.read();
         if (!input || !/^https?:\/\//i.test(input.trim())) {
             report('Enter a supported HTTP or HTTPS cover image URL.');
             return;
         }
-        edit('cover-url', { url: input }, saved.revision, { key: staged?.key, input });
+        replaceCover('cover-url', { url: input });
     });
-    clear?.addEventListener('click', () => edit('clear-cover', {}, saved.revision,
-        { key: staged?.key, input: coverDraft?.read() }));
+    clear?.addEventListener('click', () => replaceCover('clear-cover', {}));
     check.addEventListener('click', () => { void recovery.check(); void refresh(); });
     retry.addEventListener('click', () => { void recovery.retry(); });
     void refresh();

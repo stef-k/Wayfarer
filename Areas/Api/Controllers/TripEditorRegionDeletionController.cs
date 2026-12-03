@@ -25,6 +25,6 @@ public sealed partial class TripEditorController
     {
         var failure = RequireEditorUser(out var userId);
         return failure != null ? Task.FromResult(failure)
-            : RegionDeletionEndpoint.ExecuteAsync(this, _dbContext, lifecycle, tripId, regionId, userId!, mutation, token);
+            : RegionDeletionEndpoint.ExecuteAsync(this, _dbContext, lifecycle, tripId, regionId, userId!, mutation, token, web: true);
     }
 }

@@ -21,13 +21,14 @@ public sealed partial class PlaceRegionLifecycleService
 
     /// <summary>Executes exactly one approved four-way operation, without destructive retry or legacy-token reuse.</summary>
     public Task<EditorMutationResult<RegionDeletionResultDto>> ConfirmRegionDeletionAsync(
-        Guid tripId, Guid regionId, string userId, RegionDeletionRequestDto request, CancellationToken token, Func<CancellationToken, Task<bool>>? authority = null) =>
-        ConfirmRegionDeletionCoreAsync(tripId, regionId, userId, request, token, authority);
+        Guid tripId, Guid regionId, string userId, RegionDeletionRequestDto request, CancellationToken token,
+        bool web = false, Func<CancellationToken, Task<bool>>? authority = null) =>
+        ConfirmRegionDeletionCoreAsync(tripId, regionId, userId, request, token, web, authority);
 
     /// <summary>Runs the same four-way delete and optionally projects historical effects inside the receipt transaction.</summary>
     private async Task<EditorMutationResult<RegionDeletionResultDto>> ConfirmRegionDeletionCoreAsync(
         Guid tripId, Guid regionId, string userId, RegionDeletionRequestDto request, CancellationToken token,
-        Func<CancellationToken, Task<bool>>? authority, string? adapter = null,
+        bool web, Func<CancellationToken, Task<bool>>? authority, string? adapter = null,
         Func<RegionDeletionSnapshot, EditorMutationResult<RegionDeletionResultDto>, Task>? capture = null)
     {
         if (string.IsNullOrWhiteSpace(request.ConfirmationToken))
@@ -50,19 +51,19 @@ public sealed partial class PlaceRegionLifecycleService
         await using var transaction = adapter == null ? await BeginTransactionAsync(token, IsolationLevel.ReadCommitted) : null;
         try
         {
-            await PlanningPhotoLoss.FenceAsync(_dbContext, userId, token);
+            await PlanningPhotoLoss.LockForLifecycleAsync(_dbContext, userId, token);
             await LockRegionDeletionAsync(candidates, token);
             if (adapter != null && request.Places == "delete")
                 await LockVisitLinksAsync(candidates.Places.Select(place => place.Id).ToArray(), token);
             await LockDeletionAuthorityAsync(tripId, userId, authority, token);
             var current = await ReadRegionDeletionAsync(tripId, regionId, userId, request,
                 approval.Destination.RegionId ?? Guid.NewGuid(), token, adapter != null);
-            if (authority != null && current.Photos.Any(row => row.Count > 0)) throw PlanningPhotoLoss.ReviewRequired();
+            if (!web && current.Photos.Any(row => row.Count > 0)) throw PlanningPhotoLoss.ReviewRequired();
             if (_confirmation.IsRegionDeletionExpired(approval) || current.Locks.RequiresLocksOutside(candidates.Locks) || current.AreaIds.Except(candidates.AreaIds).Any()
                 || current.Destination != approval.Destination || RegionConsentFingerprint(current, adapter) != approval.Fingerprint)
                 throw StaleRegionDeletion();
 
-            await PlanningPhotoLoss.RetireApprovedAsync(_dbContext, current.Photos, authority == null, token);
+            await PlanningPhotoLoss.RetireApprovedAsync(_dbContext, current.Photos, web, token);
             // Caller-owned pending work cannot be implicitly saved with this operation, nor supply stale scalar inputs.
             foreach (var entry in _dbContext.ChangeTracker.Entries().ToArray()) entry.State = EntityState.Detached;
             trackerIsolated = true;

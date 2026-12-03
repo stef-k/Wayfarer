@@ -154,7 +154,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
             read('grid').append(tile);
             void loadTile(item, tile, pending.signal);
         }
-    });
+    }, () => void browse({ page: 1, albums: false, name: 'All photos' }, false));
 
     /** Opening or canceling starts a fresh session, except an explicitly refused draft recovered after reload. */
     const open = (galleryRevision) => {

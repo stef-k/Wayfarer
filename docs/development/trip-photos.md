@@ -95,7 +95,12 @@ A saved Trip or normal Region can have an authored HTTP(S) URL, a single Immich
 photo, or no cover. Selecting a photo stages it until **Save cover**. Dismissing
 the picker leaves the previous draft intact. **Save URL cover** and **Clear
 cover** replace an Immich cover without needing an Immich read. Separately saved
-sharing applies only to the Immich use. Public grid/list slots recheck on
+sharing applies only to the Immich use. After recovery the saved source is
+shown separately from the form's URL draft. If the saved cover changed, the
+draft keeps its original comparison until **Use saved cover as new comparison**.
+On an existing Region with an Immich cover, **Save Region** directs URL
+replacement to **Save URL cover** and leaves other edits unsaved.
+Public grid/list slots recheck on
 re-entry, foreground return and reload. The ordinary map or placeholder stays
 as the fallback. Quick View keeps map priority. Public API summaries and
 details expose admitted previews separately as `liveCoverPreviewUrl`. The
@@ -111,8 +116,9 @@ Set `TripPhotos:NearbyMinimumMetres`, `NearbyMaximumMetres` or
 disabled in the picker. It checks up to three sequential pages of 100 metadata
 rows per step, for up to 12 seconds total and six seconds or 2 MiB per
 provider request. There is no Trip-date or album filter. Continuations expire
-after 15 idle minutes. Changing the saved pin, source profile, policy or radius
-invalidates a continuation, without discarding deliberate selections. Immich
+after 15 idle minutes. Turning Nearby off or changing radius clears its tiles
+and returns to All photos without changing the order of deliberate selections.
+Changing the saved pin, source profile or policy invalidates a continuation. Immich
 uses an offset, so a changing library may change a scan's coverage.
 
 ### Loss approval and migration
