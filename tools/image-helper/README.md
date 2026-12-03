@@ -5,17 +5,13 @@ This is the selected runtime imported from qualification commit
 Historical experiments and results remain on `research/858-rust-imaging`.
 Authority: [the integration assignment](https://github.com/stef-k/Wayfarer/issues/858#issuecomment-6197378228).
 
-**Temporary production dependency approved by the maintainer:** the unmodified
-official `image-webp` Git revision `f4d80bd965df2c81e65b6f43c1f70e0750bd4b0f`,
-under [the shipping/platform decision](https://github.com/stef-k/Wayfarer/pull/869#issuecomment-6220923425).
-The qualified pin is permitted until an official fixed crates.io release is
-available; a released-crate-only prohibition no longer blocks this PR. The
-previously assessed published 0.2.4 crate lacks the qualified malformed-VP8L fix.
-This accepts Git-source availability and maintenance risk to ship that security
-fix without changing the qualified decoder. Cargo.toml and Cargo.lock identify
-the same immutable official SHA; builds must use `--locked` and verify source
-and complete notices. Git provenance does not waive future security updates.
-No private patches, vendored fork, alternate WebP decoder or system WebP linkage is used. The avatar command separately links its bundled static encoder.
+The WebP decoder is the official crates.io release
+[`image-webp 0.2.5`](https://crates.io/crates/image-webp/0.2.5). It retains the
+qualified malformed-VP8L fix and replaces the temporary Git pin under
+[#877](https://github.com/stef-k/Wayfarer/issues/877). See the
+[0.2.5 qualification record](VALIDATION.md#image-webp-025-qualification--2026-12-03).
+No private patches, vendored fork, alternate WebP decoder or system WebP linkage
+is used. The avatar command separately links its bundled static encoder.
 
 ## Runtime boundary
 
@@ -136,8 +132,8 @@ notice hashes. [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) contains com
 license texts, native libjpeg-turbo BSD/IJG/SIMD terms, Unicode and official Rust
 standard-library copyright inventory, and is shipped beside the helper.
 This software is based in part on the work of the Independent JPEG Group.
-Registry packages retain Cargo.lock checksums; the WebP source uses the exact Git
-revision above. Rust JPEG decode is `libjpeg-turbo-rs 0.8.0`, resize is
+Build with `--locked` so registry packages retain their Cargo.lock checksums.
+Rust JPEG decode is `libjpeg-turbo-rs 0.8.0`, resize is
 `fast_image_resize 6.1.0`, and JPEG output is `turbojpeg 1.5.1` /
 `turbojpeg-sys 1.2.0` with bundled libjpeg-turbo 3.1.0.
 No active project depends on ImageSharp. Test-only Magick.NET 15.0.0 independently
@@ -146,17 +142,11 @@ hashed source encodings replace runtime fixture generation; see the
 [oracle and fixture provenance](../../tests/Wayfarer.Tests/Fixtures/Imaging/README.md).
 The research qualification corpus remains unchanged. The
 [R1 servicing record](../../docs/development/dependency-servicing-r1.md) updates only
-libc 0.2.191, moxcms 0.8.1, cc 1.10.0, find-msvc-tools 0.1.15 and crc32fast 1.5.3;
-Rust 1.90.0, codec families and the qualified WebP Git source remain fixed.
-
-Tracking under **#858/#807**: replace this temporary WebP Git source when an
-official crates.io version containing the qualified fix is available. Confirm
-that release's source contains the fix; explicitly update Cargo.toml, Cargo.lock
-(including the registry checksum), DEPENDENCIES.json and all complete shipped
-notices. Run the retained 236-byte malformed-VP8L rejection and focused codec/
-supervisor regressions, applicable native checks and a small independent review
-before adoption. The temporary approval has no automatic upgrade or security
-update exemption and makes no claim that a fixed release is already available.
+libc 0.2.191, moxcms 0.8.1, cc 1.10.0, find-msvc-tools 0.1.15 and crc32fast 1.5.3
+at that revision. The later WebP source update leaves those versions and Rust 1.90.0
+unchanged. For future updates, verify the registry source and checksum, update
+the inventory and notices, and rerun the retained malformed-VP8L and focused
+codec/supervisor checks on affected architectures.
 
 ## Validation and rollback
 
@@ -180,8 +170,7 @@ replacement/LRU; do not bless bytes or weaken validation during rollback.
 
 Before merge: successful applicable exact-head `ci-gate`, fresh independent review
 and maintainer acceptance, with the Windows startup qualification gap explicitly
-reported. The temporary official Git pin and Linux/WSL2 imaging policy are approved.
-The draft must remain unmerged, with #807/#858 open. No release/deploy is authorized.
+reported. The Linux/WSL2 imaging policy remains unchanged.
 
 ## Profile photo recipe (#881)
 
@@ -209,8 +198,8 @@ Google BSD/PATENTS and binding package MIT declarations are shipped in notices.
 
 The application reserves one no-queue upload slot before body reads. Its fixed
 60-second lifetime includes upload, helper (at most min(30s,remaining)) and
-publication; cancellation/reap precedes admission release. Proxy/PDF recipes
-and the qualified WebP decoder remain unchanged.
+publication; cancellation/reap precedes admission release. The avatar recipe
+shares the WebP decoder without changing proxy/PDF recipes.
 
 The two checked-in avatar capacity fixtures are generated nonpersonal 8000×5000
 images. `avatar-progressive-cmyk-40mp.jpg` is the retained design-review Pillow

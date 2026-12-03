@@ -408,3 +408,59 @@ remain. Pre-existing Rich Notes renderer defects are tracked separately in #874
 and must be coordinated before the first Rust replacement deployment. PR #869
 must stay draft/unmerged for a fresh independent exact-head review and separate
 maintainer merge approval. No deployment, release or issue closure is authorized.
+
+## image-webp 0.2.5 qualification — 2026-12-03
+
+[#877](https://github.com/stef-k/Wayfarer/issues/877), based on Wayfarer
+`00f2da825e2c22e036d06d6be5fe17943fb8993f`. The
+[official release](https://crates.io/crates/image-webp/0.2.5) was published
+2026-12-02 and records upstream source commit
+`a82237884975794e69cdeee16226ab0c7be20c6c` in `.cargo_vcs_info.json`.
+The downloaded archive, crates.io index and Cargo.lock agree on SHA-256
+`7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f`.
+The archive's `src/lossless/decoder/huffman.rs` is byte-identical to the file
+at the approved upstream Git revision `f4d80bd965df2c81e65b6f43c1f70e0750bd4b0f`.
+Locked Cargo metadata and the inventory agree on all 51 external packages.
+Only the WebP package version and source changed. Its dependencies remain
+`byteorder-lite 0.1.0` and `quick-error 2.0.1`, with no transitive update.
+The published MIT and Apache texts match the shipped bytes and existing hashes.
+All 112 shipped notice hashes were verified against the inventory.
+
+### Local native Linux AMD64
+
+- Rust 1.90.0 passed formatting, locked Release build, locked Release tests
+  (**11 passed, 0 ignored**) and all-target locked Release Clippy with warnings
+  denied. The documented C# selection plus `ProfilePhotoHelperTests` passed
+  **254 cases, 0 skipped**. Still-image decode, transform, alpha/color, metadata
+  privacy, animation rejection and cache behavior met the unchanged assertions.
+- The checked-in `huffman-exact-extent.webp` is 236 bytes, SHA-256
+  `fe8ddb4c9fe18af4b4f62f94b756ea3af49810ed73ae789c594a94832ca4ffa8`.
+  Rust rejects it as a source error. The real supervisor observed exit 4,
+  returned no bytes and reaped the child. Both proxy modes refused the origin
+  without writing a cache entry and rejected fresh and stale invalid cached
+  copies. The published executable also exited 4 with zero stdout bytes when
+  run directly on the same fixture under the packaging smoke's process limits.
+- The helper was built in a fresh worktree with no prebuilt override. The
+  Cargo executable and the test-output copy matched before and after the C#
+  run. The execution trace confirmed the tests launched that copy. The native
+  `linux-x64` publish contained the executable with the identical SHA-256
+  `f8efaf977e64c03b5655778cc4b7afd66c2f4a3d48b004e0664e2756be775290`
+  and the byte-identical complete helper notices. All host dynamic libraries
+  resolved, with no system WebP linkage.
+
+The fresh test build emitted inherited EF1003 at
+`HistoryQueryPlanPostgresTests.cs:221`. The test adds a fixed EXPLAIN prefix
+to captured production SQL and reuses cloned typed parameters. The
+[existing assessment](https://github.com/stef-k/Wayfarer/issues/977#issuecomment-6859586729)
+still applies. npm 11.19.1 noted the unchanged `esbuild@0.28.2` postinstall was
+not listed in `allowScripts`. The matching Linux x64 binary was installed and
+ran, and the frontend build and native publish passed without a policy change.
+
+Code Guard retained the same four changelog size REVIEW targets as the base.
+Only the document and Unreleased section grew, by the servicing entry.
+The chronological changelog stays intact without a policy or baseline change.
+
+Hosted exact-head CI still owns the AMD64 OCI smoke and native ARM64 helper,
+supervisor, publish and OCI checks. No ARM64 check ran locally. Prior codec
+qualification is historical and does not qualify 0.2.5 on either architecture.
+Independent review and maintainer acceptance remain pending.
