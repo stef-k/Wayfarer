@@ -251,6 +251,8 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
         {
             IdentityRouteHost.WithStartupSettings(services);
             services.AddSingleton<TripThumbnailStorage>();
+            // The public API controller's optional warmup belongs to Quartz, which this route host does not run.
+            services.AddSingleton(Moq.Mock.Of<ICacheWarmupScheduler>());
             services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(factory);
             services.AddScoped(_ => factory.CreateDbContext());
             services.AddSingleton(provider.Options);

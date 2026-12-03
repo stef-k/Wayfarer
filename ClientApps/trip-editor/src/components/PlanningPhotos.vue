@@ -6,6 +6,8 @@ const props = defineProps<{
   kind: 'place' | 'region' | 'area' | 'trip-cover' | 'region-cover';
   target: string;
   coverUrl?: string;
+  /** Keeps cover controls out of the initial draft recovery and save focus order. */
+  disabled?: boolean;
 }>();
 const emit = defineEmits<{ 'update:coverUrl': [value: string] }>();
 const host = ref<HTMLElement>();
@@ -25,5 +27,5 @@ onMounted(() => {
 </script>
 
 <template>
-  <div ref="host" />
+  <div ref="host" :inert="props.disabled" />
 </template>

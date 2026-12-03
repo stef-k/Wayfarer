@@ -76,6 +76,48 @@ public sealed partial class TripPhotoPostgresTests
         Assert.Empty(current.Photos);
     }
 
+    /// <summary>Warm Trip-cover delivery and all cover-bearing public API surfaces use the same live admission.</summary>
+    [PostgresFact]
+    public async Task WithdrawnTripCoverLeavesOrdinaryApiProjectionReadable()
+    {
+        await using var scenario = await StartAsync();
+        var asset = scenario.Provider.Add();
+        var scope = new PlanningPhotoScope("trip-cover", scenario.Trip.Id);
+        await scenario.ConnectAsync("original-key");
+        await scenario.RulesAsync(true);
+        var selected = await scenario.SelectionsAsync(scope);
+        var id = Assert.Single((await scenario.EditAsync("cover-photo", scope: scope, selections: selected)).Changed);
+        await scenario.EditAsync("share", id, true, scope: scope);
+        var url = Assert.Single(await scenario.PublicPlanningAsync(scope)).Url;
+        await scenario.AssertImageAsync(url, HttpStatusCode.OK, false);
+        await AssertPublicCoverAsync(scenario, url);
+
+        scenario.Provider.Assets[asset] = scenario.Provider.Assets[asset] with { Path = "/library/photos/private/moved.jpg" };
+        await scenario.AssertImageAsync(url, HttpStatusCode.NotFound);
+        await AssertPublicCoverAsync(scenario, null);
+    }
+
+    /// <summary>Ordinary image fields never take custody of a live provider reference.</summary>
+    private static async Task AssertPublicCoverAsync(TripPhotoScenario scenario, string? live)
+    {
+        var route = $"/api/trips/{scenario.Trip.Id:D}";
+        var detail = await scenario.Visitor.GetFromJsonAsync<Wayfarer.Models.Dtos.ApiTripDto>(route);
+        Assert.Equal(scenario.Trip.Name, detail?.Name);
+        Assert.Null(detail?.CoverImageUrl);
+        Assert.Equal(live, detail?.LiveCoverPreviewUrl);
+
+        var images = await scenario.Visitor.GetFromJsonAsync<System.Text.Json.JsonElement>(
+            $"/api/trips/public/{scenario.Trip.Id:D}/images");
+        var displayUrl = images.GetProperty("coverImageUrl").GetString();
+        Assert.Equal(live, displayUrl == null ? null : new Uri(displayUrl).AbsolutePath);
+
+        var summary = await scenario.Visitor.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/trips/public?pageSize=50");
+        var item = Assert.Single(summary.GetProperty("items").EnumerateArray(),
+            row => row.GetProperty("id").GetGuid() == scenario.Trip.Id);
+        Assert.Null(item.GetProperty("coverImageUrl").GetString());
+        Assert.Equal(live, item.GetProperty("liveCoverPreviewUrl").GetString());
+    }
+
     /// <summary>Nearby is library-wide, limited to three pages, and cannot disclose an outstanding stale pin result.</summary>
     [PostgresFact]
     public async Task NearbyContinuationAndOutstandingBatchAreScopedToTheSavedPin()

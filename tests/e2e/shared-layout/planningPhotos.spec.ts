@@ -58,7 +58,10 @@ test('planning photos styled cover stages after picker cancel without saving oth
     await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
     await page.goto(`/User/Trip/Edit/${id}`);
     const form = page.locator('#trip-editor-metadata-form');
-    await form.getByLabel('Name', { exact: true }).fill('Unsaved Trip name');
+    await expect(form).not.toHaveAttribute('inert', '');
+    const name = form.getByLabel('Name', { exact: true });
+    await name.fill('Unsaved Trip name');
+    await expect(name).toHaveValue('Unsaved Trip name');
     const url = form.getByLabel('Cover Image URL', { exact: true });
     await url.fill(editedUrl);
     const opener = page.getByRole('button', { name: 'Choose Immich cover' });
@@ -78,9 +81,10 @@ test('planning photos styled cover stages after picker cancel without saving oth
     await capture(page, info, 'planning-cover-picker', grid);
     await picker.getByRole('button', { name: 'Use selected photo' }).click();
     expect(writes).toBe(0);
+    await expect(name).toHaveValue('Unsaved Trip name');
     await page.getByRole('button', { name: 'Save cover', exact: true }).click();
     await expect(page.getByText('Saved choice — Owner only')).toBeVisible();
-    await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Unsaved Trip name');
+    await expect(name).toHaveValue('Unsaved Trip name');
     expect(writes).toBe(1);
 });
 

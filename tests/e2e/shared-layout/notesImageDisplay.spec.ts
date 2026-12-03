@@ -6,7 +6,6 @@ test('notes images stay proxied before insertion while local maps and canonical 
     const config = loadSharedLayoutConfig();
     const tripId = process.env.WAYFARER_E2E_TRIP_ID!;
     const source = 'https://images.example.test/note?a=1&literal=&amp;';
-    const notes = '<p>Image note</p><img src="https://images.example.test/note?a=1&amp;literal=&amp;amp;">';
     const direct: string[] = [];
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=', 'base64');
     await page.context().route('https://images.example.test/**', async route => {
@@ -23,16 +22,19 @@ test('notes images stay proxied before insertion while local maps and canonical 
         page.getByRole('button', { name: 'Log in' }).click()
     ]);
     await page.goto(`/User/Trip/Edit/${tripId}`);
-    const token = await page.locator('#trip-editor-antiforgery input[name="__RequestVerificationToken"]').inputValue();
     const api = `/api/trips/${tripId}/editor`;
-    const state = await (await page.request.get(api)).json();
-    const update = await page.request.patch(`${api}/metadata/conditional`, {
-        headers: { RequestVerificationToken: token }, data: {
-            expected: { notesHtml: state.metadata.originalValues.notesHtml },
-            changes: { notesHtml: notes }
-        }
-    });
-    expect(update.ok(), `Metadata fixture returned ${update.status()}: ${await update.text()}`).toBeTruthy();
+    const form = page.locator('#trip-editor-metadata-form');
+    await expect(form).not.toHaveAttribute('inert', '');
+    await form.getByRole('textbox', { name: 'Notes', exact: true }).fill('Image note');
+    await form.getByRole('button', { name: 'Image', exact: true }).click();
+    const insertion = page.getByRole('dialog', { name: 'Insert image URL', exact: true });
+    await insertion.getByRole('textbox', { name: 'Image URL', exact: true }).fill(source);
+    await insertion.getByRole('button', { name: 'Apply', exact: true }).click();
+    const update = page.waitForResponse(response => response.url().endsWith('/metadata/conditional') &&
+        response.request().method() === 'PATCH');
+    await page.getByRole('button', { name: 'Save settings & Continue', exact: true }).click();
+    expect(await (await update).json()).toMatchObject({ state: 'applied' });
+    await expect(page.locator('.trip-editor-save-state').filter({ hasText: /^Saved/ }).first()).toBeVisible();
 
     await page.goto(`/Public/Trips/${tripId}`);
     await page.locator('[data-bs-target="#readableViewModal"]').click();
@@ -56,7 +58,9 @@ test('notes images stay proxied before insertion while local maps and canonical 
     expect(printUrl.searchParams.get('maxWidth')).toBe('600');
     expect(printUrl.searchParams.get('quality')).toBe('85');
     await printed.close();
-    expect((await (await page.request.get(api)).json()).metadata.notesHtml).toBe(notes);
+    const notes = (await (await page.request.get(api)).json()).metadata.notesHtml;
+    expect(notes).toContain('src="https://images.example.test/note?a=1&amp;literal=&amp;amp;"');
+    expect(notes).not.toContain('/Public/ProxyImage');
 
     // A 501 fixture proves that preview failure cannot trigger a direct-origin fallback.
     await page.context().unroute('**/Public/ProxyImage?**');
