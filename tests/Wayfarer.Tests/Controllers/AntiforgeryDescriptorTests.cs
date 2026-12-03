@@ -50,6 +50,8 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         User.LocationProviderSettings.BackfillGeoapify User.LocationProviderSettings.Revoke User.LocationProviderSettings.SaveGuard
         User.Trip.Create User.Trip.Delete User.Trip.ToggleShareProgress User.Trip.Clone User.TripImport.Import User.TripImport.ReviewImport
         User.Trip.ExecuteViewerSharing User.Trip.IssueViewerSharing
+        User.TripPhotoOwner.RulePreview User.TripPhotoOwner.Prepare User.TripPhotoOwner.Save
+        User.TripPhotoSettings.Connect User.TripPhotoSettings.Disconnect User.TripPhotoSettings.Rules
         User.TripTags.Attach User.TripTags.Remove User.TripTags.ExecuteAttachTags User.TripTags.IssueAttachTags
         User.TripTags.ExecuteDetachTags User.TripTags.IssueDetachTags User.Visit.Edit User.Visit.Delete
         Api.Backfill.Apply Api.Backfill.Clear Api.ExternalRouteProposals.Generate Api.Groups.Create
