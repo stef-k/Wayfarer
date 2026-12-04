@@ -3,6 +3,7 @@ using Wayfarer.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wayfarer.Services.TimelinePhotos;
+using Wayfarer.Services.VisitPhotos;
 
 namespace Wayfarer.Services.TripPhotos;
 
@@ -26,6 +27,17 @@ internal static class TripPhotoRegistration
         services.AddScoped<TimelinePhotoReviewer>();
         services.AddScoped<TimelinePhotoMutations>();
         services.AddScoped<TimelinePhotoVisitor>();
+        services.AddSingleton<VisitPhotoScans>();
+        services.AddSingleton<VisitPhotoTokens>();
+        services.AddScoped<VisitPhotoStore>();
+        services.AddScoped<VisitPhotoAuthority>();
+        services.AddScoped<VisitPhotoPrivacy>();
+        services.AddScoped<VisitPhotoDiscovery>();
+        services.AddScoped<VisitPhotoOwner>();
+        services.AddScoped<VisitPhotoReviewer>();
+        services.AddScoped<VisitPhotoCommit>();
+        services.AddScoped<VisitPhotoAttempts>();
+        services.AddScoped<VisitPhotoVisitor>();
         services.AddScoped<TripPhotoStore>();
         services.AddScoped<PhotoReadAuthority>();
         services.AddScoped<PhotoAdmission>();

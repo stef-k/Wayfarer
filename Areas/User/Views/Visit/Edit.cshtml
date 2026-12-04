@@ -176,6 +176,9 @@
             </div>
         </div>
 
+        @* Journal writes are deliberately outside the Visit and Notes forms. *@
+        <partial name="_VisitPhotos" model="Model.Id" />
+
         <!-- Relevant Locations Card -->
         <div class="card shadow-sm mt-3" id="locationPingsCard" data-visit-id="@Model.Id">
             <div class="card-header d-flex justify-content-between align-items-center"
@@ -230,6 +233,7 @@
 }
 
 @section Scripts {
+    <script type="module" src="~/js/VisitPhotos/editor.js" asp-append-version="true"></script>
     @if (Environment.IsDevelopment())
     {
         <script type="module" src="http://localhost:5173/@@vite/client"></script>

@@ -1,0 +1,37 @@
+@model Guid
+@* Private Visit photo controls do not submit or reset the Visit form. *@
+<section id="visit-photos" class="card shadow-sm mt-3" data-visit="@Model"
+         data-owner="@User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value">
+    <div class="card-header"><h2 class="fs-5 mb-0">Visit photos</h2></div>
+    <div class="card-body">
+        <p>Photo decisions use the saved Visit pin and UTC interval. Saving a correction to either makes included photos private. Deleting the Visit removes its photos from this journal, not from Immich.</p>
+        <p data-visit-interval class="fw-semibold"></p>
+        <p data-journal-status aria-live="polite"></p>
+        <div class="d-flex gap-2 flex-wrap mb-3">
+            <button type="button" class="btn btn-outline-secondary" data-catalog="all">All photos</button>
+            <button type="button" class="btn btn-outline-secondary" data-catalog="albums">Albums</button>
+            <button type="button" class="btn btn-outline-primary" data-find>Find photos</button>
+            <button type="button" class="btn btn-outline-secondary" data-receipt hidden>Recover photo save</button>
+        </div>
+        <details class="mb-3">
+            <summary>Matching settings</summary>
+            <div class="d-flex gap-2 align-items-end flex-wrap mt-2">
+                <label class="form-check"><input class="form-check-input" data-matching type="checkbox"> Enable Visit matching</label>
+                <label>Distance in metres <input class="form-control" data-metres type="number" step="1"></label>
+                <label>Time tolerance in minutes <input class="form-control" data-minutes type="number" step="1"></label>
+                <button class="btn btn-outline-primary" type="button" data-save-settings>Save matching settings</button>
+            </div>
+        </details>
+        <section aria-labelledby="visit-photo-added">
+            <h3 id="visit-photo-added" class="h6">Added</h3>
+            <div data-added></div>
+        </section>
+        <section aria-labelledby="visit-photo-suggested" class="mt-3">
+            <h3 id="visit-photo-suggested" class="h6">Suggested</h3>
+            <div data-suggested></div>
+        </section>
+        <section data-manual class="mt-3"></section>
+    </div>
+    <dialog class="border rounded shadow bg-body text-body p-3" data-journal-dialog aria-label="Review Visit photo"
+            style="width:min(92vw, 42rem);max-height:85vh"></dialog>
+</section>
