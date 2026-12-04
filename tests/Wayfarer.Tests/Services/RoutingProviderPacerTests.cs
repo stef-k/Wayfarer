@@ -106,13 +106,17 @@ public sealed class RoutingProviderPacerTests
         var time = new ManualTimeProvider(); var pacer = new RoutingProviderPacer(time); var provider = Guid.NewGuid();
         pacer.ApplyConfiguration(provider, 1, 60000);
         var owner = await pacer.WaitAsync(provider, 1, CancellationToken.None);
-        owner.Turn!.RecordAttemptStart();
         var waiting = pacer.WaitAsync(provider, 1, CancellationToken.None);
         time.Advance(TimeSpan.FromSeconds(119));
+
+        // The promoted head must still be pacing when its original queue deadline arrives.
+        time.TimerRegistered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        owner.Turn!.RecordAttemptStart();
         owner.Turn.Dispose();
+        await time.TimerRegistered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         time.Advance(TimeSpan.FromSeconds(1));
 
-        Assert.Equal("routing-timeout", (await waiting).ErrorCode);
+        Assert.Equal("routing-timeout", (await waiting.WaitAsync(TimeSpan.FromSeconds(5))).ErrorCode);
     }
 
     [Fact]
@@ -182,13 +186,17 @@ public sealed class RoutingProviderPacerTests
     private sealed class ManualTimeProvider : TimeProvider
     {
         private readonly object _sync = new(); private readonly List<ManualTimer> _timers = []; private long _timestamp;
+        /// <summary>Signals when a timer registered after the observation began can be advanced.</summary>
+        public TaskCompletionSource? TimerRegistered { get; set; }
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => _timestamp;
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch + TimeSpan.FromTicks(_timestamp);
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             var timer = new ManualTimer(this, callback, state, _timestamp + dueTime.Ticks);
-            lock (_sync) _timers.Add(timer); return timer;
+            lock (_sync) _timers.Add(timer);
+            TimerRegistered?.TrySetResult();
+            return timer;
         }
         public void Advance(TimeSpan duration)
         {
