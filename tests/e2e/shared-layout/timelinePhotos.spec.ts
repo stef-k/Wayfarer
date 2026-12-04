@@ -25,8 +25,9 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
     await page.getByLabel('Password').fill(config.password);
     await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
     const a = await createStop(page, '23.72', '10:05');
-    const b = await createStop(page, '23.721', '10:12');
-    const facts = { instant: '2026-10-29T08:09:00Z', zone: 'Europe/Athens', latitude: 37.9802, longitude: 23.7205 };
+    // Keep both real stops within the match radius of the photo, but beyond Leaflet’s 50 px cluster at Fit zoom 16.
+    const b = await createStop(page, '23.7216', '10:12');
+    const facts = { instant: '2026-10-29T08:09:00Z', zone: 'Europe/Athens', latitude: 37.9802, longitude: 23.72078 };
     const stop = (id: number) => ({
         id, version: id === a ? 'v-a' : 'v-b', zone: 'Europe/Athens', instant: id === a ? '2026-10-29T08:05:00Z' : '2026-10-29T08:12:00Z'
     });
@@ -45,7 +46,7 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
     await context.route(prefix + 'day?*', route => {
         searches++;
         return route.fulfill({ json: { state: 'exhausted', checked: 1, photos: [{ handle: 'photo', label: 'Coast.jpg',
-            facts, attachedAt: placement || null, matches: [a, b].map((id, index) => ({ ...stop(id), location: id, metres: index ? 54 : 51,
+            facts, attachedAt: placement || null, matches: [a, b].map((id, index) => ({ ...stop(id), location: id, metres: index ? 75 : 72,
                 added: placement === id, dismissed: false })) }] } });
     });
     await context.route(prefix + 'stop/*', route => {
@@ -79,11 +80,12 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
     await page.getByLabel('Match Immich photos').check();
     await page.getByRole('button', { name: 'Save matching settings' }).click();
     await expect(page.getByText('Search complete. 1 provider rows checked.')).toBeVisible();
+    await expect(page.locator('#timeline-summary')).toContainText('2 known');
     const modal = page.locator('#locationModal');
     await page.locator(`#mapContainer [title="Record ${a}"]`).click();
     await expect(modal.getByText('Immich’s indexed time and position')).toBeVisible();
-    await expect(modal.getByText(/51 m/)).toContainText(`Record ${a}`);
-    await expect(modal.getByText(/54 m/)).toContainText(`Record ${b}`);
+    await expect(modal.getByText(/72 m/)).toContainText(`Record ${a}`);
+    await expect(modal.getByText(/75 m/)).toContainText(`Record ${b}`);
     expect(searches).toBe(1);
     await modal.getByRole('button', { name: 'Load photo preview' }).click();
     const preview = modal.getByRole('img', { name: 'Coast.jpg' });
@@ -94,7 +96,7 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
     const output = process.env.WAYFARER_BROWSER_EVIDENCE_DIRECTORY || info.outputDir;
     await mkdir(output, { recursive: true });
     await modal.screenshot({ path: join(output, 'timeline-photos-two-stops.png') });
-    await modal.getByText(/54 m/).locator('..').getByRole('button', { name: 'Choose this stop' }).click();
+    await modal.getByText(/75 m/).locator('..').getByRole('button', { name: 'Choose this stop' }).click();
     await modal.getByRole('button', { name: 'Add photo here' }).click();
     await expect.poll(() => placement).toBe(b);
     await modal.locator('.btn-close').click();
@@ -107,7 +109,7 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
 
     await modal.getByRole('button', { name: 'Review sharing' }).click();
     await expect(modal.getByText('Immich’s indexed time may come from file dates.', { exact: false })).toBeVisible();
-    await expect(modal.getByText('Point 37.9802, 23.7205 · Time 2026-10-29T08:09:00Z · Indexed zone Europe/Athens')).toBeVisible();
+    await expect(modal.getByText('Point 37.9802, 23.72078 · Time 2026-10-29T08:09:00Z · Indexed zone Europe/Athens')).toBeVisible();
     const publish = modal.getByRole('button', { name: 'Show on public Timeline', exact: true });
     await expect(publish).toBeDisabled();
     await modal.screenshot({ path: join(output, 'timeline-photos-indexed-consent.png') });
