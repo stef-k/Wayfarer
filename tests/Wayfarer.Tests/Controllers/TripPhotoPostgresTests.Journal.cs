@@ -175,6 +175,21 @@ public sealed partial class TripPhotoPostgresTests
         Assert.False(now.GetProperty("included").GetBoolean());
         Assert.Equal(independent, Assert.Single((await scenario.OwnerAsync()).Photos).Id);
 
+        var approval = await PrepareJournalAsync(scenario, [Token(await JournalReviewAsync(scenario, a.Id, "share"))], include: true);
+        using (var discarded = await ReferenceAsync(scenario.OwnerClient, JournalOwner + "/save", approval.Proof, approval.Body))
+            Assert.Equal(HttpStatusCode.OK, discarded.StatusCode);
+        await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, a.Id, "unshare"));
+        var shareReceipt = await ReadAsync<JournalOutcome>(scenario.OwnerClient, JournalOwner + "/receipt", approval.Proof);
+        Assert.Equal(("applied", "share", a.Id), (shareReceipt.State, shareReceipt.Kind, shareReceipt.Visit!.Value));
+        now = await ReadAsync<JsonElement>(scenario.OwnerClient, JournalOwner + "/placement", shareReceipt.Asset);
+        Assert.False(now.GetProperty("included").GetBoolean());
+
+        await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, a.Id, "share"), true);
+        var reopenedUrl = await JournalUrlAsync(db, scenario, a.Id);
+        await EditVisitNotesAsync(scenario, a, null);
+        await scenario.AssertImageAsync(reopenedUrl, HttpStatusCode.NotFound);
+        await EditVisitNotesAsync(scenario, a, a.EndedAtUtc);
+        await scenario.AssertImageAsync(reopenedUrl, HttpStatusCode.NotFound);
         await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, a.Id, "share"), true);
         var third = await JournalUrlAsync(db, scenario, a.Id);
         scenario.Provider.Outage = true;
@@ -248,8 +263,10 @@ public sealed partial class TripPhotoPostgresTests
     /// <summary>Exercises the existing real metadata privacy write, not a journal-only test endpoint.</summary>
     private static async Task ChangeJournalTripPrivacyAsync(TripPhotoScenario scenario, bool visible)
     {
-        var request = new { expected = new { isPublic = !visible, contributionPolicy = scenario.Trip.ContributionPolicy },
-            changes = visible ? (object)new { isPublic = true, contributionPolicy = "CC-BY-4.0" } : new { isPublic = false } };
+        var request = visible
+            ? (object)new { expected = new { isPublic = false, contributionPolicy = scenario.Trip.ContributionPolicy },
+                changes = new { isPublic = true, contributionPolicy = "CC-BY-4.0" } }
+            : new { expected = new { isPublic = true }, changes = new { isPublic = false } };
         var write = TripControlWrite.Create(scenario.Trip.Id, "editor/metadata/conditional", HttpMethod.Patch, "metadata", true, request);
         var permit = await write.PermitAsync(scenario.OwnerClient, scenario.Trip);
         using var response = await write.DispatchAsync(scenario.OwnerClient, permit);

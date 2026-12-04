@@ -86,10 +86,14 @@ internal sealed class VisitPhotoVisitor(VisitPhotoStore store, TripPhotoStore ph
 
     /// <summary>Only closed, owned Visits linked through their Place to the original live Trip are eligible.</summary>
     private async Task<bool> EligibleAsync(JournalTrip trip, JournalUse use, TimelinePhotoFacts facts,
-        bool locked, CancellationToken ct) =>
-        use.Visit is { } id && await store.VisitAsync(trip.Owner, id, locked, ct) is { } visit &&
-        await store.IsLinkedAsync(trip, visit, locked, ct) &&
-        await privacy.ReadAsync(trip.Owner, visit, facts, ct) is { } rules && rules.Allows(use);
+        bool locked, CancellationToken ct)
+    {
+        if (use.Visit is not { } id || await store.VisitAsync(trip.Owner, id, false, ct) is not { } visit ||
+            !await store.IsLinkedAsync(trip, visit, locked, ct)) return false;
+        // Match FK deletion's lock order (Place before Visit) and reject any Visit changed while waiting.
+        if (locked && await store.VisitAsync(trip.Owner, id, true, ct) != visit) return false;
+        return await privacy.ReadAsync(trip.Owner, visit, facts, ct) is { } rules && rules.Allows(use);
+    }
 
     private Task<PhotoAssessment> ProviderAsync(TimelinePhotoAuthority initial, JournalUse use, TimelinePhotoFacts facts,
         CancellationToken ct) => admission.CheckAsync(initial.Profile.ConnectionId == use.Connection ? initial.Access : null,

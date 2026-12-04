@@ -11,13 +11,16 @@ internal sealed class VisitPhotoCommit(VisitPhotoStore store, VisitPhotoPrivacy 
         var trip = switches == null ? null : await store.TripAsync(switches.Trip, true, ct);
         if (switches != null && (trip is not { Public: true } || trip.Owner != current.Owner ||
             trip.Revision != switches.Revision || trip.Activated && reviews.Length > 0)) return "trip-sharing-changed";
+        // A Place delete locks the Place before clearing its Visits. Use the same order here.
+        if (trip != null)
+            foreach (var review in reviews)
+                if (review.Use.KeepPrivate || !await store.IsLinkedAsync(trip, review.Target, true, ct))
+                    return "bulk-selection-changed";
         var visits = reviews.SelectMany(review => new[] { review.Target, review.Source }).OfType<JournalVisit>();
         foreach (var visit in visits.Distinct().OrderBy(item => item.Id))
             if (await store.VisitAsync(current.Owner, visit.Id, true, ct) != visit) return "visit-changed";
         foreach (var review in reviews)
         {
-            if (trip != null && (review.Use.KeepPrivate || !await store.IsLinkedAsync(trip, review.Target, true, ct)))
-                return "bulk-selection-changed";
             var refused = await ValidateAsync(current, policy, review, ct);
             if (refused != null) return refused;
         }
