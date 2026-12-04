@@ -24,11 +24,16 @@ internal static class PhotoListingChecks
         using var representation = CancellationTokenSource.CreateLinkedTokenSource(provider.Token);
         representation.CancelAfter(TimeSpan.FromSeconds(17));
         var admitted = await CompletedAsync(candidates, concurrency, first, initial.Token, ct);
-        var unchanged = await CompletedAsync(admitted, 4,
-            (item, token) => admission.SamePreviewAsync(access, evidence(item), token), representation.Token, ct);
-        // No preview read can delay an earlier candidate's final folder, lifecycle and capture-facts check.
-        return await CompletedAsync(unchanged, 4,
-            (item, token) => admission.PublicMetadataAsync(access, rules, evidence(item), token), provider.Token, ct);
+        return await RefreshAsync(admitted, (item, token) => admission.SamePreviewAsync(access, evidence(item), token),
+            (item, token) => admission.PublicMetadataAsync(access, rules, evidence(item), token), representation.Token, provider.Token, ct);
+    }
+
+    /// <summary>Finishes all preview checks before observing final metadata. Unfinished checks never grant admission.</summary>
+    internal static async Task<T[]> RefreshAsync<T>(IReadOnlyList<T> admitted, Func<T, CancellationToken, Task<bool>> samePreview,
+        Func<T, CancellationToken, Task<bool>> currentMetadata, CancellationToken representation, CancellationToken provider, CancellationToken ct)
+    {
+        var unchanged = await CompletedAsync(admitted, 4, samePreview, representation, ct);
+        return await CompletedAsync(unchanged, 4, currentMetadata, provider, ct);
     }
 
     /// <summary>Only a local pass deadline can discard unfinished work. A caller abort propagates.</summary>

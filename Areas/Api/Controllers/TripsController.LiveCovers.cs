@@ -33,13 +33,14 @@ public partial class TripsController
         }
         catch (OperationCanceledException) when (providerBudget.IsCancellationRequested && !token.IsCancellationRequested) { }
 
-        // A later provider timeout must not erase already admitted covers that still pass local checks.
         if (pending.Count == 0) return;
+        var refreshed = await photos.RefreshCoversAsync(pending, item => item.Cover, token);
+        // All provider I/O has finished. Recheck local authority before assigning each slot.
         using var localBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
         localBudget.CancelAfter(TimeSpan.FromSeconds(2));
         try
         {
-            foreach (var (cover, publish) in pending)
+            foreach (var (cover, publish) in refreshed)
             {
                 if (!await photos.IsCoverCurrentAsync(cover, localBudget.Token)) continue;
                 publish(cover.Url);

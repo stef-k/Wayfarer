@@ -15,7 +15,7 @@ public static class TripWayfarerKmlExporter
     private static readonly XNamespace Kml = "http://www.opengis.net/kml/2.2";
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-    /// <summary>Preserves the active measurement set and rejects malformed geometry, identities or numbers.</summary>
+    /// <summary>Emits portable cover URLs and the active measurement set. Rejects malformed geometry, identities or numbers.</summary>
     public static string BuildKml(Trip trip, bool includePrivatePlanning = false)
     {
         ArgumentNullException.ThrowIfNull(trip);
@@ -26,7 +26,7 @@ public static class TripWayfarerKmlExporter
             ("WayfarerSchemaVersion", "5"),
             ("TripId", GuidText(trip.Id)),
             ("UpdatedAt", trip.UpdatedAt.ToString("O", Invariant)),
-            ("CoverImageUrl", trip.CoverImageUrl),
+            ("CoverImageUrl", ImageProxyHelper.PortableCover(trip.CoverImageUrl)),
             ("NotesHtml", RichNotes.Normalize(trip.Notes)),
             ("CenterLat", Number(trip.CenterLat)),
             ("CenterLon", Number(trip.CenterLon)),
@@ -66,8 +66,8 @@ public static class TripWayfarerKmlExporter
         AddData(folder,
             ("RegionId", GuidText(region.Id)), ("TripId", GuidText(tripId)),
             ("DisplayOrder", Number(region.DisplayOrder)), ("NotesHtml", RichNotes.Normalize(region.Notes)),
-            ("CenterLat", Number(region.Center?.Y)), ("CenterLon", Number(region.Center?.X)));
-        if (region.CoverImageUrl != null) AddData(folder, ("CoverImageUrl", region.CoverImageUrl));
+            ("CenterLat", Number(region.Center?.Y)), ("CenterLon", Number(region.Center?.X)),
+            ("CoverImageUrl", ImageProxyHelper.PortableCover(region.CoverImageUrl)));
         AddPlanning(folder, region, "region", includePrivatePlanning);
         foreach (var place in region.Places.OrderBy(place => place.DisplayOrder.HasValue ? 0 : 1).ThenBy(place => place.DisplayOrder).ThenBy(place => place.Id))
             folder.Add(BuildPlace(place, region.Id, includePrivatePlanning));

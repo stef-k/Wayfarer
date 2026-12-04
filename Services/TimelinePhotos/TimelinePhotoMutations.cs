@@ -56,7 +56,7 @@ internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePh
     /// <summary>Slow metadata/preview validation takes place before taking the writer fence.</summary>
     private async Task<bool> CheckProviderAsync(TimelinePhotoReview review, CancellationToken ct)
     {
-        if (review.Kind is not ("add" or "move" or "share")) return true;
+        if (review.Kind is not ("add" or "move" or "replace" or "share")) return true;
         var initial = await authority.ReadAsync(review.Owner, ct);
         if (review.Media is not { Digest: not null } handle || !initial.Admits(handle)) return false;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -110,7 +110,7 @@ internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePh
         return ("saved", await SaveChoiceAsync(review, ct));
     }
 
-    /// <summary>Unshare, remove, correction and move never preserve a previous public URL.</summary>
+    /// <summary>Unshare, remove, replacement and move retire the previous public URL and its verification.</summary>
     private async Task<Guid?> SaveChoiceAsync(TimelinePhotoReview review, CancellationToken ct)
     {
         var use = review.Use with { Revision = Guid.NewGuid(), PublicId = null, Verification = null };
@@ -125,7 +125,7 @@ internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePh
         {
             "remove" or "undo-add" => use with { Location = null, Digest = null, Label = null },
             "share" => use with { PublicId = Guid.NewGuid(), Verification = TripPhotoStore.Json(review.Facts) },
-            "add" or "move" => use with
+            "add" or "move" or "replace" => use with
             {
                 Location = review.Stop.Id, Digest = review.Media?.Digest, Label = review.Label ?? "Photo"
             },

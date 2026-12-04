@@ -81,8 +81,9 @@ internal sealed record RegionConditionalRequest(Dictionary<string, object?> Expe
         if (!desired) return text;
         if (string.IsNullOrWhiteSpace(text)) return null;
         text = text.Trim();
-        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
-            throw Invalid("coverImage.rawUrl", "Cover image URL must be an absolute HTTP or HTTPS URL.");
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https")
+            || ImageProxyHelper.IsLiveTripPhoto(uri))
+            throw Invalid("coverImage.rawUrl", "Cover image URL must be an ordinary absolute HTTP or HTTPS URL.");
         return text;
     }
 

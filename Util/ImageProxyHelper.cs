@@ -62,6 +62,8 @@ public static class ImageProxyHelper
         // Route literals match case-insensitively in MVC, so the exclusion must do the same.
         var segments = Uri.UnescapeDataString(uri.AbsolutePath).ToLowerInvariant().Split('/', StringSplitOptions.RemoveEmptyEntries);
         return segments is ["timeline-photos", "owner", "preview"] ||
+            segments is ["visit-photos", "visitor", var journalTrip, "image", var journalPhoto] &&
+                Guid.TryParse(journalTrip, out _) && Guid.TryParse(journalPhoto, out _) ||
             segments is ["timeline-photos", "visitor", var location, "image", var publication] &&
                 int.TryParse(location, out _) && Guid.TryParse(publication, out _) ||
             segments is ["trip-photos", var trip, "image" or "owner-image", var photo] &&
@@ -69,6 +71,13 @@ public static class ImageProxyHelper
             segments is ["trip-photos", var parent, "planning", _, var target, "image" or "owner-image", var use] &&
                 Guid.TryParse(parent, out _) && Guid.TryParse(target, out _) && Guid.TryParse(use, out _);
     }
+
+    /// <summary>Native cover interchange omits live photo routes, including relative preview paths.</summary>
+    internal static string? PortableCover(string? value) => IsLiveTripPhoto(value) ? null : value;
+
+    /// <summary>Recognizes live photo routes in stored cover strings without rewriting ordinary URLs.</summary>
+    internal static bool IsLiveTripPhoto(string? value) =>
+        Uri.TryCreate(new Uri("https://wayfarer.invalid"), value, out var uri) && IsLiveTripPhoto(uri);
 
     /// <summary>
     /// Computes a deterministic SHA-256 cache key from the proxy request parameters.

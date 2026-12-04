@@ -40,6 +40,7 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
         id, version: id === a ? 'v-a' : 'v-b', zone: 'Europe/Athens', instant: id === a ? '2026-10-29T08:05:00Z' : '2026-10-29T08:12:00Z'
     });
     let enabled = false, placement = 0, shared = false;
+    let replaced = false;
     let searches = 0;
     const prefix = '**/timeline-photos/owner/';
     const image = await readFile(photoFixture);
@@ -67,25 +68,35 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
         return route.fulfill({ json: { stop: stop(id), connected: true, added: placement === id
             ? [{ handle: 'saved', preview: 'photo', shared, label: 'Coast.jpg' }] : [] } });
     });
+    await context.route(prefix + 'catalog?page=1', route => route.fulfill({ json: { more: false,
+        items: [{ label: 'New Coast preview.jpg', handle: 'changed-catalog-photo' }] } }));
     await context.route(prefix + 'preview', route => route.fulfill({ body: image, contentType: 'image/jpeg',
-        headers: { 'X-Wayfarer-Photo-Selection': 'preview-digest-bound' } }));
+        headers: { 'X-Wayfarer-Photo-Selection': route.request().headers()['x-wayfarer-photo-reference'] === 'changed-catalog-photo'
+            ? 'changed-preview-digest' : 'preview-digest-bound' } }));
     await context.route(prefix + 'review', route => {
         const input = route.request().postDataJSON();
-        return route.fulfill({ json: { review: input.kind === 'share' ? 'share-reviewed' : `add-${input.location}`,
-            kind: input.kind === 'share' ? 'share' : 'add', label: 'Coast.jpg', target: stop(input.location), facts } });
+        const kind = input.kind === 'share' ? 'share' : input.handle === 'changed-preview-digest' ? 'replace' : 'add';
+        return route.fulfill({ json: { review: `${kind}-${input.location}`, kind, label: 'Coast.jpg', target: stop(input.location), facts } });
     });
     await context.route(prefix + 'prepare', route => route.fulfill({ json: { proof: 'exact-attempt' } }));
     await context.route(prefix + 'save', route => {
         const input = route.request().postDataJSON();
-        if (input.review === 'share-reviewed') {
+        const kind = input.review.split('-')[0];
+        expect(input.review).toBe(`${kind}-${b}`);
+        if (kind === 'share') {
             expect(input.confirmIndexed && input.showPublic).toBe(true);
             shared = true;
+        } else if (kind === 'replace') {
+            expect(input.confirmIndexed || input.showPublic).toBe(false);
+            expect(placement).toBe(b);
+            replaced = true;
+            shared = false;
         } else {
-            expect(input.review).toBe(`add-${b}`);
+            expect(kind).toBe('add');
             placement = b;
         }
         return route.fulfill({ json: { operation: input.operation, state: 'applied', location: placement,
-            asset: 'asset-history', savedUse: 'saved-use', kind: shared ? 'share' : 'add' } });
+            asset: 'asset-history', savedUse: 'saved-use', kind } });
     });
     await context.route(prefix + 'placement', route => route.fulfill({ json: { state: 'attached', location: stop(b), handle: 'saved', revision: 'saved-use' } }));
 
@@ -141,10 +152,40 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
     await publish.click();
     await expect(modal.getByText('Saved choice — Show on public Timeline')).toBeVisible();
     expect(writes).toEqual(['prepare', 'save', 'prepare', 'save']);
+
+    await modal.getByRole('button', { name: 'Add Immich photo' }).click();
+    const pickerRow = modal.getByText('New Coast preview.jpg', { exact: true }).locator('..');
+    await pickerRow.getByRole('button', { name: 'Load photo preview' }).click();
+    const newPreview = pickerRow.getByRole('img', { name: 'New Coast preview.jpg' });
+    await expect.poll(() => newPreview.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    const reviewReplacement = pickerRow.getByRole('button', { name: 'Review placement' });
+    await reviewReplacement.click();
+    const replace = modal.getByRole('button', { name: 'Replace privately' });
+    await expect(modal.getByText(`Replace the preview at Record ${b} ·`, { exact: false })).toContainText('retires its previous public link');
+    await replace.scrollIntoViewIfNeeded();
+    const replacementPreviewMaxWidth = await newPreview.evaluate(node => getComputedStyle(node).maxWidth);
+    expect(replacementPreviewMaxWidth).toBe('100%');
+    await modal.screenshot({ path: join(output, 'timeline-photos-private-replacement.png') });
+    await replace.locator('..').getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(replace).toHaveCount(0);
+    await expect(modal.getByText('Saved choice — Show on public Timeline')).toBeVisible();
+    const cancelledReplacementWrites = writes.length - 4;
+    expect(cancelledReplacementWrites).toBe(0);
+    await reviewReplacement.click();
+    await replace.click();
+    await expect(modal.getByText('Saved choice — Owner only')).toBeVisible();
+    expect(replaced).toBe(true);
+    expect(writes).toEqual(['prepare', 'save', 'prepare', 'save', 'prepare', 'save']);
+    await modal.getByRole('button', { name: 'Review sharing' }).click();
+    await expect(publish).toBeDisabled();
+    await modal.getByRole('checkbox', { name: /I know where and when/ }).check();
+    await publish.click();
+    await expect(modal.getByText('Saved choice — Show on public Timeline')).toBeVisible();
+    expect(writes).toEqual(['prepare', 'save', 'prepare', 'save', 'prepare', 'save', 'prepare', 'save']);
     await writeFile(join(output, 'timeline-photos-styled.json'), JSON.stringify({
         revision: process.env.WAYFARER_PHOTO_EVIDENCE_REVISION,
         route: consentUrl.pathname + consentUrl.search, viewport: page.viewportSize(), locale: await page.locator('html').getAttribute('lang'),
-        style, stopIds: [a, b], selected: b, facts, keepPrivateWrites, writes,
+        style, stopIds: [a, b], selected: b, facts, keepPrivateWrites, replacementPreviewMaxWidth, cancelledReplacementWrites, writes,
         boundary: 'real styled Web shell and Locations, controlled Timeline photo routes'
     }, null, 2));
 });
