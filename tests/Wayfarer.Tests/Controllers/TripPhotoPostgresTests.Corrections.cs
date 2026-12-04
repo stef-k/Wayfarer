@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wayfarer.Models;
+using Wayfarer.Models.Dtos;
 using Wayfarer.Parsers;
 using Wayfarer.Services;
 using Wayfarer.Services.TripMetadataReceipts;
@@ -166,7 +167,7 @@ public sealed partial class TripPhotoPostgresTests
         Assert.Equal(sourceKind != "planning", exported.Contains(regionUrl, StringComparison.Ordinal));
     }
 
-    /// <summary>Previously stored journal links never leave via covers or the proxy, while the real journal grant still works directly.</summary>
+    /// <summary>Previously stored journal links stay owner-editable but cannot appear in public or portable covers.</summary>
     [PostgresFact]
     public async Task StoredJournalCoverLinksAreNotExportedOrProxied()
     {
@@ -194,7 +195,9 @@ public sealed partial class TripPhotoPostgresTests
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
         var stored = await db.Trips.SingleAsync(item => item.Id == tripId);
         stored.CoverImageUrl = url;
-        (await db.Regions.SingleAsync(item => item.Id == region.Id)).CoverImageUrl = direct.ToUpperInvariant();
+        (stored.CenterLat, stored.CenterLon, stored.Zoom) = (35.30, 25.16, 12);
+        var regionUrl = direct.ToUpperInvariant();
+        (await db.Regions.SingleAsync(item => item.Id == region.Id)).CoverImageUrl = regionUrl;
         await db.SaveChangesAsync();
         var exported = await NativeFileAsync(db, tripId);
         Assert.DoesNotContain("CoverImageUrl", exported, StringComparison.Ordinal);
@@ -204,5 +207,38 @@ public sealed partial class TripPhotoPostgresTests
         await AssertJournalAsync(scenario, direct, true);
         await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, visit.Id, "unshare"));
         await AssertJournalAsync(scenario, direct, false);
+
+        await AssertPublicAuthoredCoversAsync(scenario, region.Id, null);
+        var regionScope = new PlanningPhotoScope("region-cover", region.Id);
+        Assert.Equal(url, (await scenario.OwnerAsync(scope)).CoverUrl);
+        Assert.Equal(regionUrl, (await scenario.OwnerAsync(regionScope)).CoverUrl);
+        Assert.Equal(url, await db.Trips.Where(item => item.Id == tripId).Select(item => item.CoverImageUrl).SingleAsync());
+        Assert.Equal(regionUrl, await db.Regions.Where(item => item.Id == region.Id).Select(item => item.CoverImageUrl).SingleAsync());
+
+        const string ordinaryUrl = "https://images.example.test/Cover%20Photo.jpg?v=2&size=full";
+        Assert.Equal("applied", (await scenario.EditAsync("cover-url", scope: scope, url: ordinaryUrl)).State);
+        Assert.Equal("applied", (await scenario.EditAsync("cover-url", scope: regionScope, url: ordinaryUrl)).State);
+        await AssertPublicAuthoredCoversAsync(scenario, region.Id, ordinaryUrl);
+        Assert.Equal("applied", (await scenario.EditAsync("clear-cover", scope: regionScope)).State);
+        Assert.Null((await scenario.OwnerAsync(regionScope)).CoverUrl);
+    }
+
+    /// <summary>Checks the routed visitor payloads and distinguishes the ordinary cover and map endpoints.</summary>
+    private static async Task AssertPublicAuthoredCoversAsync(TripPhotoScenario scenario, Guid regionId, string? url)
+    {
+        var trip = scenario.Trip;
+        var detail = Assert.IsType<ApiTripDto>(await scenario.Visitor.GetFromJsonAsync<ApiTripDto>($"/api/trips/{trip.Id:D}"));
+        var catalogue = Assert.IsType<CataloguePage>(await scenario.Visitor.GetFromJsonAsync<CataloguePage>(
+            $"/api/trips/public?q={Uri.EscapeDataString(trip.Name)}"));
+        var summary = Assert.Single(catalogue.Items, item => item.Id == trip.Id);
+        Assert.Equal((url, url, url), (detail.CoverImageUrl,
+            Assert.Single(detail.Regions!, item => item.Id == regionId).CoverImageUrl, summary.CoverImageUrl));
+        Assert.Equal((35.30, 25.16, 12), (detail.CenterLat, detail.CenterLon, detail.Zoom));
+        Assert.Equal((35.30, 25.16, 12), (summary.CenterLat, summary.CenterLon, summary.Zoom));
+
+        var images = await scenario.Visitor.GetFromJsonAsync<JsonElement>($"/api/trips/public/{trip.Id:D}/images");
+        var cover = images.GetProperty("coverImageUrl").GetString();
+        Assert.Equal(url == null ? null : $"/Public/Trips/{trip.Id:D}/CoverImage", cover == null ? null : new Uri(cover).AbsolutePath);
+        Assert.Equal($"/Public/Trips/{trip.Id:D}/MapSnapshot", new Uri(images.GetProperty("mapSnapshotUrl").GetString()!).AbsolutePath);
     }
 }

@@ -1,11 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models.Dtos;
 using Wayfarer.Services.TripPhotos;
+using Wayfarer.Util;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
 public partial class TripsController
 {
+    /// <summary>Legacy live photo links are not authored covers for visitors, even when still stored for the owner.</summary>
+    private static string? PublicAuthoredCover(string? url) => ImageProxyHelper.IsLiveTripPhoto(url) ? null : url;
+
     /// <summary>In detail responses, admit the Trip cover first, then each independent Region cover.</summary>
     private static IEnumerable<LiveCoverSlot> TripCoverSlots(ApiTripDto trip)
     {

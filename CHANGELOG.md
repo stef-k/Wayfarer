@@ -4,7 +4,9 @@
 
 - Recheck Immich eligibility on buffered public Trip and catalogue covers. A
   changed Timeline preview can be replaced privately on the same Location.
-  Native Trip export and import omit live photo links from ordinary covers (#493).
+  Native Trip export and import omit live photo links from ordinary covers.
+  Public Trip APIs also omit those links from legacy authored covers without
+  changing the owner's saved values or blocking independently shared covers (#493).
 
 - Recheck live covers before sending public Trip details or catalogue results.
   Number public Place, Region and Area thumbnails from the previews that load

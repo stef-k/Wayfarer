@@ -111,9 +111,11 @@ Public grid/list slots recheck on
 re-entry, foreground return and reload. The ordinary map or placeholder stays
 as the fallback. Quick View keeps map priority. Public API summaries and
 details expose admitted previews separately as `liveCoverPreviewUrl`. The
-`/images` display slot can return the live URL. Authored URL fields stay
-separate. Live photo links don't go through the ordinary cache or snapshot
-pipeline, and they aren't transferred by copy, clone, import, export, or print.
+`/images` display slot can return the live URL. Public API reads omit any
+legacy live photo link stored as an authored URL, so it cannot hide an
+independently shared cover. Owners can still clear or replace the saved value.
+Live photo links don't go through the ordinary cache or snapshot pipeline, and
+they aren't transferred by copy, clone, import, export, or print.
 
 ### Nearby
 
