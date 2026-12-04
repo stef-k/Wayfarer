@@ -109,7 +109,7 @@ public sealed partial class ApiTripSnapshotPostgresTests
         Assert.True(urls.SetEquals(fetched));
         Assert.Equal(4, cacheGate.Commands.Count(sql => sql.Contains("FROM \"Trips\"")));
 
-        // The public reader uses the same graph seam, including progress from that snapshot.
+        // Even for the owner, the public snapshot exposes per-place progress without individual Visit events.
         stored.IsPublic = true;
         stored.ShareProgressEnabled = true;
         var visit = new PlaceVisitEvent { Id = Guid.NewGuid(), UserId = trip.UserId, PlaceId = places[0].Id,
@@ -145,7 +145,8 @@ public sealed partial class ApiTripSnapshotPostgresTests
         Assert.True((bool)view.ViewData["IsOwner"]!);
         Assert.True((bool)view.ViewData["ShareProgressEnabled"]!);
         Assert.Equal(1, (int)view.ViewData["VisitedPlaces"]!);
-        Assert.Equal(visit.Id, Assert.Single(Assert.IsType<List<PlaceVisitEvent>>(view.ViewData["VisitEvents"])).Id);
+        Assert.Equal(1, Assert.IsType<Dictionary<Guid, int>>(view.ViewData["PlaceVisitCounts"])[places[0].Id]);
+        Assert.Empty(Assert.IsType<List<PlaceVisitEvent>>(view.ViewData["VisitEvents"]));
         var graph = Assert.IsType<Trip>(view.Model);
         Assert.True(graph.IsPublic);
         Assert.Equal(2, graph.Tags.Count);
