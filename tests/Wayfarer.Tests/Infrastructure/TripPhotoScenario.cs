@@ -37,7 +37,10 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
 
     /// <summary>Only Wayfarer's Trip ID identifies the routed aggregate.</summary>
     private string Prefix => Path();
-    internal string Path(PlanningPhotoScope? scope = null) => $"/trip-photos/{trip.Id:D}/{scope?.Route}".TrimEnd('/');
+
+    /// <summary>A root cover scope already names its Trip, including another Trip of the same owner.</summary>
+    internal string Path(PlanningPhotoScope? scope = null) =>
+        $"/trip-photos/{(scope is { Kind: "trip-cover" } ? scope.Id : trip.Id):D}/{scope?.Route}".TrimEnd('/');
 
     /// <summary>Seeds an ordinary Region and its saved Place under the focused authenticated Trip.</summary>
     internal async Task<(Region Region, Place Place)> AddPlanningAsync()

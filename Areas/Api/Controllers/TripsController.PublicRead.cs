@@ -150,13 +150,8 @@ public partial class TripsController
                 .Select(t => new TripTagDto(t.Id, t.Name, t.Slug))
                 .ToListAsync();
 
-        using var coverBudget = CancellationTokenSource.CreateLinkedTokenSource(HttpContext.RequestAborted);
-        coverBudget.CancelAfter(TimeSpan.FromSeconds(8));
-        foreach (var item in tripItems)
-        {
-            if (coverBudget.IsCancellationRequested) break;
-            item.LiveCoverPreviewUrl = await CoverPreviewAsync(item.Id, null, item.CoverImageUrl, coverBudget.Token);
-        }
+        await ProjectLiveCoversAsync(tripItems.Select(item => new LiveCoverSlot(item.Id, null, item.CoverImageUrl,
+            url => item.LiveCoverPreviewUrl = url)), HttpContext.RequestAborted);
 
         return Ok(new
         {
@@ -221,8 +216,13 @@ public partial class TripsController
             ? $"{scheme}://{host}/Public/Trips/{trip.Id}/CoverImage"
             : null;
 
-        if (coverImageUrl == null && await CoverPreviewAsync(id, null, null, HttpContext.RequestAborted) is { } live)
+        // A live URL in the single-cover response is also revocable and must not be cached.
+        if (coverImageUrl == null && CoverPhotos() is { } photos &&
+            await photos.CoverAsync(id, null, HttpContext.RequestAborted) is { } live)
+        {
             coverImageUrl = $"{scheme}://{host}{live}";
+            Response.Headers.CacheControl = "no-store";
+        }
 
         string? mapSnapshotUrl = trip.CenterLat.HasValue && trip.CenterLon.HasValue && trip.Zoom.HasValue
             ? $"{scheme}://{host}/Public/Trips/{trip.Id}/MapSnapshot"

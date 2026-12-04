@@ -38,7 +38,7 @@ const coverSlot = (slot, visible) => {
     else visible.set(slot, check);
 };
 
-/** Projects ordered public gallery images only after server admission. */
+/** Projects the ordered subset whose previews still load after the server listing. */
 const loadGallery = async (slot) => {
     const { photoTrip, photoKind, photoTarget } = slot.dataset;
     try {
@@ -46,21 +46,27 @@ const loadGallery = async (slot) => {
         const response = await fetch(path, { cache: 'no-store' });
         if (!response.ok) return;
         const items = await response.json();
-        if (!items.length) return;
-        for (const item of items) {
+        // Decode in parallel, keeping the listing order regardless of download completion order.
+        const results = await Promise.allSettled(items.map(async ({ url }) => {
+            const image = new Image();
+            image.src = url;
+            await image.decode();
+            return { url, image };
+        }));
+        const visible = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+        if (!visible.length) { slot.remove(); return; }
+        const links = visible.map(({ url, image }, index) => {
             const link = document.createElement('a');
-            const img = document.createElement('img');
-            link.href = item.url;
+            link.href = url;
             link.target = '_blank';
             link.rel = 'noopener';
             link.className = 'btn btn-outline-secondary btn-sm';
-            img.src = item.url;
-            img.alt = `Photo ${item.position} of ${item.count}`;
-            img.className = 'trip-planning-thumbnail rounded';
-            img.addEventListener('error', () => link.remove());
-            link.append(img);
-            slot.append(link);
-        }
+            image.alt = `Photo ${index + 1} of ${visible.length}`;
+            image.className = 'trip-planning-thumbnail rounded';
+            link.append(image);
+            return link;
+        });
+        slot.append(...links);
         slot.classList.add('d-flex', 'flex-wrap', 'gap-1');
         slot.hidden = false;
     } catch { /* The containing itinerary remains usable without photos. */ }
