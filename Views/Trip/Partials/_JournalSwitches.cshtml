@@ -1,0 +1,21 @@
+@model Wayfarer.Models.Trip
+@* Owner journal and Visit progress settings are reviewed together but saved independently. *@
+<section id="journal-switches" class="px-2 py-3 border-bottom" data-trip="@Model.Id" data-owner="@Model.UserId"
+         aria-labelledby="journal-switch-title">
+    <h2 class="h6" id="journal-switch-title">Visit progress and journal sharing</h2>
+    <label class="form-check form-switch">
+        <input type="checkbox" class="form-check-input" role="switch" data-progress disabled> Show Visit Progress
+    </label>
+    <label class="form-check form-switch">
+        <input type="checkbox" class="form-check-input" role="switch" data-journal disabled> Show Journal Photos
+    </label>
+    @* The receipt outcome persists independently of the current-settings read and its retry. *@
+    <p data-journal-status class="mb-1" aria-live="polite">
+        <span data-journal-outcome></span>
+        <span data-journal-current></span>
+    </p>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-retry-settings hidden>Retry current settings</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-receipt hidden>Recover sharing save</button>
+    <dialog class="border rounded shadow bg-body text-body p-3" data-journal-dialog aria-label="Review Trip sharing"
+            style="width:min(92vw, 46rem);max-height:85vh"></dialog>
+</section>

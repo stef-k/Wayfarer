@@ -105,19 +105,33 @@ public class VisitController : BaseController
             return RedirectToAction("Index");
         }
 
-        // Update editable fields
-        visit.ArrivedAtUtc = DateTime.SpecifyKind(model.ArrivedAtUtc, DateTimeKind.Utc);
-        visit.EndedAtUtc = model.EndedAtUtc.HasValue
-            ? DateTime.SpecifyKind(model.EndedAtUtc.Value, DateTimeKind.Utc)
-            : null;
-        visit.PlaceLocationSnapshot = new NetTopologySuite.Geometries.Point(model.Longitude, model.Latitude) { SRID = 4326 };
+        // A minute-only form round trip must not truncate an unchanged precise saved time.
+        var arrival = VisitEditTime(visit.ArrivedAtUtc, model.ArrivedAtUtc);
+        var end = model.EndedAtUtc is { } submittedEnd ? VisitEditTime(visit.EndedAtUtc, submittedEnd) : (DateTime?)null;
+        if (end < arrival || !double.IsFinite(model.Latitude) || !double.IsFinite(model.Longitude))
+        {
+            ModelState.AddModelError(string.Empty, "Enter a valid Visit interval and pin.");
+            await PopulateDropdowns(model);
+            return View(model);
+        }
+
+        var savedPin = visit.PlaceLocationSnapshot;
+        var changedPin = model.Latitude != (savedPin?.Y ?? 0) || model.Longitude != (savedPin?.X ?? 0);
+        var corrected = changedPin || arrival != visit.ArrivedAtUtc || end != visit.EndedAtUtc;
+        visit.ArrivedAtUtc = arrival;
+        visit.EndedAtUtc = end;
+        if (changedPin)
+            visit.PlaceLocationSnapshot = new NetTopologySuite.Geometries.Point(model.Longitude, model.Latitude) { SRID = 4326 };
         visit.IconNameSnapshot = model.IconNameSnapshot;
         visit.MarkerColorSnapshot = model.MarkerColorSnapshot;
         visit.NotesHtml = RichNotes.Normalize(model.NotesHtml);
 
         await _dbContext.SaveChangesAsync();
 
-        SetAlert("Visit updated successfully.", "success", "Visits.Saved");
+        if (corrected)
+            SetAlert("Visit updated. Attached photos stay private until you review them again.", "success");
+        else
+            SetAlert("Visit updated successfully.", "success", "Visits.Saved");
         LogAction("UpdateVisit", $"Visit {model.Id} updated for place {model.PlaceNameSnapshot}");
 
         var safeReturnUrl = GetSafeReturnUrl(model.ReturnUrl);
@@ -129,6 +143,11 @@ public class VisitController : BaseController
 
         return RedirectToAction("Edit", new { id = model.Id, returnUrl = safeReturnUrl });
     }
+
+    /// <summary>Preserves the original seconds and fractions when the displayed minute was submitted unchanged.</summary>
+    private static DateTime VisitEditTime(DateTime? saved, DateTime submitted) =>
+        saved is { } precise && submitted.Ticks == precise.Ticks - precise.Ticks % TimeSpan.TicksPerMinute
+            ? precise : DateTime.SpecifyKind(submitted, DateTimeKind.Utc);
 
     /// <summary>
     /// Deletes a single visit.

@@ -37,6 +37,7 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         User.TimelineCalendar.PeriodPost User.TimelineCalendar.StatisticsPost User.TimelineCalendar.AnalysisPost
         User.TimelineCalendar.RecordsPost User.TimelineCalendar.AvailabilityPost
         User.TimelinePhotoOwner.Settings User.TimelinePhotoOwner.Review User.TimelinePhotoOwner.Prepare User.TimelinePhotoOwner.Save
+        User.VisitPhotoOwner.Settings User.VisitPhotoOwner.Review User.VisitPhotoOwner.Prepare User.VisitPhotoOwner.Save
         User.Timeline.UpdateSettings User.Groups.Create User.Groups.InviteAjax User.Groups.RemoveMemberAjax
         User.Groups.RevokeInviteAjax User.HiddenAreas.Create User.HiddenAreas.Edit User.HiddenAreas.DeleteConfirmed
         User.Location.Create User.Location.Edit User.Location.BulkEditNotes

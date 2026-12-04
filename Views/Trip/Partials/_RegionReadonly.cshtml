@@ -12,9 +12,9 @@
     string SafeIcon(string? icon) => string.IsNullOrWhiteSpace(icon) ? "marker" : icon.Trim();
     string SafeBg(string? color) => string.IsNullOrWhiteSpace(color) ? "bg-blue" : color.Trim();
 
-    /* visit counts per place - privacy: only owner OR ShareProgressEnabled sees visit status */
+    /* An owner cookie does not upgrade the public Visit projection. */
     var placeVisitCounts = ViewBag.PlaceVisitCounts as Dictionary<Guid, int> ?? new Dictionary<Guid, int>();
-    var isOwner = ViewBag.IsOwner == true;
+    var isOwner = ViewBag.IsOwner == true && ViewBag.IsPublicProjection != true;
     var shareProgressEnabled = ViewBag.ShareProgressEnabled == true;
     var showVisitStatus = isOwner || shareProgressEnabled;
     var regionOrdinal = ViewData["RegionOrdinal"] as int? ?? 0;

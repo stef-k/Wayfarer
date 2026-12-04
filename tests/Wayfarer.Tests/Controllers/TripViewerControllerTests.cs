@@ -107,6 +107,7 @@ public partial class TripViewerControllerTests : TestBase
     /// <summary>Owners see visit dates; public sharing exposes only owner counts, never another user's visits.</summary>
     [Theory]
     [InlineData(true, false)]
+    [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(false, true)]
     public async Task View_PreservesVisitProgressPrivacy(bool owner, bool share)
@@ -133,13 +134,12 @@ public partial class TripViewerControllerTests : TestBase
         Assert.Equal(owner, view.ViewData["IsOwner"]);
         Assert.Equal(true, view.ViewData["IsEmbed"]);
         Assert.Equal(1, view.ViewData["TotalPlaces"]);
-        Assert.Equal(owner || share ? 1 : 0, view.ViewData["VisitedPlaces"]);
+        Assert.Equal(share ? 1 : 0, view.ViewData["VisitedPlaces"]);
         var counts = Assert.IsType<Dictionary<Guid, int>>(view.ViewData["PlaceVisitCounts"]);
-        if (owner || share) Assert.Equal(1, counts[place.Id]);
+        if (share) Assert.Equal(1, counts[place.Id]);
         else Assert.Empty(counts);
         var events = Assert.IsType<List<PlaceVisitEvent>>(view.ViewData["VisitEvents"]);
-        if (owner) Assert.Equal(visit.Id, Assert.Single(events).Id);
-        else Assert.Empty(events);
+        Assert.Empty(events);
     }
 
     [Fact]

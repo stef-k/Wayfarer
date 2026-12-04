@@ -1,8 +1,14 @@
 import { message } from '../../../localization/messages.js';
 
-/**
- * Keeps the Viewer sharing switches in sync with the last confirmed setting.
- */
+/** Reflects confirmed Visit progress visibility in the existing Viewer indicators. */
+export const renderProgressSharing = enabled => {
+    for (const badge of document.querySelectorAll('#shareProgressStatus, #modalShareStatus')) {
+        badge.classList.toggle('bg-success', enabled);
+        badge.classList.toggle('bg-secondary', !enabled);
+        badge.textContent = enabled ? message('Viewer.Public', 'Visible to public') : message('Viewer.Private', 'Private');
+    }
+    document.getElementById('btnCopyProgressLink')?.classList.toggle('d-none', !enabled);
+};
 
 /**
  * Copy text to clipboard with fallback for older browsers
@@ -28,7 +34,7 @@ const copyToClipboard = async (text) => {
 };
 
 /**
- * Initializes sharing from the server-rendered switch and connects both inputs to the same save.
+ * Wires the existing Copy Link control to the public progress URL.
  */
 export const initShareProgressToggle = () => {
     const btnCopyProgressLink = document.getElementById('btnCopyProgressLink');

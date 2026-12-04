@@ -15,6 +15,8 @@
     var ownerPhoto = Model.IsPublic && Model.User is { IsActive: true, ShowProfilePhotoOnPublicTrips: true }
         ? Wayfarer.Services.ProfilePhotoReference.Public(Model.User.ProfilePhotoVersion, Model.Id) : null;
     bool owner = ViewBag.IsOwner as bool? ?? false;
+    bool publicProjection = ViewBag.IsPublicProjection == true;
+    bool privateHistory = owner && !publicProjection;
     bool hideSidebar = ViewContext.HttpContext.Request.Query["print"] == "1";
     // Embeds and print do not acquire a photo projection.
     bool mountTripPhotos = !hideSidebar && !(ViewBag.IsEmbed as bool? ?? false);
@@ -27,7 +29,7 @@
     var visitedPlaces = (int)(ViewBag.VisitedPlaces ?? 0);
     var progressPercent = totalPlaces > 0 ? (int)Math.Round((double)visitedPlaces / totalPlaces * 100) : 0;
     var shareProgressEnabled = ViewBag.ShareProgressEnabled as bool? ?? false;
-    var showProgress = owner || (shareProgressEnabled && visitedPlaces > 0);
+    var showProgress = privateHistory || (shareProgressEnabled && visitedPlaces > 0);
     var mapAttribution = TileProviderAttribution.Resolve(ApplicationSettingsService.GetSettings());
 
     // Get visit events and group by place (only available to owner)
@@ -303,7 +305,7 @@
                     <div class="d-flex justify-content-between align-items-center mb-1">
                         <small class="text-muted">
                             <i class="bi bi-check2-circle" aria-hidden="true"></i>
-                            @if (!owner && !string.IsNullOrEmpty(Model.User?.DisplayName))
+                            @if (!privateHistory && !string.IsNullOrEmpty(Model.User?.DisplayName))
                             {
                                 <span><partial name="_PublicOwnerPhoto" model="@ownerPhoto" />@T["Viewer.VisitedBy", Model.User.DisplayName]</span>
                             }
@@ -312,8 +314,8 @@
                         <div class="d-flex align-items-center gap-2">
                             <button type="button" class="btn btn-outline-secondary py-0 px-1" style="font-size: 0.7rem;"
                                     data-bs-toggle="modal"
-                                    data-bs-target="@(owner ? "#visitHistoryModal" : "#publicProgressModal")"
-                                    title="@(owner ? T["Viewer.DetailedHistory"] : T["Viewer.ViewProgress"])">
+                                    data-bs-target="@(privateHistory ? "#visitHistoryModal" : "#publicProgressModal")"
+                                    title="@(privateHistory ? T["Viewer.DetailedHistory"] : T["Viewer.ViewProgress"])">
                                 <i class="bi bi-bar-chart me-1" aria-hidden="true"></i>@T["Viewer.Details"]
                             </button>
                             <span class="badge @(progressPercent == 100 ? "bg-success" : "bg-primary") badge-sm">@progressPercent%</span>
@@ -342,6 +344,27 @@
         @if (mountTripPhotos)
         {
             <partial name="~/Views/Trip/Partials/_TripPhotos.cshtml" model="Model" />
+            @if (publicProjection)
+            {
+                <section id="public-journal-photos" class="px-2 py-3 border-bottom" data-trip="@Model.Id" hidden
+                         aria-labelledby="public-journal-title">
+                    <h2 class="h6" id="public-journal-title">Journal photos</h2>
+                    <div class="d-flex flex-wrap gap-2" data-journal-images></div>
+                    <dialog class="border rounded shadow bg-body text-body p-3" aria-label="Journal photo">
+                        <img class="d-block img-fluid mb-2" style="max-height:70vh" alt="Journal photo" />
+                        <div class="d-flex gap-2 justify-content-between align-items-center">
+                            <button type="button" class="btn btn-outline-secondary" data-previous>Previous</button>
+                            <span aria-live="polite" data-position></span>
+                            <button type="button" class="btn btn-outline-secondary" data-next>Next</button>
+                            <button type="button" class="btn btn-primary" data-close>Close</button>
+                        </div>
+                    </dialog>
+                </section>
+            }
+            @if (privateHistory)
+            {
+                <partial name="~/Views/Trip/Partials/_JournalSwitches.cshtml" model="Model" />
+            }
         }
 
         <!-- regions accordion -->
@@ -564,8 +587,8 @@
     </section>
 }
 
-@* Visit History Modal - owner only *@
-@if (owner)
+@* The detailed Visit history belongs only to the private owner route. *@
+@if (privateHistory)
 {
     <div class="modal fade" id="visitHistoryModal" tabindex="-1" aria-labelledby="visitHistoryModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -653,6 +676,10 @@
                                                                 <div>
                                                                     <i class="bi bi-calendar3 me-1" aria-hidden="true"></i>@visit.ArrivedAtUtc.ToString("d", T.DisplayCulture)
                                                                     <span class="ms-2"><i class="bi bi-stopwatch me-1" aria-hidden="true"></i>@durationStr</span>
+                                                                    <a class="ms-2" asp-area="User" asp-controller="Visit" asp-action="Edit"
+                                                                       asp-route-id="@visit.Id" asp-route-returnUrl="@($"/User/Trip/View/{Model.Id}?progress=1")">
+                                                                        @T["Shell.Edit"] <span class="visually-hidden">@visit.ArrivedAtUtc.ToString("u")</span>
+                                                                    </a>
                                                                 </div>
                                                             }
                                                         </div>
@@ -674,14 +701,8 @@
                     <div class="d-flex align-items-center gap-3 flex-wrap">
                         @if (Model.IsPublic)
                         {
-                            <div class="form-check form-switch mb-0">
-                                <input class="form-check-input" type="checkbox" role="switch" id="modalShareProgressSwitch"
-                                       data-trip-id="@Model.Id" disabled
-                                       @Html.Raw(shareProgressEnabled ? "checked=\"checked\"" : "")>
-                                <label class="form-check-label" for="modalShareProgressSwitch">
-                                    <i class="bi bi-broadcast me-1" aria-hidden="true"></i>@T["Viewer.ShareProgress"]
-                                </label>
-                            </div>
+                            <button type="button" class="btn btn-outline-primary btn-sm" data-bs-dismiss="modal"
+                                    data-open-journal-switches>Review Visit progress and journal sharing</button>
                             <span id="modalShareStatus" class="badge @(shareProgressEnabled ? "bg-success" : "bg-secondary") small">
                                 @(shareProgressEnabled ? T["Viewer.Public"] : T["Viewer.Private"])
                             </span>
@@ -705,7 +726,7 @@
 }
 
 @* Public Progress Modal - shown to non-owners when ShareProgressEnabled *@
-@if (!owner && shareProgressEnabled && totalPlaces > 0)
+@if (!privateHistory && shareProgressEnabled && totalPlaces > 0)
 {
     <div class="modal fade" id="publicProgressModal" tabindex="-1" aria-labelledby="publicProgressModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -770,6 +791,14 @@
     {
         <script type="module" src="~/js/Trip/photos/gallery.js" asp-append-version="true"></script>
         <script type="module" src="~/js/Trip/photos/publicPlanning.js" asp-append-version="true"></script>
+        @if (publicProjection)
+        {
+            <script type="module" src="~/js/VisitPhotos/public.js" asp-append-version="true"></script>
+        }
+        @if (privateHistory)
+        {
+            <script type="module" src="~/js/VisitPhotos/switches.js" asp-append-version="true"></script>
+        }
     }
     <script type="module" src="~/js/Trip/viewerPrint.js" asp-append-version="true"></script>
     @Html.FrontendViewScripts()

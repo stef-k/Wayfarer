@@ -30,6 +30,7 @@ public static class SharedLayoutFixture
             SELECT EXISTS (SELECT 1 FROM public.trip_metadata_receipts WHERE subject_id = {manifest.UserId}) AS "Value"
             """).SingleAsync();
         if (receipts || await db.Users.AnyAsync(user => user.Id == manifest.UserId)
+            || await db.PlaceVisitEvents.AnyAsync(visit => visit.UserId == manifest.UserId)
             || await db.Trips.AnyAsync(trip => trip.Id == manifest.TripId)
             || await db.ApiTokens.AnyAsync(token => token.UserId == manifest.UserId)
             || await db.UserRoles.AnyAsync(link => link.UserId == manifest.UserId)
@@ -70,6 +71,21 @@ public static class SharedLayoutFixture
         db.Users.Add(user);
         db.UserRoles.Add(new IdentityUserRole<string> { UserId = user.Id, RoleId = role.Id });
         db.Trips.Add(trip);
+        // The Visit journal browser journey traverses real owned Visit History and Edit routes.
+        var monday = new DateTime(2026, 11, 30, 10, 5, 23, DateTimeKind.Utc);
+        foreach (var (start, end) in new[] {
+            (monday, monday.AddMinutes(15)), (monday.Date.AddHours(-1), monday.AddMinutes(21)),
+            (monday.AddDays(4), monday.AddDays(4).AddMinutes(15)) })
+        {
+            db.PlaceVisitEvents.Add(new PlaceVisitEvent
+            {
+                Id = Guid.NewGuid(), UserId = user.Id, Place = place, PlaceId = place.Id,
+                TripIdSnapshot = trip.Id, TripNameSnapshot = trip.Name, RegionNameSnapshot = region.Name,
+                PlaceNameSnapshot = place.Name, PlaceLocationSnapshot = new Point(23.73, 37.98) { SRID = 4326 },
+                ArrivedAtUtc = start, LastSeenAtUtc = end, EndedAtUtc = end
+            });
+        }
+
         // Seed only a hash; the browser's existing replacement branch never touches a human token.
         db.ApiTokens.Add(new ApiToken
         {

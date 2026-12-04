@@ -245,6 +245,7 @@ public class TripViewerController : BaseController
             ViewData["BodyClass"]   = "container-fluid";  // full-width
 
             ViewBag.IsOwner = owner;
+            ViewBag.IsPublicProjection = true;
             ViewBag.IsEmbed = embed;             // not an iframe here
             ViewBag.ShareProgressEnabled = trip.ShareProgressEnabled;
 
@@ -259,9 +260,8 @@ public class TripViewerController : BaseController
             ViewBag.PlaceVisitCounts = new Dictionary<Guid, int>();
             ViewBag.VisitEvents = new List<PlaceVisitEvent>(); // Default empty list
 
-            // Owner always sees their visit data
-            // Non-owner sees visit progress only if ShareProgressEnabled is true
-            var showVisitData = owner || trip.ShareProgressEnabled;
+            // The public URL never upgrades Visit data based on the owner cookie.
+            var showVisitData = trip.ShareProgressEnabled;
 
             if (showVisitData && allPlaceIds.Count > 0)
             {
@@ -278,8 +278,6 @@ public class TripViewerController : BaseController
 
                 ViewBag.VisitedPlaces = placeVisitCounts.Count;
                 ViewBag.PlaceVisitCounts = placeVisitCounts;
-                // Only pass visit events to owner (non-owner doesn't see dates/times)
-                ViewBag.VisitEvents = owner ? visitEvents : new List<PlaceVisitEvent>();
             }
         }
 
