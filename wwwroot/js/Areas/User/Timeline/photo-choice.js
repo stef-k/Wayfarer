@@ -1,6 +1,31 @@
 import { button, element } from '../../../Trip/photos/http.js';
 import { indexedConsent, stopText, timelinePhotoPreview } from './photo-detail.js';
 
+/** Only a Move has a source stop. Format the stops required by the returned action. */
+const confirmationCopy = state => {
+    switch (state.kind) {
+        case 'add': {
+            const target = state.target ? stopText(state.target) : 'the chosen stop';
+            return ['Add photo here', `Add this photo to ${target}? It will be owner only.`];
+        }
+        case 'move':
+            return ['Move photo here',
+                `Move from ${stopText(state.source)} to ${stopText(state.target)}? This retires its previous link and starts owner only.`];
+        case 'dismiss':
+            return ['Dismiss suggestion', 'Dismiss this photo for this stop only?'];
+        case 'undo-dismiss':
+            return ['Restore suggestion', 'Show this suggestion for this stop again?'];
+        case 'remove':
+            return ['Remove attached photo', 'Remove this attachment and dismiss this suggestion? The Immich original is unchanged.'];
+        case 'undo-add':
+            return ['Undo addition', 'Undo this addition? The Immich original is unchanged.'];
+        case 'unshare':
+            return ['Unshare photo', 'Retire the public image link and keep the photo attached privately?'];
+        default:
+            throw new Error('Unrecognized Timeline photo review action.');
+    }
+};
+
 /** Shows the exact saved target and explicit choice without replacing unrelated Location detail. */
 export const reviewTimelinePhoto = async (request, recovery, current, kind, handle,
     location = current.id, version = current.stop.version) => {
@@ -16,20 +41,10 @@ export const reviewTimelinePhoto = async (request, recovery, current, kind, hand
         draft.replaceChildren();
         const cancel = () => { draft.remove(); trigger?.focus(); };
         const save = consent => recovery.send(state.review, consent, { detail: current, draft });
-        const text = {
-            add: `Add this photo to ${state.target ? stopText(state.target) : 'the chosen stop'}? It will be owner only.`,
-            move: `Move from ${stopText(state.source)} to ${stopText(state.target)}? This retires its previous link and starts owner only.`,
-            dismiss: 'Dismiss this photo for this stop only?',
-            'undo-dismiss': 'Show this suggestion for this stop again?',
-            remove: 'Remove this attachment and dismiss this suggestion? The Immich original is unchanged.',
-            'undo-add': 'Undo this addition? The Immich original is unchanged.',
-            unshare: 'Retire the public image link and keep the photo attached privately?'
-        };
         if (state.kind === 'share') indexedConsent(draft, state.facts, save, cancel);
         else {
-            const labels = { add: 'Add photo here', move: 'Move photo here', dismiss: 'Dismiss suggestion',
-                'undo-dismiss': 'Restore suggestion', remove: 'Remove attached photo', 'undo-add': 'Undo addition', unshare: 'Unshare photo' };
-            draft.append(element('p', text[state.kind]), button(labels[state.kind], () => save(false), 'btn btn-primary btn-sm'),
+            const [label, text] = confirmationCopy(state);
+            draft.append(element('p', text), button(label, () => save(false), 'btn btn-primary btn-sm'),
                 ' ', button('Cancel', cancel));
         }
         draft.focus();
