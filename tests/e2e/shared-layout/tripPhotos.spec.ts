@@ -131,3 +131,43 @@ test('styled Trip photos picker preserves order and recovers a lost reply indepe
     await expect(page.locator('#trip-view')).toBeVisible();
     await expect(page.locator('#trip-photos')).toHaveCount(0);
 });
+
+test('denied thumbnails and lightbox reads retire visitor captions and navigation', async ({ context, page }) => {
+    const trip = process.env.WAYFARER_E2E_TRIP_ID!;
+    const photos = [1, 2].map(position => ({
+        position, count: 2, url: `/trip-photos/${trip}/image/${position}`
+    }));
+    const preview = await readFile('tests/Wayfarer.Tests/Fixtures/Imaging/quality.jpeg');
+    await context.route(`**/trip-photos/${trip}/visitor/*`, route => route.fulfill({ json: photos }));
+    await context.route(`**${photos[0].url}`, route => route.fulfill({ status: 404 }));
+    let shared = true;
+    await context.route(`**${photos[1].url}`, route => shared
+        ? route.fulfill({ contentType: 'image/jpeg', body: preview, headers: { 'Cache-Control': 'no-store' } })
+        : route.fulfill({ status: 404 }));
+
+    await page.goto(`/Public/Trips/${trip}`);
+    const gallery = page.locator('#trip-photos');
+    const onlyPhoto = gallery.getByRole('button', { name: 'Photo 1 of 1', exact: true });
+    await onlyPhoto.click();
+    const dialog = gallery.getByRole('dialog');
+    await expect(dialog.getByRole('heading')).toHaveText('Trip photo 1 of 1');
+    await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 64);
+    await expect(dialog.locator('img')).toHaveCSS('object-fit', 'contain');
+    await expect(dialog.getByRole('button', { name: 'Next photo' })).toBeDisabled();
+    const evidence = process.env.WAYFARER_PHOTO_EVIDENCE_DIR;
+    if (evidence) {
+        await page.screenshot({ path: join(evidence, 'visitor-one-photo.png') });
+        await writeFile(join(evidence, 'visitor-one-photo.json'), JSON.stringify({
+            revision: process.env.WAYFARER_PHOTO_EVIDENCE_REVISION,
+            route: new URL(page.url()).pathname, viewport: page.viewportSize(), locale: await page.locator('html').getAttribute('lang'),
+            title: await dialog.getByRole('heading').textContent(), objectFit: await dialog.locator('img').evaluate(node => getComputedStyle(node).objectFit)
+        }));
+    }
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    // A later lightbox read can lose its own approval after the thumbnail has been delivered.
+    shared = false;
+    await onlyPhoto.click();
+    await expect(gallery).toHaveCount(0);
+    await expect(page.locator('#trip-view')).toBeVisible();
+});
