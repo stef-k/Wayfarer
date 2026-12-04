@@ -15,7 +15,12 @@ public sealed class TripPhotoProjection
     }
 
     /// <summary>Revalidates the ordered batch after provider I/O. Visitor failures yield an empty projection.</summary>
-    internal async Task<VisitorPhoto[]> VisitorAsync(Guid trip, Guid? instance, CancellationToken ct, PlanningPhotoScope? scope = null)
+    internal async Task<VisitorPhoto[]> VisitorAsync(Guid trip, Guid? instance, CancellationToken ct, PlanningPhotoScope? scope = null) =>
+        (await AdmitVisitorPhotosAsync(trip, instance, ct, scope))?.Photos ?? [];
+
+    /// <summary>Retains the exact local authority behind the admitted URLs for callers that assemble multiple reads.</summary>
+    private async Task<(PhotoRead Read, VisitorPhoto[] Photos)?> AdmitVisitorPhotosAsync(Guid trip, Guid? instance,
+        CancellationToken ct, PlanningPhotoScope? scope)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(20));
@@ -23,17 +28,18 @@ public sealed class TripPhotoProjection
         {
             var token = budget.Token;
             var read = await authority.ReadAsync(trip, instance, null, token, scope);
-            if (read == null) return [];
+            if (read == null) return null;
             var access = profiles.Access(read.Trip.Owner, read.Profile, read.Policy);
             async Task<bool> Visible(PhotoAttachment photo, CancellationToken abort) =>
                 (await CheckAsync(read, access, photo, true, abort)).Preview != null;
             var shared = read.Gallery.Photos.Where(photo => photo.Shared).ToArray();
             var visible = await PhotoListingChecks.ConfirmAsync(shared, 4, Visible, admission, access, read.Profile.Rules,
                 photo => new(photo.AssetId, photo.Digest), token);
-            if (visible.Length == 0 || !await authority.IsCurrentAsync(read, token)) return [];
-            return visible.Select((photo, index) => new VisitorPhoto($"{read.Route}image/{photo.Id:D}", index + 1, visible.Length)).ToArray();
+            if (visible.Length == 0 || !await authority.IsCurrentAsync(read, token)) return null;
+            return (read, visible.Select((photo, index) => new VisitorPhoto($"{read.Route}image/{photo.Id:D}",
+                index + 1, visible.Length)).ToArray());
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return []; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
     }
 
     /// <summary>Returns current saved owner state. If authority changed mid-read the client refreshes independently.</summary>
@@ -96,12 +102,25 @@ public sealed class TripPhotoProjection
 
     /// <summary>Dedicated live cover slot. No public response substitutes an owner preview.</summary>
     internal async Task<string?> CoverAsync(Guid trip, Guid? region, CancellationToken ct) =>
-        (await VisitorAsync(trip, null, ct, new PlanningPhotoScope(region.HasValue ? "region-cover" : "trip-cover",
-            region ?? trip))).SingleOrDefault()?.Url;
+        (await AdmitCoverAsync(trip, region, ct))?.Url;
+
+    /// <summary>Holds the admitted cover and its local authority until an aggregate is ready to publish.</summary>
+    internal async Task<AdmittedCover?> AdmitCoverAsync(Guid trip, Guid? region, CancellationToken ct)
+    {
+        var scope = new PlanningPhotoScope(region.HasValue ? "region-cover" : "trip-cover", region ?? trip);
+        var result = await AdmitVisitorPhotosAsync(trip, null, ct, scope);
+        return result is { } admitted && admitted.Photos.SingleOrDefault() is { } cover ? new(cover.Url, admitted.Read) : null;
+    }
+
+    /// <summary>Rechecks saved local authority without another provider request.</summary>
+    internal Task<bool> IsCoverCurrentAsync(AdmittedCover cover, CancellationToken ct) => authority.IsCurrentAsync(cover.Read, ct);
 
     /// <summary>Internal admission results in saved order.</summary>
     private sealed record CheckedPhoto(PhotoAttachment Photo, PhotoAssessment Check, bool HasPreview);
 }
+
+/// <summary>Internal admission proof for one exact cover use, never a response model.</summary>
+internal sealed record AdmittedCover(string Url, PhotoRead Read);
 
 /// <summary>Only admitted positions and Wayfarer URLs are serialized to visitors.</summary>
 internal sealed record VisitorPhoto(string Url, int Position, int Count);

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Recheck live covers before sending public Trip details or catalogue results.
+  Number public Place, Region and Area thumbnails from the previews that load
+  and omit the gallery when none do (#493).
+
 - Recheck public photo listings after waiting on Immich. Trip gallery captions
   and navigation follow the previews that load. A changed Visit preview must
   be selected and saved privately before the owner can share it again (#493).
