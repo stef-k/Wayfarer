@@ -10,8 +10,7 @@ export const confirmTimelineDeletion = async (id, deleted) => {
         const execute = await prepareLocationDeletion(id);
         wayfarer.showConfirmationModal({
             title: message('Shell.LocationConfirmDeletion', 'Confirm deletion'),
-            message: locationDeletionText(execute.confirmation) + '\n\n' + message('Timeline.PhotosDelete',
-                'Deleting this record also removes its Timeline photo attachments and retires their links. Immich originals and Trip photos are unchanged.'),
+            message: locationDeletionText(execute.confirmation),
             confirmText: message('Shell.LocationDelete', 'Delete'),
             onCancel: release,
             onConfirm: async () => {

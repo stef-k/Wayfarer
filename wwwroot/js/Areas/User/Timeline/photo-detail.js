@@ -12,6 +12,7 @@ export const timelinePhotoPreview = (host, request, reference, label, ready) => 
             if (!load.isConnected) { URL.revokeObjectURL(url); return; }
             const image = element('img', '', 'img-fluid rounded d-block my-2 timeline-photo-preview');
             image.alt = label;
+            image.width = 320;
             image.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
             image.addEventListener('error', () => URL.revokeObjectURL(url), { once: true });
             image.src = url;

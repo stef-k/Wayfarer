@@ -1,7 +1,7 @@
 import { message, plural } from '../localization/messages.js';
 import { holdLanguageNavigation } from '../localization/languageNavigation.js';
 import { prepareLocationDeletion } from './location-mutation.js';
-import { locationDeletionOutcomeText, locationDeletionText, locationMutationText } from './location-mutation-text.js';
+import { locationDeletionOutcomeText, locationDeletionText, locationMutationText, locationPhotoDeletionText } from './location-mutation-text.js';
 import { locationText } from './location-history-text.js';
 
 const title = () => message('Shell.LocationConfirmDeletion', 'Confirm deletion');
@@ -52,7 +52,7 @@ export const bindLocationBulkDeletion = deleted => {
             title: title(),
             message: plural('Locations.BulkDelete', ids.length,
                 'Delete {0} selected location with its current content? If the reply is lost, inspect history before deliberately trying again.',
-                'Delete {0} selected locations with their current content? If the reply is lost, inspect history before deliberately trying again.'),
+                'Delete {0} selected locations with their current content? If the reply is lost, inspect history before deliberately trying again.') + ' ' + locationPhotoDeletionText(),
             confirmText: confirmText(),
             onConfirm: () => deleteSelectedLocations(ids, deleted)
         });

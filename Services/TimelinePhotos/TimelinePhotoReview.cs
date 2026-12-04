@@ -25,7 +25,7 @@ internal sealed class TimelinePhotoReviewer(TimelinePhotoStore store, TimelinePh
             ? await CandidateAsync(owner, stop, request, ct) : await ExistingAsync(owner, stop, request, ct);
         return review == null ? null : new
         {
-            review.Kind, review.Source, review.Label, review.Facts,
+            review.Kind, Target = review.Stop, review.Source, review.Label, review.Facts,
             review = tokens.Write("review", review)
         };
     }

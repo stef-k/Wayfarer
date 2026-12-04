@@ -106,7 +106,7 @@ public sealed partial class TripPhotoPostgresTests
         var midnight = new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero);
         var a = await StopAsync(db, scenario.Trip.UserId, midnight.AddMinutes(-6));
         var b = await StopAsync(db, scenario.Trip.UserId, midnight.AddMinutes(-3), 25.1601);
-        var photo = AddIndexed(scenario.Provider, midnight.AddMinutes(2));
+        var photo = AddIndexed(scenario.Provider, midnight.AddMinutes(9));
         scenario.Provider.TimelinePages = 5;
         await scenario.ConnectAsync("original-key");
         const string day = TimelineOwner + "/day?dateType=day&year=2026&month=10&day=29&timeBasis=viewer&viewerZone=Etc%2FUTC";
@@ -152,6 +152,7 @@ public sealed partial class TripPhotoPostgresTests
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("busy", (await ReadAsync<TimelinePhotoBatch>(scenario.OwnerClient, day)).State);
             await MatchingAsync(scenario.OwnerClient, false);
         }
         finally { release.TrySetResult(); }

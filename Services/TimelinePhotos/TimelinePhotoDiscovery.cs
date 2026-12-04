@@ -91,9 +91,10 @@ internal sealed class TimelinePhotoDiscovery(ApplicationDbContext db, IDbContext
         var (scan, requests) = found != null && cursor == null || start.State == "exhausted"
             ? (start, 0) : await StepAsync(initial, stops, start, clock, ct);
 
-        if (!await authority.IsCurrentAsync(initial, ct) || Binding(initial, scope, await store.DayAsync(owner, scope, ct)) != key)
-            return Empty("stale", clock);
         var suggestions = await ProjectAsync(initial, stops, scan.Assets, ct);
+        if (Binding(initial, scope, await store.DayAsync(owner, scope, ct)) != key ||
+            !await authority.IsCurrentAsync(initial, ct))
+            return Empty("stale", clock);
         scans.Days.Set(key, scan, new MemoryCacheEntryOptions().SetSlidingExpiration(TimeSpan.FromMinutes(15))
             .SetSize(256L + scan.Assets.Length * 1400L));
         var state = scan.State == "exhausted" && suggestions.Length == 0 ? "empty" : scan.State;
@@ -121,9 +122,9 @@ internal sealed class TimelinePhotoDiscovery(ApplicationDbContext db, IDbContext
                 pages.Token.ThrowIfCancellationRequested();
                 requests++;
                 var page = await provider.TimelinePageAsync(initial.Access!, after, before, next, pages.Token);
-                foreach (var asset in page.Matches)
-                    if (asset.Facts is { } facts && stops.Any(stop => initial.Distance(stop, facts) != null))
-                        assets.TryAdd(asset.Id, asset);
+                var matches = page.Matches.Where(asset => asset.Facts is { } facts &&
+                    MatchingStops(initial, stops, facts, pages.Token).Any()).ToArray();
+                foreach (var asset in matches) assets.TryAdd(asset.Id, asset);
                 seen += page.Checked;
                 next = page.Next;
                 if (next == null) { state = "exhausted"; break; }
@@ -150,21 +151,42 @@ internal sealed class TimelinePhotoDiscovery(ApplicationDbContext db, IDbContext
             SELECT asset AS "Asset", location AS "Location" FROM public.timeline_photo_dismissals
             WHERE location = ANY({locations}) AND connection = {connection} AND asset = ANY({ids})
             """).ToListAsync(ct)).ToHashSet();
-        return assets.Select(asset => Suggest(initial, stops, asset, placements, pairs)).ToArray();
+        return assets.Select(asset => Suggest(initial, stops, asset, placements, pairs, ct)).ToArray();
     }
 
     /// <summary>Every qualifying stop is selectable separately and reported in chronological order.</summary>
     private TimelinePhotoSuggestion Suggest(TimelinePhotoAuthority initial, List<TimelinePhotoStop> stops, ImmichAsset asset,
-        Dictionary<Guid, int> placements, HashSet<ScanDismissal> pairs)
+        Dictionary<Guid, int> placements, HashSet<ScanDismissal> pairs, CancellationToken ct)
     {
         int? at = placements.TryGetValue(asset.Id, out var location) ? location : null;
         var facts = asset.Facts!;
-        var matches = stops.Select(stop => (Stop: stop, Metres: initial.Distance(stop, facts)))
-            .Where(item => item.Metres.HasValue).Select(item => new TimelinePhotoMatch(item.Stop.Id, item.Stop.Version,
-                item.Stop.Instant, item.Stop.Zone, item.Metres.GetValueOrDefault(), pairs.Contains(new(asset.Id, item.Stop.Id)),
-                at == item.Stop.Id)).ToArray();
+        var matches = MatchingStops(initial, stops, facts, ct)
+            .Select(item => new TimelinePhotoMatch(item.Stop.Id, item.Stop.Version, item.Stop.Instant, item.Stop.Zone,
+                item.Metres, pairs.Contains(new(asset.Id, item.Stop.Id)), at == item.Stop.Id)).ToArray();
         return new(tokens.Write("handle", initial.Handle(asset.Id) with { Facts = facts, Settings = initial.Settings.Revision }),
             asset.Name, facts, at, matches);
+    }
+
+    /// <summary>Only records in the inclusive UTC interval need a distance check, even on densely recorded days.</summary>
+    private static IEnumerable<(TimelinePhotoStop Stop, double Metres)> MatchingStops(TimelinePhotoAuthority initial,
+        List<TimelinePhotoStop> stops, TimelinePhotoFacts facts, CancellationToken ct)
+    {
+        var before = facts.Instant.AddMinutes(-initial.Settings.Minutes);
+        var after = facts.Instant.AddMinutes(initial.Settings.Minutes);
+        var low = 0;
+        var high = stops.Count;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (stops[middle].Instant < before) low = middle + 1;
+            else high = middle;
+        }
+        for (var index = low; index < stops.Count && stops[index].Instant <= after; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var stop = stops[index];
+            if (initial.Distance(stop, facts) is double metres) yield return (stop, metres);
+        }
     }
 
     /// <summary>Hashes the complete stop snapshot without placing coordinates or time evidence in cursor URLs.</summary>

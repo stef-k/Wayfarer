@@ -99,7 +99,7 @@ internal sealed class TimelinePhotoOwner(TimelinePhotoStore store, TripPhotoStor
         var use = await store.PlacementAsync(owner, key.Connection, key.Asset, ct);
         if (use.Location is not int id) return new { State = "not-attached" };
         var location = await store.StopAsync(owner, id, false, ct);
-        return location == null ? null : new { State = "attached", Location = location,
+        return location == null ? null : new { State = "attached", Location = location, use.Revision,
             Handle = tokens.Write("existing", new TimelinePhotoExisting(key, id, location.Lifetime, location.Version, use.Revision)) };
     }
 }

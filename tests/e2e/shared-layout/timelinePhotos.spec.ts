@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
-const day = '/User/Timeline/Chronological?dateType=day&year=2026&month=10&day=29&timeBasis=viewer&viewerZone=Europe%2FAthens';
+const day = '/User/Timeline/Chronological?viewType=day&year=2026&month=10&day=29&timeBasis=viewer&viewerZone=Europe%2FAthens';
 
 /** Seeds real PostgreSQL Locations through the styled Create form and returns their saved identities. */
 async function createStop(page: Page, longitude: string, time: string) {
@@ -58,7 +58,7 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
     await context.route(prefix + 'review', route => {
         const input = route.request().postDataJSON();
         return route.fulfill({ json: { review: input.kind === 'share' ? 'share-reviewed' : `add-${input.location}`,
-            kind: input.kind === 'share' ? 'share' : 'add', label: 'Coast.jpg', facts } });
+            kind: input.kind === 'share' ? 'share' : 'add', label: 'Coast.jpg', target: stop(input.location), facts } });
     });
     await context.route(prefix + 'prepare', route => route.fulfill({ json: { proof: 'exact-attempt' } }));
     await context.route(prefix + 'save', route => {
@@ -71,9 +71,9 @@ test('private Timeline photos styled placement and indexed consent', async ({ co
             placement = b;
         }
         return route.fulfill({ json: { operation: input.operation, state: 'applied', location: placement,
-            asset: 'asset-history', kind: shared ? 'share' : 'add' } });
+            asset: 'asset-history', savedUse: 'saved-use', kind: shared ? 'share' : 'add' } });
     });
-    await context.route(prefix + 'placement', route => route.fulfill({ json: { state: 'attached', location: stop(b), handle: 'saved' } }));
+    await context.route(prefix + 'placement', route => route.fulfill({ json: { state: 'attached', location: stop(b), handle: 'saved', revision: 'saved-use' } }));
 
     await page.goto(day);
     await page.getByLabel('Match Immich photos').check();

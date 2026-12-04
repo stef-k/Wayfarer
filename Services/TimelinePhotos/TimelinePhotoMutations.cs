@@ -11,7 +11,7 @@ internal sealed record TimelinePhotoEdit(Guid Operation, string Review, bool Con
 internal sealed record TimelinePhotoAttempt(string Owner, Guid Operation, string Correlation,
     DateTimeOffset Expires, DateTimeOffset RetainUntil);
 internal sealed record TimelinePhotoOutcome(Guid Operation, string State, string Reason,
-    int Location, string? Asset, string Kind);
+    int Location, string? Asset, string Kind, Guid? SavedUse);
 
 /// <summary>Commits exactly one reviewed action and receipt. Recovery never dispatches or writes.</summary>
 internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePhotoStore store, TripPhotoStore photos,
@@ -82,42 +82,42 @@ internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePh
             SELECT EXISTS (SELECT FROM public.timeline_photo_receipts
             WHERE owner = {attempt.Owner} AND operation = {attempt.Operation}) AS "Value"
             """).SingleAsync(ct)) return null;
-        var reason = now >= attempt.Expires || now >= review.Expires ? "attempt-expired"
-            : !providerAccepted ? "photo-unavailable" : await ApplyAsync(review, ct);
+        var current = await authority.ReadAsync(review.Owner, ct);
+        using var lease = await outbound.EnterAsync(ct);
+        var (reason, savedUse) = now >= attempt.Expires || now >= review.Expires ? ("attempt-expired", (Guid?)null)
+            : !providerAccepted ? ("photo-unavailable", null) : await ApplyAsync(review, current, lease.Policy.Revision, ct);
         var result = new TimelinePhotoOutcome(attempt.Operation, reason == "saved" ? "applied" : "refused",
             reason, review.Stop.Id, tokens.Write("asset", new TimelinePhotoAssetKey(review.Owner,
-                review.Use.Connection, review.Use.Asset)), review.Kind);
+                review.Use.Connection, review.Use.Asset)), review.Kind, savedUse);
         await RecordAsync(attempt, result, ct);
         await tx.CommitAsync(ct);
         return result;
     }
 
     /// <summary>Acquires both records in ordered ID order before touching the one asset placement.</summary>
-    private async Task<string> ApplyAsync(TimelinePhotoReview review, CancellationToken ct)
+    private async Task<(string Reason, Guid? Revision)> ApplyAsync(TimelinePhotoReview review,
+        TimelinePhotoAuthority current, long policy, CancellationToken ct)
     {
         var neighbours = review.Source == null ? new[] { review.Stop } : new[] { review.Stop, review.Source };
         foreach (var expected in neighbours.OrderBy(stop => stop.Id))
-            if (await store.StopAsync(review.Owner, expected.Id, true, ct) != expected) return "location-changed";
+            if (await store.StopAsync(review.Owner, expected.Id, true, ct) != expected) return ("location-changed", null);
         var use = review.Use;
         if (await store.PlacementAsync(review.Owner, use.Connection, use.Asset, ct) != use ||
             await store.DismissalAsync(review.Stop.Id, use.Connection, use.Asset, ct) != review.Dismissal)
-            return "placement-changed";
-        var current = await authority.ReadAsync(review.Owner, ct);
-        using var lease = await outbound.EnterAsync(ct);
-        if (review.Media is { } media && (!current.Admits(media) || lease.Policy.Revision != media.Policy ||
-            !TimelinePhotoReviewer.Matches(current, review.Stop, media))) return "photo-changed";
-        await SaveChoiceAsync(review, ct);
-        return "saved";
+            return ("placement-changed", null);
+        if (review.Media is { } media && (!current.Admits(media) || policy != media.Policy ||
+            !TimelinePhotoReviewer.Matches(current, review.Stop, media))) return ("photo-changed", null);
+        return ("saved", await SaveChoiceAsync(review, ct));
     }
 
     /// <summary>Unshare, remove, correction and move never preserve a previous public URL.</summary>
-    private async Task SaveChoiceAsync(TimelinePhotoReview review, CancellationToken ct)
+    private async Task<Guid?> SaveChoiceAsync(TimelinePhotoReview review, CancellationToken ct)
     {
         var use = review.Use with { Revision = Guid.NewGuid(), PublicId = null, Verification = null };
         if (review.Kind is "dismiss" or "undo-dismiss")
         {
             await store.DismissAsync(review.Stop.Id, use.Connection, use.Asset, review.Kind == "dismiss", ct);
-            return;
+            return null;
         }
         if (review.Kind == "remove")
             await store.DismissAsync(review.Stop.Id, use.Connection, use.Asset, true, ct);
@@ -134,6 +134,7 @@ internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePh
         if (review.Kind is "add" or "move" && review.Dismissal != null)
             await store.DismissAsync(review.Stop.Id, use.Connection, use.Asset, false, ct);
         await store.SaveAsync(review.Owner, next, ct);
+        return next.Revision;
     }
 
     /// <summary>Persists terminal evidence and prunes expired evidence only on writes.</summary>

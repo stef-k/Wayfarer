@@ -1,7 +1,8 @@
 import { button, element } from '../../../Trip/photos/http.js';
 import { createTimelinePhotoRecovery } from './photo-recovery.js';
 import { createTimelinePhotoDay } from './photo-day.js';
-import { addedTimelinePhotos, indexedConsent, stopText, suggestedTimelinePhotos, timelinePhotoPreview } from './photo-detail.js';
+import { addedTimelinePhotos, suggestedTimelinePhotos } from './photo-detail.js';
+import { manualTimelinePhotos, reviewTimelinePhoto } from './photo-choice.js';
 
 /** Shared private Web owner for the calendar map, Records and all-history map. */
 export const createTimelinePhotos = (dayHost, noticeHost) => {
@@ -45,66 +46,13 @@ export const createTimelinePhotos = (dayHost, noticeHost) => {
     });
     recovery.check();
 
+    const review = (...args) => reviewTimelinePhoto(request, recovery, ...args);
     const redrawSuggestions = () => {
         if (!detail?.suggested?.isConnected) return;
         if (!day.photos.length) { detail.suggested.replaceChildren(); return; }
         suggestedTimelinePhotos(detail.suggested, day.photos, detail.id, request, (kind, handle, stop) =>
             review(detail, kind, handle, stop.location, stop.version));
     };
-    const review = async (current, kind, handle, location = current.id, version = current.stop.version) => {
-        const draft = element('div', '', 'border rounded p-2 my-2');
-        current.draft = draft;
-        current.editor.replaceChildren(draft);
-        draft.append(element('p', 'Checking photo and record…', 'small'));
-        try {
-            const state = await (await request('review', { body: JSON.stringify({ location, version, kind, handle }) })).json();
-            if (!draft.isConnected) return;
-            draft.replaceChildren();
-            const cancel = () => draft.remove();
-            const save = consent => recovery.send(state.review, consent, { detail: current, draft });
-            const text = {
-                add: 'Add this photo to the chosen stop? It will be owner only.',
-                move: `Move from ${state.source ? stopText(state.source) : 'the previous stop'}? This retires its previous link and starts owner only.`,
-                dismiss: 'Dismiss this photo for this stop only?',
-                'undo-dismiss': 'Show this suggestion for this stop again?',
-                remove: 'Remove this attachment and dismiss this suggestion? The Immich original is unchanged.',
-                'undo-add': 'Undo this addition? The Immich original is unchanged.',
-                unshare: 'Retire the public image link and keep the photo attached privately?'
-            };
-            if (state.kind === 'share') indexedConsent(draft, state.facts, save, cancel);
-            else {
-                const labels = { add: 'Add photo here', move: 'Move photo here', dismiss: 'Dismiss suggestion',
-                    'undo-dismiss': 'Restore suggestion', remove: 'Remove attached photo', 'undo-add': 'Undo addition', unshare: 'Unshare photo' };
-                draft.append(element('p', text[state.kind]), button(labels[state.kind], () => save(false), 'btn btn-primary btn-sm'),
-                    ' ', button('Cancel', cancel));
-            }
-        } catch {
-            if (draft.isConnected) draft.replaceChildren(element('p',
-                'The photo or record could not be verified. For sharing, check the exact indexed GPS, time and time zone in Immich. Reopen or keep the photo private.'));
-        }
-    };
-
-    const manual = async (current, container, page) => {
-        container.replaceChildren(element('p', 'Loading owned Immich photos…'));
-        try {
-            const data = await (await request(`catalog?page=${page}`)).json();
-            if (!container.isConnected) return;
-            container.replaceChildren(element('h5', 'Owned Immich photos'));
-            for (const photo of data.items) {
-                const row = element('div', '', 'mb-2');
-                row.append(element('strong', photo.label), ' ');
-                timelinePhotoPreview(row, request, photo.handle, photo.label, selection => {
-                    if (selection) row.append(button('Review placement', () => review(current, 'choose', selection)));
-                });
-                container.append(row);
-            }
-            if (!data.items.length) container.append(element('p', 'No photos on this page.'));
-            if (page > 1) container.append(button('Previous photos', () => manual(current, container, page - 1)), ' ');
-            if (data.more) container.append(button('Next photos', () => manual(current, container, page + 1)), ' ');
-            container.append(button('Close picker', () => container.replaceChildren()));
-        } catch { container.replaceChildren(element('p', 'Immich photos unavailable. Try opening the picker again.')); }
-    };
-
     const open = async (host, id, outcome) => {
         const current = { host, id };
         detail = current;
@@ -118,20 +66,24 @@ export const createTimelinePhotos = (dayHost, noticeHost) => {
             current.status.setAttribute('role', 'status');
             current.suggested = element('div');
             const picker = element('div', '', 'my-2');
-            if (result.connected) host.append(button('Add Immich photo', () => manual(current, picker, 1)));
-            if (!dayHost && result.stop.recordedDate) {
-                const [year, month, day] = result.stop.recordedDate.split('-');
+            if (result.connected) host.append(button('Add Immich photo', () =>
+                manualTimelinePhotos(request, selection => review(current, 'choose', selection), picker, 1)));
+            if (!dayHost) {
+                const [year, month, day] = (result.stop.recordedDate || result.stop.instant.slice(0, 10)).split('-');
                 const link = element('a', 'Open day', 'btn btn-link btn-sm');
-                link.href = '/User/Timeline/Chronological?' + new URLSearchParams({ dateType: 'day', year, month, day, timeBasis: 'capture' });
+                link.href = '/User/Timeline/Chronological?' + new URLSearchParams({ viewType: 'day', year, month, day,
+                    timeBasis: result.stop.recordedDate ? 'capture' : 'viewer', viewerZone: 'Etc/UTC' });
                 host.append(link);
             }
             host.append(picker, current.suggested);
             addedTimelinePhotos(host, result.added, request, (kind, handle) => review(current, kind, handle));
-            if (outcome?.state === 'applied' && outcome.kind === 'add' && outcome.location === id) {
+            if (outcome?.state === 'applied' && outcome.kind === 'add') {
                 // Receipt asset identity is historical. Find the exact current use before offering Undo add.
                 const placement = await (await request('placement', { reference: outcome.asset })).json();
-                if (detail === current && placement.location?.id === id && placement.handle)
-                    host.append(button('Undo add', () => review(current, 'undo-add', placement.handle)));
+                if (detail === current && placement.location?.id === outcome.location && placement.handle &&
+                    placement.revision === outcome.savedUse)
+                    host.append(button('Undo add', () => review(current, 'undo-add', placement.handle,
+                        placement.location.id, placement.location.version)));
             }
             host.append(current.editor, current.status);
             redrawSuggestions();
