@@ -67,6 +67,13 @@ conditional response. Outages and moved images may temporarily hide a photo.
 A changed representation under the same ID requires explicit reselection and
 starts owner-only with a new link. The Trip itself remains available.
 
+Public Trip, planning, Timeline and Visit listings refresh each admitted
+representation and its provider metadata after checking a batch of candidates.
+Only completed checks enter the final Wayfarer privacy and authority check.
+Immich reads are independent, so each image request checks eligibility again.
+The public Trip gallery builds its labels and navigation from loaded previews.
+If every image is withheld, the gallery disappears.
+
 The owner gallery accepts up to 30 photos. A protected edit compares the Trip
 lifetime and gallery revision and has an exact-request receipt. A write permit
 expires after 15 minutes. A retained outcome can be checked for seven days. The

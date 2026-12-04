@@ -21,6 +21,7 @@ public sealed partial class TripPhotoPostgresTests
     [InlineData(null)]
     [InlineData("sharing")]
     [InlineData("delay")]
+    [InlineData("folder")]
     public async Task JournalListingKeepsOnlyCompletedAndStillEligiblePhotos(string? withdrawal)
     {
         await using var scenario = await StartAsync(new TimelineFixtureClock(PhotoTime.AddHours(1)));
@@ -46,8 +47,8 @@ public sealed partial class TripPhotoPostgresTests
         {
             var read = Interlocked.Increment(ref reads);
             if (read == 1) return Task.CompletedTask;
-            // Withdraw delay after the last slow preview is in flight so early eligibility cannot end the loop.
-            if (read == (withdrawal == "delay" ? 5 : 2)) waiting.TrySetResult();
+            // Withdraw late enough to exercise observations made before a later provider wait.
+            if (read == (withdrawal is "delay" or "folder" ? 5 : 2)) waiting.TrySetResult();
             return Task.Delay(TimeSpan.FromSeconds(5.35)); // Exceeds the listing budget in aggregate, not the per-request budget.
         };
         var clock = Stopwatch.StartNew();
@@ -58,6 +59,9 @@ public sealed partial class TripPhotoPostgresTests
             await waiting.Task.WaitAsync(TimeSpan.FromSeconds(19));
             if (withdrawal == "sharing") await ChangeSwitchesAsync(scenario, false, false);
             if (withdrawal == "delay") await DelayAsync(db, scenario.Trip.UserId, "1w");
+            if (withdrawal == "folder")
+                foreach (var asset in scenario.Provider.Assets.Keys)
+                    scenario.Provider.Assets[asset] = scenario.Provider.Assets[asset] with { Path = "/library/photos/private/withheld.jpg" };
             retained = await listing;
         }
         finally { scenario.Provider.PausePreview = null; }
