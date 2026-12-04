@@ -67,6 +67,10 @@ export const locationMutationText = (result, fallback) => {
     return fallback;
 };
 
+/** Shared deletion consequence for both single and bulk Web Location removal. */
+export const locationPhotoDeletionText = () => message('Shell.LocationDeletePhotos',
+    'Deleting records also removes any Timeline photo attachments and retires their links. Immich originals and Trip photos are unchanged.');
+
 /** Format application copy independently of the diagnostic facts the user is asked to inspect. */
 export const locationDeletionText = ({ id, prior, historicalUnknown, previousRecord, record, unavailableFields }) => {
     const earlier = !prior ? '' : historicalUnknown
@@ -79,7 +83,7 @@ export const locationDeletionText = ({ id, prior, historicalUnknown, previousRec
     const current = message('Shell.LocationDeletionInspect',
         'Delete the observed location #{0}? This cannot be undone. Stored detail: {1}. Unavailable facts: {2}.',
         id, JSON.stringify(record), JSON.stringify(unavailableFields));
-    return earlier ? earlier + ' ' + current : current;
+    return [earlier, current, locationPhotoDeletionText()].filter(Boolean).join(' ');
 };
 
 

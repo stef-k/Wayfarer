@@ -89,6 +89,32 @@ time is not calculated. **Refresh / Retry** and **Cancel calculation** retain sc
 camera, selected identity and independent drafts. Refresh never recaptures the area.
 Public, Group, embedded and all-history views keep their existing meanings.
 
+### Add photos to recorded locations
+
+When your installation has enabled Immich and your account is connected, open a
+saved record on the map or in **Records**. Use **Add Immich photo** to browse
+owned photos, including photos without GPS. Or go to a **Day**, turn on
+**Match Immich photos** and save the distance and time limits. Review the
+suggested image and choose a stop using the displayed times and distances.
+**Continue search** covers additional provider pages when the first pass is partial.
+
+New attachments are private. Moving a photo retires the previous link and starts
+it private at the new stop. Dismissal applies to just that photo and stop. If you
+see **Save unconfirmed**, check the original save. Its historical outcome and
+the photo's current placement can differ.
+
+For public sharing, review the exact Immich-indexed point, time and time zone.
+The indexed time may come from file dates. Confirm only if you know where and
+when the photo was taken and both values match. If you're unsure, choose
+**Keep private**. The saved sharing choice and last-checked visitor visibility
+are separate. Hidden Areas and the public delay apply independently to the
+record and the photo.
+
+A saved pin or event-time correction keeps the photo attached but makes it
+private and retires the old link. Notes-only edits preserve the link. Deleting a
+record removes its Timeline photo attachments and retires their links without
+changing your Immich originals or Trip photos.
+
 ### Search and filter locations
 
 Open **Search** in the Locations table. Combine a date range with activity,

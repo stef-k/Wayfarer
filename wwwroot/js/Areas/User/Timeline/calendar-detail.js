@@ -36,7 +36,7 @@ export const clockText = time => {
     return `${local}${fraction ? decimal + fraction : ''} · ${time.zoneId} · UTC${sign}${hours}:${minutes}${seconds}`;
 };
 /** Selected detail is independently authorized and never sourced from marker/page mutation evidence. */
-export const createCalendarDetail = (owner, mapView) => {
+export const createCalendarDetail = (owner, mapView, photos) => {
     let currentRecord = null, request = null;
     const modal = document.getElementById('locationModal');
     const content = document.getElementById('modalContent');
@@ -86,8 +86,10 @@ export const createCalendarDetail = (owner, mapView) => {
                 <div class="row">${renderLocationAddress(location)}</div>
                 ${location.coordinates ? generateWikipediaLinkHtml(location, { query: record.place || record.fullAddress }) : ''}
                 <strong>${notesLabel()}</strong><div class="border p-2 text-break">${notesHtmlForDisplay(record.notesHtml) || html('NoNotes', 'No notes available')}</div>
+                <section class="mt-3" aria-label="Timeline photos" data-timeline-photos></section>
                 <div class="d-flex gap-3 mt-2"><a id="editTimelineRecord" href="${locationEditUrl(id)}">${html('EditLocation', 'Edit location')}</a>
                 <button id="deleteTimelineRecord" class="btn btn-link text-danger">${html('DeleteLocation', 'Delete location')}</button></div>`;
+            photos?.open(content.querySelector('[data-timeline-photos]'), id);
             content.querySelector('#editTimelineRecord').addEventListener('click', () => owner.retain());
             content.querySelector('#locateRecord')?.addEventListener('click', () => mapView.locate(record));
             content.querySelector('#deleteTimelineRecord').addEventListener('click', () => confirmTimelineDeletion(id, () => {

@@ -4,8 +4,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wayfarer.Areas.Api.Controllers;
 using Wayfarer.Areas.User.Controllers;
@@ -25,33 +23,37 @@ public sealed class LocationKeyMigrationPostgresTests(PostgresMigrationTestFixtu
     [PostgresFact]
     public async Task NullOnlyUpgradePreservesEveryOtherValueAndRetriesAfterRollback()
     {
+        const string predecessor = "20261108172801_SharedLocationOriginalClocks";
+        const string assignment = "20261108172840_AssignStoredLocationKeys";
         await using var db = fixture.CreateContext();
         // Fixture initialization has already exercised an empty installation through the complete migration chain.
         Assert.Empty(await db.Database.GetPendingMigrationsAsync()); Assert.False(db.Database.HasPendingModelChanges());
         Assert.Empty(await db.Locations.ToListAsync());
-        await db.GetService<IMigrator>().MigrateAsync("20261108172801_SharedLocationOriginalClocks");
+        await db.Database.MigrateAsync(predecessor);
         var owner = await fixture.CreateUserAsync();
         var rows = new[] { Row(owner.Id, null), Row(owner.Id, null), Row(owner.Id, Guid.Empty), Row(owner.Id, Guid.NewGuid()) };
         db.Locations.AddRange(rows); await db.SaveChangesAsync();
         var before = await ContentAsync(db);
         await using (var failing = fixture.CreateContext(new FailAfterAssignment()))
-            await Assert.ThrowsAsync<InvalidOperationException>(() => failing.Database.MigrateAsync());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => failing.Database.MigrateAsync(assignment));
         Assert.Equal(before, await ContentAsync(db));
         Assert.Equal(2, await db.Locations.CountAsync(row => row.IdempotencyKey == null));
-        Assert.Contains("20261108172840_AssignStoredLocationKeys", await db.Database.GetPendingMigrationsAsync());
-        await db.Database.MigrateAsync();
+        Assert.Contains(assignment, await db.Database.GetPendingMigrationsAsync());
+        // Compare every other column across the assignment itself, before later schema changes.
+        await db.Database.MigrateAsync(assignment);
         db.ChangeTracker.Clear();
-        var assigned = await db.Locations.AsNoTracking().OrderBy(row => row.Id).ToArrayAsync();
-        var keys = assigned.Select(row => row.IdempotencyKey).ToArray();
+        var keys = await KeysAsync(db);
         Assert.All(keys, key => Assert.NotNull(key)); Assert.Equal(4, keys.Distinct().Count());
         Assert.Equal(Guid.Empty, keys[2]); Assert.Equal(rows[3].IdempotencyKey, keys[3]);
         Assert.Equal(before, await ContentAsync(db));
-        await db.Database.MigrateAsync();
+        await db.Database.MigrateAsync(assignment);
         Assert.Equal(keys, await KeysAsync(db));
         // Down removes only migration history; it must never erase identities already published to clients.
-        await db.GetService<IMigrator>().MigrateAsync("20261108172801_SharedLocationOriginalClocks");
+        await db.Database.MigrateAsync(predecessor);
         Assert.Equal(keys, await KeysAsync(db));
-        await db.Database.MigrateAsync(); Assert.Equal(keys, await KeysAsync(db));
+        Assert.Equal(before, await ContentAsync(db));
+        await db.Database.MigrateAsync();
+        Assert.Equal(keys, await KeysAsync(db));
 
         var controller = new LocationExportController(db) { ControllerContext = new() { HttpContext = new DefaultHttpContext {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, owner.Id)], "test")) } } };

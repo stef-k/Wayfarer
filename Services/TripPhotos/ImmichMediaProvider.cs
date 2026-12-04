@@ -3,11 +3,12 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
 using Wayfarer.Util;
+using Wayfarer.Services.TimelinePhotos;
 
 namespace Wayfarer.Services.TripPhotos;
 
 /// <summary>Private metadata retained only for current ownership and publication evaluation.</summary>
-internal sealed record ImmichAsset(Guid Id, string? Path, string Name);
+internal sealed record ImmichAsset(Guid Id, string? Path, string Name, TimelinePhotoFacts? Facts = null);
 
 /// <summary>Rendered derivative and digest of the exact fixed provider representation it came from.</summary>
 internal sealed record ImmichPreview(string Digest, byte[] Bytes);
@@ -76,7 +77,8 @@ internal sealed partial class ImmichMediaProvider(ImmichTransport transport) : I
             Property(item, "isTrashed").ValueKind != JsonValueKind.False ||
             Property(item, "isOffline").ValueKind != JsonValueKind.False)
             return null;
-        return new(id, Text(item, "originalPath"), Name(item, "originalFileName", "Photo"));
+        return new(id, Text(item, "originalPath"), Name(item, "originalFileName", "Photo"),
+            TimelinePhotoFacts.Read(Property(item, "exifInfo"), Text(item, "fileCreatedAt")));
     }
 
     /// <summary>Requires current full metadata for every selected or attached image.</summary>

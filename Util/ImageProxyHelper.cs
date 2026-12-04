@@ -61,7 +61,10 @@ public static class ImageProxyHelper
     {
         // Route literals match case-insensitively in MVC, so the exclusion must do the same.
         var segments = Uri.UnescapeDataString(uri.AbsolutePath).ToLowerInvariant().Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return segments is ["trip-photos", var trip, "image" or "owner-image", var photo] &&
+        return segments is ["timeline-photos", "owner", "preview"] ||
+            segments is ["timeline-photos", "visitor", var location, "image", var publication] &&
+                int.TryParse(location, out _) && Guid.TryParse(publication, out _) ||
+            segments is ["trip-photos", var trip, "image" or "owner-image", var photo] &&
                 Guid.TryParse(trip, out _) && Guid.TryParse(photo, out _) ||
             segments is ["trip-photos", var parent, "planning", _, var target, "image" or "owner-image", var use] &&
                 Guid.TryParse(parent, out _) && Guid.TryParse(target, out _) && Guid.TryParse(use, out _);

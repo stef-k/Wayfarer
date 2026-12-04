@@ -21,6 +21,22 @@ public sealed class TripPhotoOptions
     /// <summary>Initial radius in metres when the owner has no preference.</summary>
     public int NearbyDefaultMetres { get; set; } = 500;
 
+    /// <summary>Installation bounds for Timeline matching, independent of planning Nearby.</summary>
+    public int TimelineMinimumMetres { get; set; } = 50;
+    /// <summary>Largest selectable Timeline matching radius.</summary>
+    public int TimelineMaximumMetres { get; set; } = 5000;
+    /// <summary>Smallest selectable Timeline elapsed time in minutes.</summary>
+    public int TimelineMinimumMinutes { get; set; } = 1;
+    /// <summary>Largest selectable Timeline elapsed time in minutes.</summary>
+    public int TimelineMaximumMinutes { get; set; } = 120;
+
+    /// <summary>Clamps installation settings to the supported absolute match envelope.</summary>
+    internal TimelinePhotos.TimelinePhotoLimits TimelineSettings => new(
+        Math.Clamp(TimelineMinimumMetres, 50, 5000),
+        Math.Clamp(TimelineMaximumMetres, Math.Clamp(TimelineMinimumMetres, 50, 5000), 5000),
+        Math.Clamp(TimelineMinimumMinutes, 1, 120),
+        Math.Clamp(TimelineMaximumMinutes, Math.Clamp(TimelineMinimumMinutes, 1, 120), 120));
+
     /// <summary>Normalizes configuration inside the supported absolute range.</summary>
     internal NearbyLimits NearbySettings
     {

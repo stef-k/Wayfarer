@@ -798,4 +798,5 @@
   <data name="Shell.LocationDeletionRecover" xml:space="preserve">
     <value>Deletion could not be confirmed. The earlier action may still finish. Open the location details and choose Delete to review the retained attempt.</value>
   </data>
+  <data name="Shell.LocationDeletePhotos" xml:space="preserve"><value>Deleting this record also removes its Timeline photo attachments and retires their links. Immich originals and Trip photos are unchanged.</value></data>
 </root>

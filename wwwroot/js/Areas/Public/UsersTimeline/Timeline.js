@@ -1,3 +1,4 @@
+import { loadVisitorTimelinePhotos } from './timelinePhotos.js';
 import { addZoomLevelControl, latestLocationMarker, liveMarker } from '../../../map-utils.js';
 import { embeddedMapOptions, installEmbeddedMap } from '../../../embeddedMap.js';
 import { createTileLayer } from '../../../retryTileLayer.js';
@@ -158,9 +159,11 @@ const buildLayers = (locations) => {
                 const isLiveM = isLiveLocation(location);
                 const isLatestM = location.isLatestLocation;
 
-                document.getElementById('modalContent').innerHTML =
-                    renderTimelineLocation(location, { isLive: isLiveM, isLatest: isLatestM }, viewerTimeZone);
+                const detail = document.getElementById('modalContent');
+                detail.innerHTML = renderTimelineLocation(location, { isLive: isLiveM, isLatest: isLatestM }, viewerTimeZone);
 
+                // The compact embed retains ordinary Location detail and Notes without photo requests.
+                if (!embedded) loadVisitorTimelinePhotos(detail, location.id);
                 new bootstrap.Modal(document.getElementById('locationModal')).show();
             });
         };

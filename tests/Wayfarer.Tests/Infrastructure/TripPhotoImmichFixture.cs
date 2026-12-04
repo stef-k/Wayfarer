@@ -17,7 +17,7 @@ using Xunit;
 namespace Wayfarer.Tests.Infrastructure;
 
 /// <summary>Small v3.4.2 wire peer for deterministic cutover, lifecycle and continuity tests. Not Immich qualification.</summary>
-internal sealed class TripPhotoImmichFixture : IAsyncDisposable
+internal sealed partial class TripPhotoImmichFixture : IAsyncDisposable
 {
     internal static readonly IPAddress Lan = IPAddress.Parse("192.168.241.8");
     internal static readonly Guid Account = Guid.NewGuid();
@@ -149,6 +149,11 @@ internal sealed class TripPhotoImmichFixture : IAsyncDisposable
     private async Task SearchAsync(HttpContext context)
     {
         using var request = await JsonDocument.ParseAsync(context.Request.Body);
+        if (request.RootElement.TryGetProperty("filter", out var filter))
+        {
+            await SearchTimelineAsync(context, request.RootElement, filter);
+            return;
+        }
         Assert.Equal("IMAGE", request.RootElement.GetProperty("type").GetString());
         if (request.RootElement.TryGetProperty("albumIds", out var album))
             Assert.Equal(Album, album[0].GetGuid());
@@ -204,7 +209,9 @@ internal sealed class TripPhotoImmichFixture : IAsyncDisposable
             ["id"] = id, ["ownerId"] = item.Owner, ["type"] = "IMAGE", ["originalPath"] = item.Path,
             ["originalFileName"] = "private-beach-name.jpg", ["visibility"] = item.Visibility, ["isTrashed"] = item.Trashed
         };
-        if (item.Latitude.HasValue) data.Add("exifInfo", new { latitude = item.Latitude, longitude = 25.16 });
+        if (item.Latitude.HasValue) data.Add("exifInfo", new { latitude = item.Latitude, longitude = item.Longitude,
+            dateTimeOriginal = item.ExifInstant ?? item.IndexedInstant, timeZone = item.Zone });
+        if (item.IndexedInstant.HasValue) data.Add("fileCreatedAt", item.IndexedInstant);
         if (item.Offline.HasValue) data.Add("isOffline", item.Offline);
         return data;
     }
@@ -231,5 +238,6 @@ internal sealed class TripPhotoImmichFixture : IAsyncDisposable
     }
 
     /// <summary>Private provider evidence, including absent lifecycle and changed preview fixtures.</summary>
-    internal sealed record Asset(Guid Owner, string Path, string Visibility, bool Trashed, bool? Offline, bool Changed, double? Latitude = null);
+    internal sealed record Asset(Guid Owner, string Path, string Visibility, bool Trashed, bool? Offline, bool Changed, double? Latitude = null, double Longitude = 25.16,
+        DateTimeOffset? IndexedInstant = null, string? Zone = null, DateTimeOffset? ExifInstant = null);
 }

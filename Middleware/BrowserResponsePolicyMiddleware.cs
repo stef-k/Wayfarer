@@ -44,14 +44,16 @@ public sealed class BrowserResponsePolicyMiddleware(RequestDelegate next)
             || context.Request.Path.StartsWithSegments("/User/Trip/DeleteConfirmation", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.StartsWithSegments("/User/Trip/SaveRecovery", StringComparison.OrdinalIgnoreCase);
         // Capture photo/reference routes before authentication or error re-execution.
-        var privatePhoto = path.StartsWith("/api/profile-photo/", StringComparison.OrdinalIgnoreCase)
+        var privatePhoto = context.Request.Path.StartsWithSegments("/timeline-photos/owner", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/api/profile-photo/", StringComparison.OrdinalIgnoreCase)
             || ((path.StartsWith("/api/groups/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/api/mobile/groups/", StringComparison.OrdinalIgnoreCase))
                 && path.Contains("/members", StringComparison.OrdinalIgnoreCase));
         var groupPage = path.TrimEnd('/');
         var privateGroupPhotoPage = (groupPage.StartsWith("/User/Groups/", StringComparison.OrdinalIgnoreCase)
                 || groupPage.StartsWith("/Manager/Groups/", StringComparison.OrdinalIgnoreCase))
             && (groupPage.EndsWith("/Map", StringComparison.OrdinalIgnoreCase) || groupPage.EndsWith("/Members", StringComparison.OrdinalIgnoreCase));
-        var publicPhoto = path.StartsWith("/Public/Trips/", StringComparison.OrdinalIgnoreCase)
+        var publicPhoto = context.Request.Path.StartsWithSegments("/timeline-photos/visitor", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/Public/Trips/", StringComparison.OrdinalIgnoreCase)
             && path.Contains("/owner-photo/", StringComparison.OrdinalIgnoreCase);
         context.Response.OnStarting(() =>
         {
