@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 test('styled Trip photos picker preserves order and recovers a lost reply independently of current state', async ({ context, page }, info) => {
