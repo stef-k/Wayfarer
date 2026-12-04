@@ -15,7 +15,7 @@ internal sealed class VisitPhotoVisitor(VisitPhotoStore store, TripPhotoStore ph
 
     /// <summary>Exact-image lookups never upgrade the caller's permissions based on cookies.</summary>
     internal async Task<byte[]?> ImageAsync(Guid tripId, Guid id, CancellationToken ct) =>
-        (await ReadAsync(tripId, id, ct)).SingleOrDefault()?.Preview.Bytes;
+        (await ReadAsync(tripId, id, ct)).SingleOrDefault()?.Bytes;
 
     /// <summary>Does not hold database fences during remote work. Final checks run after the last provider wait.</summary>
     private async Task<List<Admitted>> ReadAsync(Guid tripId, Guid? id, CancellationToken ct)
@@ -34,7 +34,7 @@ internal sealed class VisitPhotoVisitor(VisitPhotoStore store, TripPhotoStore ph
             {
                 if (use.Facts is not { } facts || !await EligibleAsync(trip, use, facts, false, token)) continue;
                 if ((await ProviderAsync(initial, use, facts, token)).Preview is { } preview && use.PublicId is { } exact)
-                    admitted.Add(new(exact, use, facts, preview));
+                    admitted.Add(new(exact, use, facts, id == null ? null : preview.Bytes));
             }
             return admitted.Count == 0 ? [] : await FinalizeAsync(trip, initial, admitted, token);
         }
@@ -95,5 +95,5 @@ internal sealed class VisitPhotoVisitor(VisitPhotoStore store, TripPhotoStore ph
         CancellationToken ct) => admission.CheckAsync(initial.Profile.ConnectionId == use.Connection ? initial.Access : null,
         use.Asset, use.Digest, initial.Profile.Rules, true, ct, facts);
 
-    private sealed record Admitted(Guid Id, JournalUse Use, TimelinePhotoFacts Facts, ImmichPreview Preview);
+    private sealed record Admitted(Guid Id, JournalUse Use, TimelinePhotoFacts Facts, byte[]? Bytes);
 }

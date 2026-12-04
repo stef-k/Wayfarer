@@ -121,9 +121,9 @@ public sealed partial class TripPhotoPostgresTests
 
         await ChangeSwitchesAsync(scenario, true, true);
         Assert.Equal((true, true), await SwitchValuesAsync(scenario));
-        await scenario.SetPublicAsync(false);
+        await ChangeJournalTripPrivacyAsync(scenario, false);
         Assert.Equal((false, false), await SwitchValuesAsync(scenario));
-        await scenario.SetPublicAsync(true);
+        await ChangeJournalTripPrivacyAsync(scenario, true);
         Assert.Equal((false, false), await SwitchValuesAsync(scenario));
         await scenario.AssertImageAsync(urls[0], HttpStatusCode.NotFound);
         await ChangeSwitchesAsync(scenario, false, true);
@@ -187,6 +187,73 @@ public sealed partial class TripPhotoPostgresTests
         now = await ReadAsync<JsonElement>(scenario.OwnerClient, JournalOwner + "/placement", receipt.Asset);
         Assert.Equal("not-attached", now.GetProperty("state").GetString());
         Assert.Equal(independent, Assert.Single((await scenario.OwnerAsync()).Photos).Id);
+    }
+
+    /// <summary>One bounded selected-Visit search covers overlapping choices and excludes a later return.</summary>
+    [PostgresFact]
+    public async Task JournalDiscoveryUsesSavedOpenIntervalAndKeepsTimelinePlacementIndependent()
+    {
+        await using var scenario = await StartAsync();
+        await using var db = fixture.CreateContext();
+        var (_, place) = await scenario.AddPlanningAsync();
+        var monday = await JournalVisitAsync(db, scenario, place.Id, PhotoTime.AddMinutes(-4), false);
+        // The Visit detector has one row per Place/UTC date. A backfilled interval may run into the next day.
+        var overlap = await JournalVisitAsync(db, scenario, place.Id, new DateTimeOffset(PhotoTime.UtcDateTime.Date.AddMinutes(-5)));
+        overlap.LastSeenAtUtc = PhotoTime.AddMinutes(2).UtcDateTime;
+        overlap.EndedAtUtc = overlap.LastSeenAtUtc;
+        await db.SaveChangesAsync();
+        var friday = await JournalVisitAsync(db, scenario, place.Id, PhotoTime.AddDays(4));
+        var indexed = AddIndexed(scenario.Provider, PhotoTime);
+        AddIndexed(scenario.Provider, new DateTimeOffset(monday.LastSeenAtUtc).AddMinutes(16));
+        AddIndexed(scenario.Provider, PhotoTime.AddDays(4));
+        var missing = scenario.Provider.Add();
+        scenario.Provider.TimelinePages = 4;
+        await scenario.ConnectAsync("original-key");
+        var search = JournalOwner + $"/suggested/{monday.Id}";
+        Assert.Equal("off", (await ReadAsync<JournalBatch>(scenario.OwnerClient, search)).State);
+        Assert.Empty(scenario.Provider.TimelineSearches);
+        using var settings = await scenario.OwnerClient.PostAsJsonAsync(JournalOwner + "/settings",
+            new { Revision = Guid.Empty, Enabled = true, Metres = 100, Minutes = 15 });
+        Assert.Equal(HttpStatusCode.NoContent, settings.StatusCode);
+        var first = await ReadAsync<JournalBatch>(scenario.OwnerClient, search);
+        Assert.Equal(("partial", 3, 3), (first.State, first.Checked, first.Requests));
+        Assert.All(scenario.Provider.TimelineSearches,
+            step => Assert.Equal(monday.LastSeenAtUtc.AddMinutes(15), step.End.UtcDateTime));
+        var match = Assert.Single(first.Photos);
+        Assert.Equal(new[] { overlap.Id, monday.Id }, match.Matches.Select(choice => choice.Visit.Id));
+        var continued = await ReadAsync<JournalBatch>(scenario.OwnerClient, search, first.NextCursor);
+        Assert.Equal(("exhausted", 4, 1), (continued.State, continued.Checked, continued.Requests));
+
+        var choice = Assert.Single(Assert.Single(continued.Photos).Matches, item => item.Visit.Id == overlap.Id);
+        using var preview = await ReferenceAsync(scenario.OwnerClient, JournalOwner + "/preview", choice.Handle);
+        preview.EnsureSuccessStatusCode();
+        var select = preview.Headers.GetValues("X-Wayfarer-Photo-Selection").Single();
+        await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, overlap.Id, "choose", select));
+        var stop = await StopAsync(db, scenario.Trip.UserId, PhotoTime);
+        var items = (await ReadAsync<JsonElement>(scenario.OwnerClient, TimelineOwner + "/catalog?page=1")).GetProperty("items");
+        var index = scenario.Provider.Assets.Keys.Count(id => id.CompareTo(indexed) < 0);
+        using var timelineImage = await ReferenceAsync(scenario.OwnerClient, TimelineOwner + "/preview", items[index].GetProperty("handle").GetString());
+        var timelineSelection = timelineImage.Headers.GetValues("X-Wayfarer-Photo-Selection").Single();
+        Assert.Equal("applied", (await TimelineEditAsync(scenario, stop.Id, "choose", timelineSelection)).State);
+
+        var catalog = await CatalogJournalAsync(scenario);
+        await AddJournalAsync(scenario, friday.Id, catalog[index]);
+        _ = await AddedPhotoAsync(scenario.OwnerClient, stop.Id);
+        Assert.Empty((await JournalDetailAsync(scenario, overlap.Id)).GetProperty("added").EnumerateArray());
+        var missingIndex = scenario.Provider.Assets.Keys.Count(id => id.CompareTo(missing) < 0);
+        await AddJournalAsync(scenario, monday.Id, catalog[missingIndex]);
+        Assert.Single((await JournalDetailAsync(scenario, monday.Id)).GetProperty("added").EnumerateArray());
+    }
+
+    /// <summary>Exercises the existing real metadata privacy write, not a journal-only test endpoint.</summary>
+    private static async Task ChangeJournalTripPrivacyAsync(TripPhotoScenario scenario, bool visible)
+    {
+        var request = new { expected = new { isPublic = !visible, contributionPolicy = scenario.Trip.ContributionPolicy },
+            changes = visible ? (object)new { isPublic = true, contributionPolicy = "CC-BY-4.0" } : new { isPublic = false } };
+        var write = TripControlWrite.Create(scenario.Trip.Id, "editor/metadata/conditional", HttpMethod.Patch, "metadata", true, request);
+        var permit = await write.PermitAsync(scenario.OwnerClient, scenario.Trip);
+        using var response = await write.DispatchAsync(scenario.OwnerClient, permit);
+        Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
     }
 
     private static async Task HoldJournalPreviewAsync(TripPhotoScenario scenario, Func<Task> change, Func<Task> read)

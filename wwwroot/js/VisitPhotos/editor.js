@@ -11,6 +11,7 @@ if (root) {
     const suggested = get('[data-suggested]');
     const manual = get('[data-manual]');
     let detail;
+    let matchingDirty = false;
     let generation = 0;
     const save = recovery(root, 'placement', async result => {
         const current = await read('placement', { reference: result.asset });
@@ -41,7 +42,8 @@ if (root) {
         if (result.source) content.push(node('p', `Currently at ${interval(result.source)}. Moving retires the old URL and starts private with both exceptions off.`));
         if (result.preview && result.kind !== 'add' && result.kind !== 'move') content.push((await preview(result.preview)).image);
         if (item.image) content.push(item.image);
-        if (confirm) content.push(facts(result.facts), confirm.label);
+        if (result.kind === 'share' || result.kind === 'delay-on' || result.kind === 'area-on') content.push(facts(result.facts));
+        if (confirm) content.push(confirm.label);
         const rules = result.restrictions;
         if (result.kind === 'delay-on') content.push(node('p', `Normal release is ${rules.releaseUtc} UTC. This will waive only the delay for this photo.`));
         if (result.kind === 'area-on') content.push(node('p',
@@ -113,12 +115,13 @@ if (root) {
     async function reload() {
         detail = await read(`visit/${at}`);
         get('[data-visit-interval]').textContent = interval(detail.visit);
-        get('[data-matching]').checked = detail.settings.enabled;
+        if (!matchingDirty) get('[data-matching]').checked = detail.settings.enabled;
         for (const [field, min, max] of [
             ['metres', 'minMetres', 'maxMetres'], ['minutes', 'minMinutes', 'maxMinutes']
         ]) {
             const input = get(`[data-${field}]`);
-            Object.assign(input, { value: detail.settings[field], min: detail.limits[min], max: detail.limits[max] });
+            Object.assign(input, { min: detail.limits[min], max: detail.limits[max] });
+            if (!matchingDirty) input.value = detail.settings[field];
         }
         get('[data-find]').disabled = !detail.settings.enabled || !detail.connected;
         for (const button of root.querySelectorAll('[data-catalog]')) button.disabled = !detail.connected;
@@ -175,6 +178,8 @@ if (root) {
     };
 
     for (const button of root.querySelectorAll('[data-catalog]')) button.addEventListener('click', () => void fail(() => catalog(button.dataset.catalog)));
+    for (const selector of ['[data-matching]', '[data-metres]', '[data-minutes]'])
+        get(selector).addEventListener('input', () => { matchingDirty = true; });
     get('[data-find]').addEventListener('click', () => void fail(() => find()));
     get('[data-save-settings]').addEventListener('click', () => void fail(async () => {
         const metres = get('[data-metres]');
@@ -183,6 +188,7 @@ if (root) {
         await request('settings', { body: JSON.stringify({ revision: detail.settings.revision, enabled: get('[data-matching]').checked,
             metres: Number(metres.value), minutes: Number(minutes.value) }) });
         generation++;
+        matchingDirty = false;
         suggested.replaceChildren();
         await reload();
         status.textContent = 'Matching settings saved.';

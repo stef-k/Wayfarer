@@ -68,6 +68,23 @@ const isDirty = computed(() => isMetadataDirty.value || isTagsDirty.value || isS
 /// Combines settings and the sidebar drafts for navigation prompts.
 const hasUnsavedEditorChanges = computed(() => isDirty.value || props.hasRegionDraftChanges);
 const shareProgressUnavailable = computed(() => !draft.isPublic || !props.metadata.isPublic);
+const journalNow = ref<boolean | null>(null);
+let journalOfferRead = 0;
+/** The paired review runs on the private Viewer. Opening it does not dispatch or replace this editor draft. */
+async function readJournalOffer(): Promise<void> {
+  const request = ++journalOfferRead;
+  journalNow.value = null;
+  try {
+    const response = await fetch(`/visit-photos/owner/trip/${props.metadata.id}`, { cache: 'no-store' });
+    if (!response.ok) return;
+    const value = await response.json();
+    if (request === journalOfferRead && value.trip.public) journalNow.value = value.trip.journal;
+  } catch {
+    // The existing progress-only save remains available independently of journal reads.
+  }
+}
+const pairedSharingUrl = computed(() =>
+  `/User/Trip/View/${props.metadata.id}?journalProgress=${draft.shareProgressEnabled ? 'on' : 'off'}#journal-switches`);
 const progressUrl = computed(() => (!shareProgressUnavailable.value && draft.shareProgressEnabled ? props.metadata.progressPublicUrl : null));
 /// Reports persisted share-progress state for read-only Trip summaries.
 const shareProgressSummary = computed(() => {
@@ -318,9 +335,17 @@ const creditErrors = computed(() => fieldErrors('credits'));
         <section class="trip-editor-settings-group" aria-labelledby="trip-editor-share-progress-heading">
           <h3 id="trip-editor-share-progress-heading">{{ localize("Editor.ShareProgress", "Share Progress") }}</h3>
           <label class="trip-editor-toggle">
-            <input v-model="draft.shareProgressEnabled" type="checkbox" :disabled="shareProgressUnavailable" />
+            <input v-model="draft.shareProgressEnabled" type="checkbox" :disabled="shareProgressUnavailable" @change="readJournalOffer" />
             <span>{{ localize("Editor.ShowVisitProgressOnPublicTrip", "Show visit progress on public trip") }}</span>
           </label>
+          <div v-if="isShareProgressDirty && !shareProgressUnavailable" class="small">
+            <p v-if="journalNow !== null">
+              Progress {{ draft.shareProgressEnabled ? 'on' : 'off' }}. Journal photos {{ journalNow ? 'stay on' : 'stay off' }} if you save this form.
+            </p>
+            <a v-if="journalNow !== draft.shareProgressEnabled" :href="pairedSharingUrl" target="_blank" rel="noopener">
+              Review also turning {{ draft.shareProgressEnabled ? 'on' : 'off' }} journal photos in a new tab
+            </a>
+          </div>
           <a v-if="progressUrl" :href="progressUrl" target="_blank" rel="noopener">{{ localize("Editor.OpenProgressURL", "Open progress URL") }}</a>
           <small v-for="message in fieldErrors('enabled')" :key="message">{{ message }}</small>
           <small v-for="message in fieldErrors('shareProgressEnabled')" :key="message">{{ message }}</small>

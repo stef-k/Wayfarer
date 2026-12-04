@@ -47,9 +47,10 @@ internal sealed class VisitPhotoAuthority(VisitPhotoStore store, TripPhotoStore 
     /// <summary>Inclusive elapsed time and saved snapshot distance. Open Visits end at saved last seen.</summary>
     internal static double? Distance(JournalVisit visit, TimelinePhotoFacts facts, TimelinePhotoSettings settings)
     {
-        if (!settings.Enabled || !visit.Matchable || (visit.Arrived - facts.Instant).TotalMinutes > settings.Minutes ||
+        if (!settings.Enabled || !visit.Matchable || visit.Latitude is not { } latitude ||
+            visit.Longitude is not { } longitude || (visit.Arrived - facts.Instant).TotalMinutes > settings.Minutes ||
             (facts.Instant - visit.Until).TotalMinutes > settings.Minutes) return null;
-        var metres = DistanceChecker.HaversineDistance(visit.Latitude!.Value, visit.Longitude!.Value,
+        var metres = DistanceChecker.HaversineDistance(latitude, longitude,
             facts.Latitude, facts.Longitude);
         return metres <= settings.Metres ? metres : null;
     }

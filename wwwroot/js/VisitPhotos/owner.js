@@ -75,7 +75,7 @@ export const recovery = (root, kind, describeCurrent) => {
     const describe = result => result.state === 'applied'
         ? result.kind === 'switches'
             ? `Original save applied. Visit progress ${result.progress ? 'on' : 'off'}, journal photos ${result.journal ? 'on' : 'off'}. ${result.approved} new approvals.`
-            : `Original ${result.kind} saved at Visit ${result.visit}.`
+            : `Original ${result.kind} saved at ${result.destination ? interval(result.destination) : `Visit ${result.visit}`}.`
         : `Original save refused (${result.reason}). Review the current state again.`;
 
     recover.addEventListener('click', async () => {

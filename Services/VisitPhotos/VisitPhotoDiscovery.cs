@@ -57,7 +57,8 @@ internal sealed class VisitPhotoDiscovery(IDbContextFactory<ApplicationDbContext
         var found = scans.Cache.Get<Scan>(binding);
         var offset = tokens.Read<Offset>("scan", cursor);
         if (cursor != null && (found == null || offset?.Binding != binding || offset.Step != found.Step)) return Empty("stale", clock);
-        var start = cursor == null ? new Scan(null, Guid.NewGuid(), "partial", 0, []) : found!;
+        var start = cursor == null ? new Scan(null, Guid.NewGuid(), "partial", 0, []) : found;
+        if (start == null) return Empty("stale", clock);
         var (scan, requests) = await StepAsync(initial, target, start, clock, ct);
         var suggestions = await ProjectAsync(initial, target, visits, scan.Assets, ct);
         var current = await store.VisitAsync(owner, id, false, ct);
@@ -76,6 +77,7 @@ internal sealed class VisitPhotoDiscovery(IDbContextFactory<ApplicationDbContext
     {
         using var pages = CancellationTokenSource.CreateLinkedTokenSource(ct);
         pages.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(1, 10_500 - clock.ElapsedMilliseconds)));
+        if (initial.Access is not { } access) return (start with { State = "unavailable" }, 0);
         var after = target.Arrived.AddMinutes(-initial.Settings.Minutes);
         var before = target.Until.AddMinutes(initial.Settings.Minutes);
         var assets = start.Assets.ToDictionary(asset => asset.Id);
@@ -89,7 +91,7 @@ internal sealed class VisitPhotoDiscovery(IDbContextFactory<ApplicationDbContext
             {
                 pages.Token.ThrowIfCancellationRequested();
                 requests++;
-                var page = await provider.TimelinePageAsync(initial.Access!, after, before, next, pages.Token);
+                var page = await provider.TimelinePageAsync(access, after, before, next, pages.Token);
                 foreach (var asset in page.Matches)
                     if (asset.Facts is { } facts && VisitPhotoAuthority.Distance(target, facts, initial.Settings) != null)
                         assets.TryAdd(asset.Id, asset);
@@ -109,18 +111,20 @@ internal sealed class VisitPhotoDiscovery(IDbContextFactory<ApplicationDbContext
         if (assets.Length == 0) return [];
         var pairs = (await store.ScanPairsAsync(initial.Owner, initial.Profile.ConnectionId,
             assets.Select(item => item.Id).ToArray(), visits.Select(item => item.Id).ToArray(), ct)).ToHashSet();
-        return assets.Select(asset =>
+        var result = new List<JournalSuggestion>();
+        foreach (var asset in assets)
         {
             ct.ThrowIfCancellationRequested();
-            var facts = asset.Facts!;
+            if (asset.Facts is not { } facts) continue;
             var media = initial.Handle(asset.Id) with { Facts = facts, Settings = initial.Settings.Revision };
             var matches = visits.Select(visit => (Visit: visit, Metres: VisitPhotoAuthority.Distance(visit, facts, initial.Settings)))
                 .Where(item => item.Metres.HasValue).Select(item => new JournalMatch(item.Visit, item.Metres.GetValueOrDefault(),
                     pairs.Contains(new(asset.Id, item.Visit.Id, true)), pairs.Contains(new(asset.Id, item.Visit.Id, false)),
                     tokens.Write("media", new JournalMedia(media, item.Visit.Id, item.Visit.Lifetime, item.Visit.Version,
                         target.Id, target.Version)))).ToArray();
-            return new JournalSuggestion(asset.Name, facts, matches);
-        }).ToArray();
+            result.Add(new JournalSuggestion(asset.Name, facts, matches));
+        }
+        return result.ToArray();
     }
 
     // Both the selected search interval and other Visit intervals are padded.

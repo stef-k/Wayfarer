@@ -114,5 +114,9 @@ if (root) {
         root.scrollIntoView({ block: 'center' });
         progress.focus();
     });
-    void reload().catch(() => { status.textContent = 'Current sharing settings unavailable.'; });
+    void reload().then(() => {
+        const requested = new URLSearchParams(location.search).get('journalProgress');
+        if ((requested === 'on' || requested === 'off') && trip.progress !== (requested === 'on'))
+            propose('progress', requested === 'on');
+    }).catch(() => { status.textContent = 'Current sharing settings unavailable.'; });
 }

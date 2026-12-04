@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Add private Immich photos to saved Visits, with matching against each saved pin
+  and interval. Public Trips can show a flat journal gallery independently of Visit
+  progress. Inclusion and each delay or Hidden Area exception require a separate
+  review. Moving a photo or correcting the Visit retires the old image URL (#493).
+
 - Attach ordered Immich photos to owned Trips when enabled by the installation.
   Photos start owner-only. Public viewing rechecks each attachment's consent,
   folder, and approved preview without blocking the Trip itself (#493).

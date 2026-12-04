@@ -31,8 +31,9 @@ internal sealed class VisitPhotoPrivacy(VisitPhotoStore store, TimeProvider cloc
     {
         if (string.IsNullOrEmpty(threshold)) return TimeSpan.FromDays(1);
         if (threshold == "now") return TimeSpan.Zero;
-        if (!double.TryParse(threshold.AsSpan(0, threshold.Length - 1), NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture, out var value)) return null;
+        var numeric = threshold.AsSpan(0, threshold.Length - 1);
+        if (numeric.IsEmpty || !char.IsAsciiDigit(numeric[0]) || !char.IsAsciiDigit(numeric[^1]) ||
+            !double.TryParse(numeric, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)) return null;
         var (hours, max) = char.ToLowerInvariant(threshold[^1]) switch
         {
             'h' => (1, 175200), 'd' => (24, 7300), 'w' => (168, 1043),

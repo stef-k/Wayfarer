@@ -44,6 +44,8 @@ internal sealed class VisitPhotoReviewer(VisitPhotoStore store, VisitPhotoAuthor
         var initial = await authority.ReadAsync(owner, ct);
         if (choice == null || !initial.Admits(choice.Media) || !Matches(visit, choice, initial.Settings) ||
             kind != "choose" && choice.Media.Settings == null) return null;
+        if (choice.Origin is { } origin &&
+            (await store.VisitAsync(owner, origin, false, ct))?.Version != choice.OriginVersion) return null;
         var key = choice.Media;
         var use = await store.UseAsync(owner, key.Connection, key.Asset, ct);
         if (use.Visit == visit.Id) return null;
@@ -79,7 +81,7 @@ internal sealed class VisitPhotoReviewer(VisitPhotoStore store, VisitPhotoAuthor
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(20));
         var photo = await admission.CheckAsync(initial.Access, use.Asset, kind == "share" ? null : use.Digest,
-            initial.Profile.Rules, false, budget.Token, use.Facts);
+            initial.Profile.Rules, true, budget.Token, use.Facts);
         if (photo.Preview == null || photo.Facts == null || !await authority.IsCurrentAsync(initial, ct)) return null;
         var rules = await privacy.ReadAsync(owner, visit, photo.Facts, ct);
         if (kind == "delay-on" && rules is not { Delayed: true } ||

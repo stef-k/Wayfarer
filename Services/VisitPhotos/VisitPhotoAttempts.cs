@@ -12,7 +12,7 @@ internal sealed record JournalSwitchEdit(Guid Trip, Guid Revision, bool Progress
 internal sealed record JournalEdit(Guid Operation, string[] Reviews, JournalSwitchEdit? Switches, bool ConfirmIndexed, bool Include);
 internal sealed record JournalAttempt(string Owner, Guid Operation, string Correlation, DateTimeOffset Expires, DateTimeOffset RetainUntil);
 internal sealed record JournalOutcome(Guid Operation, string State, string Reason, string Kind, Guid? Visit, string? Asset,
-    Guid? Trip, bool? Progress, bool? Journal, int? Approved);
+    Guid? Trip, bool? Progress, bool? Journal, int? Approved, JournalVisit? Destination);
 
 /// <summary>Exact-attempt dispatch, historical receipt and live read are distinct operations.</summary>
 internal sealed class VisitPhotoAttempts(ApplicationDbContext db, TripPhotoStore photos, VisitPhotoAuthority authority,
@@ -69,7 +69,7 @@ internal sealed class VisitPhotoAttempts(ApplicationDbContext db, TripPhotoStore
         return new(attempt.Operation, saved ? "applied" : "refused", reason, reviewed?.Kind ?? "switches", reviewed?.Target.Id,
             reviewed == null ? null : tokens.Write("asset", new JournalAsset(attempt.Owner, reviewed.Use.Connection, reviewed.Use.Asset)),
             switches?.Trip, saved ? switches?.Progress : null, saved ? switches?.Journal : null,
-            saved && switches != null ? parsed.Reviews.Length : null);
+            saved && switches != null ? parsed.Reviews.Length : null, reviewed?.Target);
     }
 
     /// <summary>Slow checks run before locks. Per-item and combined deadlines bound an activation attempt.</summary>
