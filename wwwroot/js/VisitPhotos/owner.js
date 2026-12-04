@@ -64,10 +64,9 @@ export const checkbox = (text, checked = false) => {
     return { label, input };
 };
 
-/** Keeps multiple exact attempts isolated across tabs and reloads. Receipt recovery performs only reads. */
-export const recovery = (root, kind, describeCurrent) => {
+/** Keeps exact attempts isolated across tabs. The outcome can have its own element apart from read status. */
+export const recovery = (root, kind, describeCurrent, status = root.querySelector('[data-journal-status]')) => {
     const prefix = `wayfarer.visit-photos.1/${root.dataset.owner}/${kind}/`;
-    const status = root.querySelector('[data-journal-status]');
     const recover = root.querySelector('[data-receipt]');
     const keys = () => Object.keys(localStorage).filter(key => key.startsWith(prefix));
     const sync = () => { recover.hidden = keys().length === 0; };

@@ -7,25 +7,51 @@ if (root) {
     const id = root.dataset.trip;
     const get = selector => root.querySelector(selector);
     const dialog = get('[data-journal-dialog]');
-    const status = get('[data-journal-status]');
+    const status = get('[data-journal-current]');
+    const retry = get('[data-retry-settings]');
     const progress = get('[data-progress]');
     const journal = get('[data-journal]');
     let trip;
+    let settingsRead;
+    let saving = false;
     const save = recovery(root, 'switches', async result => {
-        if (result.trip === id) await reload();
-        const current = result.trip === id ? trip : (await read(`trip/${result.trip}`)).trip;
+        if (result.trip === id) {
+            await reload();
+            return '';
+        }
+        const { trip: current } = await read(`trip/${result.trip}`);
         return `Current Visit progress ${current.progress ? 'on' : 'off'}, journal photos ${current.journal ? 'on' : 'off'}.`;
-    });
+    }, get('[data-journal-outcome]'));
 
-    /** Keep the controls on their saved values until an entire reviewed choice commits. */
+    /** Project one saved pair to the switches and Visit History controls without granting a write revision. */
+    function render(settings) {
+        progress.checked = settings.progress;
+        journal.checked = settings.journal;
+        renderProgressSharing(settings.public && settings.progress);
+    }
+
+    /** Only a successful current read grants another edit, even when the last save has an applied receipt. */
     async function reload() {
-        trip = (await read(`trip/${id}`)).trip;
-        progress.checked = trip.progress;
-        journal.checked = trip.journal;
-        progress.disabled = journal.disabled = !trip.public;
-        renderProgressSharing(trip.public && trip.progress);
-        if (!trip.public && !status.textContent)
-            status.textContent = 'Make the Trip public first. Republishing does not turn these switches back on.';
+        trip = null;
+        progress.disabled = journal.disabled = true;
+        retry.hidden = true;
+        status.textContent = 'Checking current settings…';
+        const pending = settingsRead = read(`trip/${id}`);
+        try {
+            const { trip: current } = await pending;
+            if (settingsRead !== pending) return null;
+            trip = current;
+            render(current);
+            progress.disabled = journal.disabled = saving || !current.public;
+            status.textContent = current.public ? ''
+                : 'Make the Trip public first. Republishing does not turn these switches back on.';
+            return current;
+        } catch {
+            if (settingsRead !== pending) return null;
+            status.textContent = 'Current settings unavailable.';
+            retry.hidden = false;
+            return null;
+        }
     }
 
     /** Each bulk item starts unselected, and can only be selected after its exact preview and fact review. */
@@ -54,7 +80,7 @@ if (root) {
     /** Offer the other switch in either direction and display both resulting settings before Save. */
     const propose = (field, enabled) => {
         const base = trip;
-        if (!base?.public || dialog.open) return;
+        if (!base?.public || saving || dialog.open) return;
         progress.checked = base.progress;
         journal.checked = base.journal;
         const other = field === 'progress' ? 'journal' : 'progress';
@@ -68,12 +94,19 @@ if (root) {
         let entries = null;
         let loading = false;
         const finish = action('Save both reviewed settings', async () => {
+            if (saving || trip !== base) return;
             finish.disabled = true;
+            saving = true;
+            progress.disabled = journal.disabled = true;
             const proposed = next();
             const tokens = proposed.journal ? (entries ?? []).map(item => item.selection()).filter(Boolean) : [];
-            await save(tokens, proposed, tokens.length > 0);
+            const result = await save(tokens, proposed, tokens.length > 0);
+            // The matching applied switch receipt confirms the Trip was public when both values committed.
+            if (result?.state === 'applied' && result.kind === 'switches' && result.trip === id)
+                render({ public: true, progress: result.progress, journal: result.journal });
+            saving = false;
             dialog.close();
-            try { await reload(); } catch { status.textContent += ' Current settings unavailable.'; }
+            await reload();
         }, 'primary');
 
         const update = async () => {
@@ -112,13 +145,14 @@ if (root) {
 
     progress.addEventListener('change', () => propose('progress', progress.checked));
     journal.addEventListener('change', () => propose('journal', journal.checked));
+    retry.addEventListener('click', () => void reload());
     document.querySelector('[data-open-journal-switches]')?.addEventListener('click', () => {
         root.scrollIntoView({ block: 'center' });
         progress.focus();
     });
-    void reload().then(() => {
+    void reload().then(current => {
         const requested = new URLSearchParams(location.search).get('journalProgress');
-        if ((requested === 'on' || requested === 'off') && trip.progress !== (requested === 'on'))
+        if (current && (requested === 'on' || requested === 'off') && current.progress !== (requested === 'on'))
             propose('progress', requested === 'on');
-    }).catch(() => { status.textContent = 'Current sharing settings unavailable.'; });
+    });
 }
