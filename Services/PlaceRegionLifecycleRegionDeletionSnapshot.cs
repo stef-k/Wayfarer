@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -63,6 +64,10 @@ public sealed partial class PlaceRegionLifecycleService
         if (profiles.Length != profileIds.Length) throw MalformedDeletionGraph();
         var snapshot = new RegionDeletionSnapshot(trip, source, regions, places, areas, destination, destinationPlaces, destinationAreas,
             segments, segmentOrders, anchors, profiles, endpointIds);
+        var photoKeys = new[] { $"region/{sourceId:D}", $"region-cover/{sourceId:D}" }
+            .Concat(choices.Places == "delete" ? placeIds.Select(id => $"place/{id:D}") : [])
+            .Concat(choices.Areas == "delete" ? areas.Select(area => $"area/{area.Id:D}") : []).ToArray();
+        snapshot = snapshot with { Photos = await PlanningPhotoLoss.ReadAsync(_dbContext, tripId, token, photoKeys) };
         if (!protectedWrite || choices.Places != "delete") return snapshot;
         var links = await ReadVisitLinksAsync(placeIds, token);
         return snapshot with { Links = links };
@@ -81,6 +86,7 @@ public sealed partial class PlaceRegionLifecycleService
     {
         var scope = new
         {
+            snapshot.Trip.TripInstanceId, snapshot.Photos,
             Source = DeletionScalars(snapshot.Source),
             Places = snapshot.Places.Select(DeletionScalars), Areas = snapshot.Areas.Select(DeletionScalars),
             Segments = snapshot.Segments.Select(s => new { Values = DeletionScalars(s),
@@ -120,7 +126,10 @@ public sealed partial class PlaceRegionLifecycleService
             new(!string.IsNullOrWhiteSpace(s.Source.Notes), !string.IsNullOrWhiteSpace(s.Source.CoverImageUrl), s.Source.Center != null, s.Source.Planning != null),
             _confirmation.IssueRegionDeletion(userId, s.Trip.Id, s.Source.Id, choices.Places, choices.Areas,
                 s.Destination, RegionConsentFingerprint(s, adapter), adapter))
-        { Contract = adapter == null ? null : TripMetadataIdentity.StructureVersion };
+        {
+            Contract = adapter == null ? null : TripMetadataIdentity.StructureVersion,
+            PhotoLoss = PlanningPhotoLoss.Describe(s.Photos)
+        };
     }
 
     /// <summary>Extends the versioned fingerprint with actual linked row identities in destructive branches.</summary>
@@ -142,6 +151,9 @@ internal sealed record RegionDeletionSnapshot(Trip Trip, Region Source, Region[]
     RegionDeletionDestinationDto Destination, Place[] DestinationPlaces, Area[] DestinationAreas, Segment[] Segments,
     Segment[] SegmentOrders, Place[] Anchors, TransportProfile[] Profiles, Guid[] EndpointIds)
 {
+    /// <summary>Includes empty and absent uses of every target selected for deletion.</summary>
+    internal PlanningPhotoLoss[] Photos { get; init; } = [];
+
     /// <summary>Private destructive link proof, present only for version-two consent.</summary>
     internal TripDeletionVisitLinks Links { get; init; } = new([], []);
 

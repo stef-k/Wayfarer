@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 
@@ -23,9 +24,12 @@ internal static class TripCompositionLifecycle
         await using var transaction = await LocationDeletionFence.BeginAsync(db, owner, token);
         try
         {
+            await PlanningPhotoLoss.FenceAsync(db, owner, token);
             await LockAsync(db, owner, id, null, token);
             var trip = await db.Trips.SingleOrDefaultAsync(t => t.Id == id && t.UserId == owner, token);
             if (trip == null) return false;
+            var photos = await PlanningPhotoLoss.ReadAsync(db, id, token, rootGallery: true);
+            await PlanningPhotoLoss.RetireApprovedAsync(db, photos, false, token);
             db.Trips.Remove(trip);
             await db.SaveChangesAsync(token);
             if (transaction != null) await transaction.CommitAsync(token);

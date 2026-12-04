@@ -10,7 +10,7 @@ export const photoRecovery = (request, key, report, onOutcome) => {
     };
 
     /** A matching terminal outcome settles history only. The caller separately refreshes the gallery. */
-    const settle = async (response, attempt) => {
+    const settle = async (response, attempt, historical = false) => {
         const outcome = response.status === 204 ? null : await response.json();
         if (current()?.operation !== attempt.operation) return;
         // The current Trip photo endpoint serializes its outcome code as reason.
@@ -22,7 +22,7 @@ export const photoRecovery = (request, key, report, onOutcome) => {
         }
         sessionStorage.removeItem(key);
         awaitingGallery = retired;
-        onOutcome(outcome, attempt);
+        onOutcome(outcome, attempt, historical);
     };
 
     /** Sends exactly once. Failure after persisting the attempt remains ambiguous. */
@@ -59,7 +59,7 @@ export const photoRecovery = (request, key, report, onOutcome) => {
             const attempt = current();
             if (!attempt) return;
             report('Checking the original save…');
-            await settle(await request('receipt', { proof: attempt.proof }), attempt);
+            await settle(await request('receipt', { proof: attempt.proof }), attempt, true);
         } catch {
             report('Save unconfirmed. The original save could not be checked.');
         } finally {
@@ -75,7 +75,7 @@ export const photoRecovery = (request, key, report, onOutcome) => {
             const attempt = current();
             if (!attempt) return;
             report('Retrying the original save…');
-            await settle(await request('save', { method: 'POST', body: attempt.body, proof: attempt.proof }), attempt);
+            await settle(await request('save', { method: 'POST', body: attempt.body, proof: attempt.proof }), attempt, true);
         } catch {
             report('Save unconfirmed. The original save could not be confirmed.');
         } finally {

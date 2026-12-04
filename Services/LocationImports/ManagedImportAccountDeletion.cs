@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
@@ -13,6 +14,7 @@ public static class ManagedImportAccountDeletion
     {
         if (!db.Database.IsNpgsql()) return await users.DeleteAsync(user);
         await using var transaction = await ManagedImportAuthority.BeginAsync(db, user.Id, token);
+        await PlanningPhotoLoss.EraseAccountMediaAsync(db, user.Id, token);
         var result = await users.DeleteAsync(user);
         if (result.Succeeded) await transaction.CommitAsync(token);
         return result;

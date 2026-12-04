@@ -13,6 +13,7 @@ const failures = new Map([
     ['validation_failed', genericImportFailure],
     ['invalid_kml', tr('Editor.TripsImportTheSelectedFileIsNotA', 'The selected file is not a valid KML import. Select a corrected file to try again.')],
     ['import_review_required', tr('Editor.TripsImportReviewTheCurrentTripBeforeApplying', 'Review the current Trip before applying this update.')],
+    ['photo_loss_web_review_required', 'Review this action in Wayfarer Web. Refresh the import review to see the affected photos.'],
     ['import_review_stale', tr('Editor.TripsImportTheTripOrFileChangedRefresh', 'The Trip or file changed. Refresh the review, inspect the current content, then apply your choices.')],
     ['import_choices_invalid', tr('Editor.TripsImportTheSelectedImportChoicesAreInvalid', 'The selected import choices are invalid. Refresh and review the choices again.')],
     ['import_loss_consent_required', tr('Editor.TripsImportApproveRemovalOfEachListedItem', 'Approve removal of each listed item before applying the update.')],
@@ -111,7 +112,7 @@ export const createTripImporter = (handlers, { storage, owner = '', scopeCurrent
         state.reviewStale = false;
         for (const row of result.review.planning) {
             const previous = state.choices.get(row.key);
-            if (!row.choices.some(choice => choice.action === previous)) state.choices.set(row.key, row.state === 'removed' ? '' : 'keep');
+            if (row.field === 'photo loss' || !row.choices.some(choice => choice.action === previous)) state.choices.set(row.key, row.state === 'removed' ? '' : 'keep');
         }
     }
     async function runWrite(mode, approval) {

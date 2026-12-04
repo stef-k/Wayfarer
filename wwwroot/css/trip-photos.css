@@ -52,3 +52,10 @@
         display: none !important;
     }
 }
+
+/* Compact previews fit the existing Region, Place and Area itinerary rows. */
+.trip-planning-thumbnail {
+    width: 3rem;
+    height: 2rem;
+    object-fit: cover;
+}

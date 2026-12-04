@@ -44,6 +44,9 @@ public sealed record RegionDeletionPreviewDto(
     /// <summary>Presence identifies the adapter-bound preview required by typed receipts.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Contract { get; init; }
+
+    /// <summary>Saved media removed by the chosen dispositions.</summary>
+    public string[] PhotoLoss { get; init; } = [];
 }
 
 /// <summary>Complete committed identities; editor slices are supplied separately in the standard envelope.</summary>

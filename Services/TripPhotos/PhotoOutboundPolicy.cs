@@ -14,6 +14,23 @@ public sealed class TripPhotoOptions
     public bool RestrictToListedOrigins { get; set; }
     /// <summary>Canonical HTTPS origins, with optional private address ranges for each origin.</summary>
     public PhotoOriginGrant[] Origins { get; set; } = [];
+    /// <summary>Smallest allowed Nearby radius in metres.</summary>
+    public int NearbyMinimumMetres { get; set; } = 50;
+    /// <summary>Largest allowed Nearby radius in metres.</summary>
+    public int NearbyMaximumMetres { get; set; } = 5000;
+    /// <summary>Initial radius in metres when the owner has no preference.</summary>
+    public int NearbyDefaultMetres { get; set; } = 500;
+
+    /// <summary>Normalizes configuration inside the supported absolute range.</summary>
+    internal NearbyLimits NearbySettings
+    {
+        get
+        {
+            var min = Math.Clamp(NearbyMinimumMetres, 50, 5000);
+            var max = Math.Clamp(NearbyMaximumMetres, min, 5000);
+            return new(min, max, Math.Clamp(NearbyDefaultMetres, min, max));
+        }
+    }
 }
 
 /// <summary>Administrative origin and optional RFC1918/ULA peer grants.</summary>

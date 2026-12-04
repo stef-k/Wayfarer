@@ -58,3 +58,28 @@ test('validation settlement requires a correlated refusal with field guidance', 
     await assert.rejects(sendAttempt(endpoint, 'anti', attempt));
   }
 });
+
+/** Save Region must recognize the protected cover action as a refusal, not an unknown write outcome. */
+test('Region cover action refusal settles only the matching Region fields operation', async t => {
+  const { outputFiles: [bundle] } = await build({
+    entryPoints: ['ClientApps/trip-editor/src/recovery/receiptStructure.ts'], bundle: true, write: false, format: 'esm'
+  });
+  const { sendStructure } = await import(`data:text/javascript;base64,${Buffer.from(bundle.text).toString('base64')}`);
+  const target = { type: 'region', id: '55555555-1234-4234-8234-123456789abc' };
+  const path = endpoint + '/regions/' + target.id + '/conditional/receipt';
+  const contract = 'trip-region-place-area-receipt-1';
+  const permit = { ...identity, contract, target, kind: 'region-fields', proof: 'opaque' };
+  const dispatch = { permit, route: { path, target, kind: permit.kind, method: 'PATCH' },
+    body: JSON.stringify({ receiptContract: contract, expected: { coverImage: null },
+      changes: { coverImage: { rawUrl: 'https://images.example.test/cover.jpg' } } }) };
+  const { proof, ...correlation } = permit;
+  const refused = { ...correlation, state: 'terminalUnapplied', historicalOutcome: 'unapplied', futureEffects: false,
+    code: 'region-cover-action-required', completedAtUtc: saved.completedAtUtc, receiptRetainUntilUtc: saved.receiptRetainUntilUtc };
+  const fake = t.mock.method(globalThis, 'fetch', async () => Response.json(refused, { status: 409 }));
+  assert.deepEqual(await sendStructure(endpoint, 'anti', dispatch), refused);
+  const other = { permit: { ...permit, kind: 'region-delete' },
+    route: { target, kind: 'region-delete', method: 'POST', path: path.replace('/conditional/receipt', '/deletion/receipt') },
+    body: JSON.stringify({ receiptContract: contract, places: 'keep', areas: 'keep', confirmationToken: 'reviewed' }) };
+  fake.mock.mockImplementationOnce(async () => Response.json({ ...refused, kind: 'region-delete' }, { status: 409 }));
+  await assert.rejects(sendStructure(endpoint, 'anti', other), /Trip save evidence is unavailable/);
+});

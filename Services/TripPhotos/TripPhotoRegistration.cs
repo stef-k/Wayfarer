@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+using Wayfarer.Models;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace Wayfarer.Services.TripPhotos;
@@ -22,7 +24,8 @@ internal static class TripPhotoRegistration
             sp.GetRequiredService<PhotoProfileService>(), sp.GetRequiredService<PhotoAdmission>()));
         services.AddScoped(sp => new TripPhotoPicker(sp.GetRequiredService<PhotoReadAuthority>(),
             sp.GetRequiredService<PhotoProfileService>(), sp.GetRequiredService<ImmichMediaProvider>(),
-            sp.GetRequiredService<PhotoAdmission>(), sp.GetRequiredService<IDataProtectionProvider>()));
+            sp.GetRequiredService<PhotoAdmission>(), sp.GetRequiredService<IDataProtectionProvider>(),
+            sp.GetRequiredService<IDbContextFactory<ApplicationDbContext>>()));
         services.AddScoped(sp => new TripPhotoMutations(sp.GetRequiredService<TripPhotoStore>(),
             sp.GetRequiredService<PhotoReadAuthority>(), sp.GetRequiredService<PhotoOutboundPolicy>(),
             sp.GetRequiredService<PhotoProfileService>(), sp.GetRequiredService<TripPhotoPicker>(),

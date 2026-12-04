@@ -22,7 +22,7 @@ public partial class TripsController
         var authority = IncomingApiTokenResolver.ForRequest(HttpContext, _dbContext);
         var user = await authority.ResolveAsync(HttpContext, token);
         return user == null ? Unauthorized() : await PlaceDeletionEndpoint.ExecuteAsync(this, _dbContext, _lifecycle,
-            tripId, placeId, user.Id, mutation, token, ct => authority.RevalidateMutationAsync(HttpContext, user.Id, ct));
+            tripId, placeId, user.Id, mutation, token, web: false, ct => authority.RevalidateMutationAsync(HttpContext, user.Id, ct));
     }
 }
 
@@ -45,7 +45,7 @@ public sealed partial class TripEditorController
     {
         var failure = RequireEditorUser(out var userId);
         return failure != null ? Task.FromResult(failure)
-            : PlaceDeletionEndpoint.ExecuteAsync(this, _dbContext, lifecycle, tripId, placeId, userId!, mutation, token);
+            : PlaceDeletionEndpoint.ExecuteAsync(this, _dbContext, lifecycle, tripId, placeId, userId!, mutation, token, web: true);
     }
 }
 
@@ -55,7 +55,7 @@ internal static class PlaceDeletionEndpoint
     /// <summary>Checks concealed ownership before strict parsing, then dispatches only the selected preview or approved operation.</summary>
     internal static async Task<IActionResult> ExecuteAsync(ControllerBase controller, ApplicationDbContext db,
         PlaceRegionLifecycleService lifecycle, Guid tripId, Guid placeId, string userId, bool mutation,
-        CancellationToken token, Func<CancellationToken, Task<bool>>? authority = null)
+        CancellationToken token, bool web, Func<CancellationToken, Task<bool>>? authority = null)
     {
         controller.Response.Headers.CacheControl = "no-store";
         if (!await db.Places.AsNoTracking().AnyAsync(p => p.Id == placeId && p.UserId == userId
@@ -63,7 +63,7 @@ internal static class PlaceDeletionEndpoint
         try
         {
             var confirmation = await PlaceDeletionRequestParser.ParseAsync(controller.Request.Body, mutation, token);
-            return mutation ? controller.Ok(await lifecycle.ConfirmPlaceDeletionAsync(tripId, placeId, userId, confirmation, token, authority))
+            return mutation ? controller.Ok(await lifecycle.ConfirmPlaceDeletionAsync(tripId, placeId, userId, confirmation, token, web, authority))
                 : controller.Ok(await lifecycle.PreviewPlaceDeletionAsync(tripId, placeId, userId, token));
         }
         catch (TripMetadataMutationRejected rejection) { return rejection.ToActionResult(); }

@@ -22,6 +22,8 @@ export class LifecycleError extends Error {
 /** Preserves actionable feedback without displaying request or proof data. */
 export function lifecycleMessage(error) {
     switch (error?.code ?? error?.message) {
+        case 'photo_loss_web_review_required': return 'Review this action in Wayfarer Web.';
+        case 'photo_loss_review_stale': return 'The saved photos changed. Review the current deletion preview.';
         case 'stale': return message('Editor.LifecycleDraftChanged', 'Your choices changed before sending. Review them and submit again.');
         case 'attempt-held': return message('Editor.LifecycleUnconfirmed', 'The Trip save is unconfirmed. Use Save Recovery to check its outcome.');
         case 'held': return message('Editor.PlanningPreflightHeld', 'Check server for the earlier Planning save and verify your current Trip before trying again.');
@@ -192,6 +194,13 @@ export async function confirmTripInstance(id, send = fetch) {
 }
 
 /** Freezes the confirmed root identity and the caller's intended continuation. */
-export function deleteInput(id, tripInstanceId, returnMode) {
-    return lifecycleForm('trip-delete', new URLSearchParams({ id, tripInstanceId, returnMode }), [id, tripInstanceId]);
+export function deleteInput(id, tripInstanceId, returnMode, photoLossToken = '') {
+    const fields = new URLSearchParams({ id, tripInstanceId, returnMode });
+    if (photoLossToken) fields.set('photoLossToken', photoLossToken);
+    return lifecycleForm('trip-delete', fields, [id, tripInstanceId]);
+}
+
+/** Text only. The caller renders this with the existing confirmation's escaping rules. */
+export function photoLossMessage(loss) {
+    return Array.isArray(loss) && loss.length ? ` This removes saved media: ${loss.join('; ')}.` : '';
 }

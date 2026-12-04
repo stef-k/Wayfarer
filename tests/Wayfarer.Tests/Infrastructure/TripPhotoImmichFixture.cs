@@ -37,6 +37,10 @@ internal sealed class TripPhotoImmichFixture : IAsyncDisposable
     internal bool Outage { get; set; }
     /// <summary>Pause a generated preview after the provider has received the credential.</summary>
     internal Func<Task>? PausePreview { get; set; }
+    /// <summary>Observes the real metadata request and supplies per-page Nearby fixture results.</summary>
+    internal Func<int, Task>? PauseNearby { get; set; }
+    internal ConcurrentQueue<int> NearbyPages { get; } = new();
+    internal int NearbyPageCount { get; set; } = 1;
     /// <summary>External HTTPS base path retained for every request.</summary>
     internal string Endpoint => $"https://{Host}:{port}/immich";
     /// <summary>Origin without its provider prefix.</summary>
@@ -148,6 +152,18 @@ internal sealed class TripPhotoImmichFixture : IAsyncDisposable
         Assert.Equal("IMAGE", request.RootElement.GetProperty("type").GetString());
         if (request.RootElement.TryGetProperty("albumIds", out var album))
             Assert.Equal(Album, album[0].GetGuid());
+        if (request.RootElement.TryGetProperty("withExif", out var exif) && exif.GetBoolean())
+        {
+            var page = request.RootElement.GetProperty("page").GetInt32();
+            Assert.Equal(100, request.RootElement.GetProperty("size").GetInt32());
+            Assert.DoesNotContain(request.RootElement.EnumerateObject(), field => field.Name is not ("page" or "size" or "type" or "withExif"));
+            NearbyPages.Enqueue(page);
+            if (PauseNearby is { } paused) await paused(page);
+            var matches = page == 1 ? Assets.OrderBy(item => item.Key).Select(item => AssetBody(item.Key, item.Value)).ToArray() : [];
+            await context.Response.WriteAsJsonAsync(new { assets = new { items = matches,
+                nextPage = page < NearbyPageCount ? (page + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : null } });
+            return;
+        }
         var items = Assets.OrderBy(item => item.Key).Select(item => AssetBody(item.Key, item.Value)).ToArray();
         await context.Response.WriteAsJsonAsync(new { assets = new { items, nextPage = (string?)null } });
     }
@@ -188,6 +204,7 @@ internal sealed class TripPhotoImmichFixture : IAsyncDisposable
             ["id"] = id, ["ownerId"] = item.Owner, ["type"] = "IMAGE", ["originalPath"] = item.Path,
             ["originalFileName"] = "private-beach-name.jpg", ["visibility"] = item.Visibility, ["isTrashed"] = item.Trashed
         };
+        if (item.Latitude.HasValue) data.Add("exifInfo", new { latitude = item.Latitude, longitude = 25.16 });
         if (item.Offline.HasValue) data.Add("isOffline", item.Offline);
         return data;
     }
@@ -214,5 +231,5 @@ internal sealed class TripPhotoImmichFixture : IAsyncDisposable
     }
 
     /// <summary>Private provider evidence, including absent lifecycle and changed preview fixtures.</summary>
-    internal sealed record Asset(Guid Owner, string Path, string Visibility, bool Trashed, bool? Offline, bool Changed);
+    internal sealed record Asset(Guid Owner, string Path, string Visibility, bool Trashed, bool? Offline, bool Changed, double? Latitude = null);
 }

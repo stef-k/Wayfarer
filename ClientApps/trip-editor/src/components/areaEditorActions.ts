@@ -1,3 +1,4 @@
+import { photoLossMessage } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { message } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, onUnmounted, watch } from 'vue';
 import { createArea, deleteArea, EditorLifecycleConfirmationError, EditorMutationHttpError, EditorValidationError, orderAreas, updateArea } from '../api/tripEditorApi';
@@ -164,7 +165,8 @@ export function useAreaEditorActions(context: any) {
       const preview = await prepareAreaDeletion(context.props.editorEndpoint, context.props.antiforgeryToken, context.props.state, area.id);
       if (!(await confirm({
         title: message('Editor.DeleteAreaQuestion', 'Delete area?'),
-        message: preview.hasPlanning ? message('Editor.DeleteAreaPlanning', 'Delete this area and its private planning?') : preview.name,
+        message: (preview.hasPlanning ? message('Editor.DeleteAreaPlanning', 'Delete this area and its private planning?') : preview.name)
+          + photoLossMessage(preview.photoLoss),
         confirmLabel: message('Editor.Delete', 'Delete'),
         cancelLabel: message('Editor.KeepArea', 'Keep area'), variant: 'danger'
       })) || !editorAlive || session !== context.areaDraftState.session()) return;

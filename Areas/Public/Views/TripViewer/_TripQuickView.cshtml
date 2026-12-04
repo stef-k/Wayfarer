@@ -2,13 +2,23 @@
 @model Wayfarer.Models.ViewModels.PublicTripIndexItem
 
 <!-- Hero Image -->
-@if (!string.IsNullOrWhiteSpace(Model.ThumbUrl))
+@if (!string.IsNullOrWhiteSpace(Model.ThumbUrl) && (!string.IsNullOrWhiteSpace(Model.CoverImageUrl) ||
+    (Model.CenterLat.HasValue && Model.CenterLon.HasValue && Model.Zoom.HasValue)))
 {
     <div class="mb-3" style="max-height: 400px; overflow: hidden;">
         <img src="@Model.ThumbUrl"
              alt="@Model.Name"
              class="img-fluid w-100"
              style="object-fit: cover;" />
+    </div>
+}
+
+else
+{
+    @* The existing thumbnail remains map-first. Only a missing authored cover/map uses the live slot. *@
+    <div class="mb-3" style="max-height: 400px; overflow: hidden;" data-live-cover="@Model.Id">
+        <img data-live-image alt="@Model.Name" class="img-fluid w-100 object-fit-cover" hidden />
+        <div class="bg-body-secondary text-center p-4" data-cover-fallback><i class="bi bi-map"></i></div>
     </div>
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PlanningPhotos from "./PlanningPhotos.vue";
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import { computed } from 'vue';
 import type { EditorSurfaceController, EditorTarget } from '../composables/useEditorSurface';
@@ -53,6 +54,7 @@ defineEmits<{
         :state="state"
         @save="$emit('save')"
       />
+      <PlanningPhotos v-if="activePlace" :key="activePlace.id" :target="activePlace.id" kind="place" />
     </template>
 
     <template #footer>

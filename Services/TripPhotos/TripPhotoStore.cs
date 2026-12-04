@@ -30,7 +30,7 @@ internal sealed record PhotoGallery(Guid Revision, PhotoAttachment[] Photos)
 internal sealed record PhotoReceiptRow(string Correlation, string Outcome);
 
 /// <summary>PostgreSQL root, profile and gallery fencing shared by protected writes and final read admission.</summary>
-internal sealed class TripPhotoStore(ApplicationDbContext db)
+internal sealed partial class TripPhotoStore(ApplicationDbContext db)
 {
     /// <summary>Web JSON is stable across protected tokens, database values and the owner API.</summary>
     internal static string Json<T>(T value) => JsonSerializer.Serialize(value, JsonSerializerOptions.Web);
@@ -50,14 +50,18 @@ internal sealed class TripPhotoStore(ApplicationDbContext db)
     /// <summary>Linearizes account profile and gallery commits, including dispatch across application processes.</summary>
     internal async Task<bool> FenceAsync(string owner, CancellationToken ct)
     {
-        var key = "Wayfarer.TripPhotos:" + owner;
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))
-            """, ct);
+        await LockOwnerUsesAsync(owner, ct);
         var active = await db.Database.SqlQuery<bool>($"""
             SELECT "IsActive" AS "Value" FROM public."AspNetUsers" WHERE "Id" = {owner} FOR SHARE
             """).ToListAsync(ct);
         return active.SingleOrDefault();
+    }
+
+    /// <summary>Serializes photo uses without taking the account row before lifecycle entity locks.</summary>
+    internal Task LockOwnerUsesAsync(string owner, CancellationToken ct)
+    {
+        var key = "Wayfarer.TripPhotos:" + owner;
+        return db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
     }
 
     /// <summary>Obtains a root for initial or final validation. Locking pins public state and lifetime through commit.</summary>

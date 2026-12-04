@@ -5,7 +5,7 @@ export const isLifecycleId = value => typeof value === 'string' &&
     /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value) && value !== '00000000-0000-0000-0000-000000000000';
 export const lifecycleFields = {
     'trip-create': ['receiptContract', 'Id', 'Name', 'Notes', 'IsPublic', 'ShareProgressEnabled', 'CenterLat', 'CenterLon', 'Zoom', 'CoverImageUrl', 'submitAction'],
-    'trip-delete': ['receiptContract', 'id', 'tripInstanceId', 'returnMode'],
+    'trip-delete': ['receiptContract', 'id', 'tripInstanceId', 'returnMode', 'photoLossToken'],
     clone: ['receiptContract', 'id'],
     'kml-import': ['receiptContract', 'mode', 'targetTripId', 'reviewToken', 'choices', 'file']
 };
@@ -51,6 +51,7 @@ export async function requestDigest(account, { kind, scope, shape, body }, fileB
     if (shape === 'json') return framedDigest([...prefix, body]);
     const form = new URLSearchParams(body);
     const fields = lifecycleFields[kind].flatMap(field => {
+        if (field === 'photoLossToken' && !form.has(field)) return [];
         const values = field === 'file' ? [fileBytes] : form.getAll(field);
         return [field, uint(values.length), ...values];
     });

@@ -1,6 +1,6 @@
 import { mountActiveTrip } from './activeTrip.js';
 import { allPlanning } from './planningPreflight.js';
-import { confirmTripInstance, deleteInput, lifecycleMessage, submitLifecycle } from './lifecycleClient.js';
+import { confirmTripInstance, photoLossMessage, deleteInput, lifecycleMessage, submitLifecycle } from './lifecycleClient.js';
 import { browserLifecycleScope } from './lifecycleRecovery.js';
 import { suggestionText, visitScanSummary } from './visitScanText.js';
 import { message as tr, date, number, plural } from '../../../localization/messages.js';
@@ -92,6 +92,10 @@ import { copyWithFeedback, escapeEmbedAttribute, handleEmbedCopy } from '../../.
                     extraItems += `<li><a class="dropdown-item copy-url" href="#"
                         data-url="/Public/Trips/${t.id}/CoverImage?v=${new Date(t.updatedAt).getTime()}"
                         title="${htmlText('Editor.TripsClickToCopyCoverImageURL', 'Click to copy cover image URL to clipboard')}">
+                        <i class="bi bi-image me-1"></i>${htmlText('Editor.TripsCopyCoverImageURL', 'Copy Cover Image URL')}</a></li>`;
+                }
+                if (!t.coverImageUrl) {
+                    extraItems += `<li data-live-cover-copy="${t.id}" hidden><a class="dropdown-item copy-url" href="#">
                         <i class="bi bi-image me-1"></i>${htmlText('Editor.TripsCopyCoverImageURL', 'Copy Cover Image URL')}</a></li>`;
                 }
                 if (t.centerLat != null && t.centerLon != null && t.zoom != null) {
@@ -278,6 +282,21 @@ import { copyWithFeedback, escapeEmbedAttribute, handleEmbedCopy } from '../../.
         container.innerHTML = html;
     };
 
+    /** A public-cover link is offered only after a fresh visitor check, never from the owner's preview. */
+    document.addEventListener('shown.bs.dropdown', async event => {
+        const item = event.target.closest('.dropdown')?.querySelector('[data-live-cover-copy]');
+        if (!item) return;
+        item.hidden = true;
+        try {
+            const response = await fetch(`/trip-photos/${item.dataset.liveCoverCopy}/cover`, { cache: 'no-store' });
+            const { livePreviewUrl } = response.ok ? await response.json() : {};
+            if (livePreviewUrl && item.isConnected) {
+                item.querySelector('a').dataset.url = livePreviewUrl;
+                item.hidden = false;
+            }
+        } catch { /* The other Trip actions stay available. */ }
+    });
+
     /* ------------------------------------------------ Delete trip */
 
     /** Confirms the current root instance and refreshes the list on a correlated foreground Delete. */
@@ -291,11 +310,12 @@ import { copyWithFeedback, escapeEmbedAttribute, handleEmbedCopy } from '../../.
             if (!current()) return;
             wayfarer.showConfirmationModal({
                 title: tr('Editor.TripsDeleteTrip', 'Delete Trip'),
-                message: tr('Editor.TripsAreYouSureYouWantTo', 'Are you sure you want to delete this trip?'),
+                message: tr('Editor.TripsAreYouSureYouWantTo', 'Are you sure you want to delete this trip?') +
+                    photoLossMessage(confirmed.photoLoss),
                 confirmText: tr('Editor.Delete', 'Delete'),
                 onConfirm: async () => {
                     try {
-                        await submitLifecycle({ ...scope, current, input: deleteInput(tripId, confirmed.tripInstanceId, 'list'),
+                        await submitLifecycle({ ...scope, current, input: deleteInput(tripId, confirmed.tripInstanceId, 'list', confirmed.photoLossToken),
                             scopes: [[tripId, allPlanning]] });
                         if (!current()) return;
                         wayfarer.showAlert('success', tr('Editor.TripsTripDeleted', 'Trip deleted.'));

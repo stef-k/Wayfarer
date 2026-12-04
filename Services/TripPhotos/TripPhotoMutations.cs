@@ -1,3 +1,4 @@
+using Wayfarer.Util;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
@@ -7,11 +8,11 @@ namespace Wayfarer.Services.TripPhotos;
 
 /// <summary>Owner gallery edits carry the exact lifetime, compared revision and one explicit operation.</summary>
 public sealed record PhotoEdit(Guid Operation, Guid Instance, Guid Revision, string Kind,
-    string[]? Selections, Guid[]? Order, Guid? Attachment, bool? Shared);
+    string[]? Selections, Guid[]? Order, Guid? Attachment, bool? Shared, string? CoverBase = null, string? Url = null, Guid? CoverVersion = null);
 
 /// <summary>Protected attempt correlation independent of the current gallery.</summary>
 internal sealed record PhotoAttempt(string Owner, Guid Trip, Guid Instance, Guid Operation, string Digest,
-    DateTimeOffset ExecuteUntil, DateTimeOffset RetainUntil);
+    DateTimeOffset ExecuteUntil, DateTimeOffset RetainUntil, PlanningPhotoScope? Scope = null);
 
 /// <summary>Terminal result. Its historical attachment IDs and revision never replace a fresh gallery read.</summary>
 internal sealed record PhotoOutcome(Guid Operation, string State, string Reason, Guid? SavedRevision, Guid[] Changed);
@@ -42,37 +43,38 @@ public sealed class TripPhotoMutations
     }
 
     /// <summary>Issues a bounded exact-body permit before the owner can submit a write.</summary>
-    internal async Task<string?> PrepareAsync(string owner, Guid trip, byte[] raw, CancellationToken ct)
+    internal async Task<string?> PrepareAsync(string owner, Guid trip, byte[] raw, CancellationToken ct, PlanningPhotoScope? scope = null)
     {
-        var edit = ReadEdit(raw);
-        if (edit == null || await authority.ReadAsync(trip, edit.Instance, owner, ct) == null) return null;
+        var edit = ReadEdit(raw, scope);
+        if (edit == null || await authority.ReadAsync(trip, edit.Instance, owner, ct, scope) == null) return null;
         var now = await store.ClockAsync(ct);
-        var attempt = new PhotoAttempt(owner, trip, edit.Instance, edit.Operation, Digest(owner, trip, raw),
-            now.AddMinutes(15), now.AddDays(7));
+        var attempt = new PhotoAttempt(owner, trip, edit.Instance, edit.Operation, Digest(owner, trip, raw, scope),
+            now.AddMinutes(15), now.AddDays(7), scope);
         return attempts.Protect(TripPhotoStore.Json(attempt));
     }
 
     /// <summary>Checks exact correlation, prevalidates selected sources, then commits the mutation and receipt together.</summary>
-    internal async Task<PhotoOutcome?> ExecuteAsync(string owner, Guid trip, string? proof, byte[] raw, CancellationToken ct)
+    internal async Task<PhotoOutcome?> ExecuteAsync(string owner, Guid trip, string? proof, byte[] raw, CancellationToken ct, PlanningPhotoScope? scope = null)
     {
-        var attempt = ReadAttempt(owner, trip, proof);
-        var edit = ReadEdit(raw);
+        var attempt = ReadAttempt(owner, trip, proof, scope);
+        var edit = ReadEdit(raw, scope);
         if (attempt == null || edit == null || attempt.Operation != edit.Operation || attempt.Instance != edit.Instance ||
-            attempt.Digest != Digest(owner, trip, raw)) return null;
+            attempt.Digest != Digest(owner, trip, raw, scope)) return null;
 
         var prior = await ReadOutcomeAsync(attempt, ct);
         if (prior != null) return prior;
-        var read = await authority.ReadAsync(trip, edit.Instance, owner, ct);
-        var plan = read == null || read.Gallery.Revision != edit.Revision
+        var read = await authority.ReadAsync(trip, edit.Instance, owner, ct, scope);
+        var plan = read == null || read.Gallery.Revision != edit.Revision ||
+            scope?.IsCover == true && (read.Target?.CoverUrl != edit.CoverBase || read.Target?.CoverVersion != edit.CoverVersion)
             ? PhotoEditPlan.Refused("gallery-changed")
             : await PlanAsync(read, edit, ct);
         return await CommitAsync(attempt, read, plan, ct);
     }
 
     /// <summary>Unobserved lookup cannot settle a still-executable write. Expiry is established under its writer fence.</summary>
-    internal async Task<PhotoOutcome?> LookupAsync(string owner, Guid trip, string? proof, CancellationToken ct)
+    internal async Task<PhotoOutcome?> LookupAsync(string owner, Guid trip, string? proof, CancellationToken ct, PlanningPhotoScope? scope = null)
     {
-        var attempt = ReadAttempt(owner, trip, proof);
+        var attempt = ReadAttempt(owner, trip, proof, scope);
         if (attempt == null) return null;
         await using var tx = await store.BeginAsync(ct);
         if (!await store.FenceAsync(owner, ct)) return null;
@@ -84,17 +86,17 @@ public sealed class TripPhotoMutations
     }
 
     /// <summary>Uses the shared exact-byte digest framing; JSON normalization cannot turn another request into this one.</summary>
-    private static string Digest(string owner, Guid trip, byte[] raw) =>
-        TripMetadataIdentity.Digest("trip-photos-1", "gallery", owner, "web", trip, raw);
+    private static string Digest(string owner, Guid trip, byte[] raw, PlanningPhotoScope? scope) =>
+        TripMetadataIdentity.Digest("trip-photos-1", scope?.Route ?? "gallery", owner, "web", trip, raw);
 
     /// <summary>Validates owner, route and authenticated attempt evidence before using a receipt.</summary>
-    private PhotoAttempt? ReadAttempt(string owner, Guid trip, string? proof)
+    private PhotoAttempt? ReadAttempt(string owner, Guid trip, string? proof, PlanningPhotoScope? scope)
     {
         if (proof is not { Length: > 0 and <= 4096 }) return null;
         try
         {
             var attempt = TripPhotoStore.FromJson<PhotoAttempt>(attempts.Unprotect(proof));
-            return attempt.Owner == owner && attempt.Trip == trip ? attempt : null;
+            return attempt.Owner == owner && attempt.Trip == trip && attempt.Scope == scope ? attempt : null;
         }
         catch (Exception exception) when (exception is CryptographicException or JsonException) { return null; }
     }
@@ -109,12 +111,13 @@ public sealed class TripPhotoMutations
     }
 
     /// <summary>Only typed, bounded single-operation edits are admitted.</summary>
-    private static PhotoEdit? ReadEdit(byte[] raw)
+    private static PhotoEdit? ReadEdit(byte[] raw, PlanningPhotoScope? scope)
     {
         PhotoEdit edit;
         try { edit = TripPhotoStore.FromJson<PhotoEdit>(System.Text.Encoding.UTF8.GetString(raw)); }
         catch (JsonException) { return null; }
         if (edit.Operation == Guid.Empty || edit.Instance == Guid.Empty) return null;
+        if (scope?.IsCover == true) return ReadCoverEdit(edit);
         return edit.Kind switch
         {
             "add" when edit.Selections is { Length: > 0 and <= MaximumPhotos } &&
@@ -135,7 +138,9 @@ public sealed class TripPhotoMutations
         {
             return edit.Kind switch
             {
-                "add" => await AddAsync(read, edit.Selections ?? [], deadline.Token),
+                "add" or "cover-photo" => await AddAsync(read, edit.Selections ?? [], deadline.Token),
+                "cover-url" or "clear-cover" => new([], read.Gallery.Photos.Select(photo => photo.Id).ToArray(),
+                    ChangesCover: true, CoverUrl: edit.Url?.Trim()),
                 "order" => PhotoEditPlan.Order(read.Gallery.Photos, edit.Order ?? []),
                 _ => await ChangeAsync(read, edit, deadline.Token)
             };
@@ -168,7 +173,8 @@ public sealed class TripPhotoMutations
         if (checks.Any(check => check.State is PhotoAdmission.Changed or PhotoAdmission.Unavailable))
             return PhotoEditPlan.Refused(checks.Any(check => check.State == PhotoAdmission.Changed)
                 ? "selection-changed" : "photo-unavailable");
-        return PhotoEditPlan.Add(read.Gallery.Photos, selected, read.Profile.ConnectionId);
+        if (read.Scope?.IsCover != true) return PhotoEditPlan.Add(read.Gallery.Photos, selected, read.Profile.ConnectionId);
+        return PhotoEditPlan.Add([], selected, read.Profile.ConnectionId) with { ChangesCover = true };
     }
 
     /// <summary>Remove and unshare remain possible when no provider bytes can be retrieved.</summary>
@@ -223,9 +229,8 @@ public sealed class TripPhotoMutations
     /// <summary>Only provider-dependent edits require the same provider revision; unrelated root presentation is immaterial.</summary>
     private async Task<bool> SameWriteStateAsync(PhotoRead read, bool providerDependent, CancellationToken ct)
     {
-        var current = await store.TripAsync(read.TripId, true, ct);
-        return current != null && current.InstanceId == read.Trip.InstanceId && current.Owner == read.Trip.Owner &&
-            (await store.GalleryAsync(read.TripId, current, ct)).Revision == read.Gallery.Revision &&
+        var current = await authority.SameTargetUnderFenceAsync(read, includePin: false, ct);
+        return current != null &&
             (!providerDependent || (await store.ProfileAsync(current.Owner, ct)).Revision == read.Profile.Revision);
     }
 
@@ -233,10 +238,34 @@ public sealed class TripPhotoMutations
     private async Task<PhotoOutcome> SaveAsync(PhotoAttempt attempt, PhotoRead read, PhotoEditPlan plan, CancellationToken ct)
     {
         if (plan.Photos == null) return Refused(attempt, plan.Reason ?? "edit-refused");
-        var revision = plan.Changed.Length == 0 ? read.Gallery.Revision : Guid.NewGuid();
-        if (plan.Changed.Length != 0) await store.SaveGalleryAsync(attempt.Trip, read.Trip, new(revision, plan.Photos), ct);
+        var changed = plan.ChangesCover || plan.Changed.Length != 0;
+        var revision = changed ? Guid.NewGuid() : read.Gallery.Revision;
+        if (changed) await SaveUseAsync(read, new(revision, plan.Photos), plan, ct);
         return new(attempt.Operation, "applied", "saved", revision, plan.Changed);
     }
+
+    /// <summary>Commits the use and authored source together, or neither.</summary>
+    private async Task SaveUseAsync(PhotoRead read, PhotoGallery gallery, PhotoEditPlan plan, CancellationToken ct)
+    {
+        if (read.Scope is not { } scope)
+        {
+            await store.SaveGalleryAsync(read.TripId, read.Trip, gallery, ct);
+            return;
+        }
+        await store.SavePlanningGalleryAsync(scope, read.Instance, gallery, ct);
+        if (plan.ChangesCover) await store.SaveAuthoredCoverAsync(scope, plan.CoverUrl, ct);
+    }
+
+    /// <summary>Requires a single picked image or the same HTTP(S) URL shape used by ordinary cover edits.</summary>
+    private static PhotoEdit? ReadCoverEdit(PhotoEdit edit) => edit.Kind switch
+    {
+        "cover-photo" when edit.Selections is [ { Length: > 0 and <= 4096 } ] => edit,
+        "cover-url" when Uri.TryCreate(edit.Url?.Trim(), UriKind.Absolute, out var url) &&
+            (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp) && !ImageProxyHelper.IsLiveTripPhoto(url) => edit,
+        "clear-cover" when edit.Url == null => edit,
+        "share" when edit.Attachment is { } id && id != Guid.Empty && edit.Shared.HasValue => edit,
+        _ => null
+    };
 
     /// <summary>Stable bounded refusal, not a provider error message or saved gallery snapshot.</summary>
     private static PhotoOutcome Refused(PhotoAttempt attempt, string reason) =>

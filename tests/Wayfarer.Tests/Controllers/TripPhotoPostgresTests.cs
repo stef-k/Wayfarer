@@ -17,7 +17,7 @@ namespace Wayfarer.Tests.Controllers;
 
 /// <summary>Routed Trip-photo policy against PostgreSQL, actual protected writes and a controlled TLS provider.</summary>
 [Collection(PostgresImportTestCollection.Name)]
-public sealed class TripPhotoPostgresTests(PostgresImportTestFixture fixture) : TestBase
+public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fixture) : TestBase
 {
     /// <summary>Invalid path-like edits cannot revoke a working policy, unlike a deliberate deny-all edit.</summary>
     [PostgresFact]
@@ -247,15 +247,19 @@ public sealed class TripPhotoPostgresTests(PostgresImportTestFixture fixture) : 
         await db.SaveChangesAsync();
         var provider = await TripPhotoImmichFixture.StartAsync();
         var factory = new FixtureFactory(fixture);
+        // Editor icon discovery needs an asset root separate from private fixture storage.
+        var webRoot = CreateTestDirectory();
         var app = await IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
             IdentityRouteHost.WithStartupSettings(services);
             services.AddSingleton<TripThumbnailStorage>();
+            // The public API controller's optional warmup belongs to Quartz, which this route host does not run.
+            services.AddSingleton(Moq.Mock.Of<ICacheWarmupScheduler>());
             services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(factory);
             services.AddScoped(_ => factory.CreateDbContext());
             services.AddSingleton(provider.Options);
             services.AddSingleton(sp => provider.Transport(factory, sp.GetRequiredService<PhotoOutboundPolicy>()));
-        });
+        }, app => app.Environment.WebRootPath = webRoot);
         var owner = app.GetTestClient();
         var cookie = IdentityRouteHost.Cookie(app.Services, user.Id);
         owner.DefaultRequestHeaders.Add("Cookie", cookie);

@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
@@ -32,7 +33,8 @@ public sealed partial class PlaceRegionLifecycleService
             || anchors.Any(p => p.UserId != userId || p.Region.UserId != userId || p.Region.TripId != tripId)) throw PlaceStructureMalformed();
         var visits = await _dbContext.PlaceVisitEvents.AsNoTracking().Where(v => v.PlaceId == placeId).OrderBy(v => v.Id).Select(v => v.Id).ToArrayAsync(token);
         var candidates = await _dbContext.PlaceVisitCandidates.AsNoTracking().Where(v => v.PlaceId == placeId).OrderBy(v => v.Id).Select(v => v.Id).ToArrayAsync(token);
-        return new(trip, place, siblings, segments, orders, anchors, profiles, endpointIds, visits, candidates);
+        var photos = await PlanningPhotoLoss.ReadAsync(_dbContext, tripId, token, [$"place/{placeId:D}"]);
+        return new(trip, place, siblings, segments, orders, anchors, profiles, endpointIds, visits, candidates, photos);
     }
 
     /// <summary>Retains full target/parent/route contents; sibling proofs cover precisely the ordering writes.</summary>
@@ -44,7 +46,7 @@ public sealed partial class PlaceRegionLifecycleService
             Waypoints = x.Waypoints.OrderBy(w => w.Position).ThenBy(w => w.PlaceId).Select(DeletionScalars) }),
         SegmentOrders = s.SegmentOrders.Select(x => new { x.Id, x.UserId, x.TripId, x.DisplayOrder }),
         Anchors = s.Anchors.Select(p => new { p.Id, p.UserId, p.RegionId, p.Region.TripId, RegionOwner = p.Region.UserId, Location = FingerprintValue(p.Location) }),
-        Profiles = s.Profiles.Select(DeletionScalars), s.Visits, s.Candidates
+        Profiles = s.Profiles.Select(DeletionScalars), s.Visits, s.Candidates, s.Trip.TripInstanceId, s.Photos
     });
 
     /// <summary>Uses the mapped material scalar contract shared with conservative Region consent.</summary>
@@ -61,14 +63,15 @@ public sealed partial class PlaceRegionLifecycleService
         var segments = deleted.Length > 0 ? s.SegmentOrders.Where(x => !deleted.Contains(x.Id)).OrderBy(x => x.DisplayOrder).ThenBy(x => x.Id).Select(x => x.Id).ToArray() : null;
         return new(1, s.Trip.Id, s.Place.Id, s.Place.RegionId, s.Place.Name, new(deleted.Length, deleted, false),
             new(updated.Length, updated, false), new(s.Detached.Length, s.Detached, false), s.Visits.Length, s.Candidates.Length,
-            places, segments, _confirmation.IssuePlaceDeletion(userId, s.Trip.Id, s.Place.Id, PlaceDeletionFingerprint(s)));
+            places, segments, _confirmation.IssuePlaceDeletion(userId, s.Trip.Id, s.Place.Id, PlaceDeletionFingerprint(s)))
+        { PhotoLoss = PlanningPhotoLoss.Describe(s.Photos) };
     }
 
 }
 
 /// <summary>Persisted consent inputs and the existing lifecycle lock order, including normalized siblings.</summary>
 internal sealed record PlaceDeletionSnapshot(Trip Trip, Place Place, Place[] Siblings, Segment[] Segments,
-    Segment[] SegmentOrders, Place[] Anchors, TransportProfile[] Profiles, Guid[] EndpointIds, Guid[] Visits, Guid[] Candidates)
+    Segment[] SegmentOrders, Place[] Anchors, TransportProfile[] Profiles, Guid[] EndpointIds, Guid[] Visits, Guid[] Candidates, PlanningPhotoLoss[] Photos)
 {
     /// <summary>Only waypoint-dependent survivors require route reconciliation.</summary>
     internal Segment[] Survivors => Segments.Where(s => !EndpointIds.Contains(s.Id)).ToArray();

@@ -2,7 +2,7 @@ namespace Wayfarer.Services.TripPhotos;
 
 /// <summary>A pure planned edit, published only after receipt, Trip and revision checks.</summary>
 internal sealed record PhotoEditPlan(PhotoAttachment[]? Photos, Guid[] Changed, string? Reason = null,
-    bool ProviderDependent = false)
+    bool ProviderDependent = false, bool ChangesCover = false, string? CoverUrl = null)
 {
     /// <summary>Refused plans have no persistent gallery effect.</summary>
     internal static PhotoEditPlan Refused(string reason) => new(null, [], reason);

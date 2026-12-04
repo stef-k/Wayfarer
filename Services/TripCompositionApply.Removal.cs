@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
@@ -35,6 +36,9 @@ internal sealed partial class TripCompositionApply
         if (!TripCompositionFieldValues.Equal(item.Original, expected)) throw TripCompositionOrdering.Stale();
         if (target is Area area)
         {
+            var photos = await PlanningPhotoLoss.ReadAsync(db, destination.Id, token, [$"area/{area.Id:D}"]);
+            // This composition choice has no Area media approval. The ordinary Area editor owns that review.
+            await PlanningPhotoLoss.RetireApprovedAsync(db, photos, false, token);
             destination.Regions.Single(r => r.Id == area.RegionId).Areas.Remove(area); db.Areas.Remove(area);
         }
         else if (target is Segment removedSegment) { destination.Segments.Remove(removedSegment); db.Segments.Remove(removedSegment); }

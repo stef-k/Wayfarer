@@ -26,6 +26,8 @@ public class ApiPublicTripSummaryDto
 
     /// <summary>Optional cover image URL.</summary>
     public string? CoverImageUrl { get; set; }
+    /// <summary>Separate revocable visitor preview, never an authored or transferable URL.</summary>
+    public string? LiveCoverPreviewUrl { get; set; }
 
     /// <summary>Center latitude for map positioning.</summary>
     public double? CenterLat { get; set; }

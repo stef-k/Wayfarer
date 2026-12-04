@@ -81,7 +81,11 @@ export const mountTripImport = () => {
             const legend = document.createElement('legend'); legend.className = 'fs-6'; legend.textContent = tr('Editor.TripsImport012', '{0}: {1} — {2}', kinds[row.kind] ?? row.kind, row.name, fields[row.field ?? 'planning'] ?? row.field);
             const explanation = document.createElement('p'); explanation.textContent = status[row.state] || '';
             field.append(legend, explanation);
-            if (row.field && row.field !== 'planning') {
+            if (row.field === 'photo loss') {
+                explanation.textContent = row.state === 'removed'
+                    ? `This replacement permanently removes ${row.currentText}, even if its UUID is reused.`
+                    : 'Keep the saved Immich cover or replace it with the file’s cover URL.';
+            } else if (row.field && row.field !== 'planning') {
                 explanation.textContent = row.state === 'removed' ? tr('Editor.TripsImportRemovingThisObjectAlsoRemovesIts', 'Removing this object also removes its portable content. Explicit consent is required.')
                     : tr('Editor.TripsImportKeepExistingIsTheDefaultUse', 'Keep existing is the default. Use or Clear applies only to these reviewed portable fields. Retain all still-applicable inherited notices.');
                 const text = document.createElement('pre');
@@ -115,6 +119,12 @@ export const mountTripImport = () => {
                 input.value = choice.action; input.checked = state.choices.get(row.key) === choice.action;
                 input.disabled = state.busy || state.uncertain;
                 input.addEventListener('change', () => importer.choose(row.key, input.checked ? choice.action : ''));
+                if (row.field === 'photo loss') {
+                    const words = { keep: 'Keep Immich cover', use: 'Replace with the file’s cover URL', remove: 'I agree to remove these photos' };
+                    wrapper.append(input, document.createTextNode(` ${words[choice.action]}`));
+                    field.append(wrapper);
+                    continue;
+                }
                 wrapper.append(input, document.createTextNode(` ${(row.field && row.field !== 'planning' ? { keep: tr('Editor.TripsImportKeepExisting', 'Keep existing'), use: tr('Editor.TripsImportUseImportedValue', 'Use imported value'), clear: tr('Editor.TripsImportExplicitlyClearThisValue', 'Explicitly clear this value'), remove: tr('Editor.TripsImportIAgreeToRemoveThisObject2', 'I agree to remove this object and its portable content') }[choice.action] : label[choice.action])}`)); field.append(wrapper);
             }
             rows.append(field);

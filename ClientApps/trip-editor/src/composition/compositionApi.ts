@@ -1,3 +1,4 @@
+import { photoLossMessage } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { lifecycleMessage, submitLifecycle } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { lifecycleJson } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleWire.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
@@ -74,7 +75,7 @@ export const compositionApi = (token: string, send: typeof fetch = fetch) => {
           if (p.tripId !== workspace.tripId || p.sourceRegionId !== target || p.places !== item.places || p.areas !== item.areas
             || !p.confirmation?.token || Date.parse(p.confirmation.expiresAt) <= Date.now()) throw new Error(tr('Editor.CompositionRemovalPreviewIsUnavailableReviewAgain', 'Removal preview is unavailable. Review again.'));
           const counts = p.consequences;
-          if (!await approve(tr('Editor.CompositionDeleteRegion0AndItsNotes', 'Delete Region “{0}” and its Notes, cover, centre and planning. {1} Places and {2} Areas move to {3}. Delete {4} Places, {5} Areas and {6} endpoint Segments. Update {7} routes and detach {8} Via associations. Sources A/B remain unchanged. This cannot be undone.', p.sourceRegionName, counts.movedPlaces.count, counts.movedAreas.count, p.destination.name ?? tr('Editor.CompositionTheReviewedDestination', 'the reviewed destination'), counts.deletedPlaces.count, counts.deletedAreas.count, counts.deletedSegments.count, counts.updatedSegments.count, counts.detachedWaypoints.count))) return false;
+          if (!await approve(tr('Editor.CompositionDeleteRegion0AndItsNotes', 'Delete Region “{0}” and its Notes, cover, centre and planning. {1} Places and {2} Areas move to {3}. Delete {4} Places, {5} Areas and {6} endpoint Segments. Update {7} routes and detach {8} Via associations. Sources A/B remain unchanged. This cannot be undone.', p.sourceRegionName, counts.movedPlaces.count, counts.movedAreas.count, p.destination.name ?? tr('Editor.CompositionTheReviewedDestination', 'the reviewed destination'), counts.deletedPlaces.count, counts.deletedAreas.count, counts.deletedSegments.count, counts.updatedSegments.count, counts.detachedWaypoints.count) + photoLossMessage(p.photoLoss))) return false;
           item.conditionToken = p.confirmation.token;
         } else if (item.decision === 'remove') {
           if (!await approve(tr('Editor.CompositionPermanentlyRemoveThis0AndIts', 'Permanently remove this {0} and its saved Notes and planning from C? Sources and retained credits stay. This cannot be undone.', tripKind(item.kind)))) return false;

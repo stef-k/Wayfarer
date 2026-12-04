@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.DataProtection;
+using Wayfarer.Services.TripPhotos;
 using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Globalization;
@@ -27,6 +29,7 @@ public sealed partial class TripLifecycleWebController(ApplicationDbContext db, 
     private static readonly string[] CreateFields =
         ["receiptContract", "Id", "Name", "Notes", "IsPublic", "ShareProgressEnabled", "CenterLat", "CenterLon", "Zoom", "CoverImageUrl", "submitAction"];
     private static readonly string[] DeleteFields = ["receiptContract", "id", "tripInstanceId", "returnMode"];
+    private static readonly string[] DeleteReviewFields = [.. DeleteFields, "photoLossToken"];
     private static readonly string[] CloneFields = ["receiptContract", "id"];
 
     /// <summary>Returns the current owned Trip's instance for an explicit confirmation.</summary>
@@ -41,8 +44,15 @@ public sealed partial class TripLifecycleWebController(ApplicationDbContext db, 
         catch (TripMetadataMutationRejected refusal) { return refusal.ToActionResult(); }
         var match = await db.Trips.Where(trip => trip.Id == id && trip.UserId == owner)
             .Select(trip => new { trip.Id, trip.TripInstanceId, trip.Name }).SingleOrDefaultAsync(token);
-        return match == null ? NotFound() : Ok(match);
+        if (match == null) return NotFound();
+        var photos = await PlanningPhotoLoss.ReadAsync(db, id, token, rootGallery: true);
+        return Ok(new { match.Id, match.TripInstanceId, match.Name, PhotoLoss = PlanningPhotoLoss.Describe(photos),
+            PhotoLossToken = PhotoDeleteApproval().Issue(owner, id, match.TripInstanceId, photos) });
     }
+
+    /// <summary>Separate proof purpose from the recoverable operation permit.</summary>
+    private TripDeletePhotoApproval PhotoDeleteApproval() =>
+        new(HttpContext.RequestServices.GetRequiredService<IDataProtectionProvider>());
 
     /// <summary>Issues a Web shell permit without allocating a destination ID.</summary>
     [HttpPost("trip-create/operations"), Authorize(Roles = "User"), ValidateAntiForgeryToken]
@@ -90,14 +100,16 @@ public sealed partial class TripLifecycleWebController(ApplicationDbContext db, 
         // Use the raw form; MVC value providers can collapse names and consume the stream.
         var token = HttpContext.RequestAborted;
         var permit = await operations.VerifyAsync(TripLifecycleWire.ReadProof(Request), null, token);
-        var form = await ReadFormAsync(DeleteFields, token);
+        var form = await ReadFormAsync(DeleteReviewFields, token);
+        var photoToken = form.Scalar("photoLossToken", optional: true);
         var id = TripLifecycleWire.ScopeId(form.Scalar("id"));
         var instance = TripLifecycleWire.ScopeId(form.Scalar("tripInstanceId"));
         var continuation = form.Scalar("returnMode");
         if (continuation is not ("list" or "index")) throw TripLifecycleWire.Invalid();
-        operations.RequireInput(permit, [id, instance], "form", form.Frames(DeleteFields));
+        operations.RequireInput(permit, [id, instance], "form", form.Frames(photoToken == null ? DeleteFields : DeleteReviewFields));
         var (evidence, committed) = await operations.ExecuteAsync(permit, IsolationLevel.ReadCommitted, ct =>
-            new TripLifecycleDelete(db).ApplyAsync(owner, id, instance, continuation, operations.RequireActiveAsync, ct), token);
+            new TripLifecycleDelete(db).ApplyAsync(owner, id, instance, continuation, operations.RequireActiveAsync, ct,
+                PhotoDeleteApproval(), photoToken), token);
         if (committed)
         {
             var services = HttpContext.RequestServices;

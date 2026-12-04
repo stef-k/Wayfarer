@@ -67,6 +67,12 @@ export const createRegionDraftState = () => {
     if (draft.notesHtml !== previousNotes) notesAdoption.value++;
   };
 
+  /** Adopts only the cover field confirmed by a separate protected cover write and fresh current read. */
+  const acknowledgeCover = (url: string): void => {
+    draft.coverImageRawUrl = baseline.coverImageRawUrl = url;
+    originals.coverImage = url ? { rawUrl: url } : null;
+  };
+
   /** Dirty-only requests fail closed when the server omitted exact original evidence. */
   const request = (): EditorRegionConditionalRequest => {
     const current = buildRegionRequest(draft);
@@ -99,5 +105,5 @@ export const createRegionDraftState = () => {
     if (draft.notesHtml !== previousNotes) notesAdoption.value++;
   };
 
-  return { draft, baseline, notesAdoption, pending, uncertain, creationUncertain, orderingPending, orderUncertain, orderIntent, creationOriginals, beginCreate, reset, refresh, request, acknowledge, session: () => session.value };
+  return { draft, baseline, notesAdoption, pending, uncertain, creationUncertain, orderingPending, orderUncertain, orderIntent, creationOriginals, beginCreate, reset, refresh, request, acknowledge, acknowledgeCover, session: () => session.value };
 };

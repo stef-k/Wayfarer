@@ -8,7 +8,11 @@ public sealed record PlaceDeletionPreviewDto(int ContractVersion, Guid TripId, G
     string PlaceName, EditorLifecycleDependencySampleDto DeletedSegments,
     EditorLifecycleDependencySampleDto UpdatedSegments, EditorLifecycleAssociationSampleDto DetachedWaypoints,
     int UnlinkedVisits, int DeletedCandidates, IReadOnlyList<Guid> PlaceOrderIds, IReadOnlyList<Guid>? SegmentOrderIds,
-    RegionDeletionConfirmationDto Confirmation);
+    RegionDeletionConfirmationDto Confirmation)
+{
+    /// <summary>Saved media removed by the reviewed deletion, independent from provider availability.</summary>
+    public string[] PhotoLoss { get; init; } = [];
+}
 
 /// <summary>Exact committed scope accompanied by authoritative editor slices.</summary>
 public sealed record PlaceDeletionResultDto(Guid TripId, Guid PlaceId, Guid RegionId,

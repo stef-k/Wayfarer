@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PlanningPhotos from "./PlanningPhotos.vue";
 import { EditorValidationError } from '../api/tripEditorApi';
 import { editorErrorText } from './editorFeedbackText';
 import { editorFieldError } from '../editorValidation';
@@ -355,6 +356,8 @@ const creditErrors = computed(() => fieldErrors('credits'));
           <small v-for="message in fieldErrors('zoom')" :key="message">{{ message }}</small>
         </label>
       </form>
+      <PlanningPhotos :target="metadata.id" kind="trip-cover" :disabled="!custody.editable.value || isSaving"
+        :cover-url="draft.coverImageRawUrl" @update:cover-url="draftState.acknowledgeCover" />
     </template>
 
     <template #footer>

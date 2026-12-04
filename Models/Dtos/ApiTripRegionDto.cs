@@ -7,6 +7,8 @@ public class ApiTripRegionDto
     public string? Notes { get; set; }
     public int DisplayOrder { get; set; }
     public string? CoverImageUrl { get; set; }
+    /// <summary>Separate revocable visitor preview, never an authored or transferable URL.</summary>
+    public string? LiveCoverPreviewUrl { get; set; }
     public double[]? Center { get; set; }  // [lon, lat]
 
     public List<ApiTripPlaceDto>? Places { get; set; }

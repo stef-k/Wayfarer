@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Wayfarer.Models;
 using Wayfarer.Models.Planning;
 using Wayfarer.Parsers;
+using Wayfarer.Services.TripPhotos;
 
 namespace Wayfarer.Services;
 
@@ -23,7 +24,8 @@ public sealed record NativeImportReview(string Token, Guid TripId, string Target
 public sealed record NativeImportApproval(string Token, IReadOnlyList<string> Choices);
 
 /// <summary>Known refusal: the file and choices may be retained for a fresh review.</summary>
-public sealed class NativeImportReviewException(string code) : Exception("Review the current Trip before applying this update.")
+public sealed class NativeImportReviewException(string code) : Exception(code == "photo_loss_web_review_required"
+    ? "Review this action in Wayfarer Web" : "Review the current Trip before applying this update.")
 {
     /// <summary>Safe stable error code, without current values or foreign identity information.</summary>
     public string Code { get; } = code;
@@ -39,9 +41,9 @@ internal sealed partial class NativeImportReviewProtection(IDataProtectionProvid
     private sealed record Permit(string Binding, string Key, string Action, DateTimeOffset Expires);
 
     /// <summary>Includes absent aggregates, membership, v4 Region covers, all reusable material and exact saved measurements.</summary>
-    internal static string Binding(Trip current, string owner, string digest) => Convert.ToHexString(SHA256.HashData(
+    internal static string Binding(Trip current, string owner, string digest, IReadOnlyList<PlanningPhotoLoss>? photos = null) => Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { owner, digest, mode = "Upsert", current.Id,
-            current.IsPublic, Content = TripWayfarerKmlExporter.BuildKml(current, true),
+            current.IsPublic, current.TripInstanceId, Photos = photos, Content = TripWayfarerKmlExporter.BuildKml(current, true),
             RawNotes = NativeTripGraph.Targets(current).OrderBy(t => t.Kind).ThenBy(t => t.Id).Select(t => t.Target switch
             {
                 Trip trip => trip.Notes, Region region => region.Notes, Place place => place.Notes,
@@ -69,7 +71,7 @@ internal sealed partial class NativeImportReviewProtection(IDataProtectionProvid
     }
 
     /// <summary>Comparison rows expose conflicts only to the authenticated owner of this exact graph.</summary>
-    internal NativeImportReview Preview(Trip current, Trip incoming, string binding)
+    internal NativeImportReview Preview(Trip current, Trip incoming, string binding, IReadOnlyList<PlanningPhotoLoss>? photos = null)
     {
         var next = NativeTripGraph.Targets(incoming).ToDictionary(t => Key(t.Kind, t.Id));
         List<NativeImportPlanningRow> rows = [];
@@ -90,16 +92,24 @@ internal sealed partial class NativeImportReviewProtection(IDataProtectionProvid
         rows.AddRange(next.Where(t => t.Value.Target.Planning != null).Select(t =>
             new NativeImportPlanningRow(t.Key, t.Value.Kind, t.Value.Name, "new", null, t.Value.Target.Planning, [])));
         rows.AddRange(PortableRows(current, incoming, binding));
+        foreach (var loss in (photos ?? []).Where(row => row.Count > 0))
+        {
+            string[] actions = loss.IsCompetingCover ? ["keep", "use"] : ["remove"];
+            rows.Add(new(loss.Key, loss.Kind, loss.Name, loss.IsCompetingCover ? "conflict" : "removed", null, null,
+                actions.Select(action => new NativeImportChoice(action, Issue(binding, loss.Key, action))).ToArray(),
+                "photo loss", loss.IsCompetingCover || loss.Kind == "region-cover" ? "Immich cover" : $"{loss.Count} saved photos",
+                loss.IsCompetingCover ? incoming.CoverImageUrl : null));
+        }
         return new(Issue(binding, "", "review"), current.Id, current.Name, incoming.Name, rows);
     }
 
     /// <summary>Validates all explicit choices together before mutating even the detached destination graph.</summary>
-    internal IReadOnlyDictionary<string, string> Apply(Trip current, Trip incoming, string binding, NativeImportApproval? approval)
+    internal IReadOnlyDictionary<string, string> Apply(Trip current, Trip incoming, string binding, NativeImportApproval? approval, IReadOnlyList<PlanningPhotoLoss>? photos = null)
     {
         if (approval == null) throw new NativeImportReviewException("import_review_required");
         if (Read(approval.Token, binding) != ("", "review") || approval.Choices == null)
             throw new NativeImportReviewException("import_review_stale");
-        var preview = Preview(current, incoming, binding);
+        var preview = Preview(current, incoming, binding, photos);
         var rows = preview.Planning.ToDictionary(row => row.Key);
         var selected = new Dictionary<string, string>();
         foreach (var token in approval.Choices)
@@ -111,6 +121,8 @@ internal sealed partial class NativeImportReviewProtection(IDataProtectionProvid
         foreach (var row in preview.Planning.Where(row => row.State == "removed"))
             if (!selected.TryGetValue(row.Key, out var action) || action != "remove")
                 throw new NativeImportReviewException("import_loss_consent_required");
+        if (photos?.Any(row => row.IsCompetingCover && row.Count > 0 && selected.GetValueOrDefault(row.Key) != "use") == true)
+            incoming.CoverImageUrl = null;
         ApplyPortable(current, incoming, selected);
         var previous = NativeTripGraph.Targets(current).ToDictionary(t => Key(t.Kind, t.Id));
         foreach (var item in NativeTripGraph.Targets(incoming))

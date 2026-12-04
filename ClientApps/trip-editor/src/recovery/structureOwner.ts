@@ -106,12 +106,14 @@ export async function prepareAreaDeletion(endpoint: string, token: string, graph
   const raw = await reply.text();
   rejectDuplicateMembers(raw, false);
   const value: unknown = JSON.parse(raw);
-  if (!object(value) || !keysAre(value, ['contract', 'tripId', 'areaId', 'regionId', 'name', 'hasPlanning', 'confirmation']) ||
+  if (!object(value) || !keysAre(value, ['contract', 'tripId', 'areaId', 'regionId', 'name', 'hasPlanning', 'confirmation',
+        ...('photoLoss' in value ? ['photoLoss'] : [])]) ||
+      (value.photoLoss !== undefined && (!Array.isArray(value.photoLoss) || !value.photoLoss.every(x => typeof x === 'string'))) ||
       value.contract !== 'trip-region-place-area-receipt-1' || value.tripId !== graph.tripId || value.areaId !== id ||
       !isId(value.regionId) || value.regionId !== area.regionId || value.name !== area.name || value.hasPlanning !== (area.planning !== null) ||
       !object(value.confirmation) || !keysAre(value.confirmation, ['token', 'expiresAt']) ||
       typeof value.confirmation.token !== 'string' || !value.confirmation.token ||
       typeof value.confirmation.expiresAt !== 'string' || Date.parse(value.confirmation.expiresAt) <= Date.now())
     throw new Error('Area preview is incomplete. No deletion was authorized.');
-  return { name: area.name, hasPlanning: value.hasPlanning as boolean, confirmationToken: value.confirmation.token };
+  return { name: area.name, hasPlanning: value.hasPlanning as boolean, confirmationToken: value.confirmation.token, photoLoss: value.photoLoss as string[] | undefined };
 }

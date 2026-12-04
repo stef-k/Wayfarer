@@ -12,8 +12,8 @@ const refusals: Readonly<Record<string, number>> = {
   'planning-request-invalid': 400, 'planning-value-invalid': 400, 'mutation-request-invalid': 400, 'region-deletion-request-invalid': 400, 'place-deletion-request-invalid': 400,
   'mutation-region-protected': 403, 'mutation-operation-forbidden': 403, 'mutation-scope-unavailable': 404,
   'mutation-base-stale': 409, 'mutation-scope-stale': 409, 'mutation-dependency-stale': 409,
-  'mutation-contention': 409, 'mutation-review-required': 409, 'region-deletion-preview-stale': 409,
-  'place-deletion-preview-stale': 409, 'area-deletion-preview-stale': 409, 'unassigned_region_conflict': 409,
+  'photo_loss_web_review_required': 409, 'mutation-contention': 409, 'mutation-review-required': 409, 'region-deletion-preview-stale': 409,
+  'place-deletion-preview-stale': 409, 'area-deletion-preview-stale': 409, 'unassigned_region_conflict': 409, 'region-cover-action-required': 409,
   'segment-deletion-preview-stale': 409, 'segment-route-clear-confirmation-stale': 409,
   'route-proposal-stale': 409, 'route-proposal-invalid-or-expired': 409, 'segment-duration-unavailable': 409
 };
@@ -142,6 +142,7 @@ function qualifiedResult(value: Record<string, unknown>, terminal: string[], rou
 
 /** Restricts typed history to the refusal grammar supported by each operation. */
 function allowedRefusal(route: StructureRoute, code: string): boolean {
+  if (code === 'region-cover-action-required') return route.kind === 'region-fields';
   if (route.kind === 'planning-save') return ['planning-request-invalid', 'planning-value-invalid', 'mutation-request-invalid',
     'mutation-scope-unavailable', 'mutation-scope-stale', 'mutation-base-stale', 'mutation-contention'].includes(code);
   if (contractOf(route) !== segmentContract)

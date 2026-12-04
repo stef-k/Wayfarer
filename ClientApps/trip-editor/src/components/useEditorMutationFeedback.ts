@@ -3,6 +3,7 @@ import { editorFieldError } from '../editorValidation';
 import { editorErrorText } from './editorFeedbackText';
 import { computed, ref, type ComputedRef } from 'vue';
 import { EditorValidationError } from '../api/tripEditorApi';
+import { StructureRefused } from '../recovery/structureMutation';
 
 type FeedbackOptions = {
   isDirty: ComputedRef<boolean>;
@@ -35,6 +36,8 @@ export function mutationFeedbackClass(statusText: string): string {
 /// Tracks mutation feedback shared by region and place editor forms.
 export function useEditorMutationFeedback(options: FeedbackOptions) {
   const saveError = ref<string | null>(null);
+  // This refusal needs the saved Region's action row, not the list-level alert.
+  const regionCoverActionError = ref<string | null>(null);
   const saveWarning = ref<string | null>(null);
   const validationErrors = ref<Record<string, string[]>>({});
   const lastSavedAt = ref<string | null>(null);
@@ -49,7 +52,7 @@ export function useEditorMutationFeedback(options: FeedbackOptions) {
       return 'Saving order...';
     }
 
-    if (saveError.value) {
+    if (saveError.value || regionCoverActionError.value) {
       return 'Save failed';
     }
 
@@ -71,14 +74,14 @@ export function useEditorMutationFeedback(options: FeedbackOptions) {
 
   function applyError(error: unknown, fallback: string): void {
     saveWarning.value = null;
+    const text = editorErrorText(error, fallback);
+    const requiresCoverAction = error instanceof StructureRefused && error.code === 'region-cover-action-required';
+    regionCoverActionError.value = requiresCoverAction ? text : null;
+    saveError.value = requiresCoverAction ? null : text;
 
     if (error instanceof EditorValidationError) {
       validationErrors.value = error.errors;
-      saveError.value = editorErrorText(error, fallback);
-      return;
     }
-
-    saveError.value = editorErrorText(error, fallback);
   }
 
   function fieldErrors(key: string): string[] {
@@ -89,14 +92,16 @@ export function useEditorMutationFeedback(options: FeedbackOptions) {
     lastSavedAt.value = date(new Date(), { timeStyle: 'short' });
     lastSavedLabel.value = savedLabel;
     saveError.value = null;
+    regionCoverActionError.value = null;
     saveWarning.value = warningMessages.length > 0 ? warningMessages.join(' ') : null;
   }
 
   function resetFeedback(): void {
     saveError.value = null;
+    regionCoverActionError.value = null;
     saveWarning.value = null;
     validationErrors.value = {};
   }
 
-  return { applyError, fieldErrors, formSummaryErrors, markSaved, resetFeedback, saveError, saveWarning, statusText };
+  return { applyError, fieldErrors, formSummaryErrors, markSaved, regionCoverActionError, resetFeedback, saveError, saveWarning, statusText };
 }

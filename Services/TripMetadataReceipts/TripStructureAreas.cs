@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using System.Data;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -81,13 +82,15 @@ internal sealed class TripStructureAreas(ApplicationDbContext db, IDataProtectio
         var areas = await ReadAreasAsync(area.RegionId, write.Token);
         if (!PlaceStructuralRequest.Equal(material, Material(area)) || !PlaceStructuralRequest.Equal(order, Orders(areas)))
             throw Stale();
+        var photos = await AreaPhotoLossAsync(write);
+        var instance = await db.Trips.Where(trip => trip.Id == write.TripId).Select(trip => trip.TripInstanceId).SingleAsync(write.Token);
         var expiresAt = time.GetUtcNow().AddMinutes(10);
-        var approval = Approval(write, area, areas, expiresAt);
+        var approval = Approval(write, area, areas, instance, photos, expiresAt);
         var token = protection.CreateProtector(Purpose).Protect(JsonSerializer.Serialize(approval));
         return new
         {
             contract = TripMetadataIdentity.StructureVersion, write.TripId, areaId = area.Id, area.RegionId, area.Name,
-            hasPlanning = area.Planning != null, confirmation = new { token, expiresAt }
+            hasPlanning = area.Planning != null, photoLoss = PlanningPhotoLoss.Describe(photos), confirmation = new { token, expiresAt }
         };
     }
 
@@ -103,10 +106,14 @@ internal sealed class TripStructureAreas(ApplicationDbContext db, IDataProtectio
         var approval = ReadApproval(token.GetString()!);
 
         var candidate = await FindTargetAsync(write);
+        await PlanningPhotoLoss.FenceAsync(db, write.Subject, write.Token);
         var (trip, areas) = await LockScopeAsync(write, candidate.RegionId);
         var area = areas.SingleOrDefault(item => item.Id == write.TargetId) ?? throw Stale();
-        if (approval.ExpiresAt <= time.GetUtcNow() || approval != Approval(write, area, areas, approval.ExpiresAt))
+        var photos = await AreaPhotoLossAsync(write);
+        if (!write.Web && photos.Any(row => row.Count > 0)) throw PlanningPhotoLoss.ReviewRequired();
+        if (approval.ExpiresAt <= time.GetUtcNow() || approval != Approval(write, area, areas, trip.TripInstanceId, photos, approval.ExpiresAt))
             throw new TripMetadataMutationRejected(409, "area-deletion-preview-stale", "Review a fresh Area deletion preview.");
+        await PlanningPhotoLoss.RetireApprovedAsync(db, photos, write.Web, write.Token);
         var planningDigest = TripStructureDigests.Planning(area.Planning);
         await db.Areas.Where(item => item.Id == area.Id).ExecuteDeleteAsync(write.Token);
         await SetOrderAsync(areas.Where(item => item.Id != area.Id), write.Token);
@@ -227,9 +234,14 @@ internal sealed class TripStructureAreas(ApplicationDbContext db, IDataProtectio
     private static object Vector(Guid regionId, IEnumerable<Area> areas) => new { regionId, items = areas.Select(Item).ToArray() };
 
     /// <summary>Binds both exact original comparisons, scope and expiry to this approval.</summary>
-    private static AreaApproval Approval(TripStructureWrite write, Area area, Area[] areas, DateTimeOffset expiresAt) =>
+    private static AreaApproval Approval(TripStructureWrite write, Area area, Area[] areas,
+        Guid tripInstance, PlanningPhotoLoss[] photos, DateTimeOffset expiresAt) =>
         new(write.Subject, write.Web, write.TripId, area.Id, area.RegionId,
-            PlaceStructuralRequest.Hash(new { area = Material(area), areas = Orders(areas) }), expiresAt);
+            PlaceStructuralRequest.Hash(new { area = Material(area), areas = Orders(areas), tripInstance, photos }), expiresAt);
+
+    /// <summary>Includes the exact Area lifetime even when its gallery is empty.</summary>
+    private Task<PlanningPhotoLoss[]> AreaPhotoLossAsync(TripStructureWrite write) =>
+        PlanningPhotoLoss.ReadAsync(db, write.TripId, write.Token, [$"area/{write.TargetId:D}"]);
 
     /// <summary>Refuses malformed or differently purposed confirmation material.</summary>
     private AreaApproval ReadApproval(string token)

@@ -1,7 +1,9 @@
 /** All gallery requests stay on Wayfarer and avoid stale browser-cache responses. */
 export const photoHttp = (root) => {
-    const base = `/trip-photos/${root.dataset.trip}`;
-    const token = root.querySelector('[name="__RequestVerificationToken"]')?.value ?? '';
+    const { trip, photoKind, photoTarget } = root.dataset;
+    const base = `/trip-photos/${trip}${photoKind ? `/planning/${photoKind}/${photoTarget}` : ''}`;
+    const token = (root.querySelector('[name="__RequestVerificationToken"]') ??
+        document.querySelector('#trip-editor-antiforgery [name="__RequestVerificationToken"]'))?.value ?? '';
     return async (route, options = {}) => {
         const { method = 'GET', body, proof, signal } = options;
         const headers = {};

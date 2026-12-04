@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -39,6 +40,7 @@ public sealed partial class TripCompositionService
         try
         {
             await LocationDeletionFence.AcquireAsync(db, owner, token);
+            await PlanningPhotoLoss.FenceAsync(db, owner, token);
             await TripCompositionLifecycle.LockAsync(db, owner, null, id, token);
             var workspace = await OwnedAsync(owner, id, token);
             if (workspace.FinishedAt != null) throw Closed();

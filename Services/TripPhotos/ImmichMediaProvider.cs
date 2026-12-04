@@ -16,7 +16,7 @@ internal sealed record ImmichPreview(string Digest, byte[] Bytes);
 internal sealed record ImmichPage<T>(T[] Items, bool More);
 
 /// <summary>Immich v3.4.2 wire adapter. Only generated previews, read-only identity and discovery are supported.</summary>
-internal sealed class ImmichMediaProvider(ImmichTransport transport) : IDisposable
+internal sealed partial class ImmichMediaProvider(ImmichTransport transport) : IDisposable
 {
     internal const int PageSize = 12;
     internal const int MaximumPreviewBytes = 8 * 1024 * 1024;

@@ -48,6 +48,9 @@ function groupLegend(group: typeof groups[number]): string {
       <p>{{ localize('Editor.RegionDeleteChildrenSummary', 'Places: {0} kept, {1} deleted. Areas: {2} kept, {3} deleted.',
         number(controller.state.preview.consequences.movedPlaces.count), number(controller.state.preview.consequences.deletedPlaces.count),
         number(controller.state.preview.consequences.movedAreas.count), number(controller.state.preview.consequences.deletedAreas.count)) }}</p>
+      <ul v-if="controller.state.preview.photoLoss?.length">
+        <li v-for="loss in controller.state.preview.photoLoss" :key="loss">Remove saved media — {{ loss }}</li>
+      </ul>
       <p v-if="destinationText">{{ destinationText }}</p>
       <p>{{ localize("Editor.TheRegionSPrivatePlanningIsRemoved", "The Region’s private planning is removed. Kept children retain their own planning; deleted children and Segments lose theirs.") }}</p>
       <p>{{ localize('Editor.SegmentsDeleted', 'Segments deleted: {0}.', number(controller.state.preview.consequences.deletedSegments.count)) }}</p>

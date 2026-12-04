@@ -21,7 +21,7 @@ public partial class TripsController
         var authority = IncomingApiTokenResolver.ForRequest(HttpContext, _dbContext);
         var user = await authority.ResolveAsync(HttpContext, token);
         return user == null ? Unauthorized()
-            : await RegionDeletionEndpoint.ExecuteAsync(this, _dbContext, _lifecycle, tripId, regionId, user.Id, mutation, token,
+            : await RegionDeletionEndpoint.ExecuteAsync(this, _dbContext, _lifecycle, tripId, regionId, user.Id, mutation, token, web: false,
                 ct => authority.RevalidateMutationAsync(HttpContext, user.Id, ct));
     }
 }

@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using System.Data;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
@@ -81,6 +82,15 @@ public partial class TripsController
             var dto = ownerComparisons
                 ? TripStructureOwnerSnapshot.Project(trip, read, token)
                 : ProjectFullTrip(trip, read, ownerPrivate, token);
+            if (trip.IsPublic && !ownerPrivate && dto is ApiTripDto publicTrip)
+            {
+                // Provider admission is current, not part of the structural Repeatable Read snapshot.
+                var closed = await DisposeReadAsync(read, transaction);
+                read = null;
+                transaction = null;
+                if (!closed) return FullReadFailure();
+                await ProjectLiveCoversAsync(publicTrip, token);
+            }
             token.ThrowIfCancellationRequested();
             // No entity or deferred projection survives the database boundary.
             var bytes = JsonSerializer.SerializeToUtf8Bytes(dto, jsonOptions.JsonSerializerOptions);
@@ -112,6 +122,31 @@ public partial class TripsController
     {
         var dto = trip.ToFullApiDto(read, token);
         return ownerPrivate ? new { trip = dto, planning = PlanningOwnerSnapshot.FromTrip(trip) } : dto;
+    }
+
+    /// <summary>Bounds provider admission separately so withheld media cannot fail a readable Trip.</summary>
+    private async Task ProjectLiveCoversAsync(ApiTripDto trip, CancellationToken token)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(8));
+        trip.LiveCoverPreviewUrl = await CoverPreviewAsync(trip.Id, null, trip.CoverImageUrl, budget.Token);
+        foreach (var region in trip.Regions ?? [])
+        {
+            if (budget.IsCancellationRequested) break;
+            region.LiveCoverPreviewUrl = await CoverPreviewAsync(trip.Id, region.Id, region.CoverImageUrl, budget.Token);
+        }
+    }
+
+    /// <summary>Returns only authorized live media, independently from ordinary URL and map fields.</summary>
+    private async Task<string?> CoverPreviewAsync(Guid trip, Guid? region, string? authored, CancellationToken token)
+    {
+        if (!string.IsNullOrWhiteSpace(authored) || !_dbContext.Database.IsNpgsql() ||
+            HttpContext.RequestServices?.GetService<TripPhotoProjection>() is not { } photos) return null;
+        try { return await photos.CoverAsync(trip, region, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested && !HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     /// <summary>Retains ordinary legacy lookup failures as null, while preserving cancellation and admission.</summary>

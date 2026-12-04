@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripPhotos;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
@@ -33,6 +34,7 @@ public sealed partial class PlaceRegionLifecycleService
             var current = await ReadPlaceDeletionAsync(tripId, item.DestinationId!.Value, owner, token);
             if (approval.UserId != owner || approval.TripId != tripId || approval.PlaceId != item.DestinationId
                 || _confirmation.IsPlaceDeletionExpired(approval) || PlaceDeletionFingerprint(current) != approval.Fingerprint) throw StalePlaceDeletion();
+            await PlanningPhotoLoss.RetireApprovedAsync(_dbContext, current.Photos, true, token);
             await ApplyPlaceDeletionAsync(current, owner, token);
             return;
         }
@@ -47,6 +49,7 @@ public sealed partial class PlaceRegionLifecycleService
             || consent.Destination != snapshot.Destination || consent.Fingerprint != RegionDeletionFingerprint(snapshot))
             throw new TripMetadataMutationRejected(409, "composition-removal-stale", "Removal consequences changed. Review the current deletion preview.");
         // Region apply attaches its own canonical graph. The composition coordinator flushes and detaches before entering.
+        await PlanningPhotoLoss.RetireApprovedAsync(_dbContext, snapshot.Photos, true, token);
         await ApplyRegionDeletionAsync(snapshot, owner, request, token);
     }
 

@@ -1,0 +1,26 @@
+@inject Wayfarer.Localization.WebMessages T
+@* Cloned by the saved-entity editor. It has no provider data and never nests the structural form. *@
+<template id="planning-photo-editor-template">
+    <section class="trip-photos px-2 py-3 border-top" hidden>
+        <div class="d-flex flex-wrap gap-2 mb-2">
+            <button type="button" class="btn btn-primary btn-sm" data-photo-add>Add photos</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-cover-url hidden>@T["Editor.SaveUrlCover"]</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-cover-save hidden>Save cover</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-cover-clear hidden>Clear cover</button>
+        </div>
+        <p data-cover-current class="small mb-2 text-break" aria-live="polite" hidden></p>
+        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" data-cover-review hidden>Use saved cover as new comparison</button>
+        <p data-photo-status role="status" class="small mb-2"></p>
+        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" data-photo-refresh hidden>Check original save and refresh</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" data-photo-retry hidden>Retry original save</button>
+        <ol class="list-unstyled trip-photo-gallery mb-0" data-photo-gallery></ol>
+        <dialog class="trip-photo-dialog" data-photo-view aria-label="Photo">
+            <h3 class="h5" data-photo-view-title>Photo</h3>
+            <img class="trip-photo-large" data-photo-view-image alt="" />
+            <button type="button" class="btn btn-outline-secondary" data-photo-prev>Previous photo</button>
+            <button type="button" class="btn btn-outline-secondary" data-photo-next>Next photo</button>
+            <form method="dialog"><button class="btn btn-secondary" autofocus>Close</button></form>
+        </dialog>
+        <partial name="~/Views/Trip/Partials/_TripPhotoPicker.cshtml" />
+    </section>
+</template>
