@@ -16,7 +16,7 @@ internal sealed record TimelinePhotoReview(string Owner, string Kind, TimelinePh
 internal sealed class TimelinePhotoReviewer(TimelinePhotoStore store, TimelinePhotoAuthorityReader authority,
     TimelinePhotoTokens tokens, PhotoAdmission admission)
 {
-    /// <summary>For manual additions, the explicit confirmation describes whether this is an add or a move.</summary>
+    /// <summary>Explicit placement confirmation distinguishes an addition, move and private replacement.</summary>
     internal async Task<object?> ReviewAsync(string owner, TimelinePhotoReviewRequest request, CancellationToken ct)
     {
         var stop = await store.StopAsync(owner, request.Location, false, ct);
@@ -39,8 +39,12 @@ internal sealed class TimelinePhotoReviewer(TimelinePhotoStore store, TimelinePh
         if (media == null || !initial.Admits(media) || !Matches(initial, stop, media) ||
             request.Kind != "choose" && media.Settings == null) return null;
         var use = await store.PlacementAsync(owner, media.Connection, media.Asset, ct);
-        if (use.Location == stop.Id) return null;
         var dismissal = await store.DismissalAsync(stop.Id, media.Connection, media.Asset, ct);
+        // Only a newly previewed catalog choice can replace the existing representation in place.
+        if (use.Location == stop.Id)
+            return request.Kind == "choose" && media is { Catalog: true, Digest: not null } && media.Digest != use.Digest
+                ? new(owner, "replace", stop, null, use, dismissal, media, media.Label, null, DateTimeOffset.UtcNow.AddMinutes(15))
+                : null;
         if (request.Kind == "undo-dismiss" ? dismissal == null : dismissal != null && media.Settings != null) return null;
         var source = use.Location is int id ? await store.StopAsync(owner, id, false, ct) : null;
         if (use.Location.HasValue && source == null) return null;

@@ -158,10 +158,12 @@ internal static class TripCompositionFieldValues
         if (p != null && (p.X is < -180 or > 180 || p.Y is < -90 or > 90)) throw Invalid();
         return p;
     }
+    /// <summary>Selected cover fields cannot turn live photo routes into ordinary covers.</summary>
     private static string? Cover(JsonElement value)
     {
         var text = value.GetString();
-        if (text != null && (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0)) throw Invalid();
+        if (text != null && (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
+            || uri.UserInfo.Length != 0 || ImageProxyHelper.IsLiveTripPhoto(uri))) throw Invalid();
         return text;
     }
     internal static TripMetadataMutationRejected Invalid() => new(400, "composition-field-invalid", "The selected field or value is unavailable for this object. Review the named field and its complete original.");

@@ -4,11 +4,14 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wayfarer.Models;
+using Wayfarer.Models.Dtos;
 using Wayfarer.Parsers;
 using Wayfarer.Services;
 using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Services.TripPhotos;
+using Wayfarer.Services.VisitPhotos;
 using Wayfarer.Tests.Infrastructure;
+using Wayfarer.Util;
 using Xunit;
 
 namespace Wayfarer.Tests.Controllers;
@@ -125,29 +128,117 @@ public sealed partial class TripPhotoPostgresTests
 
     /// <summary>Native Create New excludes live URLs in both mappings while retaining supported authored URLs.</summary>
     [PostgresTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task NativeImportExportsOnlyOrdinaryCoverUrls(bool live)
+    [InlineData("planning")]
+    [InlineData("journal")]
+    [InlineData("ordinary")]
+    public async Task NativeImportExportsOnlyOrdinaryCoverUrls(string sourceKind)
     {
         await using var scenario = await StartAsync();
         await using var db = fixture.CreateContext();
         var id = scenario.Trip.Id;
         var (region, _) = await scenario.AddPlanningAsync();
         var path = $"/trip-photos/{id:D}/planning";
-        var tripUrl = live ? $"https://wayfarer.example.test{path}/trip-cover/{id:D}/image/{Guid.NewGuid():D}"
-            : "https://images.example.test/trip.jpg";
-        var regionUrl = live ? $"{path.ToUpperInvariant()}/region-cover/{region.Id:D}/owner-image/{Guid.NewGuid():D}"
-            : "https://images.example.test/region.jpg";
-        var source = new Trip { Id = id, Name = "Cover transfer", CoverImageUrl = tripUrl, Regions =
-            [new Region { Id = region.Id, TripId = id, Name = region.Name, CoverImageUrl = regionUrl }] };
-        using var incoming = StreamOf(TripWayfarerKmlExporter.BuildKml(source));
+        const string ordinaryTrip = "https://images.example.test/trip.jpg";
+        const string ordinaryRegion = "https://images.example.test/region.jpg";
+        var tripUrl = sourceKind switch
+        {
+            "planning" => $"https://wayfarer.example.test{path}/trip-cover/{id:D}/image/{Guid.NewGuid():D}",
+            "journal" => $"https://wayfarer.example.test{VisitPhotoVisitor.Url(id, Guid.NewGuid())}",
+            _ => ordinaryTrip
+        };
+        var regionUrl = sourceKind == "planning"
+            ? $"{path.ToUpperInvariant()}/region-cover/{region.Id:D}/owner-image/{Guid.NewGuid():D}" : ordinaryRegion;
+        var source = new Trip { Id = id, Name = "Cover transfer", CoverImageUrl = ordinaryTrip, Regions =
+            [new Region { Id = region.Id, TripId = id, Name = region.Name, CoverImageUrl = ordinaryRegion }] };
+        // Model a native file produced elsewhere. The local exporter must not sanitize the import test input.
+        var file = TripWayfarerKmlExporter.BuildKml(source).Replace(ordinaryTrip, tripUrl, StringComparison.Ordinal)
+            .Replace(ordinaryRegion, regionUrl, StringComparison.Ordinal);
+        Assert.Contains(tripUrl, file, StringComparison.Ordinal);
+        Assert.Contains(regionUrl, file, StringComparison.Ordinal);
+        using var incoming = StreamOf(file);
         var importer = new TripImportService(db, NullLogger<TripImportService>.Instance);
         var result = await importer.ImportWayfarerKmlAsync(incoming, scenario.Trip.UserId, TripImportMode.CreateNew);
         fixture.RegisterTrip(result.TripId);
         var stored = await NativeTripGraph.Query(db).SingleAsync(trip => trip.Id == result.TripId);
-        Assert.Equal((live ? null : tripUrl, live ? null : regionUrl), (stored.CoverImageUrl, Assert.Single(stored.Regions).CoverImageUrl));
+        Assert.Equal((sourceKind == "ordinary" ? tripUrl : null, sourceKind == "planning" ? null : regionUrl),
+            (stored.CoverImageUrl, Assert.Single(stored.Regions).CoverImageUrl));
         var exported = await NativeFileAsync(db, result.TripId);
-        Assert.Equal(!live, exported.Contains(tripUrl, StringComparison.Ordinal));
-        Assert.Equal(!live, exported.Contains(regionUrl, StringComparison.Ordinal));
+        Assert.Equal(sourceKind == "ordinary", exported.Contains(tripUrl, StringComparison.Ordinal));
+        Assert.Equal(sourceKind != "planning", exported.Contains(regionUrl, StringComparison.Ordinal));
+    }
+
+    /// <summary>Previously stored journal links stay owner-editable but cannot appear in public or portable covers.</summary>
+    [PostgresFact]
+    public async Task StoredJournalCoverLinksAreNotExportedOrProxied()
+    {
+        await using var scenario = await StartAsync(new TimelineFixtureClock(PhotoTime.AddHours(2)));
+        await using var db = fixture.CreateContext();
+        var (region, place) = await scenario.AddPlanningAsync();
+        var visit = await JournalVisitAsync(db, scenario, place.Id, PhotoTime.AddMinutes(-4));
+        await DelayAsync(db, scenario.Trip.UserId, "now");
+        AddIndexed(scenario.Provider, PhotoTime);
+        await scenario.ConnectAsync("original-key");
+        await scenario.RulesAsync(true);
+        await AddJournalAsync(scenario, visit.Id, (await CatalogJournalAsync(scenario)).Single());
+        await ChangeSwitchesAsync(scenario, false, true);
+        await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, visit.Id, "share"), true);
+        var direct = await JournalUrlAsync(db, scenario, visit.Id);
+        await AssertJournalAsync(scenario, direct, true);
+        var url = $"https://wayfarer.example.test{direct}";
+
+        var tripId = scenario.Trip.Id;
+        var scope = new PlanningPhotoScope("trip-cover", tripId);
+        var cover = await scenario.OwnerAsync(scope);
+        using var rejected = await scenario.OwnerClient.PostAsJsonAsync($"{scenario.Path(scope)}/prepare",
+            new PhotoEdit(Guid.NewGuid(), cover.Instance, cover.Revision, "cover-url", null, null, null, null,
+                cover.CoverUrl, url, cover.CoverVersion));
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var stored = await db.Trips.SingleAsync(item => item.Id == tripId);
+        stored.CoverImageUrl = url;
+        (stored.CenterLat, stored.CenterLon, stored.Zoom) = (35.30, 25.16, 12);
+        var regionUrl = direct.ToUpperInvariant();
+        (await db.Regions.SingleAsync(item => item.Id == region.Id)).CoverImageUrl = regionUrl;
+        await db.SaveChangesAsync();
+        var exported = await NativeFileAsync(db, tripId);
+        Assert.DoesNotContain("CoverImageUrl", exported, StringComparison.Ordinal);
+        Assert.False(ImageProxyHelper.IsUrlAllowed(url));
+        using var proxy = await scenario.Visitor.GetAsync($"/Public/ProxyImage?url={Uri.EscapeDataString(url)}");
+        Assert.Equal(HttpStatusCode.BadRequest, proxy.StatusCode);
+        await AssertJournalAsync(scenario, direct, true);
+        await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, visit.Id, "unshare"));
+        await AssertJournalAsync(scenario, direct, false);
+
+        await AssertPublicAuthoredCoversAsync(scenario, region.Id, null);
+        var regionScope = new PlanningPhotoScope("region-cover", region.Id);
+        Assert.Equal(url, (await scenario.OwnerAsync(scope)).CoverUrl);
+        Assert.Equal(regionUrl, (await scenario.OwnerAsync(regionScope)).CoverUrl);
+        Assert.Equal(url, await db.Trips.Where(item => item.Id == tripId).Select(item => item.CoverImageUrl).SingleAsync());
+        Assert.Equal(regionUrl, await db.Regions.Where(item => item.Id == region.Id).Select(item => item.CoverImageUrl).SingleAsync());
+
+        const string ordinaryUrl = "https://images.example.test/Cover%20Photo.jpg?v=2&size=full";
+        Assert.Equal("applied", (await scenario.EditAsync("cover-url", scope: scope, url: ordinaryUrl)).State);
+        Assert.Equal("applied", (await scenario.EditAsync("cover-url", scope: regionScope, url: ordinaryUrl)).State);
+        await AssertPublicAuthoredCoversAsync(scenario, region.Id, ordinaryUrl);
+        Assert.Equal("applied", (await scenario.EditAsync("clear-cover", scope: regionScope)).State);
+        Assert.Null((await scenario.OwnerAsync(regionScope)).CoverUrl);
+    }
+
+    /// <summary>Checks the routed visitor payloads and distinguishes the ordinary cover and map endpoints.</summary>
+    private static async Task AssertPublicAuthoredCoversAsync(TripPhotoScenario scenario, Guid regionId, string? url)
+    {
+        var trip = scenario.Trip;
+        var detail = Assert.IsType<ApiTripDto>(await scenario.Visitor.GetFromJsonAsync<ApiTripDto>($"/api/trips/{trip.Id:D}"));
+        var catalogue = Assert.IsType<CataloguePage>(await scenario.Visitor.GetFromJsonAsync<CataloguePage>(
+            $"/api/trips/public?q={Uri.EscapeDataString(trip.Name)}"));
+        var summary = Assert.Single(catalogue.Items, item => item.Id == trip.Id);
+        Assert.Equal((url, url, url), (detail.CoverImageUrl,
+            Assert.Single(detail.Regions!, item => item.Id == regionId).CoverImageUrl, summary.CoverImageUrl));
+        Assert.Equal((35.30, 25.16, 12), (detail.CenterLat, detail.CenterLon, detail.Zoom));
+        Assert.Equal((35.30, 25.16, 12), (summary.CenterLat, summary.CenterLon, summary.Zoom));
+
+        var images = await scenario.Visitor.GetFromJsonAsync<JsonElement>($"/api/trips/public/{trip.Id:D}/images");
+        var cover = images.GetProperty("coverImageUrl").GetString();
+        Assert.Equal(url == null ? null : $"/Public/Trips/{trip.Id:D}/CoverImage", cover == null ? null : new Uri(cover).AbsolutePath);
+        Assert.Equal($"/Public/Trips/{trip.Id:D}/MapSnapshot", new Uri(images.GetProperty("mapSnapshotUrl").GetString()!).AbsolutePath);
     }
 }

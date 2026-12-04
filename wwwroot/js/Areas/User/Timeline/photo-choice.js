@@ -11,6 +11,9 @@ const confirmationCopy = state => {
         case 'move':
             return ['Move photo here',
                 `Move from ${stopText(state.source)} to ${stopText(state.target)}? This retires its previous link and starts owner only.`];
+        case 'replace':
+            return ['Replace privately',
+                `Replace the preview at ${stopText(state.target)}? This keeps the photo here, retires its previous public link, and starts owner only.`];
         case 'dismiss':
             return ['Dismiss suggestion', 'Dismiss this photo for this stop only?'];
         case 'undo-dismiss':

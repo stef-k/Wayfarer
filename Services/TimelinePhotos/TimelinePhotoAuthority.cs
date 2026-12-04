@@ -15,9 +15,10 @@ internal sealed record TimelinePhotoLimits(int MinMetres, int MaxMetres, int Min
     };
 }
 
-/// <summary>One protected provider reference; suggestions carry the facts and settings used for the match.</summary>
+/// <summary>A protected provider reference distinguishes catalog choices from saved previews and matched suggestions.</summary>
 internal sealed record TimelinePhotoHandle(string Owner, Guid Connection, Guid Asset, Guid Profile, long Policy,
-    DateTimeOffset Expires, string? Digest = null, TimelinePhotoFacts? Facts = null, Guid? Settings = null, string? Label = null);
+    DateTimeOffset Expires, string? Digest = null, TimelinePhotoFacts? Facts = null, Guid? Settings = null, string? Label = null,
+    bool Catalog = false);
 
 /// <summary>Opaque owner and provider references, distinct from revocable public URLs.</summary>
 internal sealed class TimelinePhotoTokens(IDataProtectionProvider protection)

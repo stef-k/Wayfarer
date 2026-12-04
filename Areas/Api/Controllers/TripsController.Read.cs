@@ -116,10 +116,16 @@ public partial class TripsController
         }
     }
 
-    /// <summary>Preserves full graph validation and the unversioned private Planning shape.</summary>
+    /// <summary>Preserves the private Planning shape and filters legacy cover links only on the public DTO.</summary>
     private static object ProjectFullTrip(Trip trip, ApplicationDbContext read, bool ownerPrivate, CancellationToken token)
     {
         var dto = trip.ToFullApiDto(read, token);
+        if (trip.IsPublic && !ownerPrivate)
+        {
+            dto.CoverImageUrl = PublicAuthoredCover(dto.CoverImageUrl);
+            foreach (var region in dto.Regions ?? [])
+                region.CoverImageUrl = PublicAuthoredCover(region.CoverImageUrl);
+        }
         return ownerPrivate ? new { trip = dto, planning = PlanningOwnerSnapshot.FromTrip(trip) } : dto;
     }
 

@@ -1,11 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models.Dtos;
 using Wayfarer.Services.TripPhotos;
+using Wayfarer.Util;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
 public partial class TripsController
 {
+    /// <summary>Legacy live photo links are not authored covers for visitors, even when still stored for the owner.</summary>
+    private static string? PublicAuthoredCover(string? url) => ImageProxyHelper.IsLiveTripPhoto(url) ? null : url;
+
     /// <summary>In detail responses, admit the Trip cover first, then each independent Region cover.</summary>
     private static IEnumerable<LiveCoverSlot> TripCoverSlots(ApiTripDto trip)
     {
@@ -33,13 +37,14 @@ public partial class TripsController
         }
         catch (OperationCanceledException) when (providerBudget.IsCancellationRequested && !token.IsCancellationRequested) { }
 
-        // A later provider timeout must not erase already admitted covers that still pass local checks.
         if (pending.Count == 0) return;
+        var refreshed = await photos.RefreshCoversAsync(pending, item => item.Cover, token);
+        // All provider I/O has finished. Recheck local authority before assigning each slot.
         using var localBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
         localBudget.CancelAfter(TimeSpan.FromSeconds(2));
         try
         {
-            foreach (var (cover, publish) in pending)
+            foreach (var (cover, publish) in refreshed)
             {
                 if (!await photos.IsCoverCurrentAsync(cover, localBudget.Token)) continue;
                 publish(cover.Url);

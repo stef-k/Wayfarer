@@ -1,15 +1,18 @@
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using Wayfarer.Services.TripMetadataReceipts;
+using Wayfarer.Util;
 
 namespace Wayfarer.Services;
 
 /// <summary>Creates an owned Trip shell and its canonical Unassigned Region in one save.</summary>
 internal static class TripShellCreation
 {
-    /// <summary>Attaches only server-owned children, preserving legitimate legacy shell inputs.</summary>
+    /// <summary>Rejects live photo links as ordinary covers and attaches only server-owned children.</summary>
     internal static async Task SaveAsync(ApplicationDbContext db, Trip trip, string owner, CancellationToken token)
     {
+        if (ImageProxyHelper.IsLiveTripPhoto(trip.CoverImageUrl))
+            throw new TripMetadataMutationRejected(400, "trip-cover-url-invalid", "A live photo link cannot be used as an ordinary cover.");
         trip.Id = trip.Id == Guid.Empty ? Guid.NewGuid() : trip.Id;
         trip.UserId = owner;
         trip.UpdatedAt = DateTime.UtcNow;

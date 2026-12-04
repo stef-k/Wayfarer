@@ -67,7 +67,7 @@ internal sealed class TimelinePhotoOwner(TimelinePhotoStore store, TripPhotoStor
         var catalog = await provider.PhotosAsync(initial.Access, null, page, ct);
         if (!await authority.IsCurrentAsync(initial, ct)) return null;
         return new { catalog.More, Items = catalog.Items.Select(asset => new
-            { Label = asset.Name, Handle = tokens.Write("handle", initial.Handle(asset.Id)) }) };
+            { Label = asset.Name, Handle = tokens.Write("handle", initial.Handle(asset.Id) with { Catalog = true }) }) };
     }
 
     /// <summary>Checks ownership and exact bytes, and offers a selection grant only for this derivative.</summary>

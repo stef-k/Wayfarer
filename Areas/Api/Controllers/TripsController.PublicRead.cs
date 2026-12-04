@@ -22,6 +22,7 @@ public partial class TripsController
     ///
     /// Notes field includes HTML limited to 200 words for trip descriptions.
     /// NotesExcerpt provides plain text preview limited to 140 characters.
+    /// Only ordinary authored URLs occupy coverImageUrl. Live covers are admitted separately.
     ///
     /// Example: GET /api/trips/public?q=europe&amp;sort=name&amp;page=1&amp;pageSize=20
     /// </remarks>
@@ -102,7 +103,7 @@ public partial class TripsController
                     OwnerDisplayName = t.User.DisplayName,
                     NotesExcerpt = RichNotes.ToPlainText(t.Notes),
                     Notes = RichNotes.Normalize(t.Notes), // Full HTML notes (will be word-limited below)
-                    CoverImageUrl = t.CoverImageUrl,
+                    CoverImageUrl = PublicAuthoredCover(t.CoverImageUrl),
                     CenterLat = t.CenterLat,
                     CenterLon = t.CenterLon,
                     Zoom = t.Zoom,
@@ -212,7 +213,8 @@ public partial class TripsController
         var scheme = Request.Scheme;
         var host = Request.Host.ToString();
 
-        string? coverImageUrl = !string.IsNullOrWhiteSpace(trip.CoverImageUrl)
+        // A stored live photo link does not claim the ordinary cover endpoint or block the live fallback.
+        string? coverImageUrl = !string.IsNullOrWhiteSpace(PublicAuthoredCover(trip.CoverImageUrl))
             ? $"{scheme}://{host}/Public/Trips/{trip.Id}/CoverImage"
             : null;
 
