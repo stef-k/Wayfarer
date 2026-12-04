@@ -1,5 +1,5 @@
 import { message } from '../../../../wwwroot/js/localization/messages.js';
-import { initShareProgressToggle } from '../../../../wwwroot/js/Areas/User/Trip/shareProgressToggle.js';
+import { initShareProgressToggle, renderProgressSharing } from '../../../../wwwroot/js/Areas/User/Trip/shareProgressToggle.js';
 import { EditorMutationHttpError } from '../api/tripEditorApi';
 import { adoptedDraft } from '../components/metadataDraft';
 import { adoptBases, authorize, CustodyRefusal, heldFields, readCustody, remember, saveDraft, sharingBase, type Custody } from './custody';
@@ -33,13 +33,8 @@ function mount(root: HTMLElement, account: string, tripId: string): void {
       if (current) toggle.checked = choice ?? enabled;
       toggle.disabled = busy || !current?.isPublic || held || review;
     }
-    for (const badge of document.querySelectorAll('#shareProgressStatus, #modalShareStatus')) {
-      if (!current) continue;
-      badge.classList.toggle('bg-success', enabled);
-      badge.classList.toggle('bg-secondary', !enabled);
-      badge.textContent = enabled ? message('Viewer.Public', 'Visible to public') : message('Viewer.Private', 'Private');
-    }
-    if (current) document.getElementById('btnCopyProgressLink')?.classList.toggle('d-none', !enabled);
+    // On the journal-capable Viewer, only the journal switch read owns these indicators.
+    if (current && !document.getElementById('journal-switches')) renderProgressSharing(enabled);
     recover.disabled = busy;
     adopt.hidden = !review || held || !current;
     adopt.disabled = busy;

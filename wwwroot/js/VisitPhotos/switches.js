@@ -1,4 +1,5 @@
 import { action, checkbox, facts, interval, node, preview, read, recovery } from './owner.js';
+import { renderProgressSharing } from '../Areas/User/Trip/shareProgressToggle.js';
 
 const root = document.querySelector('#journal-switches');
 
@@ -22,6 +23,7 @@ if (root) {
         progress.checked = trip.progress;
         journal.checked = trip.journal;
         progress.disabled = journal.disabled = !trip.public;
+        renderProgressSharing(trip.public && trip.progress);
         if (!trip.public && !status.textContent)
             status.textContent = 'Make the Trip public first. Republishing does not turn these switches back on.';
     }

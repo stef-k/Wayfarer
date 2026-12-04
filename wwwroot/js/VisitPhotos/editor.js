@@ -13,24 +13,44 @@ if (root) {
     let detail;
     let matchingDirty = false;
     let generation = 0;
+    let dialogVersion = 0;
     const save = recovery(root, 'placement', async result => {
-        const current = await read('placement', { reference: result.asset });
-        await reload();
-        return current.state === 'attached' ? `Now at ${interval(current.visit)}. ${current.included ? 'Included' : 'Private'}.` : 'Not attached.';
+        // The original Visit can disappear without invalidating the recovered move or its current destination.
+        try {
+            const current = await read('placement', { reference: result.asset });
+            if (current?.state === 'attached') return `Now at ${interval(current.visit)}. ${current.included ? 'Included' : 'Private'}.`;
+            if (current?.state === 'not-attached') return 'Not attached.';
+        } catch { /* The placement itself could not be read. */ }
+        finally { void reload().catch(() => {}); }
+        return 'Current placement unavailable.';
     });
     const fail = async task => {
         try { await task(); } catch { status.textContent = 'Unavailable or changed. Reload the current Visit photo state and try a fresh review.'; }
     };
-    const close = () => dialog.close();
+    const close = () => { dialogVersion++; dialog.close(); };
+    dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
     const show = (...content) => {
         dialog.replaceChildren(...content, action('Cancel', close));
         if (!dialog.open) dialog.showModal();
     };
+
+    /** A dismissed or superseded read no longer owns the dialog, focus, or feedback. */
+    const showReviewed = async build => {
+        const version = ++dialogVersion;
+        const isCurrent = () => dialogVersion === version;
+        try {
+            const content = await build(isCurrent);
+            if (isCurrent()) show(...content);
+        } catch (error) {
+            if (isCurrent()) throw error;
+        }
+    };
     const review = (visit, kind, handle) => read('review', { body: JSON.stringify({ visit: visit.id, version: visit.version, kind, handle }) });
 
     // A provider preview is passive. Only a separate confirmation dispatches an exact choice.
-    const decide = async (visit, item, kind, onSaved = () => {}) => {
+    const decide = (visit, item, kind, onSaved = () => {}) => showReviewed(async isCurrent => {
         const result = await review(visit, kind, item.handle);
+        if (!isCurrent()) return [];
         const confirm = result.kind === 'share' ? checkbox('I confirm this photo was taken at the indexed point and exact time shown') : null;
         const content = [node('h3', {
             add: 'Add privately', move: 'Move here', share: 'Include in journal photos',
@@ -52,7 +72,7 @@ if (root) {
             if (confirm && !confirm.input.checked) return;
             button.disabled = true;
             const receipt = await save([result.review], null, !!confirm);
-            close();
+            if (isCurrent()) close();
             await reload();
             if (receipt?.state === 'applied') onSaved(result.kind);
         }), 'primary');
@@ -60,15 +80,15 @@ if (root) {
             button.disabled = true;
             confirm.input.addEventListener('change', () => { button.disabled = !confirm.input.checked; });
         }
-        show(...content, button);
-    };
+        return [...content, button];
+    });
 
     // An expired or superseded selection can be previewed again, but cannot apply a stale placement.
-    const select = async (visit, item, onSaved) => {
+    const select = (visit, item, onSaved) => showReviewed(async () => {
         const selected = await preview(item.handle);
-        show(node('h3', item.label, 'h5'), node('p', interval(visit)), selected.image,
-            action('Review placement', () => void fail(() => decide(visit, { handle: selected.selection, image: selected.image }, 'choose', onSaved)), 'primary'));
-    };
+        return [node('h3', item.label, 'h5'), node('p', interval(visit)), selected.image,
+            action('Review placement', () => void fail(() => decide(visit, { handle: selected.selection, image: selected.image }, 'choose', onSaved)), 'primary')];
+    });
 
     const areaLabel = areas => [areas.visitInside && 'saved Visit pin', areas.photoInside && 'photo point'].filter(Boolean).join(' and ');
 
@@ -104,7 +124,7 @@ if (root) {
         }));
         entry.append(node('h4', use.label, 'h6'), node('p',
             `${use.included ? 'Saved inclusion' : use.keepPrivate ? 'Keep private' : 'Private addition'} · Delay exception ${use.delayChoice ? 'saved' : 'off'} · Hidden Area exception ${use.areaChoice ? 'saved' : 'off'}`, 'small mb-2'));
-        if (use.preview) entry.append(action('Preview', () => void fail(async () => show((await preview(use.preview)).image))));
+        if (use.preview) entry.append(action('Preview', () => void fail(() => showReviewed(async () => [(await preview(use.preview)).image]))));
         entry.append(use.included ? choice('Unshare', use, 'unshare') : choice('Review inclusion', use, 'share'));
         if (!use.included && !use.keepPrivate) entry.append(choice('Keep private', use, 'keep-private'));
         entry.append(choice('Remove', use, 'remove'), choice('Undo add', use, 'undo-add'), check, effective, exceptions);

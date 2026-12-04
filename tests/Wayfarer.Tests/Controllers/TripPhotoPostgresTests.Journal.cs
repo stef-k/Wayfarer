@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -14,6 +15,79 @@ namespace Wayfarer.Tests.Controllers;
 public sealed partial class TripPhotoPostgresTests
 {
     private const string JournalOwner = "/visit-photos/owner";
+
+    /// <summary>A bounded listing keeps completed previews, but only after rechecking live publication and privacy.</summary>
+    [PostgresTheory]
+    [InlineData(null)]
+    [InlineData("sharing")]
+    [InlineData("delay")]
+    public async Task JournalListingKeepsOnlyCompletedAndStillEligiblePhotos(string? withdrawal)
+    {
+        await using var scenario = await StartAsync(new TimelineFixtureClock(PhotoTime.AddHours(1)));
+        await using var db = fixture.CreateContext();
+        var (_, place) = await scenario.AddPlanningAsync();
+        var visit = await JournalVisitAsync(db, scenario, place.Id, PhotoTime.AddMinutes(-4));
+        await DelayAsync(db, scenario.Trip.UserId, withdrawal == "delay" ? "1d" : "now");
+        for (var index = 0; index < 5; index++) AddIndexed(scenario.Provider, PhotoTime.AddSeconds(index));
+        await scenario.ConnectAsync("original-key");
+        await scenario.RulesAsync(true);
+        foreach (var item in await CatalogJournalAsync(scenario)) await AddJournalAsync(scenario, visit.Id, item);
+        await ChangeSwitchesAsync(scenario, false, true, await JournalReviewsAsync(scenario, visit.Id, "share"));
+        if (withdrawal == "delay")
+            foreach (var approval in await JournalReviewsAsync(scenario, visit.Id, "delay-on"))
+                await ApplyJournalAsync(scenario, approval);
+        var baseline = await JournalListingAsync(scenario.Visitor, scenario);
+        Assert.Equal(5, baseline.Length);
+        await scenario.AssertImageAsync(baseline[0], HttpStatusCode.OK, conditional: false);
+
+        var reads = 0;
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scenario.Provider.PausePreview = () =>
+        {
+            var read = Interlocked.Increment(ref reads);
+            if (read == 1) return Task.CompletedTask;
+            // Withdraw delay after the last slow preview is in flight so early eligibility cannot end the loop.
+            if (read == (withdrawal == "delay" ? 5 : 2)) waiting.TrySetResult();
+            return Task.Delay(TimeSpan.FromSeconds(5.35)); // Exceeds the listing budget in aggregate, not the per-request budget.
+        };
+        var clock = Stopwatch.StartNew();
+        var listing = JournalListingAsync(scenario.Visitor, scenario);
+        string[] retained;
+        try
+        {
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(19));
+            if (withdrawal == "sharing") await ChangeSwitchesAsync(scenario, false, false);
+            if (withdrawal == "delay") await DelayAsync(db, scenario.Trip.UserId, "1w");
+            retained = await listing;
+        }
+        finally { scenario.Provider.PausePreview = null; }
+        Assert.True(reads >= 4);
+        Assert.DoesNotContain(baseline[^1], retained);
+        if (withdrawal == null)
+            Assert.Contains(baseline[0], retained);
+        else
+            Assert.Empty(retained);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(21), $"Listing took {clock.Elapsed}.");
+        await scenario.AssertImageAsync(baseline[0], withdrawal == null ? HttpStatusCode.OK : HttpStatusCode.NotFound);
+        if (withdrawal == null) await AssertJournalCallerCancellationAsync(scenario);
+    }
+
+    /// <summary>A caller abort is distinct from a server-side provider timeout.</summary>
+    private static async Task AssertJournalCallerCancellationAsync(TripPhotoScenario scenario)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scenario.Provider.PausePreview = () => { entered.TrySetResult(); return release.Task; };
+        using var caller = new CancellationTokenSource();
+        var request = scenario.Visitor.GetAsync($"/visit-photos/visitor/{scenario.Trip.Id}", caller.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await caller.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => { using var response = await request; });
+        }
+        finally { release.TrySetResult(); scenario.Provider.PausePreview = null; }
+    }
 
     /// <summary>Both exceptions are necessary and independent. Both committed ABA changes deny after provider wait.</summary>
     [PostgresFact]

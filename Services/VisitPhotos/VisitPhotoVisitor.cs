@@ -22,6 +22,9 @@ internal sealed class VisitPhotoVisitor(VisitPhotoStore store, TripPhotoStore ph
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(20));
+        // Reserve the last two seconds for local authority and privacy checks, not provider I/O.
+        using var providerBudget = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+        providerBudget.CancelAfter(TimeSpan.FromSeconds(18));
         try
         {
             var token = budget.Token;
@@ -30,12 +33,22 @@ internal sealed class VisitPhotoVisitor(VisitPhotoStore store, TripPhotoStore ph
             var initial = await authority.ReadAsync(trip.Owner, token);
             var candidates = await store.ForTripAsync(trip.Owner, trip.Id, trip.Instance, true, id, token);
             var admitted = new List<Admitted>();
-            foreach (var use in candidates)
+            try
             {
-                if (use.Facts is not { } facts || !await EligibleAsync(trip, use, facts, false, token)) continue;
-                if ((await ProviderAsync(initial, use, facts, token)).Preview is { } preview && use.PublicId is { } exact)
-                    admitted.Add(new(exact, use, facts, id == null ? null : preview.Bytes));
+                var providerToken = providerBudget.Token;
+                foreach (var use in candidates)
+                {
+                    providerToken.ThrowIfCancellationRequested();
+                    if (use.Facts is not { } facts || !await EligibleAsync(trip, use, facts, false, providerToken)) continue;
+                    var check = await ProviderAsync(initial, use, facts, providerToken);
+                    providerToken.ThrowIfCancellationRequested();
+                    if (check.Preview is { } preview && use.PublicId is { } exact)
+                        admitted.Add(new(exact, use, facts, id == null ? null : preview.Bytes));
+                }
             }
+            catch (OperationCanceledException) when (providerBudget.IsCancellationRequested && !token.IsCancellationRequested)
+            { /* Only completed candidates proceed to final checks. */ }
+            token.ThrowIfCancellationRequested();
             return admitted.Count == 0 ? [] : await FinalizeAsync(trip, initial, admitted, token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return []; }
