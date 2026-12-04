@@ -1,0 +1,166 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Wayfarer.Models;
+using Wayfarer.Services.TripPhotos;
+
+namespace Wayfarer.Services.TimelinePhotos;
+
+/// <summary>Protected one-choice save and its fixed historical evidence, independent of later placement.</summary>
+internal sealed record TimelinePhotoEdit(Guid Operation, string Review, bool ConfirmIndexed, bool ShowPublic);
+internal sealed record TimelinePhotoAttempt(string Owner, Guid Operation, string Correlation,
+    DateTimeOffset Expires, DateTimeOffset RetainUntil);
+internal sealed record TimelinePhotoOutcome(Guid Operation, string State, string Reason,
+    int Location, string? Asset, string Kind);
+
+/// <summary>Commits exactly one reviewed action and receipt. Recovery never dispatches or writes.</summary>
+internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePhotoStore store, TripPhotoStore photos,
+    TimelinePhotoAuthorityReader authority, PhotoOutboundPolicy outbound, PhotoAdmission admission, TimelinePhotoTokens tokens)
+{
+    /// <summary>Issues a bounded exact-byte attempt proof, requiring both consent steps for sharing.</summary>
+    internal async Task<string?> PrepareAsync(string owner, byte[] raw, CancellationToken ct)
+    {
+        var edit = Edit(raw);
+        if (edit == null || Review(owner, edit) is not { } review || review.Expires <= DateTimeOffset.UtcNow) return null;
+        var now = await photos.ClockAsync(ct);
+        return tokens.Write("attempt", new TimelinePhotoAttempt(owner, edit.Operation, Digest(raw), now.AddMinutes(15), now.AddDays(7)));
+    }
+
+    /// <summary>Does no provider work on replay. A lost response remains recoverable after later moves and deletion.</summary>
+    internal async Task<TimelinePhotoOutcome?> ExecuteAsync(string owner, byte[] raw, string? proof, CancellationToken ct)
+    {
+        var attempt = Attempt(owner, proof);
+        var edit = Edit(raw);
+        if (attempt == null || edit == null || attempt.Correlation != Digest(raw) || attempt.Operation != edit.Operation ||
+            Review(owner, edit) is not { } review) return null;
+        if (await ReceiptAsync(attempt, ct) is { } prior) return prior;
+        var providerAccepted = await CheckProviderAsync(review, ct);
+        return await CommitAsync(attempt, review, providerAccepted, ct);
+    }
+
+    /// <summary>Exact receipt lookup is read-only, including misses, expiry and recovery after a Location is gone.</summary>
+    internal async Task<TimelinePhotoOutcome?> LookupAsync(string owner, string? proof, CancellationToken ct) =>
+        Attempt(owner, proof) is { } attempt ? await ReceiptAsync(attempt, ct) : null;
+
+    /// <summary>Missing or retired evidence is never reconstructed from the current placement.</summary>
+    private async Task<TimelinePhotoOutcome?> ReceiptAsync(TimelinePhotoAttempt attempt, CancellationToken ct)
+    {
+        var row = await db.Database.SqlQuery<PhotoReceiptRow>($"""
+            SELECT correlation AS "Correlation", outcome::text AS "Outcome"
+            FROM public.timeline_photo_receipts WHERE owner = {attempt.Owner} AND operation = {attempt.Operation}
+                AND retain_until > clock_timestamp()
+            """).SingleOrDefaultAsync(ct);
+        return row?.Correlation == attempt.Correlation ? TripPhotoStore.FromJson<TimelinePhotoOutcome>(row.Outcome) : null;
+    }
+
+    /// <summary>Slow metadata/preview validation takes place before taking the writer fence.</summary>
+    private async Task<bool> CheckProviderAsync(TimelinePhotoReview review, CancellationToken ct)
+    {
+        if (review.Kind is not ("add" or "move" or "share")) return true;
+        var initial = await authority.ReadAsync(review.Owner, ct);
+        if (review.Media is not { Digest: not null } handle || !initial.Admits(handle)) return false;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            return (await admission.CheckAsync(initial.Access, handle.Asset, handle.Digest, initial.Profile.Rules,
+                false, budget.Token, handle.Facts)).Preview != null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+    }
+
+    /// <summary>Commits only if all reviewed inputs still agree under the owner and Location fences.</summary>
+    private async Task<TimelinePhotoOutcome?> CommitAsync(TimelinePhotoAttempt attempt, TimelinePhotoReview review,
+        bool providerAccepted, CancellationToken ct)
+    {
+        await using var tx = await photos.BeginAsync(ct);
+        if (!await photos.FenceAsync(attempt.Owner, ct)) return null;
+        if (await ReceiptAsync(attempt, ct) is { } prior) return prior;
+        var now = await photos.ClockAsync(ct);
+        if (now >= attempt.RetainUntil) return null;
+        if (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM public.timeline_photo_receipts
+            WHERE owner = {attempt.Owner} AND operation = {attempt.Operation}) AS "Value"
+            """).SingleAsync(ct)) return null;
+        var reason = now >= attempt.Expires || now >= review.Expires ? "attempt-expired"
+            : !providerAccepted ? "photo-unavailable" : await ApplyAsync(review, ct);
+        var result = new TimelinePhotoOutcome(attempt.Operation, reason == "saved" ? "applied" : "refused",
+            reason, review.Stop.Id, tokens.Write("asset", new TimelinePhotoAssetKey(review.Owner,
+                review.Use.Connection, review.Use.Asset)), review.Kind);
+        await RecordAsync(attempt, result, ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    /// <summary>Acquires both records in ordered ID order before touching the one asset placement.</summary>
+    private async Task<string> ApplyAsync(TimelinePhotoReview review, CancellationToken ct)
+    {
+        var neighbours = review.Source == null ? new[] { review.Stop } : new[] { review.Stop, review.Source };
+        foreach (var expected in neighbours.OrderBy(stop => stop.Id))
+            if (await store.StopAsync(review.Owner, expected.Id, true, ct) != expected) return "location-changed";
+        var use = review.Use;
+        if (await store.PlacementAsync(review.Owner, use.Connection, use.Asset, ct) != use ||
+            await store.DismissalAsync(review.Stop.Id, use.Connection, use.Asset, ct) != review.Dismissal)
+            return "placement-changed";
+        var current = await authority.ReadAsync(review.Owner, ct);
+        using var lease = await outbound.EnterAsync(ct);
+        if (review.Media is { } media && (!current.Admits(media) || lease.Policy.Revision != media.Policy ||
+            !TimelinePhotoReviewer.Matches(current, review.Stop, media))) return "photo-changed";
+        await SaveChoiceAsync(review, ct);
+        return "saved";
+    }
+
+    /// <summary>Unshare, remove, correction and move never preserve a previous public URL.</summary>
+    private async Task SaveChoiceAsync(TimelinePhotoReview review, CancellationToken ct)
+    {
+        var use = review.Use with { Revision = Guid.NewGuid(), PublicId = null, Verification = null };
+        if (review.Kind is "dismiss" or "undo-dismiss")
+        {
+            await store.DismissAsync(review.Stop.Id, use.Connection, use.Asset, review.Kind == "dismiss", ct);
+            return;
+        }
+        if (review.Kind == "remove")
+            await store.DismissAsync(review.Stop.Id, use.Connection, use.Asset, true, ct);
+        var next = review.Kind switch
+        {
+            "remove" or "undo-add" => use with { Location = null, Digest = null, Label = null },
+            "share" => use with { PublicId = Guid.NewGuid(), Verification = TripPhotoStore.Json(review.Facts) },
+            "add" or "move" => use with
+            {
+                Location = review.Stop.Id, Digest = review.Media?.Digest, Label = review.Label ?? "Photo"
+            },
+            _ => use
+        };
+        if (review.Kind is "add" or "move" && review.Dismissal != null)
+            await store.DismissAsync(review.Stop.Id, use.Connection, use.Asset, false, ct);
+        await store.SaveAsync(review.Owner, next, ct);
+    }
+
+    /// <summary>Persists terminal evidence and prunes expired evidence only on writes.</summary>
+    private async Task RecordAsync(TimelinePhotoAttempt attempt, TimelinePhotoOutcome result, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            DELETE FROM public.timeline_photo_receipts WHERE owner = {attempt.Owner} AND retain_until <= clock_timestamp()
+            """, ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO public.timeline_photo_receipts VALUES ({attempt.Owner}, {attempt.Operation}, {attempt.RetainUntil},
+                {attempt.Correlation}, {TripPhotoStore.Json(result)}::jsonb)
+            """, ct);
+    }
+
+    private TimelinePhotoAttempt? Attempt(string owner, string? proof) =>
+        tokens.Read<TimelinePhotoAttempt>("attempt", proof) is { } attempt && attempt.Owner == owner ? attempt : null;
+
+    private TimelinePhotoReview? Review(string owner, TimelinePhotoEdit edit) =>
+        tokens.Read<TimelinePhotoReview>("review", edit.Review) is { } review && review.Owner == owner &&
+        (review.Kind == "share" ? edit.ConfirmIndexed && edit.ShowPublic : !edit.ConfirmIndexed && !edit.ShowPublic) ? review : null;
+
+    private static TimelinePhotoEdit? Edit(byte[] raw)
+    {
+        try { return JsonSerializer.Deserialize<TimelinePhotoEdit>(raw, JsonSerializerOptions.Web) is { Operation: var id } edit &&
+            id != Guid.Empty ? edit : null; }
+        catch (JsonException) { return null; }
+    }
+
+    private static string Digest(byte[] raw) => Convert.ToHexString(SHA256.HashData(raw));
+}

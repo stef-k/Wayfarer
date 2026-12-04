@@ -864,4 +864,6 @@
   <data name="Timeline.Year" xml:space="preserve">
     <value>Year</value>
   </data>
+  <data name="Timeline.PhotosDelete" xml:space="preserve"><value>Deleting this record also removes its Timeline photo attachments and retires their links. Immich originals and Trip photos are unchanged.</value></data>
+  <data name="Timeline.PhotosCorrection" xml:space="preserve"><value>Changing the saved pin or event time keeps Timeline photos attached but makes them private and retires their public links. Editing Notes alone does not change photo sharing.</value></data>
 </root>

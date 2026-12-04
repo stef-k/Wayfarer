@@ -1,3 +1,4 @@
+import { createTimelinePhotos } from './timeline-photos.js';
 import { confirmTimelineDeletion } from './timeline-delete.js';
 import { renderStatistics } from './statistics.js';
 let locations = []; // Declare locations as a global variable
@@ -7,6 +8,7 @@ let mapBounds = null;
 let markerLayer, clusterLayer, highlightLayer;
 let stream;
 let sessionEnded = false;
+let timelinePhotos;
 let markerTransitionTimer = null; // Timer for live-to-latest marker transition
 import {addZoomLevelControl, latestLocationMarker, liveMarker} from '../../../map-utils.js';
 import { createTileLayer } from '../../../retryTileLayer.js';
@@ -49,6 +51,7 @@ const statisticsNotice = () => document.getElementById('liveTimelineStatsNotice'
 const streamNotice = () => document.getElementById('liveTimelineStreamNotice');
 
 document.addEventListener('DOMContentLoaded', () => {
+    timelinePhotos = createTimelinePhotos(null, document.getElementById('timelinePhotoNotice'));
     // Initialize the mapContainer and load location data
     mapContainer = initializeMap();
 
@@ -210,6 +213,11 @@ const buildLayers = (locations) => {
 
                 document.getElementById('modalContent').innerHTML =
                     renderLiveLocation(location, { isLive: isLiveM, isLatest: isLatestM }, viewerTimeZone);
+                const photoDetail = document.createElement('section');
+                photoDetail.className = 'mt-3';
+                photoDetail.setAttribute('aria-label', 'Timeline photos');
+                document.getElementById('modalContent').append(photoDetail);
+                timelinePhotos?.open(photoDetail, location.id);
 
                 new bootstrap.Modal(document.getElementById('locationModal')).show();
             });

@@ -45,6 +45,18 @@ public sealed class PublicTimelineLocationProjection
         new NpgsqlParameter("publicCutoff", NpgsqlDbType.TimestampTz) { Value = (object?)_cutoff ?? DBNull.Value }
     }).ToArray();
 
+    /// <summary>Evaluates the same inclusive delay and polygon-interior rule for separately verified photo evidence.</summary>
+    internal Task<bool> AllowsPointAsync(ApplicationDbContext db, DateTime utc, double lat, double lon,
+        CancellationToken ct)
+    {
+        if (!IsAvailable || utc > _cutoff) return Task.FromResult(false);
+        return db.Database.SqlQuery<bool>($"""
+            SELECT NOT EXISTS (SELECT 1 FROM "HiddenAreas" hidden
+                WHERE hidden."UserId" = {_userId} AND hidden."Area" IS NOT NULL AND
+                ST_Contains(hidden."Area"::geometry, ST_SetSRID(ST_MakePoint({lon}, {lat}), 4326))) AS "Value"
+            """).SingleAsync(ct);
+    }
+
     /// <summary>Exposes the same eligible source for global latest-public-location selection.</summary>
     public IQueryable<Location> Query(ApplicationDbContext db) =>
         db.Locations.FromSqlRaw("SELECT * FROM " + SourceSql + " AS public_locations", Bind());

@@ -1,7 +1,9 @@
+using Wayfarer.Services.TimelinePhotos;
+
 namespace Wayfarer.Services.TripPhotos;
 
 /// <summary>One live provider decision, reused across listing, delivery and write validation.</summary>
-internal sealed record PhotoAssessment(string State, ImmichPreview? Preview = null);
+internal sealed record PhotoAssessment(string State, ImmichPreview? Preview = null, TimelinePhotoFacts? Facts = null, string? Label = null);
 
 /// <summary>Checks the provider's current owner, lifecycle, preview and publication-rule evidence.</summary>
 internal sealed class PhotoAdmission(ImmichMediaProvider provider)
@@ -13,20 +15,22 @@ internal sealed class PhotoAdmission(ImmichMediaProvider provider)
 
     /// <summary>Verifies and normalizes one fixed representation. An expected digest is never updated here.</summary>
     internal async Task<PhotoAssessment> CheckAsync(ImmichAccess? access, Guid assetId, string? expected,
-        PhotoFolderRules rules, bool publicOnly, CancellationToken ct)
+        PhotoFolderRules rules, bool publicOnly, CancellationToken ct, TimelinePhotoFacts? requiredFacts = null)
     {
         if (access == null) return new(Unavailable);
         try
         {
             var asset = await provider.AssetAsync(access, assetId, ct);
+            if (requiredFacts != null && asset.Facts != requiredFacts) return new(Changed);
             if (publicOnly && !rules.Allows(asset.Path)) return new(Ineligible);
             var (digest, raw) = await provider.RepresentationAsync(access, assetId, ct);
             if (expected != null && digest != expected) return new(Changed);
             var preview = await provider.NormalizeAsync(digest, raw, ct);
             // Metadata can change while the provider sends preview bytes or the helper normalizes them.
             var latest = await provider.AssetAsync(access, assetId, ct);
+            if (requiredFacts != null && latest.Facts != requiredFacts) return new(Changed);
             var state = rules.Allows(latest.Path) ? Available : Ineligible;
-            return new(state, publicOnly && state != Available ? null : preview);
+            return new(state, publicOnly && state != Available ? null : preview, latest.Facts, latest.Name);
         }
         catch (PhotoProviderUnavailable) { return new(Unavailable); }
     }

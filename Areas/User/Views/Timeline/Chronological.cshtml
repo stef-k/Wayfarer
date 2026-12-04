@@ -9,6 +9,9 @@
 }
 @* Only public serving offset policy is bootstrapped; authentication comes from the shared subject/token owner. *@
 <div id="calendarTimeline" data-maximum-offset="@HistoryPredicate.MaxCaptureOffset">
+    @* The Day photo scan and its durable save notice remain independent of map and Records views. *@
+    <section id="timelinePhotoDay" class="border rounded p-2 mb-2" aria-label="Timeline photo matching" hidden></section>
+    <div id="timelinePhotoNotice" class="alert alert-info py-2" hidden></div>
     <div class="border rounded bg-light p-2 mb-2">
         <div class="d-flex flex-wrap align-items-center gap-2">
             <button id="previousPeriod" class="btn btn-sm btn-outline-secondary">@T["Timeline.Previous"]</button>

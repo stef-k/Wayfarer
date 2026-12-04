@@ -158,6 +158,8 @@
                         @Html.ValidationMessageFor(m => m.LocalTimestamp, "", new { @class = "text-danger" })
                     </div>
 
+                    @* Photo publication follows the persisted event point and instant, not Notes. *@
+                    <p class="form-text">@T["Timeline.PhotosCorrection"]</p>
                     <p class="form-text">@T["Locations.PositionTimeHelp"] <span id="location-input-time-zone">@ViewData["InputTimeZone"]</span>.</p>
                     <label for="timeAmbiguity">@T["Locations.AmbiguousTime"]</label>
                     <select id="timeAmbiguity" class="form-select"><option value="">@T["Locations.ChooseWhenNeeded"]</option><option value="earlier">@T["Locations.Earlier"]</option><option value="later">@T["Locations.Later"]</option></select>

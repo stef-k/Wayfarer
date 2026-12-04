@@ -9,6 +9,7 @@ import { createCalendarDetail } from './calendar-detail.js';
 import { createCalendarPicker } from './calendar-picker.js';
 import { createCalendarFilters } from './calendar-filters.js';
 import { createCalendarConnections } from './calendar-connections.js';
+import { createTimelinePhotos } from './timeline-photos.js';
 import { createCalendarDisplay } from './calendar-display.js';
 
 /** Authenticated private chronology bootstrap. Legacy/public/all-time and bearer collections keep their owners. */
@@ -44,13 +45,16 @@ document.addEventListener('DOMContentLoaded', () => {
     // Canonical selection owns its parameters. Keep the current fragment and history entry.
     const replaceSelection = search => history.replaceState(history.state, '', location.pathname + search + location.hash);
     let owner, detail, picker, filters, connections, display;
+    const photos = createTimelinePhotos(document.getElementById('timelinePhotoDay'), document.getElementById('timelinePhotoNotice'));
     const mapView = createCalendarMap(id => detail.open(id), camera => { if (owner) { owner.camera = camera; owner.retain(); } });
     owner = new TimelinePage({ subject: subject(), currentSubject: subject, selection: parsed.selection, context: parsed.context,
         ...restored, restorationPending: recovery, intent, preferences, maximumOffset, fetchRead,
         replaceUrl: replaceSelection,
         publish: () => {
             display?.render(); picker?.render(); filters?.render(); connections?.render();
+            if (!owner.blocked) photos.sync(owner.selection);
             if (owner.state.errors.session) {
+                photos.clear();
                 detail?.clear(owner.state.errors.session);
                 document.getElementById('statsModalContent').textContent = owner.state.errors.session;
                 document.querySelectorAll('#dateDialog, #filtersDialog, #basisDialog').forEach(element => bootstrap.Modal.getInstance(element)?.hide());
@@ -58,7 +62,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 root.querySelectorAll('button,select').forEach(element => { element.disabled = true; });
             }
         } });
-    detail = createCalendarDetail(owner, mapView); picker = createCalendarPicker(owner);
+    detail = createCalendarDetail(owner, mapView, photos); picker = createCalendarPicker(owner);
     filters = createCalendarFilters(owner, mapView, value => {
         if (value !== undefined) { recovery = value; document.getElementById('contextRecovery').hidden = !value; }
         return recovery;

@@ -236,7 +236,7 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
     }
 
     /// <summary>Binds to the guarded database and existing authenticated route fixture.</summary>
-    private async Task<TripPhotoScenario> StartAsync()
+    private async Task<TripPhotoScenario> StartAsync(TimeProvider? clock = null)
     {
         var user = await fixture.CreateUserAsync();
         var other = await fixture.CreateUserAsync();
@@ -258,6 +258,7 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
             services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(factory);
             services.AddScoped(_ => factory.CreateDbContext());
             services.AddSingleton(provider.Options);
+            if (clock != null) services.AddSingleton(clock);
             services.AddSingleton(sp => provider.Transport(factory, sp.GetRequiredService<PhotoOutboundPolicy>()));
         }, app => app.Environment.WebRootPath = webRoot);
         var owner = app.GetTestClient();

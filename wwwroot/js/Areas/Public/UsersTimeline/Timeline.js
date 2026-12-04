@@ -1,3 +1,4 @@
+import { loadVisitorTimelinePhotos } from './timelinePhotos.js';
 import { addZoomLevelControl, latestLocationMarker, liveMarker } from '../../../map-utils.js';
 import { embeddedMapOptions, installEmbeddedMap } from '../../../embeddedMap.js';
 import { createTileLayer } from '../../../retryTileLayer.js';
@@ -161,6 +162,7 @@ const buildLayers = (locations) => {
                 document.getElementById('modalContent').innerHTML =
                     renderTimelineLocation(location, { isLive: isLiveM, isLatest: isLatestM }, viewerTimeZone);
 
+                loadVisitorTimelinePhotos(document.getElementById('modalContent'), location.id);
                 new bootstrap.Modal(document.getElementById('locationModal')).show();
             });
         };
