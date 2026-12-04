@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Recheck public photo listings after waiting on Immich. Trip gallery captions
+  and navigation follow the previews that load. A changed Visit preview must
+  be selected and saved privately before the owner can share it again (#493).
+
 - Add private Immich photos to saved Visits, with matching against each saved pin
   and interval. Public Trips can show a flat journal gallery independently of Visit
   progress. Inclusion and each delay or Hidden Area exception require a separate

@@ -21,6 +21,7 @@ public sealed partial class TripPhotoPostgresTests
     [InlineData(null)]
     [InlineData("sharing")]
     [InlineData("delay")]
+    [InlineData("folder")]
     public async Task JournalListingKeepsOnlyCompletedAndStillEligiblePhotos(string? withdrawal)
     {
         await using var scenario = await StartAsync(new TimelineFixtureClock(PhotoTime.AddHours(1)));
@@ -46,8 +47,8 @@ public sealed partial class TripPhotoPostgresTests
         {
             var read = Interlocked.Increment(ref reads);
             if (read == 1) return Task.CompletedTask;
-            // Withdraw delay after the last slow preview is in flight so early eligibility cannot end the loop.
-            if (read == (withdrawal == "delay" ? 5 : 2)) waiting.TrySetResult();
+            // Withdraw late enough to exercise observations made before a later provider wait.
+            if (read == (withdrawal is "delay" or "folder" ? 5 : 2)) waiting.TrySetResult();
             return Task.Delay(TimeSpan.FromSeconds(5.35)); // Exceeds the listing budget in aggregate, not the per-request budget.
         };
         var clock = Stopwatch.StartNew();
@@ -58,6 +59,9 @@ public sealed partial class TripPhotoPostgresTests
             await waiting.Task.WaitAsync(TimeSpan.FromSeconds(19));
             if (withdrawal == "sharing") await ChangeSwitchesAsync(scenario, false, false);
             if (withdrawal == "delay") await DelayAsync(db, scenario.Trip.UserId, "1w");
+            if (withdrawal == "folder")
+                foreach (var asset in scenario.Provider.Assets.Keys)
+                    scenario.Provider.Assets[asset] = scenario.Provider.Assets[asset] with { Path = "/library/photos/private/withheld.jpg" };
             retained = await listing;
         }
         finally { scenario.Provider.PausePreview = null; }
@@ -203,6 +207,50 @@ public sealed partial class TripPhotoPostgresTests
         await ChangeSwitchesAsync(scenario, false, true);
         Assert.Equal(9, (await JournalListingAsync(scenario.Visitor, scenario)).Length);
         await scenario.AssertImageAsync(urls[0], HttpStatusCode.OK);
+    }
+
+    /// <summary>Sharing cannot replace a saved representation; a picker replacement is private until fresh consent.</summary>
+    [PostgresFact]
+    public async Task JournalReplacementRequiresPickerSaveBeforeFreshInclusion()
+    {
+        await using var scenario = await StartAsync();
+        await using var db = fixture.CreateContext();
+        var (_, place) = await scenario.AddPlanningAsync();
+        var visit = await JournalVisitAsync(db, scenario, place.Id, PhotoTime.AddMinutes(-4));
+        var asset = AddIndexed(scenario.Provider, PhotoTime);
+        await scenario.ConnectAsync("original-key");
+        await scenario.RulesAsync(true);
+        var item = Assert.Single(await CatalogJournalAsync(scenario));
+        await AddJournalAsync(scenario, visit.Id, item);
+        await ChangeSwitchesAsync(scenario, false, true);
+        await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, visit.Id, "share"), true);
+        var oldUrl = Assert.Single(await JournalListingAsync(scenario.Visitor, scenario));
+
+        scenario.Provider.Assets[asset] = scenario.Provider.Assets[asset] with { Changed = true };
+        await scenario.AssertImageAsync(oldUrl, HttpStatusCode.NotFound);
+        await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, visit.Id, "unshare"));
+        var detail = await JournalDetailAsync(scenario, visit.Id);
+        using var rejected = await scenario.OwnerClient.PostAsJsonAsync(JournalOwner + "/review", new
+        {
+            Visit = visit.Id, Version = detail.GetProperty("visit").GetProperty("version").GetGuid(), Kind = "share",
+            Handle = detail.GetProperty("added")[0].GetProperty("handle").GetString()
+        });
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        Assert.Equal("preview-changed", (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("reason").GetString());
+
+        var replacement = await JournalManualReviewAsync(scenario, visit.Id, item);
+        Assert.Equal("replace", replacement.GetProperty("kind").GetString());
+        await ApplyJournalAsync(scenario, replacement);
+        var current = (await JournalDetailAsync(scenario, visit.Id)).GetProperty("added")[0];
+        Assert.False(current.GetProperty("included").GetBoolean());
+        Assert.False(current.GetProperty("delayChoice").GetBoolean());
+        Assert.False(current.GetProperty("areaChoice").GetBoolean());
+        Assert.Empty(await JournalListingAsync(scenario.Visitor, scenario));
+        await ApplyJournalAsync(scenario, await JournalReviewAsync(scenario, visit.Id, "share"), true);
+        var newUrl = Assert.Single(await JournalListingAsync(scenario.Visitor, scenario));
+        Assert.NotEqual(oldUrl, newUrl);
+        await scenario.AssertImageAsync(oldUrl, HttpStatusCode.NotFound);
+        await scenario.AssertImageAsync(newUrl, HttpStatusCode.OK, conditional: false);
     }
 
     /// <summary>Exact Notes edit, correction retirement, lost move reply and separate current placement.</summary>

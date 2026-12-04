@@ -330,6 +330,12 @@ locations. You can edit or delete visits and follow their location records to
 check the evidence. Visit records keep a snapshot of the Place even if the plan
 changes later.
 
+If a saved Visit photo's Immich preview changes, open **All photos** or **Albums**
+in the Visit editor. Select the replacement, choose **Review placement**,
+then **Confirm** in **Replace saved photo privately**. This retires the old public link and clears any delay or
+Hidden Area exceptions. To share the replacement, use **Review inclusion** and
+confirm its indexed point and time.
+
 [Mobile visit alerts and spoken cues](mobile.md#visit-alerts-and-spoken-cues) can
 help you notice detected arrivals while traveling. Review visits here when you
 need to check the evidence or correct progress.

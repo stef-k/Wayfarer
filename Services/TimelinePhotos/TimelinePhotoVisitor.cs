@@ -17,24 +17,24 @@ internal sealed class TimelinePhotoVisitor(ApplicationDbContext db, TimelinePhot
         if (owner == null || !await EligibleAsync(owner, location, null, ct)) return [];
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(20));
-        var admitted = new List<TimelinePhotoPlacement>();
         try
         {
             var initial = await authority.ReadAsync(owner, budget.Token);
-            foreach (var use in await store.AtAsync(owner, location, true, budget.Token))
-            {
-                if (use.Facts is { } facts && await EligibleAsync(owner, location, facts, budget.Token) &&
-                    (await ProviderAsync(initial, use, facts, budget.Token)).Preview != null)
-                    admitted.Add(use);
-            }
-            return admitted.Count == 0 ? [] : await FinalizeListingAsync(initial, location, admitted, budget.Token);
+            var uses = await store.AtAsync(owner, location, true, budget.Token);
+            async Task<bool> Provider(TimelinePhotoPlacement use, CancellationToken token) =>
+                use.Facts is { } facts && (await ProviderAsync(initial, use, facts, token)).Preview != null;
+            async Task<bool> Check(TimelinePhotoPlacement use, CancellationToken token) =>
+                use.Facts is { } facts && await EligibleAsync(owner, location, facts, token) && await Provider(use, token);
+            var admitted = await PhotoListingChecks.ConfirmAsync(uses, 1, Check, admission, initial.Access,
+                initial.Profile.Rules, use => new(use.Asset, use.Digest, use.Facts), budget.Token);
+            return admitted.Length == 0 ? [] : await FinalizeListingAsync(initial, location, admitted, budget.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return []; }
     }
 
     /// <summary>Revalidates the whole admitted set after the last provider wait, including its original profile.</summary>
     private async Task<string[]> FinalizeListingAsync(TimelinePhotoAuthority initial, int location,
-        List<TimelinePhotoPlacement> admitted, CancellationToken ct)
+        TimelinePhotoPlacement[] admitted, CancellationToken ct)
     {
         await using var tx = await photos.BeginAsync(ct);
         if (!await PinAuthorityAsync(initial, location, ct)) return [];

@@ -35,6 +35,25 @@ internal sealed class PhotoAdmission(ImmichMediaProvider provider)
         catch (PhotoProviderUnavailable) { return new(Unavailable); }
     }
 
+    /// <summary>Revalidates the bytes that were already normalized for the same approved digest.</summary>
+    internal async Task<bool> SamePreviewAsync(ImmichAccess access, ListingEvidence seen, CancellationToken ct)
+    {
+        try { return (await provider.RepresentationAsync(access, seen.Asset, ct)).Digest == seen.Digest; }
+        catch (PhotoProviderUnavailable) { return false; }
+    }
+
+    /// <summary>Re-reads owned, live metadata after all candidates' representation waits.</summary>
+    internal async Task<bool> PublicMetadataAsync(ImmichAccess access, PhotoFolderRules rules,
+        ListingEvidence seen, CancellationToken ct)
+    {
+        try
+        {
+            var asset = await provider.AssetAsync(access, seen.Asset, ct);
+            return rules.Allows(asset.Path) && (seen.Facts == null || seen.Facts == asset.Facts);
+        }
+        catch (PhotoProviderUnavailable) { return false; }
+    }
+
     /// <summary>Uses the same visitor visibility decision for owner status, listing admission and image delivery.</summary>
     internal static string VisitorState(bool tripPublic, bool shared, PhotoAssessment checkedPhoto) => !tripPublic
         ? "trip-private" : !shared ? "owner-only" : checkedPhoto.State == Available ? "visible" : checkedPhoto.State;

@@ -39,6 +39,8 @@ internal sealed class VisitPhotoCommit(VisitPhotoStore store, VisitPhotoPrivacy 
             return "placement-changed";
         if (review.Media is { } media && (!current.Admits(media.Media) || policy != media.Media.Policy ||
             !VisitPhotoReviewer.Matches(review.Target, media, current.Settings))) return "photo-changed";
+        // Outstanding approvals issued before a replacement must also respect the saved digest.
+        if (review.Kind == "share" && (use.Digest == null || review.Media?.Media.Digest != use.Digest)) return "photo-changed";
         if (review.Kind is not ("delay-on" or "area-on")) return null;
         if (use.Facts is not { } facts || review.Restrictions is not { } seen ||
             await privacy.ReadAsync(review.Owner, review.Target, facts, ct) is not { } rules) return "restriction-changed";
@@ -63,7 +65,7 @@ internal sealed class VisitPhotoCommit(VisitPhotoStore store, VisitPhotoPrivacy 
             "remove" or "undo-add" => use.Retire() with { Visit = null, Digest = null, Label = null, KeepPrivate = false },
             "unshare" or "keep-private" => use.Retire() with { KeepPrivate = true },
             "share" => Include(use, review),
-            "add" or "move" => use.Retire() with
+            "add" or "move" or "replace" => use.Retire() with
             { Visit = id, Digest = review.Media?.Media.Digest, Label = review.Media?.Media.Label ?? "Photo", KeepPrivate = false },
             "delay-on" => use with { DelayApproval = review.Restrictions?.DelayRevision },
             "delay-off" => use with { DelayApproval = null },
@@ -79,6 +81,6 @@ internal sealed class VisitPhotoCommit(VisitPhotoStore store, VisitPhotoPrivacy 
     {
         var media = review.Media?.Media;
         if (media is not { Digest: not null, Facts: not null }) throw new InvalidOperationException("Missing reviewed evidence.");
-        return use.Include(media.Facts) with { Digest = media.Digest };
+        return use.Include(media.Facts);
     }
 }

@@ -1,4 +1,4 @@
-import { action, checkbox, facts, interval, node, preview, read, recovery, request } from './owner.js';
+import { action, checkbox, facts, interval, node, preview, read, recovery, request, reviewFailure } from './owner.js';
 
 const root = document.querySelector('#visit-photos');
 
@@ -25,7 +25,7 @@ if (root) {
         return 'Current placement unavailable.';
     });
     const fail = async task => {
-        try { await task(); } catch { status.textContent = 'Unavailable or changed. Reload the current Visit photo state and try a fresh review.'; }
+        try { await task(); } catch (error) { status.textContent = reviewFailure(error, 'Unavailable or changed. Reload the current Visit photo state and try a fresh review.'); }
     };
     const close = () => { dialogVersion++; dialog.close(); };
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
@@ -53,14 +53,15 @@ if (root) {
         if (!isCurrent()) return [];
         const confirm = result.kind === 'share' ? checkbox('I confirm this photo was taken at the indexed point and exact time shown') : null;
         const content = [node('h3', {
-            add: 'Add privately', move: 'Move here', share: 'Include in journal photos',
+            add: 'Add privately', replace: 'Replace saved photo privately', move: 'Move here', share: 'Include in journal photos',
             dismiss: 'Dismiss suggestion', 'undo-dismiss': 'Undo dismissal', 'undo-add': 'Undo add',
             unshare: 'Unshare and retire the public URL', 'keep-private': 'Keep private', remove: 'Remove from Visit',
             'delay-on': 'Show before the delay ends', 'area-on': 'Show despite a Hidden Area',
             'delay-off': 'Withdraw delay exception', 'area-off': 'Withdraw Hidden Area exception'
         }[result.kind], 'h5'), node('p', interval(result.target))];
         if (result.source) content.push(node('p', `Currently at ${interval(result.source)}. Moving retires the old URL and starts private with both exceptions off.`));
-        if (result.preview && result.kind !== 'add' && result.kind !== 'move') content.push((await preview(result.preview)).image);
+        if (result.kind === 'replace') content.push(node('p', 'Replacing this photo retires its previous public link and clears both privacy exceptions.'));
+        if (result.preview && !item.image) content.push((await preview(result.preview)).image);
         if (item.image) content.push(item.image);
         if (result.kind === 'share' || result.kind === 'delay-on' || result.kind === 'area-on') content.push(facts(result.facts));
         if (confirm) content.push(confirm.label);

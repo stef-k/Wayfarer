@@ -22,9 +22,6 @@ internal sealed class VisitPhotoVisitor(VisitPhotoStore store, TripPhotoStore ph
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(20));
-        // Reserve the last two seconds for local authority and privacy checks, not provider I/O.
-        using var providerBudget = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
-        providerBudget.CancelAfter(TimeSpan.FromSeconds(18));
         try
         {
             var token = budget.Token;
@@ -32,31 +29,41 @@ internal sealed class VisitPhotoVisitor(VisitPhotoStore store, TripPhotoStore ph
             if (trip is not { Public: true, Journal: true }) return [];
             var initial = await authority.ReadAsync(trip.Owner, token);
             var candidates = await store.ForTripAsync(trip.Owner, trip.Id, trip.Instance, true, id, token);
-            var admitted = new List<Admitted>();
-            try
+            var placements = new List<Admitted>();
+            foreach (var use in candidates)
+                if (use.Facts is { } facts && use.PublicId is { } exact)
+                    placements.Add(new(exact, use, facts, null));
+
+            if (id.HasValue)
             {
-                var providerToken = providerBudget.Token;
-                foreach (var use in candidates)
+                if (placements.SingleOrDefault() is not { } photo ||
+                    !await EligibleAsync(trip, photo.Use, photo.Facts, false, token)) return [];
+                using var provider = CancellationTokenSource.CreateLinkedTokenSource(token);
+                provider.CancelAfter(TimeSpan.FromSeconds(18));
+                try
                 {
-                    providerToken.ThrowIfCancellationRequested();
-                    if (use.Facts is not { } facts || !await EligibleAsync(trip, use, facts, false, providerToken)) continue;
-                    var check = await ProviderAsync(initial, use, facts, providerToken);
-                    providerToken.ThrowIfCancellationRequested();
-                    if (check.Preview is { } preview && use.PublicId is { } exact)
-                        admitted.Add(new(exact, use, facts, id == null ? null : preview.Bytes));
+                    var check = await ProviderAsync(initial, photo.Use, photo.Facts, provider.Token);
+                    if (check.Preview == null) return [];
+                    photo = photo with { Bytes = check.Preview.Bytes };
                 }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested) { return []; }
+                return await FinalizeAsync(trip, initial, [photo], token);
             }
-            catch (OperationCanceledException) when (providerBudget.IsCancellationRequested && !token.IsCancellationRequested)
-            { /* Only completed candidates proceed to final checks. */ }
-            token.ThrowIfCancellationRequested();
-            return admitted.Count == 0 ? [] : await FinalizeAsync(trip, initial, admitted, token);
+
+            async Task<bool> Provider(Admitted photo, CancellationToken abort) =>
+                (await ProviderAsync(initial, photo.Use, photo.Facts, abort)).Preview != null;
+            async Task<bool> Check(Admitted photo, CancellationToken abort) =>
+                await EligibleAsync(trip, photo.Use, photo.Facts, false, abort) && await Provider(photo, abort);
+            var admitted = await PhotoListingChecks.ConfirmAsync(placements, 1, Check, admission, initial.Access,
+                initial.Profile.Rules, photo => new(photo.Use.Asset, photo.Use.Digest, photo.Facts), token);
+            return admitted.Length == 0 ? [] : await FinalizeAsync(trip, initial, admitted, token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return []; }
     }
 
     /// <summary>Profile, use, live link, delay revision and applicable polygon revisions must survive the wait.</summary>
     private async Task<List<Admitted>> FinalizeAsync(JournalTrip trip, TimelinePhotoAuthority initial,
-        List<Admitted> admitted, CancellationToken ct)
+        IReadOnlyList<Admitted> admitted, CancellationToken ct)
     {
         await using var tx = await photos.BeginAsync(ct);
         if (!await photos.FenceAsync(trip.Owner, ct) ||

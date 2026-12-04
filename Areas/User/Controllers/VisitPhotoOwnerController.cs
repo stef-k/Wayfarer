@@ -77,6 +77,7 @@ public sealed class VisitPhotoOwnerController(IServiceProvider services) : Contr
                 .ReadAsync(Subject, body.Visit, body.Version, body.Kind, body.Handle, ct) is { } review
                 ? Ok(review) : Conflict();
         }
+        catch (JournalPreviewChanged) { return Conflict(new { Reason = "preview-changed" }); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(503); }
     }
 

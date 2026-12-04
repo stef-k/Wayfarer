@@ -33,26 +33,59 @@ const lightbox = (root) => {
     let items = [];
     let index = 0;
     let opener;
+    let unavailable;
+    let pending;
+    let source;
+
+    /** Navigation and closing discard the previous read and its temporary browser URL. */
+    const release = () => {
+        pending?.abort();
+        image.removeAttribute('src');
+        if (source) URL.revokeObjectURL(source);
+        source = null;
+    };
 
     /** Updates visual, text and navigation position from the identical projected order. */
-    const show = () => {
+    const show = async () => {
+        release();
         const item = items[index];
         const text = `Trip photo ${item.position} of ${item.count}`;
         title.textContent = text;
         image.alt = text;
-        image.src = item.url;
         previous.disabled = index === 0;
         next.disabled = index === items.length - 1;
+        if (!unavailable) {
+            image.src = item.url;
+            return;
+        }
+
+        // Ask for the exact visitor URL again when opening a thumbnail or navigating.
+        const reading = new AbortController();
+        pending = reading;
+        try {
+            const response = await fetch(item.url, { cache: 'no-store', redirect: 'error', signal: reading.signal });
+            if (!response.ok) throw new Error('Trip photo unavailable');
+            const preview = await response.blob();
+            if (reading.signal.aborted || !dialog.open) return;
+            source = URL.createObjectURL(preview);
+            image.src = source;
+            await image.decode();
+        } catch {
+            if (reading.signal.aborted || !dialog.open) return;
+            opener = unavailable(item);
+            dialog.close();
+        }
     };
 
     previous.addEventListener('click', () => { index -= 1; show(); if (previous.disabled) next.focus(); });
     next.addEventListener('click', () => { index += 1; show(); if (next.disabled) previous.focus(); });
     dialog.addEventListener('close', () => {
-        image.removeAttribute('src');
+        release();
         opener?.focus();
     });
-    return (list, item, trigger) => {
+    return (list, item, trigger, onUnavailable) => {
         items = list;
+        unavailable = onUnavailable;
         index = items.indexOf(item);
         opener = trigger;
         show();
@@ -61,12 +94,15 @@ const lightbox = (root) => {
 };
 
 /** One image and generic caption. Provider source text is never used in visitor rendering. */
-const photoButton = (item, items, open) => {
-    const trigger = button(`Photo ${item.position} of ${item.count}`, () => open(items, item, trigger));
-    const image = element('img', null, 'd-block rounded mb-1 mx-auto');
-    image.src = item.url;
+const photoButton = (item, items, open, onUnavailable) => {
+    const trigger = button(`Photo ${item.position} of ${item.count}`, () => open(items, item, trigger, onUnavailable));
+    const image = item.image ?? element('img');
+    image.className = 'd-block rounded mb-1 mx-auto';
     image.alt = '';
-    image.loading = 'lazy';
+    if (!item.image) {
+        image.loading = 'lazy';
+        image.src = item.url;
+    }
     trigger.prepend(image);
     return trigger;
 };
@@ -75,14 +111,39 @@ const photoButton = (item, items, open) => {
 const mountVisitor = async (root, request, open) => {
     try {
         const items = await (await request(`visitor/${root.dataset.instance}`)).json();
-        if (!items.length) { root.remove(); return; }
-        root.querySelector('[data-photo-gallery]').classList.add('d-flex', 'flex-wrap', 'gap-2');
-        root.querySelector('[data-photo-gallery]').replaceChildren(...items.map((item) => {
-            const row = element('li');
-            row.append(photoButton(item, items, open));
-            return row;
+        const results = await Promise.all(items.map(async ({ url }) => {
+            const image = new Image();
+            image.src = url;
+            try {
+                await image.decode();
+                return { url, image };
+            } catch { return null; }
         }));
-        root.hidden = false;
+        const visible = results.filter(Boolean);
+        const gallery = root.querySelector('[data-photo-gallery]');
+        gallery.classList.add('d-flex', 'flex-wrap', 'gap-2');
+
+        /** Removing a denied image also retires its caption and lightbox position. */
+        const remove = (item) => {
+            const index = visible.indexOf(item);
+            visible.splice(index, 1);
+            render();
+            return gallery.children[Math.min(index, visible.length - 1)]?.querySelector('button');
+        };
+
+        /** Build labels and keyboard navigation from the same ordered set of decoded previews. */
+        const render = () => {
+            if (!visible.length) { root.remove(); return; }
+            gallery.replaceChildren(...visible.map((item, index) => {
+                item.position = index + 1;
+                item.count = visible.length;
+                const row = element('li');
+                row.append(photoButton(item, visible, open, remove));
+                return row;
+            }));
+            root.hidden = false;
+        };
+        render();
     } catch { root.remove(); } // The Trip remains the complete surface when photos cannot be checked.
 };
 
