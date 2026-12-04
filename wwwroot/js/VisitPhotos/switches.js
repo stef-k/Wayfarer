@@ -1,4 +1,4 @@
-import { action, checkbox, facts, interval, node, preview, read, recovery } from './owner.js';
+import { action, checkbox, facts, interval, node, preview, read, recovery, reviewFailure } from './owner.js';
 import { renderProgressSharing } from '../Areas/User/Trip/shareProgressToggle.js';
 
 const root = document.querySelector('#journal-switches');
@@ -69,8 +69,8 @@ if (root) {
                 const image = (await preview(result.preview)).image;
                 reviewed = result.review;
                 open.replaceWith(image, facts(result.facts), selected.label);
-            } catch {
-                card.append(node('p', 'Cannot verify this photo. Leave it private.', 'small'));
+            } catch (error) {
+                card.append(node('p', reviewFailure(error, 'Cannot verify this photo. Leave it private.'), 'small'));
             }
         });
         card.append(node('h4', item.photo.label, 'h6'), node('p', interval(item.visit), 'small'), open);

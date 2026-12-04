@@ -10,9 +10,16 @@ export const request = async (path, { body, reference } = {}) => {
         method: body === undefined ? 'GET' : 'POST',
         credentials: 'same-origin', cache: 'no-store', headers, body
     });
+    if (path === 'review' && response.status === 409 && (await response.json().catch(() => null))?.reason === 'preview-changed')
+        throw new Error('preview-changed');
     if (!response.ok) throw new Error(`Request not accepted (${response.status})`);
     return response;
 };
+
+/** An existing inclusion cannot approve new bytes; manual selection starts a private replacement. */
+export const reviewFailure = (error, fallback) => error?.message === 'preview-changed'
+    ? 'The saved preview has changed. Open the Visit editor and choose the photo again from All photos or Albums to replace it privately.'
+    : fallback;
 
 /** Reads only JSON, treating a missing receipt as unconfirmed rather than inferring an outcome. */
 export const read = async (path, options) => {

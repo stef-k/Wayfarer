@@ -7,8 +7,11 @@ namespace Wayfarer.Services.VisitPhotos;
 internal sealed record JournalReview(string Owner, string Kind, JournalVisit Target, JournalVisit? Source,
     JournalUse Use, Guid? Dismissal, JournalMedia? Media, JournalRestrictions? Restrictions, DateTimeOffset Expires)
 {
-    internal bool VerifyPhoto => Kind is "add" or "move" or "share" or "delay-on" or "area-on";
+    internal bool VerifyPhoto => Kind is "add" or "replace" or "move" or "share" or "delay-on" or "area-on";
 }
+
+/// <summary>The saved journal preview must be reselected from the owner catalog before sharing.</summary>
+internal sealed class JournalPreviewChanged : Exception;
 
 /// <summary>Builds owner consent from the current Visit, placement, derivative and indexed facts.</summary>
 internal sealed class VisitPhotoReviewer(VisitPhotoStore store, VisitPhotoAuthority authority,
@@ -48,7 +51,13 @@ internal sealed class VisitPhotoReviewer(VisitPhotoStore store, VisitPhotoAuthor
             (await store.VisitAsync(owner, origin, false, ct))?.Version != choice.OriginVersion) return null;
         var key = choice.Media;
         var use = await store.UseAsync(owner, key.Connection, key.Asset, ct);
-        if (use.Visit == visit.Id) return null;
+        // An existing Visit accepts a new representation only from a deliberately previewed catalog choice.
+        if (use.Visit == visit.Id)
+        {
+            if (kind != "choose" || key.Settings != null || key.Digest == null || key.Digest == use.Digest) return null;
+            return new(owner, "replace", visit, null, use,
+                await store.DismissalAsync(visit.Id, key.Connection, key.Asset, ct), choice, null, DateTimeOffset.UtcNow.AddMinutes(15));
+        }
         var dismissal = await store.DismissalAsync(visit.Id, key.Connection, key.Asset, ct);
         if (kind == "undo-dismiss" ? dismissal == null : dismissal != null && key.Settings != null) return null;
         var source = use.Visit is { } id ? await store.VisitAsync(owner, id, false, ct) : null;
@@ -80,9 +89,12 @@ internal sealed class VisitPhotoReviewer(VisitPhotoStore store, VisitPhotoAuthor
         if (initial.Access == null || initial.Profile.ConnectionId != use.Connection) return null;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(20));
-        var photo = await admission.CheckAsync(initial.Access, use.Asset, kind == "share" ? null : use.Digest,
+        if (use.Digest == null) return null;
+        var photo = await admission.CheckAsync(initial.Access, use.Asset, use.Digest,
             initial.Profile.Rules, true, budget.Token, use.Facts);
-        if (photo.Preview == null || photo.Facts == null || !await authority.IsCurrentAsync(initial, ct)) return null;
+        if (!await authority.IsCurrentAsync(initial, ct)) return null;
+        if (kind == "share" && photo.State == PhotoAdmission.Changed) throw new JournalPreviewChanged();
+        if (photo.Preview == null || photo.Facts == null) return null;
         var rules = await privacy.ReadAsync(owner, visit, photo.Facts, ct);
         if (kind == "delay-on" && rules is not { Delayed: true } ||
             kind == "area-on" && rules?.Areas.Restricted != true) return null;
