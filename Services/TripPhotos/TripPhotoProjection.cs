@@ -17,13 +17,23 @@ public sealed class TripPhotoProjection
     /// <summary>Revalidates the ordered batch after provider I/O. Visitor failures yield an empty projection.</summary>
     internal async Task<VisitorPhoto[]> VisitorAsync(Guid trip, Guid? instance, CancellationToken ct, PlanningPhotoScope? scope = null)
     {
-        var read = await authority.ReadAsync(trip, instance, null, ct, scope);
-        if (read == null || !read.Gallery.Photos.Any(photo => photo.Shared)) return [];
-        var items = await CheckGalleryAsync(read, true, ct);
-        if (!await authority.IsCurrentAsync(read, ct)) return [];
-        var visible = items.Where(row => PhotoAdmission.VisitorState(read.Trip.IsPublic,
-            row.Photo.Shared, row.Check) == "visible").Select(row => row.Photo.Id).ToArray();
-        return visible.Select((id, index) => new VisitorPhoto($"{read.Route}image/{id:D}", index + 1, visible.Length)).ToArray();
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            var token = budget.Token;
+            var read = await authority.ReadAsync(trip, instance, null, token, scope);
+            if (read == null) return [];
+            var access = profiles.Access(read.Trip.Owner, read.Profile, read.Policy);
+            async Task<bool> Visible(PhotoAttachment photo, CancellationToken abort) =>
+                (await CheckAsync(read, access, photo, true, abort)).Preview != null;
+            var shared = read.Gallery.Photos.Where(photo => photo.Shared).ToArray();
+            var visible = await PhotoListingChecks.ConfirmAsync(shared, 4, Visible, admission, access, read.Profile.Rules,
+                photo => new(photo.AssetId, photo.Digest), token);
+            if (visible.Length == 0 || !await authority.IsCurrentAsync(read, token)) return [];
+            return visible.Select((photo, index) => new VisitorPhoto($"{read.Route}image/{photo.Id:D}", index + 1, visible.Length)).ToArray();
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return []; }
     }
 
     /// <summary>Returns current saved owner state. If authority changed mid-read the client refreshes independently.</summary>
@@ -31,7 +41,7 @@ public sealed class TripPhotoProjection
     {
         var read = await authority.ReadAsync(trip, null, owner, ct, scope);
         if (read == null) return null;
-        var items = await CheckGalleryAsync(read, false, ct);
+        var items = await CheckOwnerGalleryAsync(read, ct);
         if (!await authority.IsCurrentAsync(read, ct)) return null;
         return new(read.Instance, read.Gallery.Revision, read.Profile.Revision, read.Policy.Options.Enabled,
             read.Profile.Endpoint != null, read.Profile.Rules, items.Select(row => new OwnerPhoto(row.Photo.Id,
@@ -53,7 +63,7 @@ public sealed class TripPhotoProjection
     }
 
     /// <summary>One independent bounded read per photo. Outages cannot delay or fail the containing Trip shell.</summary>
-    private async Task<CheckedPhoto[]> CheckGalleryAsync(PhotoRead read, bool visitor, CancellationToken ct)
+    private async Task<CheckedPhoto[]> CheckOwnerGalleryAsync(PhotoRead read, CancellationToken ct)
     {
         var photos = read.Gallery.Photos;
         var result = new CheckedPhoto[photos.Length];
@@ -70,8 +80,7 @@ public sealed class TripPhotoProjection
             PhotoAssessment check;
             try
             {
-                check = visitor && !photo.Shared ? new(PhotoAdmission.Unavailable) :
-                    await CheckAsync(read, access, photo, visitor, deadline.Token);
+                check = await CheckAsync(read, access, photo, false, deadline.Token);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { check = new(PhotoAdmission.Unavailable); }
             // The listing only retains whether the checked derivative is available, not its bytes.
