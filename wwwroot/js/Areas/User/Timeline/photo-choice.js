@@ -30,20 +30,27 @@ const confirmationCopy = state => {
 };
 
 /** Shows the exact saved target and explicit choice without replacing unrelated Location detail. */
-export const reviewTimelinePhoto = async (request, recovery, current, kind, handle,
+export const reviewTimelinePhoto = async (request, recovery, current, isCurrent, kind, handle,
     location = current.id, version = current.stop.version) => {
     const trigger = document.activeElement;
     const draft = element('div', '', 'border rounded p-2 my-2');
     draft.tabIndex = -1;
     current.draft = draft;
+    const ownsDraft = () => isCurrent() && current.draft === draft && draft.isConnected;
     current.editor.replaceChildren(draft);
     draft.append(element('p', 'Checking photo and record…', 'small'));
     try {
         const state = await (await request('review', { body: JSON.stringify({ location, version, kind, handle }) })).json();
-        if (!draft.isConnected) return;
+        if (!ownsDraft()) return;
         draft.replaceChildren();
-        const cancel = () => { draft.remove(); trigger?.focus(); };
-        const save = consent => recovery.send(state.review, consent, { detail: current, draft, location });
+        const cancel = () => {
+            if (!ownsDraft()) return;
+            draft.remove();
+            trigger?.focus();
+        };
+        const save = consent => {
+            if (ownsDraft()) return recovery.send(state.review, consent, { detail: current, draft, location });
+        };
         if (state.kind === 'share') indexedConsent(draft, state.facts, save, cancel);
         else {
             const [label, text] = confirmationCopy(state);
@@ -52,7 +59,7 @@ export const reviewTimelinePhoto = async (request, recovery, current, kind, hand
         }
         draft.focus();
     } catch {
-        if (draft.isConnected) draft.replaceChildren(element('p',
+        if (ownsDraft()) draft.replaceChildren(element('p',
             'The photo or record could not be verified. For sharing, check the exact indexed GPS, time and time zone in Immich. Reopen or keep the photo private.'));
     }
 };

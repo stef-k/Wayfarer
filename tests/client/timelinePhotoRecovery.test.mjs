@@ -90,7 +90,46 @@ test('expiry after a dropped dispatch clears only that save and allows a deliber
     assert.deepEqual(calls.slice(3), ['prepare', 'save']);
 });
 
-test('a retired Timeline receipt requires a current read and a late read cannot clear a newer proof', async () => {
+test('a retired Timeline asset needs its own placement read before a deliberate edit at another Location', async () => {
+    const { values, storage } = tab();
+    const key = 'subject';
+    const old = JSON.stringify({ operation: 'old', proof: 'old-proof' });
+    values.set(key, old);
+    const calls = [];
+    let notice, check, placementAvailable = false, saved;
+    const reload = () => createTimelinePhotoRecovery(async (route, options) => {
+        calls.push(route);
+        if (route === 'receipt') return Response.json({ operation: 'old', state: 'unknown',
+            reason: 'receipt-retired', location: 17, asset: 'original-asset' });
+        if (route === 'placement') {
+            assert.equal(options.reference, 'original-asset');
+            return placementAvailable ? Response.json({ state: 'attached', location: { id: 19, instant: 'now' } })
+                : new Response(null, { status: 503 });
+        }
+        if (route === 'stop/21') return Response.json({ stop: { id: 21 } });
+        if (route === 'prepare') return Response.json({ proof: 'new-proof' });
+        const { operation, review } = JSON.parse(options.body);
+        assert.equal(review, 'deliberate edit at 21');
+        return Response.json({ operation, state: 'applied', location: 21 });
+    }, storage, key, (text, canCheck) => { notice = text; check = canCheck; }, result => { saved = result.location; });
+    await reload().check(21);
+    assert.match(notice, /outcome unknown.*placement unavailable/i);
+    assert.equal(check, true);
+    assert.equal(values.get(key), old);
+    const recovery = reload();
+    await recovery.send('blocked edit');
+    assert.deepEqual(calls, ['receipt', 'placement']);
+    placementAvailable = true;
+    await recovery.check(21);
+    assert.match(notice, /outcome unknown.*Now at record 19/);
+    assert.equal(check, false);
+    assert.equal(values.has(key), false);
+    await recovery.send('deliberate edit at 21');
+    assert.equal(saved, 21);
+    assert.deepEqual(calls, ['receipt', 'placement', 'receipt', 'placement', 'prepare', 'save']);
+});
+
+test('a retired legacy Timeline proof uses a matching record read, and a late read cannot clear a newer proof', async () => {
     const { values, storage } = tab();
     const key = 'subject';
     const old = JSON.stringify({ operation: 'old', proof: 'old-proof' });

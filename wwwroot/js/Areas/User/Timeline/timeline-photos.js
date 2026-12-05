@@ -25,7 +25,7 @@ export const createTimelinePhotos = (dayHost, noticeHost) => {
     };
     const report = element('p', '', 'small mb-1');
     report.setAttribute('role', 'status');
-    // The open Location can provide current state if the historical target or asset is no longer available.
+    // The open Location can support legacy proofs that never contained an asset reference.
     const check = button('Check original photo save', () => recovery.check(detail?.id));
     check.hidden = true;
     noticeHost.append(report, check);
@@ -39,7 +39,7 @@ export const createTimelinePhotos = (dayHost, noticeHost) => {
         if (detail?.status) detail.status.textContent = value;
         check.hidden = !canCheck;
     }, (outcome, submitted) => {
-        if (detail === submitted?.detail && detail.draft === submitted.draft && submitted.draft.isConnected) {
+        if (detail && detail === submitted?.detail && detail.draft === submitted.draft && submitted.draft.isConnected) {
             const refresh = open(detail.host, detail.id, outcome);
             refresh.catch(() => {});
         }
@@ -47,12 +47,17 @@ export const createTimelinePhotos = (dayHost, noticeHost) => {
     });
     recovery.check();
 
-    const review = (...args) => reviewTimelinePhoto(request, recovery, ...args);
+    /** Detached or superseded Location controls cannot start or confirm a review. */
+    const review = (current, ...args) => {
+        const isCurrent = () => detail === current && current.host.isConnected;
+        if (isCurrent() && !recovery.blocked()) return reviewTimelinePhoto(request, recovery, current, isCurrent, ...args);
+    };
     const redrawSuggestions = () => {
-        if (!detail?.suggested?.isConnected) return;
-        if (!day.photos.length) { detail.suggested.replaceChildren(); return; }
-        suggestedTimelinePhotos(detail.suggested, day.photos, detail.id, request, (kind, handle, stop) =>
-            review(detail, kind, handle, stop.location, stop.version));
+        const current = detail;
+        if (!current?.suggested?.isConnected) return;
+        if (!day.photos.length) { current.suggested.replaceChildren(); return; }
+        suggestedTimelinePhotos(current.suggested, day.photos, current.id, request, (kind, handle, stop) =>
+            review(current, kind, handle, stop.location, stop.version));
     };
     const open = async (host, id, outcome) => {
         const current = { host, id };
@@ -81,7 +86,8 @@ export const createTimelinePhotos = (dayHost, noticeHost) => {
             if (outcome?.state === 'applied' && outcome.kind === 'add') {
                 // Receipt asset identity is historical. Find the exact current use before offering Undo add.
                 const placement = await (await request('placement', { reference: outcome.asset })).json();
-                if (detail === current && placement.location?.id === outcome.location && placement.handle &&
+                if (detail !== current || !host.isConnected) return;
+                if (placement.location?.id === outcome.location && placement.handle &&
                     placement.revision === outcome.savedUse)
                     host.append(button('Undo add', () => review(current, 'undo-add', placement.handle,
                         placement.location.id, placement.location.version)));

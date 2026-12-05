@@ -4,7 +4,9 @@
 
 - Settle expired Timeline and Visit photo saves without resending the edit.
   Keep the original result separate from the current photo or sharing state,
-  and preserve newer work when an old reply arrives (#493).
+  and preserve newer work when an old reply arrives. Retired photo saves
+  wait for the exact placement, and retrying current Trip sharing settings
+  lets the next deliberate save use the refreshed revision (#493).
 
 - Recheck Immich eligibility on buffered public Trip and catalogue covers. A
   changed Timeline preview can be replaced privately on the same Location.

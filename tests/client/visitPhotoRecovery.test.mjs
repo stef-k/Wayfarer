@@ -16,17 +16,19 @@ const openVisit = (mock, fetch, describeCurrent) => {
     const priorStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
     Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
     globalThis.window = { addEventListener() {} };
+    globalThis.document = { querySelector: () => null };
     const root = { dataset: { owner: 'owner' }, querySelector(selector) {
         return { '[data-receipt]': recover, '[data-journal-outcome]': history, '[data-journal-pending]': pending }[selector];
     } };
     const prefix = 'wayfarer.visit-photos.1/owner/placement/';
     const retain = (operation, proof) => storage.setItem(prefix + operation, JSON.stringify({ proof }));
     retain('old', 'old-proof');
-    const save = recovery(root, 'placement', describeCurrent);
+    const { save } = recovery(root, 'placement', describeCurrent);
     const cleanup = () => {
         if (priorStorage) Object.defineProperty(globalThis, 'localStorage', priorStorage);
         else delete globalThis.localStorage;
         delete globalThis.window;
+        delete globalThis.document;
     };
     return { pending, history, recover, retain, entry: operation => storage.getItem(prefix + operation), save, cleanup };
 };
@@ -85,4 +87,28 @@ test('retired Visit receipt replaces the obsolete pending indication and gates e
         ['/visit-photos/owner/receipt', 'GET'],
         ['/visit-photos/owner/receipt', 'GET']
     ]);
+});
+
+test('a held Visit receipt reports history alongside a newer unconfirmed save', async t => {
+    const held = Promise.withResolvers();
+    const calls = [];
+    let saveOperation;
+    const tab = openVisit(t.mock, async (url, options) => {
+        const route = url.split('/owner/')[1];
+        calls.push([route, options.method]);
+        if (route === 'receipt') return held.promise;
+        if (route === 'prepare') return Response.json({ proof: 'new-proof' });
+        saveOperation = JSON.parse(options.body).operation;
+        return new Response(null, { status: 503 });
+    }, () => ({ fresh: true, text: 'Not attached.' }));
+    t.after(tab.cleanup);
+    const check = tab.recover.check();
+    await tab.save(['newer review']);
+    held.resolve(Response.json({ operation: 'old', state: 'refused', reason: 'attempt-expired' }));
+    await check;
+    assert.equal(tab.entry('old'), null);
+    assert.deepEqual(JSON.parse(tab.entry(saveOperation)), { proof: 'new-proof' });
+    assert.match(tab.history.textContent, /refused \(attempt-expired\).*Not attached/);
+    assert.match(tab.pending.textContent, /Save unconfirmed/);
+    assert.deepEqual(calls, [['receipt', 'GET'], ['prepare', 'POST'], ['save', 'POST']]);
 });

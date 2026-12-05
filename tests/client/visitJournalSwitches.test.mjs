@@ -10,6 +10,7 @@ async function mountViewer(fetch) {
         append(...nodes) { this.children.push(...nodes); },
         prepend(...nodes) { this.children.unshift(...nodes); },
         replaceChildren(...nodes) { this.children = nodes; },
+        contains(node) { return this.children.includes(node); },
         showModal() { this.open = true; },
         close() { this.open = false; },
         get classList() { return { toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name) }; }
@@ -41,16 +42,18 @@ async function mountViewer(fetch) {
 }
 
 test('a saved sharing receipt survives a failed read without permitting a write until retry returns a newer revision', async () => {
-    const state = (revision, progress, journal) => ({ trip: { public: true, activated: true, revision, progress, journal } });
+    const state = (revision, progress, journal, id = 'trip') => ({ trip: { id, public: true, activated: true, revision, progress, journal } });
     const requests = [];
     const refresh = Promise.withResolvers();
     let settings = Response.json(state('before', true, true));
     let outcome = 'applied';
+    let receipt;
     const view = await mountViewer(async (url, options) => {
         const path = url.split('/owner/')[1];
         const input = options.body && JSON.parse(options.body);
         requests.push({ path, input });
         if (path === 'trip/trip') return settings;
+        if (path === 'receipt') return Response.json(receipt);
         if (path === 'prepare') return Response.json({ proof: 'exact-attempt-proof' });
         assert.equal(path, 'save');
         if (outcome === 'unconfirmed') return new Response(null, { status: 503 });
@@ -113,4 +116,39 @@ test('a saved sharing receipt survives a failed read without permitting a write 
     assert.equal(requests.findLast(item => item.path === 'save').input.switches.revision, 'other-tab');
     assert.match(saved.textContent, /Original save applied. Visit progress off, journal photos on/);
     assert.deepEqual([progress.checked, journal.checked, progress.disabled, journal.disabled], [false, true, false, false]);
+
+    // Retired history is unknown even if the latest current settings are readable.
+    const unrelated = Object.keys(localStorage);
+    assert.equal(unrelated.length, 1);
+    const key = 'wayfarer.visit-photos.1/owner/switches/retired';
+    localStorage.setItem(key, JSON.stringify({ proof: 'retired-proof' }));
+    receipt = { operation: 'retired', state: 'unknown', reason: 'receipt-retired', kind: 'switches', trip: 'trip' };
+    settings = new Response(null, { status: 503 });
+    await view.receipt.click();
+    assert.match(saved.textContent, /Original save outcome unknown.*Current settings unavailable/);
+    assert.match(pending.textContent, /Check current state/);
+    assert.equal(progress.disabled, true);
+
+    settings = Response.json(state('wrong-trip', false, false, 'another-trip'));
+    retry.click();
+    await setImmediate();
+    assert.equal(progress.disabled, true);
+    assert.ok(localStorage.getItem(key));
+
+    settings = Response.json(state('after-retirement', true, false));
+    const retryStart = requests.length;
+    retry.click();
+    await setImmediate();
+    assert.deepEqual(requests.slice(retryStart).map(item => item.path), ['trip/trip']);
+    assert.equal(localStorage.getItem(key), null);
+    assert.deepEqual(Object.keys(localStorage), unrelated);
+    assert.match(pending.textContent, /Save unconfirmed/);
+    assert.doesNotMatch(pending.textContent, /Check current state/);
+    assert.match(saved.textContent, /Original save outcome unknown/);
+    assert.doesNotMatch(saved.textContent, /unavailable/);
+    assert.deepEqual([progress.checked, journal.checked], [true, false]);
+    const editStart = requests.length;
+    await proposeOff().click();
+    assert.deepEqual(requests.slice(editStart).map(item => item.path), ['prepare', 'save', 'trip/trip']);
+    assert.equal(requests[editStart + 1].input.switches.revision, 'after-retirement');
 });
