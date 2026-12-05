@@ -129,14 +129,14 @@ public class TripViewerController : BaseController
                 OwnerProfilePhoto = ProfilePhotoReference.Public(t.User.IsActive && t.User.ShowProfilePhotoOnPublicTrips ? t.User.ProfilePhotoVersion : null, t.Id),
                 Name = t.Name,
                 NotesExcerpt = Wayfarer.Util.RichNotes.ToPlainText(t.Notes),
-                CoverImageUrl = t.CoverImageUrl,
+                CoverImageUrl = PublicAuthoredCover(t.CoverImageUrl),
                 CenterLat = t.CenterLat,
                 CenterLon = t.CenterLon,
                 Zoom = t.Zoom,
                 UpdatedAt = t.UpdatedAt,
                 RegionsCount = t.Regions!.Count(),
-                AreasCount = t.Regions!.Where(r => r.Areas != null).SelectMany(r => r.Areas!).Count(),
-                PlacesCount = t.Regions!.Where(r => r.Places != null).SelectMany(r => r.Places!).Count(),
+                AreasCount = t.Regions!.SelectMany(r => r.Areas!).Count(),
+                PlacesCount = t.Regions!.SelectMany(r => r.Places!).Count(),
                 SegmentsCount = t.Segments!.Count(),
                 IsOwner = t.UserId == currentUserId,
                 Tags = t.Tags
@@ -146,24 +146,11 @@ public class TripViewerController : BaseController
             })
             .ToListAsync();
 
-        // Excerpts are already plain text; trim presentation length and generate thumbnails.
-        var thumbnailSize = view == "list" ? "320x180" : "800x450";
-
+        // Excerpts are plain text. The browser requests thumbnails only when needed.
         foreach (var item in items)
         {
-            // Razor encodes this note-derived text; do not reinterpret it as HTML.
-            if (!string.IsNullOrWhiteSpace(item.NotesExcerpt))
-            {
-                // Trim to 140 characters
-                if (item.NotesExcerpt.Length > 140)
-                {
-                    item.NotesExcerpt = item.NotesExcerpt.Substring(0, 137) + "...";
-                }
-            }
-
-            // Don't generate thumbnails during page load - they'll be loaded asynchronously via API
-            // This prevents blocking the page response
-            item.ThumbUrl = null;
+            if (item.NotesExcerpt is { Length: > 140 } excerpt)
+                item.NotesExcerpt = excerpt[..137] + "...";
         }
 
         // Build view model
@@ -222,6 +209,7 @@ public class TripViewerController : BaseController
             ? await _dbContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct) : null)
         {
             trip = await _dbContext.Trips
+                .AsNoTrackingWithIdentityResolution()
                 .AsSplitQuery()
                 .Include(t => t.User)
                 .Include(t => t.Tags)
@@ -281,6 +269,11 @@ public class TripViewerController : BaseController
             }
         }
 
+        // Filter the detached visitor graph before any viewer, itinerary or print slot chooses its source.
+        trip.CoverImageUrl = PublicAuthoredCover(trip.CoverImageUrl);
+        foreach (var region in trip.Regions ?? [])
+            region.CoverImageUrl = PublicAuthoredCover(region.CoverImageUrl);
+
         // Only the successfully resolved public embed opts into external framing.
         if (embed) Wayfarer.Middleware.BrowserResponsePolicyMiddleware.AllowPublicEmbed(HttpContext);
         return View("~/Views/Trip/Viewer.cshtml", trip);
@@ -316,8 +309,8 @@ public class TripViewerController : BaseController
                 t.Zoom,
                 t.UpdatedAt,
                 RegionsCount = t.Regions!.Count(),
-                AreasCount = t.Regions!.Where(r => r.Areas != null).SelectMany(r => r.Areas!).Count(),
-                PlacesCount = t.Regions!.Where(r => r.Places != null).SelectMany(r => r.Places!).Count(),
+                AreasCount = t.Regions!.SelectMany(r => r.Areas!).Count(),
+                PlacesCount = t.Regions!.SelectMany(r => r.Places!).Count(),
                 SegmentsCount = t.Segments!.Count(),
                 Tags = t.Tags
                     .OrderBy(tag => tag.Name)
@@ -339,7 +332,7 @@ public class TripViewerController : BaseController
             OwnerProfilePhoto = trip.OwnerProfilePhoto,
             Name = trip.Name,
             NotesExcerpt = trip.Notes,
-            CoverImageUrl = trip.CoverImageUrl,
+            CoverImageUrl = PublicAuthoredCover(trip.CoverImageUrl),
             CenterLat = trip.CenterLat,
             CenterLon = trip.CenterLon,
             Zoom = trip.Zoom,
@@ -394,6 +387,9 @@ public class TripViewerController : BaseController
 
         return PartialView("~/Areas/Public/Views/TripViewer/_TripQuickView.cshtml", previewItem);
     }
+
+    /// <summary>A stored live reference is not an authored cover and cannot select a public image slot.</summary>
+    private static string? PublicAuthoredCover(string? url) => ImageProxyHelper.IsLiveTripPhoto(url) ? null : url;
 
     /// <summary>
     /// Proxy external images with optional optimization and disk-based caching.
@@ -517,7 +513,7 @@ public class TripViewerController : BaseController
             .Select(t => new
             {
                 t.Id,
-                t.CoverImageUrl,
+                CoverImageUrl = PublicAuthoredCover(t.CoverImageUrl),
                 t.CenterLat,
                 t.CenterLon,
                 t.Zoom,

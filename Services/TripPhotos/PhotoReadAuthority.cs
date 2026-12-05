@@ -1,6 +1,6 @@
 namespace Wayfarer.Services.TripPhotos;
 
-/// <summary>One initial candidate snapshot. It must still be current after provider I/O.</summary>
+/// <summary>Initial candidate snapshot to recheck after provider I/O.</summary>
 internal sealed record PhotoRead(Guid TripId, PhotoTrip Trip, PhotoProfile Profile, PhotoGallery Gallery,
     PhotoOutboundPolicy.Snapshot Policy, PlanningPhotoScope? Scope, PlanningPhotoTarget? Target)
 {
@@ -27,25 +27,35 @@ internal sealed class PhotoReadAuthority(TripPhotoStore store, PhotoOutboundPoli
         return new(tripId, trip, await store.ProfileAsync(trip.Owner, ct), gallery, await outbound.ReadAsync(ct), scope, target);
     }
 
-    /// <summary>Pins local authority across the final decision. A superseded response is never reused.</summary>
-    internal async Task<bool> IsCurrentAsync(PhotoRead initial, CancellationToken ct)
+    /// <summary>Owner and exact-image results require the original gallery revision.</summary>
+    internal async Task<bool> IsCurrentAsync(PhotoRead initial, CancellationToken ct) =>
+        await CurrentGalleryAsync(initial, ct) != null;
+
+    /// <summary>Under the final fence, either require the original revision or retain only exact confirmed shared uses in current order.</summary>
+    internal async Task<PhotoGallery?> CurrentGalleryAsync(PhotoRead initial, CancellationToken ct,
+        IReadOnlySet<PhotoAttachment>? confirmed = null)
     {
         await using var tx = await store.BeginAsync(ct);
         if (!await store.FenceAsync(initial.Trip.Owner, ct) ||
-            !await MatchesUnderFenceAsync(initial, ct)) return false;
+            await ReadUnderFenceAsync(initial, includePin: true, ct) is not { } current || current.Trip != initial.Trip ||
+            (await store.ProfileAsync(current.Trip.Owner, ct)).Revision != initial.Profile.Revision) return null;
         using var lease = await outbound.EnterAsync(ct);
-        if (lease.Policy.Revision != initial.Policy.Revision) return false;
+        if (lease.Policy.Revision != initial.Policy.Revision) return null;
+        var gallery = current.Gallery;
+        if (confirmed == null && gallery.Revision != initial.Gallery.Revision) return null;
+        if (confirmed != null)
+            gallery = gallery with { Photos = gallery.Photos.Where(photo => photo.Shared && confirmed.Contains(photo)).ToArray() };
         await tx.CommitAsync(ct);
-        return true;
+        return gallery;
     }
 
-    /// <summary>Reloads current state after acquiring the account and Trip locks.</summary>
-    internal async Task<bool> MatchesUnderFenceAsync(PhotoRead initial, CancellationToken ct) =>
-        await SameTargetUnderFenceAsync(initial, includePin: true, ct) is { } trip && trip == initial.Trip &&
-        (await store.ProfileAsync(trip.Owner, ct)).Revision == initial.Profile.Revision;
+    /// <summary>Protected writes require the exact gallery revision they reviewed.</summary>
+    internal async Task<PhotoTrip?> SameTargetUnderFenceAsync(PhotoRead initial, bool includePin, CancellationToken ct) =>
+        await ReadUnderFenceAsync(initial, includePin, ct) is { } current && current.Gallery.Revision == initial.Gallery.Revision
+            ? current.Trip : null;
 
     /// <summary>Locks the saved target before the Trip, matching structural replacement's child-before-parent order.</summary>
-    internal async Task<PhotoTrip?> SameTargetUnderFenceAsync(PhotoRead initial, bool includePin, CancellationToken ct)
+    private async Task<(PhotoTrip Trip, PhotoGallery Gallery)?> ReadUnderFenceAsync(PhotoRead initial, bool includePin, CancellationToken ct)
     {
         if (initial.Scope is { } scope)
         {
@@ -58,6 +68,6 @@ internal sealed class PhotoReadAuthority(TripPhotoStore store, PhotoOutboundPoli
         if (trip == null || trip.InstanceId != initial.Trip.InstanceId || trip.Owner != initial.Trip.Owner) return null;
         var gallery = initial.Scope is { } use
             ? await store.PlanningGalleryAsync(use, initial.Instance, ct) : await store.GalleryAsync(initial.TripId, trip, ct);
-        return gallery.Revision == initial.Gallery.Revision ? trip : null;
+        return (trip, gallery);
     }
 }
