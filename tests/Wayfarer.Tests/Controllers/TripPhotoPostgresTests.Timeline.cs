@@ -236,8 +236,8 @@ public sealed partial class TripPhotoPostgresTests
         Assert.Equal("not-attached", (await ReadAsync<JsonElement>(scenario.OwnerClient, TimelineOwner + "/placement", receipt.Asset))
             .GetProperty("state").GetString());
         await scenario.DisconnectAsync();
-        using var unavailable = await ReferenceAsync(scenario.OwnerClient, TimelineOwner + "/placement", receipt.Asset);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        var afterDisconnect = await ReadAsync<JsonElement>(scenario.OwnerClient, TimelineOwner + "/placement", receipt.Asset);
+        Assert.Equal("not-attached", afterDisconnect.GetProperty("state").GetString());
     }
 
     /// <summary>Seeds an ordinary recorded Location, independent of photo metadata.</summary>

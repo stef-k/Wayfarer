@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Wayfarer.Models;
 using Wayfarer.Services.TimelinePhotos;
 using Wayfarer.Services.TripPhotos;
@@ -14,12 +15,13 @@ internal sealed record JournalEdit(Guid Operation, string[] Reviews, JournalSwit
 internal sealed record JournalAttempt(string Owner, Guid Operation, string Correlation,
     DateTimeOffset Expires, DateTimeOffset RetainUntil, JournalAttemptTarget? Target = null);
 /// <summary>Identifies which live read can follow a terminal receipt without retaining the save body.</summary>
-internal sealed record JournalAttemptTarget(string Kind, Guid? Visit, JournalAsset? Asset, Guid? Trip);
+internal sealed record JournalAttemptTarget(string Kind, Guid? Visit, JournalAsset? Asset, Guid? Trip, Guid? TripInstance = null);
 internal sealed record JournalOutcome(Guid Operation, string State, string Reason, string? Kind, Guid? Visit, string? Asset,
-    Guid? Trip, bool? Progress, bool? Journal, int? Approved, JournalVisit? Destination);
+    Guid? Trip, bool? Progress, bool? Journal, int? Approved, JournalVisit? Destination,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? TripInstance = null);
 
 /// <summary>Exact-attempt dispatch, historical receipt and live read are distinct operations.</summary>
-internal sealed class VisitPhotoAttempts(ApplicationDbContext db, TripPhotoStore photos, VisitPhotoAuthority authority,
+internal sealed class VisitPhotoAttempts(ApplicationDbContext db, TripPhotoStore photos, VisitPhotoStore store, VisitPhotoAuthority authority,
     VisitPhotoTokens tokens, PhotoAdmission admission, PhotoOutboundPolicy outbound, VisitPhotoCommit commit)
 {
     /// <summary>Signs the exact bytes and caps execution at the earliest reviewed deadline.</summary>
@@ -31,9 +33,17 @@ internal sealed class VisitPhotoAttempts(ApplicationDbContext db, TripPhotoStore
         var expires = parsed.Reviews.Select(review => review.Expires).Append(now.AddMinutes(15)).Min();
         if (expires <= now) return null;
         var target = parsed.Edit.Switches is { } switches
-            ? new JournalAttemptTarget("switches", null, null, switches.Trip)
+            ? await SwitchTargetAsync(owner, switches, ct)
             : PlacementTarget(owner, parsed.Reviews.Single());
         return tokens.Write("attempt", new JournalAttempt(owner, parsed.Edit.Operation, Digest(raw), expires, now.AddDays(7), target));
+    }
+
+    /// <summary>Records the reviewed lifetime, never the instance of a replacement with a different switch revision.</summary>
+    private async Task<JournalAttemptTarget> SwitchTargetAsync(string owner, JournalSwitchEdit switches, CancellationToken ct)
+    {
+        var trip = await store.TripAsync(switches.Trip, false, ct);
+        var instance = trip?.Owner == owner && trip.Revision == switches.Revision ? trip.Instance : (Guid?)null;
+        return new("switches", null, null, switches.Trip, instance);
     }
 
     /// <summary>A duplicate dispatch can return its old receipt but cannot execute again.</summary>
@@ -76,7 +86,7 @@ internal sealed class VisitPhotoAttempts(ApplicationDbContext db, TripPhotoStore
     private JournalOutcome MissingOutcome(JournalAttempt attempt, string state, string reason) =>
         new(attempt.Operation, state, reason, attempt.Target?.Kind, attempt.Target?.Visit,
             attempt.Target?.Asset is { } asset ? tokens.Write("asset", asset) : null, attempt.Target?.Trip,
-            null, null, null, null);
+            null, null, null, null, attempt.Target?.TripInstance);
 
     /// <summary>Keeps owner-scoped asset context without a current placement claim.</summary>
     private static JournalAttemptTarget PlacementTarget(string owner, JournalReview review) =>

@@ -20,7 +20,12 @@ if (root) {
     const { save, blocked, retryCurrent } = recovery(root, 'switches', describeCurrent, gated => {
         recoveryBlocked = gated;
         updateAvailability();
-    });
+    }, attempt => attempt.trip === id && !replaced(attempt, trip));
+
+    /** Legacy proofs without a lifetime use the original Trip ID and still require an authoritative read. */
+    function replaced(result, current) {
+        return result.tripInstance && current?.instance && result.tripInstance !== current.instance;
+    }
 
     /** Authorize only the requested Trip's current switch pair and revision. */
     async function readSettings(target) {
@@ -31,14 +36,21 @@ if (root) {
         return current;
     }
 
-    /** The visible read owns its status. A different Trip needs its own read to settle its proof. */
+    /** The visible read owns its status. An old Trip may be checked, but can never supply the visible revision. */
     async function describeCurrent(result, readVisible = reload) {
         const target = result.trip ?? id;
-        if (target === id) return { fresh: Boolean(await readVisible()), text: '' };
+        const ended = { ended: true, text: 'The original Trip is no longer available.' };
+        if (target === id) {
+            const current = await readVisible();
+            return replaced(result, current) ? ended : { fresh: Boolean(current), text: '' };
+        }
         try {
             const original = await readSettings(target);
+            if (replaced(result, original)) return ended;
             return { fresh: true, text: `Current settings for the original Trip: Visit progress ${original.progress ? 'on' : 'off'}, journal photos ${original.journal ? 'on' : 'off'}.` };
-        } catch { return { fresh: false, text: 'Current settings for the original Trip are unavailable.' }; }
+        } catch (error) {
+            return error.status === 404 ? ended : { fresh: false, text: 'Current settings for the original Trip are unavailable.' };
+        }
     }
 
     /** A live revision and a settled recovery gate are both required before editing. */
@@ -66,6 +78,7 @@ if (root) {
             const current = await pending;
             if (settingsRead !== pending) return null;
             trip = current;
+            recoveryBlocked = blocked();
             render(current);
             updateAvailability();
             status.textContent = current.public ? ''

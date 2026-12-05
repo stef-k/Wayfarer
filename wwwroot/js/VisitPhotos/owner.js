@@ -12,7 +12,7 @@ export const request = async (path, { body, reference } = {}) => {
     });
     if (path === 'review' && response.status === 409 && (await response.json().catch(() => null))?.reason === 'preview-changed')
         throw new Error('preview-changed');
-    if (!response.ok) throw new Error(`Request not accepted (${response.status})`);
+    if (!response.ok) throw Object.assign(new Error(`Request not accepted (${response.status})`), { status: response.status });
     return response;
 };
 
@@ -81,7 +81,7 @@ const describeOutcome = result => {
 };
 
 /** Keeps exact attempts isolated across tabs and separates pending, historical and live state. */
-export const recovery = (root, kind, describeCurrent, onGate = () => {}) => {
+export const recovery = (root, kind, describeCurrent, onGate = () => {}, inScope = () => true) => {
     const prefix = `wayfarer.visit-photos.1/${root.dataset.owner}/${kind}/`;
     const recover = root.querySelector('[data-receipt]');
     const status = root.querySelector('[data-journal-outcome]');
@@ -92,7 +92,11 @@ export const recovery = (root, kind, describeCurrent, onGate = () => {}) => {
         try { return JSON.parse(localStorage.getItem(key) ?? 'null'); }
         catch { return null; }
     };
-    const blocked = () => keys().some(key => retained(key)?.retired);
+    /** A retired proof still needs its own read, but cannot gate a different Trip lifetime. */
+    const blocked = () => keys().some(key => {
+        const attempt = retained(key);
+        return attempt?.retired && inScope(attempt);
+    });
     const sync = (warning = '') => {
         const remaining = keys();
         recover.hidden = remaining.length === 0;
@@ -136,7 +140,7 @@ export const recovery = (root, kind, describeCurrent, onGate = () => {}) => {
             (!retired && !['applied', 'refused'].includes(result.state))) return false;
         if (retired) {
             const trip = kind === 'switches' ? result.trip ?? root.dataset.trip : undefined;
-            localStorage.setItem(key, JSON.stringify({ proof, retired: true, trip }));
+            localStorage.setItem(key, JSON.stringify({ proof, retired: true, trip, tripInstance: result.tripInstance }));
             sync();
         }
         const original = describeOutcome(result);
@@ -144,22 +148,24 @@ export const recovery = (root, kind, describeCurrent, onGate = () => {}) => {
         let current;
         if (recovered || retired) current = await describe(describeCurrent, result);
         if (!matches()) return false;
-        if (!retired || current.fresh) localStorage.removeItem(key);
+        if (!retired || current.fresh || current.ended) localStorage.removeItem(key);
         show(key, [original, current?.text].filter(Boolean).join(' '));
         return true;
     };
 
-    /** Settings-only retry can settle only the retired proofs whose own Trip was read. */
+    /** Settings-only retry settles only exact retired proofs whose Trip was read or is no longer available. */
     const retryCurrent = async reader => {
         const show = history();
         const attempts = keys().map(key => ({ key, value: localStorage.getItem(key), attempt: retained(key) }))
             .filter(({ attempt }) => attempt?.retired && attempt.trip);
         const reads = new Map();
         await Promise.all(attempts.map(async ({ key, value, attempt }) => {
-            if (!reads.has(attempt.trip)) reads.set(attempt.trip, describe(reader, { trip: attempt.trip }));
-            const current = await reads.get(attempt.trip);
+            const { trip, tripInstance } = attempt;
+            const target = `${trip}/${tripInstance ?? ''}`;
+            if (!reads.has(target)) reads.set(target, describe(reader, { trip, tripInstance }));
+            const current = await reads.get(target);
             if (localStorage.getItem(key) !== value) return;
-            if (current.fresh) localStorage.removeItem(key);
+            if (current.fresh || current.ended) localStorage.removeItem(key);
             show(key, [describeOutcome({ state: 'unknown' }), current.text].filter(Boolean).join(' '));
         }));
         sync();

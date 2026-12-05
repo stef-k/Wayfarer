@@ -89,13 +89,11 @@ internal sealed class TimelinePhotoOwner(TimelinePhotoStore store, TripPhotoStor
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
     }
 
-    /// <summary>Reads placement for the recovered asset, independently of the original outcome and current draft.</summary>
+    /// <summary>Reads the exact owner's saved placement, even after the connection that supplied it is retired.</summary>
     internal async Task<object?> PlacementAsync(string owner, string? opaque, CancellationToken ct)
     {
         var key = tokens.Read<TimelinePhotoAssetKey>("asset", opaque);
         if (key == null || key.Owner != owner) return null;
-        var profile = await photos.ProfileAsync(owner, ct);
-        if (profile.ConnectionId != key.Connection) return null;
         var use = await store.PlacementAsync(owner, key.Connection, key.Asset, ct);
         if (use.Location is not int id) return new { State = "not-attached" };
         var location = await store.StopAsync(owner, id, false, ct);

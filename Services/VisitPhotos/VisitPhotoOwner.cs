@@ -102,12 +102,11 @@ internal sealed class VisitPhotoOwner(VisitPhotoStore store, TripPhotoStore phot
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
     }
 
-    /// <summary>Current placement after receipt recovery, without replay or provider access.</summary>
+    /// <summary>Reads the exact owner's saved placement, including uses under a retired connection.</summary>
     internal async Task<object?> PlacementAsync(string owner, string? opaque, CancellationToken ct)
     {
         var key = tokens.Read<JournalAsset>("asset", opaque);
-        if (key == null || key.Owner != owner || (await photos.ProfileAsync(owner, ct)).ConnectionId != key.Connection)
-            return null;
+        if (key == null || key.Owner != owner) return null;
         var use = await store.UseAsync(owner, key.Connection, key.Asset, ct);
         if (use.Visit is not { } id) return new { State = "not-attached" };
         var visit = await store.VisitAsync(owner, id, false, ct);
