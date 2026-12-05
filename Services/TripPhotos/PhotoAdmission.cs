@@ -42,7 +42,7 @@ internal sealed class PhotoAdmission(ImmichMediaProvider provider)
         catch (PhotoProviderUnavailable) { return false; }
     }
 
-    /// <summary>Re-reads owned, live metadata after all candidates' representation waits.</summary>
+    /// <summary>Re-reads owned, live metadata alongside the final per-image digest check.</summary>
     internal async Task<bool> PublicMetadataAsync(ImmichAccess access, PhotoFolderRules rules,
         ListingEvidence seen, CancellationToken ct)
     {

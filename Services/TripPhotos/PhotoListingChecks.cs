@@ -2,7 +2,7 @@ using Wayfarer.Services.TimelinePhotos;
 
 namespace Wayfarer.Services.TripPhotos;
 
-/// <summary>Bounds both provider passes of a visitor listing and preserves the order of completed checks.</summary>
+/// <summary>Bounds visitor listing checks and preserves the order of candidates whose checks complete.</summary>
 internal static class PhotoListingChecks
 {
     /// <summary>
@@ -28,12 +28,14 @@ internal static class PhotoListingChecks
             (item, token) => admission.PublicMetadataAsync(access, rules, evidence(item), token), representation.Token, provider.Token, ct);
     }
 
-    /// <summary>Finishes all preview checks before observing final metadata. Unfinished checks never grant admission.</summary>
+    /// <summary>After the shared preview wait, re-read each survivor's digest and metadata within the remaining budget.</summary>
     internal static async Task<T[]> RefreshAsync<T>(IReadOnlyList<T> admitted, Func<T, CancellationToken, Task<bool>> samePreview,
         Func<T, CancellationToken, Task<bool>> currentMetadata, CancellationToken representation, CancellationToken provider, CancellationToken ct)
     {
         var unchanged = await CompletedAsync(admitted, 4, samePreview, representation, ct);
-        return await CompletedAsync(unchanged, 4, currentMetadata, provider, ct);
+        // These are independent per-image observations, not an atomic provider snapshot.
+        return await CompletedAsync(unchanged, 4, async (item, token) =>
+            await samePreview(item, token) && await currentMetadata(item, token), provider, ct);
     }
 
     /// <summary>Only a local pass deadline can discard unfinished work. A caller abort propagates.</summary>

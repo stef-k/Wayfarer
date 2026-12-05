@@ -71,9 +71,12 @@ public sealed class TripPhotoProjection
         var photo = read?.Gallery.Photos.SingleOrDefault(item => item.Id == attachment);
         if (read == null || photo == null || owner == null && !photo.Shared) return null;
         var result = await CheckAsync(read, profiles.Access(read.Trip.Owner, read.Profile, read.Policy), photo, owner == null, ct);
-        if (result.Preview == null || owner == null && PhotoAdmission.VisitorState(read.Trip.IsPublic, photo.Shared, result) != "visible" ||
-            !await authority.IsCurrentAsync(read, ct)) return null;
-        return result.Preview.Bytes;
+        if (result.Preview == null || owner == null && PhotoAdmission.VisitorState(read.Trip.IsPublic, photo.Shared, result) != "visible")
+            return null;
+        var current = owner == null
+            ? await authority.IsVisitorAttachmentCurrentAsync(read, photo, ct)
+            : await authority.IsCurrentAsync(read, ct);
+        return current ? result.Preview.Bytes : null;
     }
 
     /// <summary>One independent bounded read per photo. Outages cannot delay or fail the containing Trip shell.</summary>

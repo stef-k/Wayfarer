@@ -27,9 +27,13 @@ internal sealed class PhotoReadAuthority(TripPhotoStore store, PhotoOutboundPoli
         return new(tripId, trip, await store.ProfileAsync(trip.Owner, ct), gallery, await outbound.ReadAsync(ct), scope, target);
     }
 
-    /// <summary>Owner and exact-image results require the original gallery revision.</summary>
+    /// <summary>Owner reads and buffered cover slots require the original gallery revision.</summary>
     internal async Task<bool> IsCurrentAsync(PhotoRead initial, CancellationToken ct) =>
         await CurrentGalleryAsync(initial, ct) != null;
+
+    /// <summary>Visitor delivery requires the same shared attachment, not the same sibling photos.</summary>
+    internal async Task<bool> IsVisitorAttachmentCurrentAsync(PhotoRead initial, PhotoAttachment attachment, CancellationToken ct) =>
+        await CurrentGalleryAsync(initial, ct, new HashSet<PhotoAttachment> { attachment }) is { Photos.Length: 1 };
 
     /// <summary>Under the final fence, either require the original revision or retain only exact confirmed shared uses in current order.</summary>
     internal async Task<PhotoGallery?> CurrentGalleryAsync(PhotoRead initial, CancellationToken ct,

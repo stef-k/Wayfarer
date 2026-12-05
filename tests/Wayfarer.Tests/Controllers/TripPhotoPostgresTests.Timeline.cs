@@ -97,6 +97,36 @@ public sealed partial class TripPhotoPostgresTests
         Assert.False((await AddedPhotoAsync(scenario.OwnerClient, stop.Id)).GetProperty("shared").GetBoolean());
     }
 
+    /// <summary>The public Location listing retains its other approved preview when one source changes.</summary>
+    [PostgresFact]
+    public async Task TimelineListingKeepsTheUnchangedPreview()
+    {
+        await using var scenario = await StartAsync(new TimelineFixtureClock(PhotoTime.AddHours(1)));
+        await using var db = fixture.CreateContext();
+        await SetTimelineAsync(db, scenario.Trip.UserId);
+        var stop = await StopAsync(db, scenario.Trip.UserId, PhotoTime.AddMinutes(-4));
+        var changed = AddIndexed(scenario.Provider, PhotoTime);
+        var unchanged = AddIndexed(scenario.Provider, PhotoTime);
+        await scenario.ConnectAsync("original-key");
+        await scenario.RulesAsync(true);
+        for (var index = 0; index < 2; index++)
+        {
+            var selection = await ManualSelectionAsync(scenario.OwnerClient, index);
+            Assert.Equal("applied", (await TimelineEditAsync(scenario, stop.Id, "choose", selection)).State);
+        }
+        var saved = (await ReadAsync<JsonElement>(scenario.OwnerClient, $"{TimelineOwner}/stop/{stop.Id}")).GetProperty("added");
+        foreach (var use in saved.EnumerateArray())
+            Assert.Equal("applied", (await TimelineEditAsync(scenario, stop.Id, "share", use.GetProperty("handle").GetString())).State);
+        var warm = await VisitorPhotosAsync(scenario, stop.Id);
+        Assert.Equal(2, warm.Length);
+        var uses = await new TimelinePhotoStore(db).AtAsync(scenario.Trip.UserId, stop.Id, true, default);
+        var survivor = TimelinePhotoVisitor.Url(stop.Id, Assert.IsType<Guid>(uses.Single(use => use.Asset == unchanged).PublicId));
+
+        scenario.Provider.Assets[changed] = scenario.Provider.Assets[changed] with { Changed = true };
+        Assert.Equal(survivor, Assert.Single(await VisitorPhotosAsync(scenario, stop.Id)));
+        await scenario.AssertImageAsync(warm.Single(url => url != survivor), HttpStatusCode.NotFound);
+    }
+
     /// <summary>One Day scan covers both stops and midnight, then resumes the provider's last successful cursor.</summary>
     [PostgresFact]
     public async Task TimelinePhotoDiscoveryIsDayWideBoundedDeduplicatedAndCancelsWhenTurnedOff()
@@ -253,10 +283,11 @@ public sealed partial class TripPhotoPostgresTests
         save.EnsureSuccessStatusCode();
     }
 
-    private static async Task<string> ManualSelectionAsync(HttpClient client)
+    /// <summary>Obtains a selection from the real manual catalogue and preview routes.</summary>
+    private static async Task<string> ManualSelectionAsync(HttpClient client, int index = 0)
     {
         var catalog = await ReadAsync<JsonElement>(client, TimelineOwner + "/catalog?page=1");
-        var handle = catalog.GetProperty("items")[0].GetProperty("handle").GetString();
+        var handle = catalog.GetProperty("items")[index].GetProperty("handle").GetString();
         using var image = await ReferenceAsync(client, TimelineOwner + "/preview", handle);
         image.EnsureSuccessStatusCode();
         return image.Headers.GetValues("X-Wayfarer-Photo-Selection").Single();

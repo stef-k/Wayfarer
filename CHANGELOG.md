@@ -9,11 +9,13 @@
   changing the owner's saved values or blocking independently shared covers (#493).
 
 - Recheck live covers before sending public Trip details or catalogue results.
+  Recheck preview bytes after a shared wait before listing Immich photos.
   Number public Place, Region and Area thumbnails from the previews that load
   and omit the gallery when none do (#493).
 
 - Keep eligible photos in public listings when another photo is withdrawn while
-  the request is pending. Captions and navigation follow the previews that load.
+  the request is pending, including an independently requested visitor image.
+  Captions and navigation follow the previews that load.
   A changed Visit preview must be selected and saved privately before the owner
   can share it again (#493).
 

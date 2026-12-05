@@ -37,6 +37,8 @@ internal sealed partial class TripPhotoImmichFixture : IAsyncDisposable
     internal bool Outage { get; set; }
     /// <summary>Pause a generated preview after the provider has received the credential.</summary>
     internal Func<Task>? PausePreview { get; set; }
+    /// <summary>Observe or hold one asset's captured preview before sending its bytes.</summary>
+    internal Func<Guid, bool, Task>? BeforePreview { get; set; }
     /// <summary>Observes the real metadata request and supplies per-page Nearby fixture results.</summary>
     internal Func<int, Task>? PauseNearby { get; set; }
     internal ConcurrentQueue<int> NearbyPages { get; } = new();
@@ -193,6 +195,7 @@ internal sealed partial class TripPhotoImmichFixture : IAsyncDisposable
         Assert.Equal("image/*", context.Request.Headers.Accept);
         if (key == "missing-view") { context.Response.StatusCode = 403; return; }
         if (PausePreview is { } pause) await pause();
+        if (BeforePreview is { } before) await before(id, item.Changed);
         context.Response.ContentType = "image/jpeg";
         await context.Response.Body.WriteAsync(Image(item.Changed), context.RequestAborted);
     }

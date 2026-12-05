@@ -66,11 +66,15 @@ preview representation. They never serve cached stale bytes or an unauthorized
 conditional response. Outages and moved images may temporarily hide a photo.
 A changed representation under the same ID requires explicit reselection and
 starts owner-only with a new link. The Trip itself remains available.
+Unsharing another attachment does not invalidate a pending visitor image
+request whose own attachment and authority are unchanged.
 
-Public Trip, planning, Timeline and Visit listings refresh each admitted
-representation and its provider metadata after checking a batch of candidates.
-Only completed checks enter the final Wayfarer privacy and authority check.
-Immich reads are independent, so each image request checks eligibility again.
+After a shared preview refresh, public catalogue, Trip, planning, Timeline and
+Visit listings re-read each surviving preview's digest and provider metadata
+within the remaining deadline. Only completed checks enter the final Wayfarer
+privacy and authority check. Immich supplies independent per-image reads, not an
+atomic snapshot. A photo can change after its last observation and before the
+response is sent, so each image request checks eligibility again.
 The public Trip gallery builds its labels and navigation from loaded previews.
 If every image is withheld, the gallery disappears.
 
