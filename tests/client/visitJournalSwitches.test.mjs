@@ -10,11 +10,12 @@ async function mountViewer(fetch) {
         append(...nodes) { this.children.push(...nodes); },
         prepend(...nodes) { this.children.unshift(...nodes); },
         replaceChildren(...nodes) { this.children = nodes; },
+        contains(node) { return this.children.includes(node); },
         showModal() { this.open = true; },
         close() { this.open = false; },
         get classList() { return { toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name) }; }
     });
-    const selectors = ['progress', 'journal', 'journal-current', 'journal-outcome',
+    const selectors = ['progress', 'journal', 'journal-current', 'journal-outcome', 'journal-pending',
         'retry-settings', 'receipt', 'journal-dialog'];
     const controls = Object.fromEntries(selectors.map(name => [name, element()]));
     const root = { dataset: { trip: 'trip', owner: 'owner' }, querySelector: key => controls[key.slice(6, -1)] };
@@ -35,29 +36,33 @@ async function mountViewer(fetch) {
             getElementById: id => id === 'btnCopyProgressLink' ? copy : null
         }
     });
-    await import('../../wwwroot/js/VisitPhotos/switches.js');
+    await import('../../wwwroot/js/VisitPhotos/switches.js?mount=' + crypto.randomUUID());
     await setImmediate();
     return { ...controls, badge, copy };
 }
 
+/** Build a projection for the requested Trip unless a test exercises a mismatched reply. */
+const state = (revision, progress, journal, id = 'trip') => ({ trip: { id, public: true, activated: true, revision, progress, journal } });
+
 test('a saved sharing receipt survives a failed read without permitting a write until retry returns a newer revision', async () => {
-    const state = (revision, progress, journal) => ({ trip: { public: true, activated: true, revision, progress, journal } });
     const requests = [];
     const refresh = Promise.withResolvers();
     let settings = Response.json(state('before', true, true));
     let outcome = 'applied';
+    let receipt;
     const view = await mountViewer(async (url, options) => {
         const path = url.split('/owner/')[1];
         const input = options.body && JSON.parse(options.body);
         requests.push({ path, input });
         if (path === 'trip/trip') return settings;
+        if (path === 'receipt') return Response.json(receipt);
         if (path === 'prepare') return Response.json({ proof: 'exact-attempt-proof' });
         assert.equal(path, 'save');
         if (outcome === 'unconfirmed') return new Response(null, { status: 503 });
         return Response.json({ ...input.switches, operation: input.operation, state: outcome, kind: 'switches', approved: 0 });
     });
     const { progress, journal, copy, badge, 'journal-dialog': dialog, 'journal-outcome': saved,
-        'journal-current': current, 'retry-settings': retry } = view;
+        'journal-current': current, 'journal-pending': pending, 'retry-settings': retry } = view;
     /** Drive the visible review rather than fabricating a save result in the switch binding. */
     const proposeOff = () => {
         assert.equal(progress.disabled, false);
@@ -71,8 +76,10 @@ test('a saved sharing receipt survives a failed read without permitting a write 
     dialog.children[1].children[0].checked = true; // Also turn off Journal Photos.
     const saving = finish.click();
     await setImmediate();
+    assert.match(saved.textContent, /Visit progress off, journal photos off/);
+    // Keep the last current projection until a fresh read, even when the receipt confirms a different pair.
     assert.deepEqual([progress.checked, journal.checked, badge.textContent, copy.classes.has('d-none')],
-        [false, false, 'Private', true]);
+        [true, true, 'Visible to public', false]);
     assert.match(current.textContent, /Checking current settings/);
     refresh.resolve(new Response(null, { status: 503 }));
     await saving;
@@ -98,7 +105,8 @@ test('a saved sharing receipt survives a failed read without permitting a write 
         assert.equal(requests.findLast(item => item.path === 'save').input.switches.revision, 'other-tab');
         assert.deepEqual([progress.checked, journal.checked, badge.textContent, copy.classes.has('d-none')],
             [true, true, 'Visible to public', false]);
-        assert.match(saved.textContent, outcome === 'refused' ? /Original save refused/ : /Save unconfirmed/);
+        if (outcome === 'refused') assert.match(saved.textContent, /Original save refused/);
+        else assert.match(pending.textContent, /Save unconfirmed/);
         settings = Response.json(state('other-tab', true, true));
         retry.click();
         await setImmediate();
@@ -110,4 +118,158 @@ test('a saved sharing receipt survives a failed read without permitting a write 
     assert.equal(requests.findLast(item => item.path === 'save').input.switches.revision, 'other-tab');
     assert.match(saved.textContent, /Original save applied. Visit progress off, journal photos on/);
     assert.deepEqual([progress.checked, journal.checked, progress.disabled, journal.disabled], [false, true, false, false]);
+
+    // Retired history is unknown even if the latest current settings are readable.
+    const unrelated = Object.keys(localStorage);
+    assert.equal(unrelated.length, 1);
+    const key = 'wayfarer.visit-photos.1/owner/switches/retired';
+    localStorage.setItem(key, JSON.stringify({ proof: 'retired-proof' }));
+    receipt = { operation: 'retired', state: 'unknown', reason: 'receipt-retired', kind: 'switches', trip: 'trip' };
+    settings = new Response(null, { status: 503 });
+    await view.receipt.click();
+    assert.equal(saved.textContent, 'Original save outcome unknown. Its receipt was retired.');
+    assert.equal(current.textContent, 'Current settings unavailable.');
+    assert.match(pending.textContent, /Check current state/);
+    assert.equal(progress.disabled, true);
+
+    settings = Response.json(state('wrong-trip', false, false, 'another-trip'));
+    retry.click();
+    await setImmediate();
+    assert.equal(progress.disabled, true);
+    assert.ok(localStorage.getItem(key));
+
+    settings = Response.json(state('after-retirement', true, false));
+    const retryStart = requests.length;
+    retry.click();
+    await setImmediate();
+    assert.deepEqual(requests.slice(retryStart).map(item => item.path), ['trip/trip']);
+    assert.equal(localStorage.getItem(key), null);
+    assert.deepEqual(Object.keys(localStorage), unrelated);
+    assert.match(pending.textContent, /Save unconfirmed/);
+    assert.doesNotMatch(pending.textContent, /Check current state/);
+    assert.match(saved.textContent, /Original save outcome unknown/);
+    assert.doesNotMatch(saved.textContent, /unavailable/);
+    assert.deepEqual([progress.checked, journal.checked], [true, false]);
+    const editStart = requests.length;
+    await proposeOff().click();
+    assert.deepEqual(requests.slice(editStart).map(item => item.path), ['prepare', 'save', 'trip/trip']);
+    assert.equal(requests[editStart + 1].input.switches.revision, 'after-retirement');
 });
+
+/** Hold the receipt so Retry starts the older settings GET and Recover starts the authoritative one. */
+async function startSharingOverlap() {
+    const calls = [];
+    const settings = [];
+    const heldReceipt = Promise.withResolvers();
+    const retired = { operation: 'old', kind: 'switches', trip: 'trip', state: 'unknown', reason: 'receipt-retired' };
+    let recoveries = 0;
+    let current = Response.json(state('initial', false, false));
+    const view = await mountViewer(async (url, options) => {
+        const path = url.split('/owner/')[1];
+        const body = options.body && JSON.parse(options.body);
+        calls.push({ request: options.method + ' ' + path, revision: body?.switches.revision, operation: body?.operation,
+            proof: options.headers['X-Wayfarer-Photo-Reference'] });
+        if (path === 'trip/trip') {
+            if (current) return current;
+            const read = Promise.withResolvers();
+            settings.push(read);
+            return read.promise;
+        }
+        if (path === 'receipt') return ++recoveries === 1 ? Response.json(retired) : heldReceipt.promise;
+        if (path === 'prepare') return Response.json({ proof: 'next-proof' });
+        assert.equal(path, 'save');
+        return Response.json({ ...body.switches, operation: body.operation, state: 'applied', kind: 'switches', approved: 0 });
+    });
+    calls.length = 0; // Record only recovery and the next deliberate save, not the initial page read.
+    const prefix = 'wayfarer.visit-photos.1/owner/switches/';
+    const key = prefix + 'old';
+    const newerKey = prefix + 'newer';
+    const snapshot = () => ({
+        history: view['journal-outcome'].textContent, current: view['journal-current'].textContent,
+        pending: view['journal-pending'].textContent, marker: localStorage.getItem(key), newer: localStorage.getItem(newerKey),
+        pair: [view.progress.checked, view.journal.checked],
+        enabled: [!view.progress.disabled, !view.journal.disabled], retryHidden: view['retry-settings'].hidden
+    });
+
+    localStorage.setItem(key, JSON.stringify({ proof: 'old-proof' }));
+    current = new Response(null, { status: 503 });
+    await view.receipt.click();
+    const initialFailure = snapshot();
+    assert.deepEqual(JSON.parse(initialFailure.marker), { proof: 'old-proof', retired: true, trip: 'trip' });
+
+    current = null;
+    const recover = view.receipt.click();
+    const retry = view['retry-settings'].click();
+    assert.equal(settings.length, 1);
+    heldReceipt.resolve(Response.json(retired));
+    await setImmediate();
+    assert.equal(settings.length, 2);
+    const newer = JSON.stringify({ proof: 'newer-proof' });
+    localStorage.setItem(newerKey, newer);
+    return { view, calls, settings, recover, retry, snapshot, initialFailure, newer,
+        project: (revision, progress, journal) => { current = Response.json(state(revision, progress, journal)); } };
+}
+
+for (const [order, failed] of [['older first', false], ['authoritative first', false], ['authoritative 503 first', true]]) {
+    test('overlapping sharing recovery: ' + order, async t => {
+        const overlap = await startSharingOverlap();
+        const { view, calls, settings, recover, retry, snapshot, initialFailure, newer, project } = overlap;
+        const finishOlder = () => settings[0].resolve(Response.json(state('superseded', true, false)));
+        const finishAuthoritative = () => settings[1].resolve(failed ? new Response(null, { status: 503 })
+            : Response.json(state('latest', false, true)));
+        const olderFirst = order === 'older first';
+        (olderFirst ? finishOlder : finishAuthoritative)();
+        await (olderFirst ? retry : recover);
+        const waiting = snapshot();
+        (olderFirst ? finishAuthoritative : finishOlder)();
+        await (olderFirst ? recover : retry);
+        const settled = snapshot();
+        const recovery = calls.slice();
+        if (process.env.WAYFARER_PHOTO_OVERLAP_TRACE) t.diagnostic(JSON.stringify({ initialFailure, waiting, settled, recovery }));
+        assert.deepEqual(recovery.map(call => call.request), ['GET receipt', 'GET trip/trip', 'GET receipt', 'GET trip/trip', 'GET trip/trip']);
+        assert.equal(settled.history, 'Original save outcome unknown. Its receipt was retired.');
+        assert.equal(waiting.history, settled.history);
+        assert.equal(settled.newer, newer);
+        assert.match(settled.pending, /Save unconfirmed/);
+
+        if (failed) {
+            assert.deepEqual(settled, waiting);
+            assert.equal(settled.current, 'Current settings unavailable.');
+            assert.match(settled.pending, /Check current state/);
+            assert.equal(settled.marker, initialFailure.marker);
+            assert.equal(settled.retryHidden, false);
+            assert.deepEqual(settled.pair, [false, false]);
+            assert.deepEqual(settled.enabled, [false, false]);
+            view.progress.change();
+            assert.equal(view['journal-dialog'].open, undefined);
+            assert.deepEqual(calls, recovery);
+            return;
+        }
+
+        if (olderFirst) {
+            assert.equal(waiting.current, 'Checking current settings…');
+            assert.equal(waiting.marker, initialFailure.marker);
+            assert.deepEqual(waiting.enabled, [false, false]);
+        } else {
+            assert.deepEqual(settled, waiting);
+        }
+        assert.equal(settled.current, '');
+        assert.doesNotMatch(settled.pending, /Check current state|unavailable/);
+        assert.equal(settled.marker, null);
+        assert.equal(settled.retryHidden, true);
+        assert.deepEqual(settled.pair, [false, true]);
+        assert.deepEqual(settled.enabled, [true, true]);
+
+        project('saved', true, true);
+        view.progress.checked = true;
+        view.progress.change();
+        await view['journal-dialog'].children.find(child => child.textContent === 'Save both reviewed settings').click();
+        const deliberate = calls.slice(recovery.length);
+        if (process.env.WAYFARER_PHOTO_OVERLAP_TRACE) t.diagnostic(JSON.stringify({ deliberate, saved: snapshot() }));
+        assert.deepEqual(deliberate.map(call => [call.request, call.revision]),
+            [['POST prepare', 'latest'], ['POST save', 'latest'], ['GET trip/trip', undefined]]);
+        assert.equal(deliberate[1].operation, deliberate[0].operation);
+        assert.equal(deliberate[1].proof, 'next-proof');
+        assert.equal(snapshot().newer, newer);
+    });
+}

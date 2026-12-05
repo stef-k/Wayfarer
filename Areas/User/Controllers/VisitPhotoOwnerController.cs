@@ -91,7 +91,7 @@ public sealed class VisitPhotoOwnerController(IServiceProvider services) : Contr
     public async Task<IActionResult> Save(CancellationToken ct) =>
         await Attempts.ExecuteAsync(Subject, await BodyAsync(ct), Reference, ct) is { } result ? Ok(result) : Conflict();
 
-    /// <summary>A lookup is read-only and never replays a protected request.</summary>
+    /// <summary>Returns historical evidence or seals an expired attempt without applying a photo edit.</summary>
     [HttpGet("receipt")]
     public async Task<IActionResult> Receipt(CancellationToken ct) =>
         await Attempts.LookupAsync(Subject, Reference, ct) is { } result ? Ok(result) : NoContent();

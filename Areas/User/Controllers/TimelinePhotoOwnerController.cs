@@ -103,7 +103,7 @@ public sealed class TimelinePhotoOwnerController(IServiceProvider services, Appl
     public async Task<IActionResult> Save(CancellationToken ct) =>
         await Mutations.ExecuteAsync(Subject, await BodyAsync(ct), Reference, ct) is { } outcome ? Ok(outcome) : Conflict();
 
-    /// <summary>Looks up matching historical evidence without reissuing a write.</summary>
+    /// <summary>Returns historical evidence or seals an expired attempt without applying a photo edit.</summary>
     [HttpGet("receipt")]
     public async Task<IActionResult> Receipt(CancellationToken ct) =>
         await Mutations.LookupAsync(Subject, Reference, ct) is { } outcome ? Ok(outcome) : NoContent();

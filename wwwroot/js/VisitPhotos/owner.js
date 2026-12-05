@@ -71,60 +71,141 @@ export const checkbox = (text, checked = false) => {
     return { label, input };
 };
 
-/** Keeps exact attempts isolated across tabs. The outcome can have its own element apart from read status. */
-export const recovery = (root, kind, describeCurrent, status = root.querySelector('[data-journal-status]')) => {
+/** Formats only what the original response established, separate from the current-state read. */
+const describeOutcome = result => {
+    if (result.state === 'unknown') return 'Original save outcome unknown. Its receipt was retired.';
+    if (result.state === 'refused') return `Original save refused (${result.reason}). Review the current state again.`;
+    return result.kind === 'switches'
+        ? `Original save applied. Visit progress ${result.progress ? 'on' : 'off'}, journal photos ${result.journal ? 'on' : 'off'}. ${result.approved} new approvals.`
+        : `Original ${result.kind} saved at ${result.destination ? interval(result.destination) : `Visit ${result.visit}`}.`;
+};
+
+/** Keeps exact attempts isolated across tabs and separates pending, historical and live state. */
+export const recovery = (root, kind, describeCurrent, onGate = () => {}) => {
     const prefix = `wayfarer.visit-photos.1/${root.dataset.owner}/${kind}/`;
     const recover = root.querySelector('[data-receipt]');
+    const status = root.querySelector('[data-journal-outcome]');
+    const pending = root.querySelector('[data-journal-pending]');
     const keys = () => Object.keys(localStorage).filter(key => key.startsWith(prefix));
-    const sync = () => { recover.hidden = keys().length === 0; };
+    /** A damaged entry cannot settle a different operation or prevent checking valid proofs. */
+    const retained = key => {
+        try { return JSON.parse(localStorage.getItem(key) ?? 'null'); }
+        catch { return null; }
+    };
+    const blocked = () => keys().some(key => retained(key)?.retired);
+    const sync = (warning = '') => {
+        const remaining = keys();
+        recover.hidden = remaining.length === 0;
+        const unconfirmed = remaining.some(key => !retained(key)?.retired);
+        const gated = blocked();
+        pending.textContent = [
+            unconfirmed && 'Save unconfirmed. Recover the previous attempt without resending it.',
+            gated && 'Check current state before making another photo edit.',
+            warning
+        ].filter(Boolean).join(' ');
+        onGate(gated);
+    };
     let dispatching = false;
-    const describe = result => result.state === 'applied'
-        ? result.kind === 'switches'
-            ? `Original save applied. Visit progress ${result.progress ? 'on' : 'off'}, journal photos ${result.journal ? 'on' : 'off'}. ${result.approved} new approvals.`
-            : `Original ${result.kind} saved at ${result.destination ? interval(result.destination) : `Visit ${result.visit}`}.`
-        : `Original save refused (${result.reason}). Review the current state again.`;
+    let noticeVersion = 0;
+    let displayedVersion = 0;
 
+    /** Only a displayed outcome supersedes earlier history. A newer pending save does not. */
+    const history = () => {
+        const version = ++noticeVersion;
+        const lines = new Map();
+        return (key, text) => {
+            if (version < displayedVersion) return;
+            displayedVersion = version;
+            lines.set(key, text);
+            status.textContent = Array.from(lines.values()).join(' ');
+        };
+    };
+
+    /** Keep the historical notice even when the independent current read fails. */
+    const describe = async (reader, result) => {
+        try { return await reader(result); }
+        catch { return { text: 'Current state unavailable.', fresh: false }; }
+    };
+
+    /** A terminal reply owns only its exact retained proof, even across a slow current read. */
+    const settle = async (result, key, proof, recovered, show) => {
+        const retired = result?.state === 'unknown' && result.reason === 'receipt-retired';
+        const matches = () => retained(key)?.proof === proof;
+        if (!matches() || result?.operation !== key.slice(prefix.length) ||
+            (result.kind && (result.kind === 'switches') !== (kind === 'switches')) ||
+            (!retired && !['applied', 'refused'].includes(result.state))) return false;
+        if (retired) {
+            const trip = kind === 'switches' ? result.trip ?? root.dataset.trip : undefined;
+            localStorage.setItem(key, JSON.stringify({ proof, retired: true, trip }));
+            sync();
+        }
+        const original = describeOutcome(result);
+        show(key, original);
+        let current;
+        if (recovered || retired) current = await describe(describeCurrent, result);
+        if (!matches()) return false;
+        if (!retired || current.fresh) localStorage.removeItem(key);
+        show(key, [original, current?.text].filter(Boolean).join(' '));
+        return true;
+    };
+
+    /** Settings-only retry can settle only the retired proofs whose own Trip was read. */
+    const retryCurrent = async reader => {
+        const show = history();
+        const attempts = keys().map(key => ({ key, value: localStorage.getItem(key), attempt: retained(key) }))
+            .filter(({ attempt }) => attempt?.retired && attempt.trip);
+        const reads = new Map();
+        await Promise.all(attempts.map(async ({ key, value, attempt }) => {
+            if (!reads.has(attempt.trip)) reads.set(attempt.trip, describe(reader, { trip: attempt.trip }));
+            const current = await reads.get(attempt.trip);
+            if (localStorage.getItem(key) !== value) return;
+            if (current.fresh) localStorage.removeItem(key);
+            show(key, [describeOutcome({ state: 'unknown' }), current.text].filter(Boolean).join(' '));
+        }));
+        sync();
+    };
+
+    /** Check retained receipts without replaying a write or clearing history on an empty response. */
     recover.addEventListener('click', async () => {
+        if (recover.disabled) return;
         recover.disabled = true;
-        const outcomes = [];
+        const show = history();
+        let warning = '';
         try {
             for (const key of keys()) {
-                const { proof } = JSON.parse(localStorage.getItem(key) ?? '{}');
-                const result = proof ? await read('receipt', { reference: proof }) : null;
-                if (!result) { outcomes.push('Save unconfirmed. No matching receipt yet.'); continue; }
-                let current;
-                try { current = await describeCurrent(result); } catch { current = 'Current state unavailable.'; }
-                outcomes.push(`${describe(result)} ${current}`);
-                localStorage.removeItem(key);
+                const proof = retained(key)?.proof;
+                if (!proof) continue;
+                try { await settle(await read('receipt', { reference: proof }), key, proof, true, show); }
+                catch { if (retained(key)?.proof === proof) warning = 'Could not read the matching receipt.'; }
             }
-            status.textContent = outcomes.join(' ');
-        } catch { status.textContent = 'Save unconfirmed. Could not read the matching receipt.'; }
-        finally { recover.disabled = false; sync(); }
+        } finally {
+            recover.disabled = false;
+            sync(warning);
+        }
     });
     sync();
-    if (!recover.hidden) status.textContent = 'Save unconfirmed. Recover the previous attempt without resending it.';
-    window.addEventListener('storage', sync);
+    window.addEventListener('storage', () => sync());
 
-    // Keep the proof before sending, never reconstruct a result from the live placement.
-    return async (reviews, switches = null, include = false) => {
-        if (dispatching) return null;
+    /** Keep the proof before dispatch and never reconstruct an outcome from live state. */
+    const save = async (reviews, switches = null, include = false) => {
+        if (dispatching || blocked()) return null;
         dispatching = true;
+        const show = history();
         const operation = crypto.randomUUID();
         const raw = JSON.stringify({ operation, reviews, switches, confirmIndexed: include, include });
         const key = prefix + operation;
+        let warning = '';
         try {
             const { proof } = await read('prepare', { body: raw });
+            if (!proof) throw new Error('Missing proof');
+            if (blocked()) return null;
             localStorage.setItem(key, JSON.stringify({ proof }));
             const result = await read('save', { body: raw, reference: proof });
-            if (result?.operation !== operation) throw new Error('Unconfirmed attempt');
-            localStorage.removeItem(key);
-            status.textContent = describe(result);
-            return result;
+            return await settle(result, key, proof, false, show) ? result : null;
         } catch {
-            status.textContent = localStorage.getItem(key)
-                ? 'Save unconfirmed. Recover the matching receipt before making another choice.'
-                : 'Could not start this save. Review the current state again.';
+            if (!localStorage.getItem(key)) warning = 'Could not start this save. Review the current state again.';
             return null;
-        } finally { dispatching = false; sync(); }
+        } finally { dispatching = false; sync(warning); }
     };
+    return { save, blocked, retryCurrent };
 };

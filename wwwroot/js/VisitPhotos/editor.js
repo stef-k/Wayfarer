@@ -5,7 +5,7 @@ const root = document.querySelector('#visit-photos');
 if (root) {
     const at = root.dataset.visit;
     const get = selector => root.querySelector(selector);
-    const status = get('[data-journal-status]');
+    const status = get('[data-journal-current]');
     const dialog = get('[data-journal-dialog]');
     const added = get('[data-added]');
     const suggested = get('[data-suggested]');
@@ -14,16 +14,29 @@ if (root) {
     let matchingDirty = false;
     let generation = 0;
     let dialogVersion = 0;
-    const save = recovery(root, 'placement', async result => {
-        // The original Visit can disappear without invalidating the recovered move or its current destination.
+    let detailRead = 0;
+    /** A Visit panel can unblock only a legacy proof with no exact asset to look up. */
+    const { save, blocked } = recovery(root, 'placement', async result => {
+        const panel = reload().catch(() => false);
+        const placement = result.asset ? await currentPlacement(result.asset) : null;
+        const panelFresh = await panel;
+        const panelNotice = panelFresh
+            ? !result.asset && result.state === 'unknown' ? 'Current Visit checked.' : ''
+            : 'Current Visit photo settings unavailable.';
+        return { fresh: result.asset ? !!placement : panelFresh,
+            text: [placement ?? 'Current placement unavailable.', panelNotice].filter(Boolean).join(' ') };
+    });
+
+    /** The asset may now be attached to a different Visit, or to none. */
+    async function currentPlacement(asset) {
         try {
-            const current = await read('placement', { reference: result.asset });
-            if (current?.state === 'attached') return `Now at ${interval(current.visit)}. ${current.included ? 'Included' : 'Private'}.`;
+            const current = await read('placement', { reference: asset });
+            if (current?.state === 'attached' && current.visit?.id && typeof current.included === 'boolean')
+                return `Now at ${interval(current.visit)}. ${current.included ? 'Included' : 'Private'}.`;
             if (current?.state === 'not-attached') return 'Not attached.';
         } catch { /* The placement itself could not be read. */ }
-        finally { void reload().catch(() => {}); }
-        return 'Current placement unavailable.';
-    });
+        return null;
+    }
     const fail = async task => {
         try { await task(); } catch (error) { status.textContent = reviewFailure(error, 'Unavailable or changed. Reload the current Visit photo state and try a fresh review.'); }
     };
@@ -48,7 +61,7 @@ if (root) {
     const review = (visit, kind, handle) => read('review', { body: JSON.stringify({ visit: visit.id, version: visit.version, kind, handle }) });
 
     // A provider preview is passive. Only a separate confirmation dispatches an exact choice.
-    const decide = (visit, item, kind, onSaved = () => {}) => showReviewed(async isCurrent => {
+    const decide = (visit, item, kind, onSaved = () => {}) => !blocked() && showReviewed(async isCurrent => {
         const result = await review(visit, kind, item.handle);
         if (!isCurrent()) return [];
         const confirm = result.kind === 'share' ? checkbox('I confirm this photo was taken at the indexed point and exact time shown') : null;
@@ -70,12 +83,14 @@ if (root) {
         if (result.kind === 'area-on') content.push(node('p',
             `Inside a Hidden Area: ${areaLabel(rules.areas)}. This will waive only the area restriction for this photo.`));
         const button = action(confirm ? 'Include this photo' : result.kind === 'move' ? 'Move here privately' : 'Confirm', () => void fail(async () => {
-            if (confirm && !confirm.input.checked) return;
+            if (!isCurrent() || blocked() || (confirm && !confirm.input.checked)) return;
             button.disabled = true;
             const receipt = await save([result.review], null, !!confirm);
-            if (isCurrent()) close();
+            const ownsDialog = isCurrent();
+            if (ownsDialog) close();
+            const closedVersion = dialogVersion;
             await reload();
-            if (receipt?.state === 'applied') onSaved(result.kind);
+            if (ownsDialog && dialogVersion === closedVersion && receipt?.state === 'applied') onSaved(result.kind);
         }), 'primary');
         if (confirm) {
             button.disabled = true;
@@ -85,10 +100,12 @@ if (root) {
     });
 
     // An expired or superseded selection can be previewed again, but cannot apply a stale placement.
-    const select = (visit, item, onSaved) => showReviewed(async () => {
+    const select = (visit, item, onSaved) => showReviewed(async isCurrent => {
         const selected = await preview(item.handle);
         return [node('h3', item.label, 'h5'), node('p', interval(visit)), selected.image,
-            action('Review placement', () => void fail(() => decide(visit, { handle: selected.selection, image: selected.image }, 'choose', onSaved)), 'primary')];
+            action('Review placement', () => {
+                if (isCurrent()) void fail(() => decide(visit, { handle: selected.selection, image: selected.image }, 'choose', onSaved));
+            }, 'primary')];
     });
 
     const areaLabel = areas => [areas.visitInside && 'saved Visit pin', areas.photoInside && 'photo point'].filter(Boolean).join(' and ');
@@ -134,7 +151,11 @@ if (root) {
 
     /** Reload only the saved photo panel. The separate rich Notes/Visit draft is untouched. */
     async function reload() {
-        detail = await read(`visit/${at}`);
+        const version = ++detailRead;
+        const current = await read(`visit/${at}`);
+        if (version !== detailRead) return false;
+        if (current?.visit?.id !== at) throw new Error('Current Visit unavailable');
+        detail = current;
         get('[data-visit-interval]').textContent = interval(detail.visit);
         if (!matchingDirty) get('[data-matching]').checked = detail.settings.enabled;
         for (const [field, min, max] of [
@@ -149,6 +170,7 @@ if (root) {
         get('[data-save-settings]').disabled = !detail.available;
         added.replaceChildren(...detail.added.map(renderAdded));
         if (!detail.added.length) added.append(node('p', 'No photos added.', 'text-muted small'));
+        return true;
     }
 
     /** Catalog paging never changes matching or saved placements. */
@@ -203,6 +225,7 @@ if (root) {
         get(selector).addEventListener('input', () => { matchingDirty = true; });
     get('[data-find]').addEventListener('click', () => void fail(() => find()));
     get('[data-save-settings]').addEventListener('click', () => void fail(async () => {
+        if (blocked()) return;
         const metres = get('[data-metres]');
         const minutes = get('[data-minutes]');
         if (!metres.reportValidity() || !minutes.reportValidity()) return;

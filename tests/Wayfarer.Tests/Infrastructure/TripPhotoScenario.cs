@@ -20,6 +20,8 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
     internal TripPhotoImmichFixture Provider => provider;
     internal HttpClient Visitor => visitor;
     internal HttpClient OwnerClient => owner;
+    /// <summary>Provides the routed host's token protectors for bounded deadline tests.</summary>
+    internal IServiceProvider Services => app.Services;
 
     /// <summary>Uses the same routed host without the owner cookie or antiforgery credential.</summary>
     internal async Task<HttpClient> BearerAsync()
