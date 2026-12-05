@@ -40,8 +40,12 @@ public sealed class TripPhotoProjection
             var shared = read.Gallery.Photos.Where(photo => photo.Shared).ToArray();
             var visible = await PhotoListingChecks.ConfirmAsync(shared, 4, Visible, admission, access, read.Profile.Rules,
                 photo => new(photo.AssetId, photo.Digest), token);
-            if (visible.Length == 0 || !await authority.IsCurrentAsync(read, token)) return null;
-            return (read, access, visible);
+            if (visible.Length == 0) return null;
+            // A cover keeps its strict slot comparison for later aggregate checks.
+            if (scope?.IsCover == true)
+                return await authority.IsCurrentAsync(read, token) ? (read, access, visible) : null;
+            var current = await authority.CurrentGalleryAsync(read, token, visible.ToHashSet());
+            return current == null ? null : (read, access, current.Photos);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
     }
