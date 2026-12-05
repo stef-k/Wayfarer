@@ -42,13 +42,20 @@ public sealed partial class TripPhotoPostgresTests
         await scenario.AssertImageAsync(baseline[0], HttpStatusCode.OK, conditional: false);
 
         var reads = 0;
+        var firstAsset = Guid.Empty;
         var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        scenario.Provider.PausePreview = () =>
+        scenario.Provider.BeforePreview = (id, _) =>
         {
             var read = Interlocked.Increment(ref reads);
-            if (read == 1) return Task.CompletedTask;
+            if (read == 1)
+            {
+                firstAsset = id;
+                return Task.CompletedTask;
+            }
             // Withdraw late enough to exercise observations made before a later provider wait.
             if (read == (withdrawal is "delay" or "folder" ? 5 : 2)) waiting.TrySetResult();
+            // In the slow-tail control, one source remains fast enough to re-prove its digest.
+            if (withdrawal == null && id == firstAsset) return Task.CompletedTask;
             return Task.Delay(TimeSpan.FromSeconds(5.35)); // Exceeds the listing budget in aggregate, not the per-request budget.
         };
         var clock = Stopwatch.StartNew();
@@ -64,7 +71,7 @@ public sealed partial class TripPhotoPostgresTests
                     scenario.Provider.Assets[asset] = scenario.Provider.Assets[asset] with { Path = "/library/photos/private/withheld.jpg" };
             retained = await listing;
         }
-        finally { scenario.Provider.PausePreview = null; }
+        finally { scenario.Provider.BeforePreview = null; }
         Assert.True(reads >= 4);
         Assert.DoesNotContain(baseline[^1], retained);
         if (withdrawal == null)
