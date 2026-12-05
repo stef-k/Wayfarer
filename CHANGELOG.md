@@ -5,16 +5,17 @@
 - Recheck Immich eligibility on buffered public Trip and catalogue covers. A
   changed Timeline preview can be replaced privately on the same Location.
   Native Trip export and import omit live photo links from ordinary covers.
-  Public Trip APIs also omit those links from legacy authored covers without
+  Public Trip APIs and pages omit those links from legacy authored covers without
   changing the owner's saved values or blocking independently shared covers (#493).
 
 - Recheck live covers before sending public Trip details or catalogue results.
   Number public Place, Region and Area thumbnails from the previews that load
   and omit the gallery when none do (#493).
 
-- Recheck public photo listings after waiting on Immich. Trip gallery captions
-  and navigation follow the previews that load. A changed Visit preview must
-  be selected and saved privately before the owner can share it again (#493).
+- Keep eligible photos in public listings when another photo is withdrawn while
+  the request is pending. Captions and navigation follow the previews that load.
+  A changed Visit preview must be selected and saved privately before the owner
+  can share it again (#493).
 
 - Add private Immich photos to saved Visits, with matching against each saved pin
   and interval. Public Trips can show a flat journal gallery independently of Visit
