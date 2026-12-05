@@ -5,7 +5,7 @@ const root = document.querySelector('#visit-photos');
 if (root) {
     const at = root.dataset.visit;
     const get = selector => root.querySelector(selector);
-    const status = get('[data-journal-status]');
+    const status = get('[data-journal-current]');
     const dialog = get('[data-journal-dialog]');
     const added = get('[data-added]');
     const suggested = get('[data-suggested]');
@@ -14,15 +14,18 @@ if (root) {
     let matchingDirty = false;
     let generation = 0;
     let dialogVersion = 0;
+    let detailRead = 0;
     const save = recovery(root, 'placement', async result => {
         // The original Visit can disappear without invalidating the recovered move or its current destination.
+        const panel = reload().catch(() => false);
+        let placement = 'Current placement unavailable.';
         try {
-            const current = await read('placement', { reference: result.asset });
-            if (current?.state === 'attached') return `Now at ${interval(current.visit)}. ${current.included ? 'Included' : 'Private'}.`;
-            if (current?.state === 'not-attached') return 'Not attached.';
+            const current = result.asset ? await read('placement', { reference: result.asset }) : null;
+            if (current?.state === 'attached') placement = `Now at ${interval(current.visit)}. ${current.included ? 'Included' : 'Private'}.`;
+            if (current?.state === 'not-attached') placement = 'Not attached.';
         } catch { /* The placement itself could not be read. */ }
-        finally { void reload().catch(() => {}); }
-        return 'Current placement unavailable.';
+        const fresh = await panel;
+        return { fresh, text: fresh ? placement : `${placement} Current Visit photo settings unavailable.` };
     });
     const fail = async task => {
         try { await task(); } catch (error) { status.textContent = reviewFailure(error, 'Unavailable or changed. Reload the current Visit photo state and try a fresh review.'); }
@@ -134,7 +137,10 @@ if (root) {
 
     /** Reload only the saved photo panel. The separate rich Notes/Visit draft is untouched. */
     async function reload() {
-        detail = await read(`visit/${at}`);
+        const version = ++detailRead;
+        const current = await read(`visit/${at}`);
+        if (version !== detailRead) return false;
+        detail = current;
         get('[data-visit-interval]').textContent = interval(detail.visit);
         if (!matchingDirty) get('[data-matching]').checked = detail.settings.enabled;
         for (const [field, min, max] of [
@@ -149,6 +155,7 @@ if (root) {
         get('[data-save-settings]').disabled = !detail.available;
         added.replaceChildren(...detail.added.map(renderAdded));
         if (!detail.added.length) added.append(node('p', 'No photos added.', 'text-muted small'));
+        return true;
     }
 
     /** Catalog paging never changes matching or saved placements. */

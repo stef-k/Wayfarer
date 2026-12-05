@@ -43,7 +43,7 @@ export const reviewTimelinePhoto = async (request, recovery, current, kind, hand
         if (!draft.isConnected) return;
         draft.replaceChildren();
         const cancel = () => { draft.remove(); trigger?.focus(); };
-        const save = consent => recovery.send(state.review, consent, { detail: current, draft });
+        const save = consent => recovery.send(state.review, consent, { detail: current, draft, location });
         if (state.kind === 'share') indexedConsent(draft, state.facts, save, cancel);
         else {
             const [label, text] = confirmationCopy(state);

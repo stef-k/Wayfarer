@@ -25,18 +25,19 @@ export const createTimelinePhotos = (dayHost, noticeHost) => {
     };
     const report = element('p', '', 'small mb-1');
     report.setAttribute('role', 'status');
-    const check = button('Check original photo save', () => recovery.check());
+    // The open Location can provide current state if the historical target or asset is no longer available.
+    const check = button('Check original photo save', () => recovery.check(detail?.id));
     check.hidden = true;
     noticeHost.append(report, check);
     let detail;
     let lastNotice = '';
     const day = createTimelinePhotoDay(dayHost, request, () => redrawSuggestions());
-    const recovery = createTimelinePhotoRecovery(request, sessionStorage, `timeline-photo:1:${subject}`, value => {
+    const recovery = createTimelinePhotoRecovery(request, sessionStorage, `timeline-photo:1:${subject}`, (value, canCheck) => {
         noticeHost.hidden = false;
         report.textContent = value;
         lastNotice = value;
         if (detail?.status) detail.status.textContent = value;
-        check.hidden = !value.startsWith('Save unconfirmed');
+        check.hidden = !canCheck;
     }, (outcome, submitted) => {
         if (detail === submitted?.detail && detail.draft === submitted.draft && submitted.draft.isConnected) {
             const refresh = open(detail.host, detail.id, outcome);

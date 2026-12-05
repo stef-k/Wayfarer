@@ -15,13 +15,14 @@ if (root) {
     let settingsRead;
     let saving = false;
     const save = recovery(root, 'switches', async result => {
-        if (result.trip === id) {
-            await reload();
-            return '';
-        }
-        const { trip: current } = await read(`trip/${result.trip}`);
-        return `Current Visit progress ${current.progress ? 'on' : 'off'}, journal photos ${current.journal ? 'on' : 'off'}.`;
-    }, get('[data-journal-outcome]'));
+        const current = await reload();
+        if (!result.trip || result.trip === id)
+            return { fresh: !!current, text: current ? '' : 'Current settings unavailable.' };
+        try {
+            const { trip: originalTrip } = await read(`trip/${result.trip}`);
+            return { fresh: !!current, text: `Current settings for the original Trip: Visit progress ${originalTrip.progress ? 'on' : 'off'}, journal photos ${originalTrip.journal ? 'on' : 'off'}.` };
+        } catch { return { fresh: !!current, text: 'Current settings for the original Trip are unavailable.' }; }
+    });
 
     /** Project one saved pair to the switches and Visit History controls without granting a write revision. */
     function render(settings) {
@@ -100,10 +101,7 @@ if (root) {
             progress.disabled = journal.disabled = true;
             const proposed = next();
             const tokens = proposed.journal ? (entries ?? []).map(item => item.selection()).filter(Boolean) : [];
-            const result = await save(tokens, proposed, tokens.length > 0);
-            // The matching applied switch receipt confirms the Trip was public when both values committed.
-            if (result?.state === 'applied' && result.kind === 'switches' && result.trip === id)
-                render({ public: true, progress: result.progress, journal: result.journal });
+            await save(tokens, proposed, tokens.length > 0);
             saving = false;
             dialog.close();
             await reload();

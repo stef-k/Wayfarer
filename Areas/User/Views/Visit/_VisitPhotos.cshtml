@@ -6,7 +6,9 @@
     <div class="card-body">
         <p>Photo decisions use the saved Visit pin and UTC interval. Saving a correction to either makes included photos private. Deleting the Visit removes its photos from this journal, not from Immich.</p>
         <p data-visit-interval class="fw-semibold"></p>
-        <p data-journal-status aria-live="polite"></p>
+        <p data-journal-current aria-live="polite"></p>
+        <p data-journal-status data-journal-outcome aria-live="polite"></p>
+        <p data-journal-pending aria-live="polite"></p>
         <div class="d-flex gap-2 flex-wrap mb-3">
             <button type="button" class="btn btn-outline-secondary" data-catalog="all">All photos</button>
             <button type="button" class="btn btn-outline-secondary" data-catalog="albums">Albums</button>

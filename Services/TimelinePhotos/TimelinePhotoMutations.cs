@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Wayfarer.Models;
 using Wayfarer.Services.TripPhotos;
 
@@ -9,11 +10,13 @@ namespace Wayfarer.Services.TimelinePhotos;
 /// <summary>Protected one-choice save and its fixed historical evidence, independent of later placement.</summary>
 internal sealed record TimelinePhotoEdit(Guid Operation, string Review, bool ConfirmIndexed, bool ShowPublic);
 internal sealed record TimelinePhotoAttempt(string Owner, Guid Operation, string Correlation,
-    DateTimeOffset Expires, DateTimeOffset RetainUntil);
+    DateTimeOffset Expires, DateTimeOffset RetainUntil, TimelinePhotoAttemptTarget? Target = null);
+/// <summary>Owner-only context for reading current placement without retaining the save body.</summary>
+internal sealed record TimelinePhotoAttemptTarget(int Location, string Kind, TimelinePhotoAssetKey Asset);
 internal sealed record TimelinePhotoOutcome(Guid Operation, string State, string Reason,
-    int Location, string? Asset, string Kind, Guid? SavedUse);
+    int? Location, string? Asset, string? Kind, Guid? SavedUse);
 
-/// <summary>Commits exactly one reviewed action and receipt. Recovery never dispatches or writes.</summary>
+/// <summary>Commits exactly one reviewed action. Recovery can seal expiry but never applies a photo choice.</summary>
 internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePhotoStore store, TripPhotoStore photos,
     TimelinePhotoAuthorityReader authority, PhotoOutboundPolicy outbound, PhotoAdmission admission, TimelinePhotoTokens tokens)
 {
@@ -23,7 +26,10 @@ internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePh
         var edit = Edit(raw);
         if (edit == null || Review(owner, edit) is not { } review || review.Expires <= DateTimeOffset.UtcNow) return null;
         var now = await photos.ClockAsync(ct);
-        return tokens.Write("attempt", new TimelinePhotoAttempt(owner, edit.Operation, Digest(raw), now.AddMinutes(15), now.AddDays(7)));
+        var expires = review.Expires < now.AddMinutes(15) ? review.Expires : now.AddMinutes(15);
+        if (expires <= now) return null;
+        var target = new TimelinePhotoAttemptTarget(review.Stop.Id, review.Kind, AssetKey(review));
+        return tokens.Write("attempt", new TimelinePhotoAttempt(owner, edit.Operation, Digest(raw), expires, now.AddDays(7), target));
     }
 
     /// <summary>Does no provider work on replay. A lost response remains recoverable after later moves and deletion.</summary>
@@ -38,9 +44,41 @@ internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePh
         return await CommitAsync(attempt, review, providerAccepted, ct);
     }
 
-    /// <summary>Exact receipt lookup is read-only, including misses, expiry and recovery after a Location is gone.</summary>
-    internal async Task<TimelinePhotoOutcome?> LookupAsync(string owner, string? proof, CancellationToken ct) =>
-        Attempt(owner, proof) is { } attempt ? await ReceiptAsync(attempt, ct) : null;
+    /// <summary>Settles an exact attempt under the writer fence without depending on its Location or provider.</summary>
+    internal async Task<TimelinePhotoOutcome?> LookupAsync(string owner, string? proof, CancellationToken ct)
+    {
+        if (Attempt(owner, proof) is not { } attempt) return null;
+        await using var tx = await photos.BeginAsync(ct);
+        return (await InspectAsync(attempt, tx, ct)).Outcome;
+    }
+
+    /// <summary>Returns historical evidence first, or the database instant at which a writer may still proceed.</summary>
+    private async Task<(TimelinePhotoOutcome? Outcome, DateTimeOffset? ExecutableAt)> InspectAsync(
+        TimelinePhotoAttempt attempt, IDbContextTransaction tx, CancellationToken ct)
+    {
+        if (!await photos.FenceAsync(attempt.Owner, ct)) return default;
+        if (await ReceiptAsync(attempt, ct) is { } prior) return (prior, null);
+        var now = await photos.ClockAsync(ct);
+        if (now >= attempt.RetainUntil) return (MissingOutcome(attempt, "unknown", "receipt-retired"), null);
+        if (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM public.timeline_photo_receipts
+            WHERE owner = {attempt.Owner} AND operation = {attempt.Operation}) AS "Value"
+            """).SingleAsync(ct)) return default;
+        if (now < attempt.Expires) return (null, now);
+        var expired = MissingOutcome(attempt, "refused", "attempt-expired");
+        await RecordAsync(attempt, expired, ct);
+        await tx.CommitAsync(ct);
+        return (expired, null);
+    }
+
+    /// <summary>Legacy proofs have no target context. Never manufacture it from current placement.</summary>
+    private TimelinePhotoOutcome MissingOutcome(TimelinePhotoAttempt attempt, string state, string reason) =>
+        new(attempt.Operation, state, reason, attempt.Target?.Location,
+            attempt.Target is { } target ? tokens.Write("asset", target.Asset) : null, attempt.Target?.Kind, null);
+
+    /// <summary>Issues only an owner-scoped asset identity, not a saved revision or a placement.</summary>
+    private static TimelinePhotoAssetKey AssetKey(TimelinePhotoReview review) =>
+        new(review.Owner, review.Use.Connection, review.Use.Asset);
 
     /// <summary>Missing or retired evidence is never reconstructed from the current placement.</summary>
     private async Task<TimelinePhotoOutcome?> ReceiptAsync(TimelinePhotoAttempt attempt, CancellationToken ct)
@@ -74,21 +112,14 @@ internal sealed class TimelinePhotoMutations(ApplicationDbContext db, TimelinePh
         bool providerAccepted, CancellationToken ct)
     {
         await using var tx = await photos.BeginAsync(ct);
-        if (!await photos.FenceAsync(attempt.Owner, ct)) return null;
-        if (await ReceiptAsync(attempt, ct) is { } prior) return prior;
-        var now = await photos.ClockAsync(ct);
-        if (now >= attempt.RetainUntil) return null;
-        if (await db.Database.SqlQuery<bool>($"""
-            SELECT EXISTS (SELECT FROM public.timeline_photo_receipts
-            WHERE owner = {attempt.Owner} AND operation = {attempt.Operation}) AS "Value"
-            """).SingleAsync(ct)) return null;
+        var (outcome, executableAt) = await InspectAsync(attempt, tx, ct);
+        if (executableAt is not { } now) return outcome;
         var current = await authority.ReadAsync(review.Owner, ct);
         using var lease = await outbound.EnterAsync(ct);
-        var (reason, savedUse) = now >= attempt.Expires || now >= review.Expires ? ("attempt-expired", (Guid?)null)
+        var (reason, savedUse) = now >= review.Expires ? ("attempt-expired", (Guid?)null)
             : !providerAccepted ? ("photo-unavailable", null) : await ApplyAsync(review, current, lease.Policy.Revision, ct);
         var result = new TimelinePhotoOutcome(attempt.Operation, reason == "saved" ? "applied" : "refused",
-            reason, review.Stop.Id, tokens.Write("asset", new TimelinePhotoAssetKey(review.Owner,
-                review.Use.Connection, review.Use.Asset)), review.Kind, savedUse);
+            reason, review.Stop.Id, tokens.Write("asset", AssetKey(review)), review.Kind, savedUse);
         await RecordAsync(attempt, result, ct);
         await tx.CommitAsync(ct);
         return result;

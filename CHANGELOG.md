@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Settle expired Timeline and Visit photo saves without resending the edit.
+  Keep the original result separate from the current photo or sharing state,
+  and preserve newer work when an old reply arrives (#493).
+
 - Recheck Immich eligibility on buffered public Trip and catalogue covers. A
   changed Timeline preview can be replaced privately on the same Location.
   Native Trip export and import omit live photo links from ordinary covers.

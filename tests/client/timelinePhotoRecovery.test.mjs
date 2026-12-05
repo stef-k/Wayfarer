@@ -2,13 +2,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTimelinePhotoRecovery } from '../../wwwroot/js/Areas/User/Timeline/photo-recovery.js';
 
-test('reload reads the exact receipt and then current placement without writing or replacing a newer draft', async () => {
+/** Session storage survives a controller reload in the same tab. */
+const tab = () => {
     const values = new Map();
     const storage = {
         getItem: key => values.get(key),
         setItem: (key, value) => values.set(key, value),
         removeItem: key => values.delete(key)
     };
+    return { values, storage };
+};
+
+test('reload reads the exact receipt and then current placement without writing or replacing a newer draft', async () => {
+    const { values, storage } = tab();
     const calls = [];
     let original, placement = 'attached', latest, currentDraft = 'old draft';
     const request = async (route, options) => {
@@ -46,4 +52,73 @@ test('reload reads the exact receipt and then current placement without writing 
         assert.equal(currentDraft, 'newer sharing decision');
         assert.equal(values.has('subject'), false);
     }
+});
+
+test('expiry after a dropped dispatch clears only that save and allows a deliberate edit at another Location', async () => {
+    const { values, storage } = tab();
+    const calls = [];
+    let response, newest, notice;
+    const request = async (route, options) => {
+        calls.push(route);
+        if (route === 'receipt') return response ? Response.json(response) : new Response(null, { status: 204 });
+        if (route === 'placement') {
+            assert.equal(options.reference, 'photo-at-a');
+            return Response.json({ state: 'not-attached' });
+        }
+        if (route === 'prepare') return Response.json({ proof: 'retained' });
+        const { operation, review } = JSON.parse(options.body);
+        if (review === 'at A') throw new TypeError('POST never reached the server');
+        assert.equal(review, 'deliberate edit at B');
+        return Response.json({ operation, state: 'applied', location: 21 });
+    };
+    const load = () => createTimelinePhotoRecovery(request, storage, 'subject', value => { notice = value; },
+        result => { newest = result.location; });
+    await load().send('at A');
+    const attempt = values.get('subject');
+    calls.length = 0;
+    const reloaded = load();
+    await reloaded.check();
+    assert.equal(values.get('subject'), attempt);
+    response = { operation: JSON.parse(attempt).operation, state: 'refused', reason: 'attempt-expired', location: 17, asset: 'photo-at-a' };
+    await reloaded.check();
+    assert.deepEqual(calls, ['receipt', 'receipt', 'placement']);
+    assert.match(notice, /record 17 was refused because the attempt expired.*Not attached/);
+    assert.equal(values.size, 0);
+    assert.equal(newest, undefined);
+    await reloaded.send('deliberate edit at B');
+    assert.equal(newest, 21);
+    assert.deepEqual(calls.slice(3), ['prepare', 'save']);
+});
+
+test('a retired Timeline receipt requires a current read and a late read cannot clear a newer proof', async () => {
+    const { values, storage } = tab();
+    const key = 'subject';
+    const old = JSON.stringify({ operation: 'old', proof: 'old-proof' });
+    const newer = JSON.stringify({ operation: 'newer', proof: 'newer-proof' });
+    values.set(key, old);
+    const calls = [];
+    let latest, replace = false, currentAvailable = false;
+    const recovery = createTimelinePhotoRecovery(async route => {
+        calls.push(route);
+        if (route === 'receipt') return Response.json({ operation: 'old', state: 'unknown', reason: 'receipt-retired' });
+        assert.equal(route, 'stop/21');
+        if (!currentAvailable) throw new Error('Current read failed');
+        if (replace) values.set(key, newer);
+        return Response.json({ stop: { id: 21 } });
+    }, storage, key, value => { latest = value; }, () => assert.fail('Read recovery cannot submit'));
+    await recovery.check(21);
+    await recovery.send('no current read yet');
+    assert.equal(values.get(key), old);
+    assert.match(latest, /outcome unknown.*unavailable/);
+    assert.doesNotMatch(latest, /refused/);
+    currentAvailable = true;
+    replace = true;
+    await recovery.check(21);
+    assert.equal(values.get(key), newer);
+    replace = false;
+    values.set(key, old);
+    await recovery.check(21);
+    assert.equal(values.size, 0);
+    assert.match(latest, /outcome unknown.*Current record checked/);
+    assert.deepEqual(calls, ['receipt', 'stop/21', 'receipt', 'stop/21', 'receipt', 'stop/21']);
 });
