@@ -181,20 +181,29 @@ public sealed partial class TripPhotoPostgresTests
 
     /// <summary>Either refresh deadline withholds the slow cover but keeps the already confirmed Region and Trip shell.</summary>
     [PostgresTheory]
-    [InlineData(2, 5)]
-    [InlineData(3, 7)]
-    public async Task TripDetailWithholdsUnfinishedCoverRefresh(int slowRead, int minimumSeconds)
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task TripDetailWithholdsUnfinishedCoverRefresh(int slowRead)
     {
         await using var scenario = await StartAsync();
         var (region, _) = await scenario.AddPlanningAsync();
         var tripAsset = await EnableCoverPhotosAsync(scenario);
         await ShareCoverAsync(scenario, new("trip-cover", scenario.Trip.Id));
-        var regionAttachment = await ShareCoverAsync(scenario, new("region-cover", region.Id), scenario.Provider.Add());
+        var regionAsset = scenario.Provider.Add();
+        var regionAttachment = await ShareCoverAsync(scenario, new("region-cover", region.Id), regionAsset);
         var route = $"/api/trips/{scenario.Trip.Id:D}";
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tripReads = 0;
+        var regionReads = 0;
         scenario.Provider.BeforePreview = (id, _) =>
-            id == tripAsset && Interlocked.Increment(ref tripReads) == slowRead ? release.Task : Task.CompletedTask;
+        {
+            if (id == tripAsset)
+                return Interlocked.Increment(ref tripReads) == slowRead ? release.Task : Task.CompletedTask;
+            // Spend part of the shared budget so it expires before the final preview's own request timeout.
+            if (slowRead == 3 && id == regionAsset && Interlocked.Increment(ref regionReads) == 2)
+                return Task.Delay(TimeSpan.FromSeconds(4));
+            return Task.CompletedTask;
+        };
         var watch = Stopwatch.StartNew();
         try
         {
@@ -203,7 +212,7 @@ public sealed partial class TripPhotoPostgresTests
             Assert.Equal(scenario.Trip.Name, detail.Name);
             Assert.Null(detail.LiveCoverPreviewUrl);
             Assert.EndsWith($"/image/{regionAttachment:D}", detail.Regions!.Single(item => item.Id == region.Id).LiveCoverPreviewUrl);
-            Assert.InRange(watch.Elapsed.TotalSeconds, minimumSeconds, 12);
+            Assert.InRange(watch.Elapsed.TotalSeconds, slowRead == 3 ? 7 : 5, slowRead == 3 ? 9.5 : 12);
             Console.WriteLine($"Cover refresh #{slowRead} returned the confirmed Region cover after {watch.Elapsed.TotalSeconds:F2}s.");
         }
         finally { scenario.Provider.BeforePreview = null; release.TrySetResult(); }
