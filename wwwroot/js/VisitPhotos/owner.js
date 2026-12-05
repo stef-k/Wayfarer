@@ -148,12 +148,12 @@ export const recovery = (root, kind, describeCurrent, onGate = () => {}, inScope
         let current;
         if (recovered || retired) current = await describe(describeCurrent, result);
         if (!matches()) return false;
-        if (!retired || current.fresh || current.ended) localStorage.removeItem(key);
+        if (!retired || current.fresh || current.targetUnresolvable) localStorage.removeItem(key);
         show(key, [original, current?.text].filter(Boolean).join(' '));
         return true;
     };
 
-    /** Settings-only retry settles only exact retired proofs whose Trip was read or is no longer available. */
+    /** A settings-only retry settles an exact retired proof after a fresh read or when its target cannot be resolved. */
     const retryCurrent = async reader => {
         const show = history();
         const attempts = keys().map(key => ({ key, value: localStorage.getItem(key), attempt: retained(key) }))
@@ -162,11 +162,12 @@ export const recovery = (root, kind, describeCurrent, onGate = () => {}, inScope
         await Promise.all(attempts.map(async ({ key, value, attempt }) => {
             const { trip, tripInstance } = attempt;
             const target = `${trip}/${tripInstance ?? ''}`;
-            if (!reads.has(target)) reads.set(target, describe(reader, { trip, tripInstance }));
+            const result = { trip, tripInstance, state: 'unknown' };
+            if (!reads.has(target)) reads.set(target, describe(reader, result));
             const current = await reads.get(target);
             if (localStorage.getItem(key) !== value) return;
-            if (current.fresh || current.ended) localStorage.removeItem(key);
-            show(key, [describeOutcome({ state: 'unknown' }), current.text].filter(Boolean).join(' '));
+            if (current.fresh || current.targetUnresolvable) localStorage.removeItem(key);
+            show(key, [describeOutcome(result), current.text].filter(Boolean).join(' '));
         }));
         sync();
     };

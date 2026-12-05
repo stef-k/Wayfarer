@@ -17,12 +17,13 @@ if (root) {
     let recoveryBlocked = false;
     let retrying = false;
     let saving = false;
+    // Only an identifiable original lifetime can hold the visible Trip's recovery gate.
     const { save, blocked, retryCurrent } = recovery(root, 'switches', describeCurrent, gated => {
         recoveryBlocked = gated;
         updateAvailability();
-    }, attempt => attempt.trip === id && !replaced(attempt, trip));
+    }, attempt => attempt.tripInstance && attempt.trip === id && !replaced(attempt, trip));
 
-    /** Legacy proofs without a lifetime use the original Trip ID and still require an authoritative read. */
+    /** A matching Trip ID can now belong to a different lifetime. */
     function replaced(result, current) {
         return result.tripInstance && current?.instance && result.tripInstance !== current.instance;
     }
@@ -38,8 +39,10 @@ if (root) {
 
     /** The visible read owns its status. An old Trip may be checked, but can never supply the visible revision. */
     async function describeCurrent(result, readVisible = reload) {
+        if (result.state === 'unknown' && (!result.trip || !result.tripInstance))
+            return { targetUnresolvable: true, text: 'The original Trip’s current settings cannot be verified.' };
         const target = result.trip ?? id;
-        const ended = { ended: true, text: 'The original Trip is no longer available.' };
+        const ended = { targetUnresolvable: true, text: 'The original Trip is no longer available.' };
         if (target === id) {
             const current = await readVisible();
             return replaced(result, current) ? ended : { fresh: Boolean(current), text: '' };
