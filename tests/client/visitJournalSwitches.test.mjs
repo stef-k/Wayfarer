@@ -14,7 +14,7 @@ async function mountViewer(fetch) {
         close() { this.open = false; },
         get classList() { return { toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name) }; }
     });
-    const selectors = ['progress', 'journal', 'journal-current', 'journal-outcome',
+    const selectors = ['progress', 'journal', 'journal-current', 'journal-outcome', 'journal-pending',
         'retry-settings', 'receipt', 'journal-dialog'];
     const controls = Object.fromEntries(selectors.map(name => [name, element()]));
     const root = { dataset: { trip: 'trip', owner: 'owner' }, querySelector: key => controls[key.slice(6, -1)] };
@@ -57,7 +57,7 @@ test('a saved sharing receipt survives a failed read without permitting a write 
         return Response.json({ ...input.switches, operation: input.operation, state: outcome, kind: 'switches', approved: 0 });
     });
     const { progress, journal, copy, badge, 'journal-dialog': dialog, 'journal-outcome': saved,
-        'journal-current': current, 'retry-settings': retry } = view;
+        'journal-current': current, 'journal-pending': pending, 'retry-settings': retry } = view;
     /** Drive the visible review rather than fabricating a save result in the switch binding. */
     const proposeOff = () => {
         assert.equal(progress.disabled, false);
@@ -71,8 +71,10 @@ test('a saved sharing receipt survives a failed read without permitting a write 
     dialog.children[1].children[0].checked = true; // Also turn off Journal Photos.
     const saving = finish.click();
     await setImmediate();
+    assert.match(saved.textContent, /Visit progress off, journal photos off/);
+    // Keep the last current projection until a fresh read, even when the receipt confirms a different pair.
     assert.deepEqual([progress.checked, journal.checked, badge.textContent, copy.classes.has('d-none')],
-        [false, false, 'Private', true]);
+        [true, true, 'Visible to public', false]);
     assert.match(current.textContent, /Checking current settings/);
     refresh.resolve(new Response(null, { status: 503 }));
     await saving;
@@ -98,7 +100,8 @@ test('a saved sharing receipt survives a failed read without permitting a write 
         assert.equal(requests.findLast(item => item.path === 'save').input.switches.revision, 'other-tab');
         assert.deepEqual([progress.checked, journal.checked, badge.textContent, copy.classes.has('d-none')],
             [true, true, 'Visible to public', false]);
-        assert.match(saved.textContent, outcome === 'refused' ? /Original save refused/ : /Save unconfirmed/);
+        if (outcome === 'refused') assert.match(saved.textContent, /Original save refused/);
+        else assert.match(pending.textContent, /Save unconfirmed/);
         settings = Response.json(state('other-tab', true, true));
         retry.click();
         await setImmediate();
