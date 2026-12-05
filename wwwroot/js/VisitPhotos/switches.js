@@ -31,13 +31,10 @@ if (root) {
         return current;
     }
 
-    /** A different open Trip cannot settle a retired proof for the original Trip. */
+    /** The visible read owns its status. A different Trip needs its own read to settle its proof. */
     async function describeCurrent(result, readVisible = reload) {
         const target = result.trip ?? id;
-        if (target === id) {
-            const current = await readVisible();
-            return { fresh: !!current, text: current ? '' : 'Current settings unavailable.' };
-        }
+        if (target === id) return { fresh: Boolean(await readVisible()), text: '' };
         try {
             const original = await readSettings(target);
             return { fresh: true, text: `Current settings for the original Trip: Visit progress ${original.progress ? 'on' : 'off'}, journal photos ${original.journal ? 'on' : 'off'}.` };
@@ -58,7 +55,7 @@ if (root) {
         renderProgressSharing(settings.public && settings.progress);
     }
 
-    /** Only a successful current read grants another edit, even when the last save has an applied receipt. */
+    /** Only the latest read can publish the visible Trip's settings or grant a revision to edit. */
     async function reload() {
         trip = null;
         settingsUnavailable = false;
