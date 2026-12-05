@@ -103,9 +103,14 @@ public sealed partial class TripPhotoPostgresTests
         bool timeline, string route, string proof, DateTimeOffset deadline, JsonElement receipt)
     {
         var operation = receipt.GetProperty("operation").GetGuid();
-        await db.Database.ExecuteSqlInterpolatedAsync(timeline
-            ? $"""UPDATE public.timeline_photo_receipts SET retain_until = {deadline} WHERE operation = {operation}"""
-            : $"""UPDATE public.visit_photo_receipts SET retain_until = {deadline} WHERE operation = {operation}""");
+        if (timeline)
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public.timeline_photo_receipts SET retain_until = {deadline} WHERE operation = {operation}
+                """);
+        else
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public.visit_photo_receipts SET retain_until = {deadline} WHERE operation = {operation}
+                """);
         var retired = WithPhotoDeadlines(scenario, timeline, proof, deadline, deadline);
         var result = await ReadPhotoResponseAsync("after retention",
             await ReferenceAsync(scenario.OwnerClient, route + "/receipt", retired));
