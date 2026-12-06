@@ -194,6 +194,82 @@ test('planning photo mounted Region cover stays private until the replacement ed
     JSON.stringify({ stale, reopened: { visible: b, requests: calls, persisted: current() } }, null, 2));
 });
 
+test('planning photo mounted Region keeps the replacement draft and pending save after a late original receipt', async ({ page }) => {
+  const key = 'wayfarer.trip-photos.1/owner/trip/region-cover/target';
+  const bKey = key + '/attempt/lifetime-b';
+  const old = { operation: 'old', proof: 'a-proof', draft: { input: '' }, body: JSON.stringify({
+    instance: 'lifetime-a', revision: 'revision-a', coverVersion: 'version-a', kind: 'cover-photo'
+  }) };
+  let saved = { ...owner, instance: 'lifetime-b', revision: 'revision-b',
+    photos: [{ id: 'b-cover', shared: false, availability: 'available', visitorState: 'owner-only' }] };
+  const late = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  const writes: { endpoint: string; body: string | null; proof?: string }[] = [];
+  let lookups = 0;
+  await mountPhotos(page, 'region-cover', async (route, url) => {
+    const request = route.request();
+    const endpoint = url.pathname.split('/').at(-1)!;
+    const proof = request.headers()['x-wayfarer-trip-attempt'];
+    if (request.method() === 'POST') writes.push({ endpoint, body: request.postData(), proof });
+    if (endpoint === 'owner') await route.fulfill({ json: saved });
+    else if (endpoint === 'receipt') {
+      expect(proof).toBe(old.proof);
+      if (++lookups === 1) return route.fulfill({ status: 204 });
+      requested.resolve();
+      await late.promise;
+      await route.fulfill({ json: { operation: old.operation, state: 'applied', savedRevision: 'historical-a' } });
+    } else if (endpoint === 'prepare') await route.fulfill({ json: { proof: 'b-proof' } });
+    else if (endpoint === 'save' && request.postDataJSON().shared === true) {
+      saved = { ...saved, revision: 'shared-b', photos: [{ ...saved.photos[0], shared: true, visitorState: 'visible' }] };
+      await route.fulfill({ json: { operation: request.postDataJSON().operation, state: 'applied', savedRevision: saved.revision } });
+    } else if (endpoint === 'save') await route.abort();
+    else await route.fulfill({ status: 404 });
+  }, { input: '', attempt: old }, () => ({ name: 'Replacement Region B', instance: saved.instance }));
+
+  const status = page.locator('[data-photo-status]');
+  const recover = page.getByRole('button', { name: 'Check original save and refresh' });
+  const retry = page.getByRole('button', { name: 'Retry original save' });
+  const readStored = (name: string) => page.evaluate(key => sessionStorage.getItem(key), name);
+  await expect(status).toContainText('An earlier target’s photo save is still unconfirmed.');
+  await expect(retry).toBeHidden();
+  await recover.click();
+  await requested.promise;
+  try {
+    await page.getByRole('button', { name: 'Show on public Trip' }).click();
+    expect(await readStored(key)).toBe(JSON.stringify(old));
+    const draft = page.getByLabel('Cover Image URL');
+    await draft.fill('https://images.example.test/draft-b.jpg');
+    await page.getByLabel('Notes').fill('Unsaved B notes');
+    const stop = page.getByRole('button', { name: 'Stop sharing' });
+    await stop.click();
+    await expect(retry).toBeEnabled();
+    const pending = await readStored(bKey);
+    expect(pending).not.toBeNull();
+    expect(JSON.parse(pending!)).toMatchObject({ body: writes[3].body, proof: 'b-proof' });
+    late.resolve();
+    await expect(status).toContainText('An earlier target’s photo change was saved.');
+    await expect(status).toContainText('Save unconfirmed');
+    await expect(stop).toBeDisabled();
+    await expect(retry).toBeEnabled();
+    await expect(draft).toHaveValue('https://images.example.test/draft-b.jpg');
+    await expect(page.getByLabel('Notes')).toHaveValue('Unsaved B notes');
+    expect(await readStored(key)).toBeNull();
+    expect(await readStored(bKey)).toBe(pending);
+    const output = process.env.WAYFARER_PHOTO_EVIDENCE_DIR;
+    if (output) await writeFile(join(output, 'region-mounted-late-receipt.json'), JSON.stringify({
+      lookups, writes, status: await status.textContent(), retainedB: JSON.parse(pending!),
+      draft: await draft.inputValue(), notes: await page.getByLabel('Notes').inputValue(), originalSettled: true
+    }, null, 2));
+  } finally { late.resolve(); }
+  expect(writes.map(write => [write.endpoint, write.proof])).toEqual([
+    ['prepare', undefined], ['save', 'b-proof'], ['prepare', undefined], ['save', 'b-proof']
+  ]);
+  expect(writes[1].body).toBe(writes[0].body);
+  expect(JSON.parse(writes[1].body!)).toMatchObject({ instance: 'lifetime-b', revision: 'revision-b', attachment: 'b-cover' });
+  expect(writes[3].body).toBe(writes[2].body);
+  expect(JSON.parse(writes[3].body!)).toMatchObject({ instance: 'lifetime-b', revision: 'shared-b', attachment: 'b-cover' });
+});
+
 /** Allows the saved entity to change independently of the already-rendered editor snapshot. */
 async function mountRegionCover(page: Page, initial: Omit<typeof owner, 'photos'> & {
   name: string; photos: { id: string; shared: boolean; availability: string; visitorState: string }[];

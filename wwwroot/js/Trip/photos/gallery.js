@@ -201,6 +201,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     let saved;
     let generation = 0;
     let message = '';
+    let history = '';
     let stale = false;
     let reopenRequired = !instance;
     const reopenMessage = 'This page no longer shows the current target. Reopen it before changing photos.';
@@ -209,19 +210,19 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     const report = (text = message) => {
         message = text;
         const subject = cover ? 'cover' : 'gallery';
-        status.textContent = [message, reopenRequired ? reopenMessage : stale ? (saved ? `Showing the last checked ${subject}.` :
+        status.textContent = [message, history, reopenRequired ? reopenMessage : stale ? (saved ? `Showing the last checked ${subject}.` :
             `Current ${subject} unavailable.`) : ''].filter(Boolean).join(' ');
-        retry.hidden = !message.startsWith('Save unconfirmed');
+        retry.hidden = !recovery.pending || !message.startsWith('Save unconfirmed');
         retry.disabled = reopenRequired;
         if (stage?.value) status.textContent += reopenRequired ? ' Immich selection kept.' :
             ' Immich photo selected. Save cover to replace the saved source.';
         if (reopenRequired) picker.status(reopenMessage);
-        check.hidden = !cover && !stale && retry.hidden && !recovery.awaitingGallery;
+        check.hidden = !cover && !stale && retry.hidden && !recovery.awaitingGallery && !recovery.hasPrevious;
     };
 
     /** Hold gallery edits, but leave the last checked photos and separate settings available. */
     const updateEditControls = () => {
-        const held = reopenRequired || recovery.awaitingGallery || message.startsWith('Save unconfirmed');
+        const held = reopenRequired || recovery.held;
         add.disabled = held || !saved || (!stale && (!saved.enabled || !saved.connected));
         root.querySelectorAll('[data-photo-edits]').forEach(controls => { controls.disabled = held; });
         picker.hold(held);
@@ -231,7 +232,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         saveCover.hidden = !staged;
         useUrl.hidden = !saved;
         clear.hidden = !saved?.photos.length && !saved?.coverUrl && !staged;
-        const coverHeld = held || stale || /^(Checking the original save|Retrying the original save|Pending change)/.test(message);
+        const coverHeld = held || stale;
         saveCover.disabled = useUrl.disabled = clear.disabled = coverHeld;
         coverState.render(coverHeld);
     };
@@ -298,7 +299,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     }, add, () => recovery.awaitingGallery ? refresh() : recovery.check(), retryPrevious);
     const settings = config ? photoSettings(root, request, refresh, config) : null;
     const recovery = photoRecovery(request, storageKey, (text) => {
-        picker.status(text);
+        if (text !== undefined) picker.status(text);
         report(text);
         updateEditControls();
     }, (result, attempt, historical) => {
@@ -316,6 +317,10 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         }
         updateEditControls();
         void refresh();
+    }, {
+        instance: photoKind ? instance : undefined,
+        // A receipt for an earlier lifetime reports history without touching current controls or drafts.
+        reportHistory: text => { history = text; report(); }
     });
 
     add.addEventListener('click', () => {

@@ -4,7 +4,8 @@
 
 - Keep Trip sharing and planning photo edits tied to the Trip or item the
   owner opened. If it was replaced while still on screen, keep drafts and
-  save history and ask the owner to reopen before editing (#493).
+  save history and ask the owner to reopen before editing. A reopened planning
+  item can save while the previous item's save is still unconfirmed (#493).
 
 - Settle expired Timeline and Visit photo saves without resending the edit.
   Keep the original result separate from the current photo or sharing state,
