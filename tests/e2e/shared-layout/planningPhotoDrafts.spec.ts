@@ -6,7 +6,7 @@ const origin = 'http://localhost:34193';
 
 /** Mounts the shipped picker and cover controls, with only the photo transport supplied by the test. */
 async function mountPhotos(page: Page, kind: string, respond: (route: Route, url: URL) => Promise<void>,
-    cover?: { input: string; attempt: object }, snapshot = () => ({ name: 'Saved target', instance: 'lifetime' })) {
+    draft?: { input: string; attempt: object; stage?: object }, snapshot = () => ({ name: 'Saved target', instance: 'lifetime' })) {
   const picker = (await readFile('Views/Trip/Partials/_TripPhotoPicker.cshtml', 'utf8')).replace(/@\*.*?\*@/gs, '');
   const section = (await readFile('Views/Trip/Partials/_PlanningPhotoEditorTemplate.cshtml', 'utf8'))
     // This mounted transport fixture bypasses Razor localization.
@@ -20,11 +20,12 @@ async function mountPhotos(page: Page, kind: string, respond: (route: Route, url
       const { name, instance } = snapshot();
       await route.fulfill({ contentType: 'text/html', body: `
         <h1>${name}</h1><label>Notes <textarea></textarea></label>
-        <label>Cover Image URL <input value="${cover?.input ?? ''}"></label>
+        <label>Cover Image URL <input value="${draft?.input ?? ''}"></label>
         ${section.replace('<section ', `<section data-instance="${instance}" `)}
         <script type="module">
           import { mountPhotoGallery } from '/wwwroot/js/Trip/photos/gallery.js';
-          ${cover ? `sessionStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cover.attempt))});` : ''}
+          ${draft ? `sessionStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(draft.attempt))});` : ''}
+          ${draft?.stage ? `sessionStorage.setItem(${JSON.stringify(key + '/cover-draft')}, ${JSON.stringify(JSON.stringify(draft.stage))});` : ''}
           const field = document.querySelector('input');
           mountPhotoGallery(document.querySelector('section'), {read: () => field.value, write: value => field.value = value});
         </script>` });
@@ -38,6 +39,71 @@ async function mountPhotos(page: Page, kind: string, respond: (route: Route, url
 /** Minimal picker transport row. Selection authority is still assigned by the preview response. */
 const tile = (key: string) => ({ key, handle: key, name: key });
 const owner = { instance: 'lifetime', revision: 'original', coverVersion: 'original-url', enabled: true, connected: true, photos: [] };
+
+for (const kind of ['place', 'region-cover'] as const) {
+  test(`planning photo mounted ${kind} picker can browse while earlier photo writes are held`, async ({ page }) => {
+    const cover = kind === 'region-cover';
+    const coverUrl = 'https://images.example.test/draft.jpg';
+    const saved = { ...owner, coverUrl, photos: ['one', 'two'].slice(0, cover ? 1 : 2).map(id => ({
+      id, shared: false, availability: 'available', visitorState: 'owner-only'
+    })) };
+    const retained = { instance: saved.instance, revision: saved.revision, coverVersion: saved.coverVersion };
+    const stage = cover ? { ...retained, key: 'staged', selections: ['Cove'] } : undefined;
+    const attempt = { operation: 'lost', proof: 'original-proof',
+      body: JSON.stringify({ ...retained, kind: 'share' }) };
+    const release = Promise.withResolvers<void>();
+    let recovered = false;
+    const writes: unknown[] = [];
+    await mountPhotos(page, kind, async (route, url) => {
+      const endpoint = url.pathname.split('/').at(-1);
+      if (route.request().method() === 'POST') writes.push(route.request().postDataJSON());
+      if (endpoint === 'owner') return route.fulfill({ json: { ...saved, revision: recovered ? 'verified' : saved.revision } });
+      if (endpoint === 'picker') return route.fulfill({ json: { items: [tile('Pines')], more: false } });
+      if (endpoint === 'picker-image') return route.fulfill({ body: 'preview', headers: { 'X-Wayfarer-Photo-Selection': 'Pines' } });
+      if (endpoint === 'receipt') {
+        await release.promise;
+        recovered = true;
+        return route.fulfill({ json: { operation: 'lost', state: 'applied', savedRevision: 'historical' } });
+      }
+      if (endpoint === 'prepare') return route.fulfill({ json: { proof: 'new-attempt' } });
+      if (endpoint === 'save') return route.fulfill({ json: { operation: route.request().postDataJSON().operation, state: 'applied' } });
+      return route.fulfill({ status: 404 });
+    }, { input: coverUrl, attempt, stage });
+    const picker = page.locator('[data-photo-picker]');
+    const select = picker.locator('[data-picker-save]');
+    const actions = page.locator('[data-photo-edits]').first();
+    try {
+      await expect(page.locator('[data-photo-status]')).toHaveText('Checking the original save…' +
+        (cover ? ' Immich photo selected. Save cover to replace the saved source.' : ''));
+      const blocked = cover ? ['Save cover', 'Save URL cover', 'Clear cover'] : ['Remove photo', 'Move down'];
+      for (const name of blocked) {
+        const button = page.getByRole('button', { name, exact: true }).first();
+        await expect(button).toBeVisible();
+        await expect(button).toBeDisabled();
+        await button.dispatchEvent('click');
+      }
+      await expect(actions.getByRole('button', { name: 'Show on public Trip' })).toBeDisabled();
+      await page.getByRole('button', { name: cover ? 'Choose Immich cover' : 'Add photos' }).click();
+      await picker.getByRole('checkbox', { name: 'Pines' }).check();
+      await expect(select).toBeDisabled();
+      await select.dispatchEvent('click');
+      expect(writes).toEqual([]);
+    } finally { release.resolve(); }
+    await expect(select).toBeEnabled();
+    await expect(picker.getByRole('checkbox', { name: 'Pines' })).toBeChecked();
+    expect(writes).toEqual([]);
+    await select.click();
+    if (cover) {
+      expect(writes).toEqual([]);
+      await page.getByRole('button', { name: 'Save cover', exact: true }).click();
+    }
+    await expect(page.locator('[data-photo-status]')).toHaveText('Photo change saved.');
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toEqual(writes[1]);
+    expect(writes[1]).toMatchObject({ instance: saved.instance, revision: 'verified', selections: ['Pines'],
+      kind: cover ? 'cover-photo' : 'add' });
+  });
+}
 
 for (const invalidate of ['off', 'radius'] as const) {
   test(`planning photo mounted Nearby removes tiles after ${invalidate} without losing the ordered tray`, async ({ page }) => {
@@ -159,6 +225,10 @@ test('planning photo mounted Region cover stays private until the replacement ed
   await retry.click();
   await expect(panel).toContainText('Reopen it before changing photos');
   await expect(retry).toBeDisabled();
+  const choose = page.getByRole('button', { name: 'Choose Immich cover' });
+  await expect(choose).toBeDisabled();
+  await choose.dispatchEvent('click');
+  await expect(page.locator('[data-photo-picker]')).not.toBeVisible();
   expect(await readSaved(key)).toBe(JSON.stringify(attempt));
   switchTo('retired');
   await check.click();

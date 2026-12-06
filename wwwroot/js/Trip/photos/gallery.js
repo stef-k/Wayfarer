@@ -189,7 +189,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     const useUrl = root.querySelector('[data-cover-url]');
     const clear = root.querySelector('[data-cover-clear]');
     const coverState = cover ? coverDraftState(root, coverDraft) : null;
-    let coverPickerBase = null;
+    let pickerBase = null;
+    let pickerOpenedWhileHeld = false;
     const add = root.querySelector('[data-photo-add]');
     const config = root.querySelector('[data-photo-settings]');
     const check = root.querySelector('[data-photo-refresh]');
@@ -206,6 +207,11 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     let reopenRequired = !instance;
     const reopenMessage = 'This page no longer shows the current target. Reopen it before changing photos.';
 
+    /** A verified lifetime permits browsing independently of its pending writes. */
+    const canBrowse = () => !reopenRequired && !stale && saved?.enabled && saved.connected;
+    /** Every edit requires current state and a settled earlier attempt. */
+    const writesHeld = () => reopenRequired || stale || recovery.held;
+
     /** Keeps last-checked state labeled if a separate refresh fails. */
     const report = (text = message) => {
         message = text;
@@ -220,21 +226,20 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         check.hidden = !cover && !stale && retry.hidden && !recovery.awaitingGallery && !recovery.hasPrevious;
     };
 
-    /** Hold gallery edits, but leave the last checked photos and separate settings available. */
+    /** Leave the last checked photos and separate settings available without authorizing edits. */
     const updateEditControls = () => {
-        const held = reopenRequired || recovery.held;
-        add.disabled = held || !saved || (!stale && (!saved.enabled || !saved.connected));
+        const held = writesHeld();
+        add.disabled = !canBrowse();
         root.querySelectorAll('[data-photo-edits]').forEach(controls => { controls.disabled = held; });
-        picker.hold(held);
+        picker.hold(held, stale || recovery.awaitingGallery);
         if (!cover) return;
         const staged = stage.value;
         add.textContent = 'Choose Immich cover';
         saveCover.hidden = !staged;
         useUrl.hidden = !saved;
         clear.hidden = !saved?.photos.length && !saved?.coverUrl && !staged;
-        const coverHeld = held || stale;
-        saveCover.disabled = useUrl.disabled = clear.disabled = coverHeld;
-        coverState.render(coverHeld);
+        saveCover.disabled = useUrl.disabled = clear.disabled = held;
+        coverState.render(held);
     };
 
     /** A fresh read never acts as proof of the outcome of an earlier write. */
@@ -263,7 +268,12 @@ const mountOwner = (root, request, open, coverDraft = null) => {
             root.hidden = !saved.enabled && !saved.connected && !saved.photos.length;
             root.querySelector('[data-photo-gallery]').replaceChildren(...rows);
             picker.configureNearby(photoKind === 'place' ? result : null);
-            if (releasesHold) recovery.galleryRefreshed();
+            if (releasesHold) {
+                recovery.galleryRefreshed();
+                // A picker opened for browsing did not yet have a writable comparison.
+                if (pickerOpenedWhileHeld) pickerBase = result;
+                pickerOpenedWhileHeld = false;
+            }
         } catch {
             if (reading !== generation) return false;
             stale = true;
@@ -277,7 +287,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
 
     /** Sends an edit scoped to the precise gallery revision the owner saw. */
     const edit = (kind, fields, revision = saved?.revision, draft = null) => {
-        if (reopenRequired || !saved || !revision) return;
+        if (writesHeld() || !saved || !revision) return;
         void recovery.send({ operation: crypto.randomUUID(), revision, kind,
             ...(cover ? { coverBase: saved.coverUrl, coverVersion: saved.coverVersion } : {}), ...fields, instance }, draft);
     };
@@ -285,18 +295,19 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     const retryPrevious = async () => {
         if (await refresh()) await recovery.retry(instance);
     };
-    const picker = photoPicker(root, request, (revision, draft, selections) => {
-        if (reopenRequired) return;
+    const picker = photoPicker(root, request, (draft, selections) => {
+        if (writesHeld() || !pickerBase) return;
+        pickerOpenedWhileHeld = false;
+        const { revision, instance, coverUrl, coverVersion } = pickerBase;
         if (!cover) {
             edit('add', { selections }, revision, draft);
             return;
         }
-        stage.set({ key: crypto.randomUUID(), revision, instance: coverPickerBase.instance,
-            coverBase: coverPickerBase.coverUrl, coverVersion: coverPickerBase.coverVersion, selections });
+        stage.set({ key: crypto.randomUUID(), revision, instance, coverBase: coverUrl, coverVersion, selections });
         root.querySelector('[data-photo-picker]').close();
         updateEditControls();
         report('');
-    }, add, () => recovery.awaitingGallery ? refresh() : recovery.check(), retryPrevious);
+    }, add, () => stale || recovery.awaitingGallery ? refresh() : recovery.check(), retryPrevious);
     const settings = config ? photoSettings(root, request, refresh, config) : null;
     const recovery = photoRecovery(request, storageKey, (text) => {
         if (text !== undefined) picker.status(text);
@@ -324,14 +335,15 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     });
 
     add.addEventListener('click', () => {
-        if (reopenRequired || !saved) return;
-        if (cover) coverPickerBase = saved;
-        picker.open(saved.revision);
+        if (!canBrowse()) return;
+        pickerBase = saved;
+        pickerOpenedWhileHeld = recovery.held;
+        picker.open();
     });
     config?.addEventListener('click', () => settings?.open(saved));
     saveCover?.addEventListener('click', () => {
         const staged = stage.value;
-        if (!staged || !saved || reopenRequired) return;
+        if (!staged || !saved || writesHeld()) return;
         if (staged.instance !== saved.instance || staged.revision !== saved.revision || staged.coverVersion !== saved.coverVersion) {
             report('The saved cover changed. Choose a photo again to review the current cover.');
             return;
@@ -341,7 +353,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     });
     /** URL and clear actions stay on the original comparison until deliberate review. */
     const replaceCover = (kind, fields) => {
-        if (reopenRequired) return;
+        if (writesHeld()) return;
         const base = coverState.base;
         if (!base || base.instance !== saved?.instance) {
             report('Review the saved cover before replacing it.');
@@ -350,7 +362,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         edit(kind, { ...base, ...fields }, base.revision, { key: stage?.value?.key, input: coverDraft?.read() });
     };
     useUrl?.addEventListener('click', () => {
-        if (reopenRequired) return;
+        if (writesHeld()) return;
         const input = coverDraft?.read();
         if (!input || !/^https?:\/\//i.test(input.trim())) {
             report('Enter a supported HTTP or HTTPS cover image URL.');

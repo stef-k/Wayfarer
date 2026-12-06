@@ -15,6 +15,9 @@ test('styled Visit journal move, Notes draft and independent sharing consent', a
     await page.getByLabel('Password').fill(password);
     await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
     await page.goto(`/User/Trip/View/${trip}`);
+    // The switches endpoint must describe the lifetime pinned by the real Viewer.
+    const instance = await page.locator('#journal-switches').getAttribute('data-trip-instance');
+    expect(instance).toBeTruthy();
     const history = page.locator('#visitHistoryModal');
     await page.locator('[data-bs-target="#visitHistoryModal"]').first().click();
     const edits = await history.locator('a[href*="/Visit/Edit"]').evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href));
@@ -30,7 +33,7 @@ test('styled Visit journal move, Notes draft and independent sharing consent', a
     const attachment = { handle: 'existing', preview: 'media', label: 'Museum.jpg' };
     let placement = friday;
     let included = false;
-    let switches = { id: trip, revision: 't1', public: true, progress: false, journal: false, activated: false };
+    let switches = { id: trip, instance, revision: 't1', public: true, progress: false, journal: false, activated: false };
     let searched = 0;
     let prepares = 0;
     let saves = 0;
