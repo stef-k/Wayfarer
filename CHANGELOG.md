@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Keep the Trip and planning photo pickers available while checking an earlier
+  save. Preserve new selections and wait for a fresh read of the same target
+  before allowing another photo edit (#493).
+
 - Keep Trip sharing and planning photo edits tied to the Trip or item the
   owner opened. If it was replaced while still on screen, keep drafts and
   save history and ask the owner to reopen before editing. A reopened planning

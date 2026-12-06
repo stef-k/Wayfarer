@@ -85,7 +85,8 @@ export const photoRecovery = (request, key, report, onOutcome, { instance, repor
             return;
         }
         sessionStorage.removeItem(entry.name);
-        awaitingGallery = outcome.state === 'unknown';
+        // Even a retained applied or refused receipt describes history, not the current gallery.
+        awaitingGallery = true;
         onOutcome(outcome, entry.attempt, historical);
     };
 
@@ -179,7 +180,7 @@ export const photoRecovery = (request, key, report, onOutcome, { instance, repor
         }
     };
 
-    /** Only an accepted owner read started after retirement can release the new-write hold. */
+    /** Only an accepted owner read started after settlement can release the new-write hold. */
     const galleryRefreshed = () => { awaitingGallery = false; };
 
     return { send, check, retry, galleryRefreshed,

@@ -83,8 +83,10 @@ lifetime and gallery revision and has an exact-request receipt. A write permit
 expires after 15 minutes. A retained outcome can be checked for seven days. The
 original browser tab keeps the exact unconfirmed attempt across reload. Receipt
 lookup does not resend a write or replace the separate current gallery read.
-If the receipt is no longer retained, the previous outcome remains unknown.
-Refresh the owner gallery successfully before making another photo edit.
+Once the open target's gallery is verified, the picker can browse and keep
+selections while an earlier save is being checked. Saving stays blocked until
+the outcome is settled and a new read verifies the same target. If the receipt
+is no longer retained, the previous outcome remains unknown.
 
 ## Database migration
 
