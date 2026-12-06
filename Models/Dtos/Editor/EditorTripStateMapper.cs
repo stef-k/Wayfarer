@@ -80,6 +80,7 @@ public static class EditorTripStateMapper
             publicUrl,
             progressPublicUrl)
         {
+            PhotoInstanceId = trip.TripInstanceId,
             Planning = trip.Planning,
             PlanningDiagnostics = Wayfarer.Models.Planning.PlanningValidation.Diagnostics(trip.Planning, "trip"),
             ContributionPolicy = trip.ContributionPolicy, Credits = trip.Credits,
@@ -105,6 +106,7 @@ public static class EditorTripStateMapper
             isShadow,
             isShadow ? ShadowCapabilities() : EditableRegionCapabilities())
         {
+            PhotoInstanceId = region.PhotoInstanceId,
             Planning = region.Planning,
             PlanningDiagnostics = Wayfarer.Models.Planning.PlanningValidation.Diagnostics(region.Planning, "region"),
             OriginalValues = new(region.Name, RichNotes.Normalize(region.Notes),
@@ -203,6 +205,7 @@ public static class EditorTripStateMapper
             visitSummary,
             EditableLeafCapabilities())
         {
+            PhotoInstanceId = place.PhotoInstanceId,
             Planning = place.Planning,
             PlanningDiagnostics = Wayfarer.Models.Planning.PlanningValidation.Diagnostics(place.Planning, "place"),
             OriginalValues = new(regionId, place.Name, RichNotes.Normalize(place.Notes), place.IconName, place.MarkerColor) { DisplayOrder = place.DisplayOrder, Address = place.Address }
@@ -223,6 +226,7 @@ public static class EditorTripStateMapper
             area.DisplayOrder ?? 0,
             EditableLeafCapabilities())
         {
+            PhotoInstanceId = area.PhotoInstanceId,
             Planning = area.Planning,
             PlanningDiagnostics = Wayfarer.Models.Planning.PlanningValidation.Diagnostics(area.Planning, "area"),
             OriginalValues = new(regionId, area.Name, RichNotes.Normalize(area.Notes), area.FillHex, AreaGeometryIdentity.For(area.Geometry))

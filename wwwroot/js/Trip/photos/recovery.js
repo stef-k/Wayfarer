@@ -67,13 +67,17 @@ export const photoRecovery = (request, key, report, onOutcome) => {
         }
     };
 
-    /** Only an explicit retry can dispatch the retained bytes and proof again. */
-    const retry = async () => {
+    /** An explicit retry may dispatch only the retained bytes and proof for the visible lifetime. */
+    const retry = async (instance) => {
         if (busy) return;
         busy = true;
         try {
             const attempt = current();
             if (!attempt) return;
+            if (JSON.parse(attempt.body).instance !== instance) {
+                report('Save unconfirmed. This attempt belongs to a previous target. Check the original save instead.');
+                return;
+            }
             report('Retrying the original save…');
             await settle(await request('save', { method: 'POST', body: attempt.body, proof: attempt.proof }), attempt, true);
         } catch {

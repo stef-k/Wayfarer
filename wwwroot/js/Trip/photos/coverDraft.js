@@ -3,6 +3,31 @@ const comparison = (state) => ({
     instance: state.instance, revision: state.revision, coverVersion: state.coverVersion, coverBase: state.coverUrl ?? null
 });
 
+/** Keeps each staged selection on its original target, including drafts saved before lifetime-keyed storage. */
+export const storedCoverDraft = (storageKey, instance) => {
+    const legacy = `${storageKey}/cover-draft`;
+    const key = `${legacy}/${instance}`;
+    let value = null;
+    let legacyValue = null;
+    try {
+        const raw = sessionStorage.getItem(legacy);
+        const draft = JSON.parse(sessionStorage.getItem(key) ?? raw ?? 'null');
+        if (draft?.instance === instance) {
+            value = draft;
+            if (JSON.stringify(draft) === raw) legacyValue = raw;
+        }
+    } catch { /* Nothing recoverable from local draft storage. */ }
+
+    /** Only replace or clear this lifetime's staged choice. A legacy draft may belong to another lifetime. */
+    const set = next => {
+        if (next) sessionStorage.setItem(key, JSON.stringify(next));
+        else sessionStorage.removeItem(key);
+        if (legacyValue && sessionStorage.getItem(legacy) === legacyValue) sessionStorage.removeItem(legacy);
+        value = next;
+    };
+    return { get value() { return value; }, set };
+};
+
 /** Keeps the current saved source separate from the comparison used by a local cover draft. */
 export const coverDraftState = (root, field) => {
     const current = root.querySelector('[data-cover-current]');

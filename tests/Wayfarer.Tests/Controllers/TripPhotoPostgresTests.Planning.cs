@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wayfarer.Models;
+using Wayfarer.Models.Dtos.Editor;
 using Wayfarer.Parsers;
 using Wayfarer.Services;
 using Wayfarer.Services.TripPhotos;
@@ -244,15 +245,27 @@ public sealed partial class TripPhotoPostgresTests
         var regionId = Assert.Single((await scenario.EditAsync("cover-photo", scope: regionCover, selections: await scenario.SelectionsAsync(regionCover))).Changed);
         await scenario.EditAsync("share", rootId, true, scope: root);
         await scenario.EditAsync("share", regionId, true, scope: regionCover);
+        var original = await ReadPhotoEditorAsync(scenario);
+        Assert.Equal((await scenario.OwnerAsync(root)).Instance, original.Metadata.PhotoInstanceId);
+        Assert.Equal((await scenario.OwnerAsync(regionCover)).Instance, original.RegionsById[region.Id].PhotoInstanceId);
         var retiredUrl = Assert.Single(await scenario.PublicPlanningAsync(regionCover)).Url;
         var review = await importer.ReviewNativeAsync(StreamOf(file), owner);
         var loss = Assert.Single(review.Planning, row => row.Field == "photo loss");
         Assert.Equal("region-cover", loss.Kind);
         await importer.ImportReviewedNativeAsync(StreamOf(file), owner, new(review.Token, [Assert.Single(loss.Choices).Token]));
+        var reopened = await ReadPhotoEditorAsync(scenario);
+        var replacement = await scenario.OwnerAsync(regionCover);
+        Assert.Equal(original.Metadata.PhotoInstanceId, reopened.Metadata.PhotoInstanceId);
+        Assert.NotEqual(original.RegionsById[region.Id].PhotoInstanceId, reopened.RegionsById[region.Id].PhotoInstanceId);
+        Assert.Equal(replacement.Instance, reopened.RegionsById[region.Id].PhotoInstanceId);
         Assert.True(Assert.Single((await scenario.OwnerAsync(root)).Photos).Shared);
-        Assert.Empty((await scenario.OwnerAsync(regionCover)).Photos);
+        Assert.Empty(replacement.Photos);
         await scenario.AssertImageAsync(retiredUrl, HttpStatusCode.NotFound);
     }
+
+    /// <summary>Reads the same owned snapshot that supplies the saved target identity to the Vue editor.</summary>
+    private static async Task<EditorTripStateDto> ReadPhotoEditorAsync(TripPhotoScenario scenario) =>
+        (await scenario.OwnerClient.GetFromJsonAsync<EditorTripStateDto>($"/api/trips/{scenario.Trip.Id:D}/editor"))!;
 
     /// <summary>Uses the actual native export wire shape with the current real fixture identities.</summary>
     private static async Task<string> NativeFileAsync(ApplicationDbContext db, Guid id) =>

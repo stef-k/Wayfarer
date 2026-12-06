@@ -3,10 +3,12 @@ import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
 
 /** Mount the Viewer bindings with only the DOM operations used by this sharing journey. */
-async function mountViewer(fetch) {
+async function mountViewer(fetch, tripInstance = 'trip-instance', storage = {}) {
     const element = () => ({
         checked: false, textContent: '', children: [], classes: new Set(),
         addEventListener(name, callback) { this[name] = callback; },
+        setAttribute(name, value) { this[name] = value; },
+        querySelector(selector) { return this.children.find(node => selector.slice(1, -1) in node); },
         append(...nodes) { this.children.push(...nodes); },
         prepend(...nodes) { this.children.unshift(...nodes); },
         replaceChildren(...nodes) { this.children = nodes; },
@@ -18,13 +20,12 @@ async function mountViewer(fetch) {
     const selectors = ['progress', 'journal', 'journal-current', 'journal-outcome', 'journal-pending',
         'retry-settings', 'receipt', 'journal-dialog'];
     const controls = Object.fromEntries(selectors.map(name => [name, element()]));
-    const root = { dataset: { trip: 'trip', owner: 'owner' }, querySelector: key => controls[key.slice(6, -1)] };
+    const root = { dataset: { trip: 'trip', owner: 'owner', tripInstance }, querySelector: key => controls[key.slice(6, -1)] };
     const badge = element();
     const copy = element();
-    const storage = {};
     Object.assign(globalThis, {
         fetch, location: { search: '' }, window: { addEventListener() {} },
-        localStorage: Object.defineProperties(storage, {
+        localStorage: storage.getItem ? storage : Object.defineProperties(storage, {
             setItem: { value: (key, value) => { storage[key] = value; } },
             getItem: { value: key => storage[key] ?? null },
             removeItem: { value: key => { delete storage[key]; } }
@@ -44,6 +45,80 @@ async function mountViewer(fetch) {
 /** Build a projection for the requested Trip unless a test exercises a mismatched reply. */
 const state = (revision, progress, journal, id = 'trip', instance = `${id}-instance`) =>
     ({ trip: { id, instance, public: true, activated: true, revision, progress, journal } });
+
+for (const known of [true, false]) {
+    test(`only reopening authorizes same-ID Trip sharing after a ${known ? 'lifetime-bearing' : 'legacy'} receipt`, async t => {
+        const key = 'wayfarer.visit-photos.1/owner/switches/original';
+        const newerKey = 'wayfarer.visit-photos.1/owner/switches/newer';
+        const pending = JSON.stringify({ proof: 'pending-proof' });
+        const original = state('a-revision', false, false, 'trip', 'a-instance').trip;
+        const replacement = state('b-revision', false, false, 'trip', 'b-instance').trip;
+        const receipt = { operation: 'original', kind: 'switches', trip: 'trip', state: 'unknown',
+            reason: 'receipt-retired', ...(known ? { tripInstance: original.instance } : {}) };
+        const calls = [];
+        let current = original;
+        let unavailable = false;
+        const transport = async (url, options) => {
+            const route = url.split('/owner/')[1];
+            const body = options.body && JSON.parse(options.body);
+            const proof = options.headers['X-Wayfarer-Photo-Reference'];
+            calls.push({ request: `${options.method} ${route}`, body,
+                read: route === 'trip/trip' ? unavailable ? 503 : current : undefined });
+            if (route === 'trip/trip') return unavailable ? new Response(null, { status: 503 }) : Response.json({ trip: current });
+            if (route === 'receipt') return proof === 'a-proof' ? Response.json(receipt) : new Response(null, { status: 204 });
+            if (route === 'prepare') return Response.json({ proof: 'b-proof' });
+            assert.equal(route, 'save');
+            assert.equal(proof, 'b-proof');
+            assert.equal(body.switches.revision, current.revision);
+            current = { ...current, progress: body.switches.progress, revision: 'b-saved' };
+            return Response.json({ kind: 'switches', state: 'applied', operation: body.operation, progress: true, journal: false, approved: 0 });
+        };
+        const a = await mountViewer(transport, original.instance);
+        localStorage.setItem(key, JSON.stringify({ proof: 'a-proof' }));
+        localStorage.setItem(newerKey, pending);
+        a.progress.checked = true;
+        a.progress.change();
+        const aDialog = a['journal-dialog'];
+        const summary = aDialog.children.find(node => node.textContent === 'Visit progress on. Journal photos off.');
+        assert.ok(summary);
+
+        current = replacement;
+        unavailable = true;
+        await a.receipt.click();
+        assert.match(a['journal-current'].textContent, /Current settings unavailable/);
+        unavailable = false;
+        await a['retry-settings'].click();
+        assert.match(a['journal-current'].textContent, /Reopen the Trip/);
+        const history = a['journal-outcome'].textContent;
+        assert.match(history, /Original save outcome unknown/);
+        assert.ok(history.includes(known ? 'no longer available' : 'cannot be verified'));
+        assert.equal(summary.textContent, 'Visit progress on. Journal photos off.');
+        await aDialog.children.find(node => node.textContent === 'Save both reviewed settings').click();
+        assert.match(summary.textContent, /Reopen the Trip/);
+        aDialog.close();
+        a.progress.change();
+        assert.equal(aDialog.open, false);
+        assert.deepEqual([a.progress.disabled, a.journal.disabled], [true, true]);
+        assert.equal(localStorage.getItem(key), null);
+        assert.equal(localStorage.getItem(newerKey), pending);
+        const stale = { visible: original, history, notice: a['journal-current'].textContent, persisted: current, calls: calls.splice(0) };
+        assert.deepEqual(stale.calls.map(call => call.request), ['GET trip/trip', 'GET receipt', 'GET trip/trip', 'GET receipt', 'GET trip/trip']);
+        assert.deepEqual(current, replacement);
+
+        const b = await mountViewer(transport, replacement.instance, localStorage);
+        assert.equal(b.progress.disabled, false);
+        assert.equal(localStorage.getItem(newerKey), pending);
+        b.progress.checked = true;
+        b.progress.change();
+        await b['journal-dialog'].children.find(node => node.textContent === 'Save both reviewed settings').click();
+        assert.deepEqual(calls.map(call => call.request), ['GET trip/trip', 'POST prepare', 'POST save', 'GET trip/trip']);
+        assert.deepEqual(calls[1].body, calls[2].body);
+        assert.deepEqual(calls[2].body.switches, { trip: 'trip', revision: replacement.revision, progress: true, journal: false });
+        assert.deepEqual(current, { ...replacement, progress: true, revision: 'b-saved' });
+        if (process.env.WAYFARER_PHOTO_OVERLAP_TRACE) t.diagnostic(JSON.stringify({ known, stale,
+            reopened: { visible: replacement, calls, persisted: current } }));
+    });
+}
 
 test('a saved sharing receipt survives a failed read without permitting a write until retry returns a newer revision', async () => {
     const requests = [];

@@ -1,10 +1,12 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 const origin = 'http://localhost:34193';
 
 /** Mounts the shipped picker and cover controls, with only the photo transport supplied by the test. */
-async function mountPhotos(page: Page, kind: string, respond: (route: Route, url: URL) => Promise<void>, cover?: { input: string; attempt: object }) {
+async function mountPhotos(page: Page, kind: string, respond: (route: Route, url: URL) => Promise<void>,
+    cover?: { input: string; attempt: object }, snapshot = () => ({ name: 'Saved target', instance: 'lifetime' })) {
   const picker = (await readFile('Views/Trip/Partials/_TripPhotoPicker.cshtml', 'utf8')).replace(/@\*.*?\*@/gs, '');
   const section = (await readFile('Views/Trip/Partials/_PlanningPhotoEditorTemplate.cshtml', 'utf8'))
     // This mounted transport fixture bypasses Razor localization.
@@ -15,9 +17,11 @@ async function mountPhotos(page: Page, kind: string, respond: (route: Route, url
   await page.route(origin + '/**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/') {
+      const { name, instance } = snapshot();
       await route.fulfill({ contentType: 'text/html', body: `
+        <h1>${name}</h1><label>Notes <textarea></textarea></label>
         <label>Cover Image URL <input value="${cover?.input ?? ''}"></label>
-        ${section}
+        ${section.replace('<section ', `<section data-instance="${instance}" `)}
         <script type="module">
           import { mountPhotoGallery } from '/wwwroot/js/Trip/photos/gallery.js';
           ${cover ? `sessionStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cover.attempt))});` : ''}
@@ -123,3 +127,100 @@ test('planning photo mounted cover recovery keeps the URL draft on its original 
   await expect(page.locator('[data-cover-current]')).toHaveText(`Saved cover — Image URL: ${draftUrl}`);
   expect(comparisons[1]).toMatchObject({ revision: current.revision, coverVersion: current.coverVersion, coverBase: tabB, url: draftUrl });
 });
+
+test('planning photo mounted Region cover stays private until the replacement editor is opened', async ({ page }) => {
+  const a = { ...owner, name: 'Original coast Region A', revision: 'a-revision', coverVersion: 'a-cover-version',
+    photos: [{ id: 'a-cover', shared: false, availability: 'available', visitorState: 'owner-only' }] };
+  const b = { ...a, name: 'Replacement inland Region B', instance: 'b-lifetime', revision: 'b-revision',
+    coverVersion: 'b-cover-version', photos: [{ ...a.photos[0], id: 'b-cover' }] };
+  const key = 'wayfarer.trip-photos.1/owner/trip/region-cover/target';
+  const stagedKey = key + '/cover-draft';
+  const attempt = { operation: 'lost', proof: 'a-proof', draft: { input: '' }, body: JSON.stringify({
+    instance: a.instance, revision: a.revision, coverVersion: a.coverVersion, kind: 'share', attachment: 'a-cover', shared: true
+  }) };
+  const staged = { instance: a.instance, revision: a.revision, coverVersion: a.coverVersion, key: 'a-stage', selections: ['a-selection'] };
+  const { snapshot, setSnapshot, readSaved, replace } = await mountRegionCover(page, a, key);
+  const { calls, current, switchTo } = snapshot;
+  const panel = page.locator('[data-photo-status]');
+  const check = page.getByRole('button', { name: 'Check original save and refresh' });
+  const share = page.getByRole('button', { name: 'Show on public Trip' });
+  await expect(share).toBeEnabled();
+  await page.getByLabel('Cover Image URL').fill('https://images.example.test/draft.jpg');
+  await page.getByLabel('Notes').fill('Unsaved A notes');
+  await page.evaluate(({ key, attempt, stagedKey, staged }) => {
+    sessionStorage.setItem(key, JSON.stringify(attempt));
+    sessionStorage.setItem(stagedKey, JSON.stringify(staged));
+  }, { key, attempt, stagedKey, staged });
+  await check.click();
+  await expect(panel).toContainText('Save unconfirmed');
+
+  replace(b);
+  const retry = page.getByRole('button', { name: 'Retry original save' });
+  await retry.click();
+  await expect(panel).toContainText('Reopen it before changing photos');
+  await expect(retry).toBeDisabled();
+  expect(await readSaved(key)).toBe(JSON.stringify(attempt));
+  switchTo('retired');
+  await check.click();
+  await expect(panel).toContainText('Its outcome is unknown');
+  await expect(share).toBeDisabled();
+  await share.dispatchEvent('click'); // Even a detached/stale event cannot issue a request.
+  await expect(page.getByRole('heading', { name: a.name })).toBeVisible();
+  await expect(page.getByLabel('Cover Image URL')).toHaveValue('https://images.example.test/draft.jpg');
+  await expect(page.getByLabel('Notes')).toHaveValue('Unsaved A notes');
+  expect(await readSaved(stagedKey)).toBe(JSON.stringify(staged));
+  expect(await readSaved(key)).toBeNull();
+  expect(current()).toEqual(b);
+  const stale = { visible: a, notice: await panel.textContent(), persisted: current(), requests: calls.splice(0),
+    drafts: { cover: await readSaved(stagedKey), notes: await page.getByLabel('Notes').inputValue(),
+      url: await page.getByLabel('Cover Image URL').inputValue() } };
+  expect(stale.requests.filter(call => call.method === 'POST')).toEqual([]);
+
+  setSnapshot(b);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: b.name })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save cover', exact: true })).toBeHidden();
+  await share.click();
+  await expect(page.getByRole('button', { name: 'Stop sharing' })).toBeEnabled();
+  const writes = calls.filter(call => call.method === 'POST');
+  expect(writes.map(call => call.endpoint)).toEqual(['prepare', 'save']);
+  expect(writes[1].body).toEqual(writes[0].body);
+  expect(writes[1].body).toMatchObject({ instance: b.instance, revision: b.revision, coverVersion: b.coverVersion,
+    attachment: 'b-cover', kind: 'share', shared: true });
+  expect(current().photos[0].shared).toBe(true);
+  expect(await readSaved(stagedKey)).toBe(JSON.stringify(staged));
+  const output = process.env.WAYFARER_PHOTO_EVIDENCE_DIR;
+  if (output) await writeFile(join(output, 'region-mounted-before-reopen-and-after.json'),
+    JSON.stringify({ stale, reopened: { visible: b, requests: calls, persisted: current() } }, null, 2));
+});
+
+/** Allows the saved entity to change independently of the already-rendered editor snapshot. */
+async function mountRegionCover(page: Page, initial: Omit<typeof owner, 'photos'> & {
+  name: string; photos: { id: string; shared: boolean; availability: string; visitorState: string }[];
+}, key: string) {
+  let visible = initial;
+  let saved = initial;
+  let receipt: 'pending' | 'retired' = 'pending';
+  const calls: { method: string; endpoint?: string; body: unknown; read?: typeof initial }[] = [];
+  await mountPhotos(page, 'region-cover', async (route, url) => {
+    const request = route.request();
+    const endpoint = url.pathname.split('/').at(-1);
+    const body = request.postDataJSON();
+    calls.push({ endpoint, method: request.method(), body, read: endpoint === 'owner' ? saved : undefined });
+    if (endpoint === 'owner') await route.fulfill({ json: saved });
+    else if (endpoint === 'receipt') await (receipt === 'pending' ? route.fulfill({ status: 204 }) :
+      route.fulfill({ json: { operation: 'lost', state: 'unknown', reason: 'receipt-retired' } }));
+    else if (endpoint === 'prepare') await route.fulfill({ json: { proof: 'b-proof' } });
+    else if (endpoint === 'save') {
+      expect(body).toMatchObject({ instance: saved.instance, revision: saved.revision, coverVersion: saved.coverVersion });
+      saved = { ...saved, revision: 'b-shared', photos: [{ ...saved.photos[0], shared: true, visitorState: 'visible' }] };
+      await route.fulfill({ json: { operation: body.operation, state: 'applied', savedRevision: saved.revision } });
+    } else await route.fulfill({ status: 404 });
+  }, undefined, () => visible);
+  return {
+    snapshot: { calls, current: () => saved, switchTo: (value: typeof receipt) => { receipt = value; } },
+    setSnapshot: (value: typeof initial) => { visible = value; },
+    replace: (value: typeof initial) => { saved = value; },
+    readSaved: (storageKey = key) => page.evaluate(name => sessionStorage.getItem(name), storageKey)
+  };
+}
