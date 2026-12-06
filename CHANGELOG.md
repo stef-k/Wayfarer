@@ -3,8 +3,9 @@
 ## [Unreleased]
 
 - Keep the Trip and planning photo pickers available while checking an earlier
-  save. Preserve new selections and wait for a fresh read of the same target
-  before allowing another photo edit (#493).
+  save. If its result is still unconfirmed, retry that exact save without
+  closing the picker or losing new selections. Wait for a fresh read of the
+  same target before allowing another photo edit (#493).
 
 - Keep Trip sharing and planning photo edits tied to the Trip or item the
   owner opened. If it was replaced while still on screen, keep drafts and

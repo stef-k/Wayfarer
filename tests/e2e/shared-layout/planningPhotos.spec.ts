@@ -32,7 +32,7 @@ test('planning photos styled cover stages after picker cancel without saving oth
     const attached = '6b043b9d-748c-4349-8ef9-3bc77552e350';
     const editedUrl = 'https://images.example.test/edited.jpg';
     let saved = false;
-    let writes = 0;
+    const writes: (string | null)[] = [];
     await context.route(`${prefix}/owner`, async route => route.fulfill({ json: {
         instance: (await (await snapshot).json()).metadata.photoInstanceId,
         revision: saved ? 'new-revision' : 'old-revision', coverVersion: 'version',
@@ -40,18 +40,21 @@ test('planning photos styled cover stages after picker cancel without saving oth
             availability: 'available', visitorState: 'owner-only', url: `/trip-photos/${id}/planning/trip-cover/${id}/owner-image/${attached}` }] : []
     } }));
     await context.route(`${prefix}/picker?*`, route => route.fulfill({ json: {
-        items: [{ key: 'cove', handle: 'opaque', name: 'Cove' }], more: false
+        items: ['Cove', 'Pines'].map(name => ({ key: name, handle: name, name })), more: false
     } }));
     await context.route(`${prefix}/picker-image?*`, route => route.fulfill({ body: image, contentType: 'image/jpeg',
-        headers: { 'X-Wayfarer-Photo-Selection': 'selected-preview' } }));
+        headers: { 'X-Wayfarer-Photo-Selection': new URL(route.request().url()).searchParams.get('handle')! } }));
     await context.route(`${prefix}/owner-image/*`, route => route.fulfill({ body: image, contentType: 'image/jpeg' }));
     await context.route(`${prefix}/prepare`, route => route.fulfill({ json: { proof: 'exact-attempt' } }));
+    await context.route(`${prefix}/receipt`, route => route.fulfill({ status: 204 }));
     await context.route(`${prefix}/save`, async route => {
         const input = route.request().postDataJSON();
         expect(input).toMatchObject({ instance: (await (await snapshot).json()).metadata.photoInstanceId,
-            kind: 'cover-photo', selections: ['selected-preview'], revision: 'old-revision' });
+            kind: 'cover-photo', selections: ['Cove'], revision: 'old-revision' });
+        writes.push(route.request().postData());
+        if (writes.length === 1) return route.abort('timedout');
+        expect(writes[1]).toBe(writes[0]);
         saved = true;
-        writes++;
         return route.fulfill({ json: { operation: input.operation, state: 'applied', savedRevision: 'new-revision', changed: [attached] } });
     });
     await page.goto('/Identity/Account/Login');
@@ -73,7 +76,7 @@ test('planning photos styled cover stages after picker cancel without saving oth
     await page.keyboard.press('Escape');
     await expect(opener).toBeFocused();
     await expect(url).toHaveValue(editedUrl);
-    expect(writes).toBe(0);
+    expect(writes).toHaveLength(0);
     await opener.click();
     await picker.getByRole('checkbox', { name: 'Cove' }).check();
     const grid = await picker.locator('[data-picker-grid]').evaluate(node => ({
@@ -82,12 +85,26 @@ test('planning photos styled cover stages after picker cancel without saving oth
     expect(grid.display).toBe('grid');
     await capture(page, info, 'planning-cover-picker', grid);
     await picker.getByRole('button', { name: 'Use selected photo' }).click();
-    expect(writes).toBe(0);
+    expect(writes).toHaveLength(0);
     await expect(name).toHaveValue('Unsaved Trip name');
     await page.getByRole('button', { name: 'Save cover', exact: true }).click();
+    await expect(page.locator('[data-photo-kind="trip-cover"] [data-photo-status]')).toContainText('Save unconfirmed');
+
+    // On the real editor route, Retry must be actionable inside the modal with a newer selection.
+    await opener.click();
+    const pines = picker.getByRole('checkbox', { name: 'Pines' });
+    await pines.check();
+    await picker.getByRole('button', { name: 'Check original save' }).click();
+    const retry = picker.getByRole('button', { name: 'Retry original save' });
+    await retry.scrollIntoViewIfNeeded();
+    const retryDisplay = await retry.evaluate(node => getComputedStyle(node).display);
+    expect(retryDisplay).not.toBe('none');
+    await capture(page, info, 'planning-cover-retry-in-picker', { retryDisplay, grid, selected: 'Pines', theme: 'default' });
+    await retry.click();
     await expect(page.getByText('Saved choice — Owner only')).toBeVisible();
+    await expect(pines).toBeChecked();
     await expect(name).toHaveValue('Unsaved Trip name');
-    expect(writes).toBe(1);
+    expect(writes).toHaveLength(2);
 });
 
 test('planning photos styled discovery card restores its normal map slot on foreground recheck', async ({ context, page }, info) => {

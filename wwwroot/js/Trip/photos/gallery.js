@@ -196,6 +196,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     const check = root.querySelector('[data-photo-refresh]');
     const status = root.querySelector('[data-photo-status]');
     const retry = root.querySelector('[data-photo-retry]');
+    const pickerRetry = root.querySelector('[data-picker-retry]');
     const { owner, trip, photoKind, photoTarget, instance } = root.dataset;
     const storageKey = `wayfarer.trip-photos.1/${owner}/${trip}/${photoKind ? `${photoKind}/${photoTarget}` : instance}`;
     const stage = cover ? storedCoverDraft(storageKey, instance) : null;
@@ -205,6 +206,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     let history = '';
     let stale = false;
     let reopenRequired = !instance;
+    let verifyingRetry = false;
     const reopenMessage = 'This page no longer shows the current target. Reopen it before changing photos.';
 
     /** A verified lifetime permits browsing independently of its pending writes. */
@@ -218,8 +220,9 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         const subject = cover ? 'cover' : 'gallery';
         status.textContent = [message, history, reopenRequired ? reopenMessage : stale ? (saved ? `Showing the last checked ${subject}.` :
             `Current ${subject} unavailable.`) : ''].filter(Boolean).join(' ');
-        retry.hidden = !recovery.pending || !message.startsWith('Save unconfirmed');
-        retry.disabled = reopenRequired;
+        // The modal and page offer the same retry, independently of the hold on new writes.
+        retry.hidden = pickerRetry.hidden = !recovery.pending || !message.startsWith('Save unconfirmed');
+        retry.disabled = pickerRetry.disabled = reopenRequired || verifyingRetry;
         if (stage?.value) status.textContent += reopenRequired ? ' Immich selection kept.' :
             ' Immich photo selected. Save cover to replace the saved source.';
         if (reopenRequired) picker.status(reopenMessage);
@@ -293,7 +296,15 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     };
     /** Retry only after a same-lifetime read, and only with this lifetime's exact retained attempt. */
     const retryPrevious = async () => {
-        if (await refresh()) await recovery.retry(instance);
+        if (retry.hidden || retry.disabled) return;
+        verifyingRetry = true;
+        report();
+        try {
+            if (await refresh()) await recovery.retry(instance);
+        } finally {
+            verifyingRetry = false;
+            report();
+        }
     };
     const picker = photoPicker(root, request, (draft, selections) => {
         if (writesHeld() || !pickerBase) return;
@@ -307,7 +318,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         root.querySelector('[data-photo-picker]').close();
         updateEditControls();
         report('');
-    }, add, () => stale || recovery.awaitingGallery ? refresh() : recovery.check(), retryPrevious);
+    }, add, () => stale || recovery.awaitingGallery ? refresh() : recovery.check());
     const settings = config ? photoSettings(root, request, refresh, config) : null;
     const recovery = photoRecovery(request, storageKey, (text) => {
         if (text !== undefined) picker.status(text);
@@ -373,6 +384,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     clear?.addEventListener('click', () => replaceCover('clear-cover', {}));
     check.addEventListener('click', () => { void recovery.check(); void refresh(); });
     retry.addEventListener('click', retryPrevious);
+    pickerRetry.addEventListener('click', retryPrevious);
     void refresh();
     void recovery.check();
 };
