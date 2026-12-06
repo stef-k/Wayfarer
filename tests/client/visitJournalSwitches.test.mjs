@@ -42,7 +42,8 @@ async function mountViewer(fetch) {
 }
 
 /** Build a projection for the requested Trip unless a test exercises a mismatched reply. */
-const state = (revision, progress, journal, id = 'trip') => ({ trip: { id, public: true, activated: true, revision, progress, journal } });
+const state = (revision, progress, journal, id = 'trip', instance = `${id}-instance`) =>
+    ({ trip: { id, instance, public: true, activated: true, revision, progress, journal } });
 
 test('a saved sharing receipt survives a failed read without permitting a write until retry returns a newer revision', async () => {
     const requests = [];
@@ -124,7 +125,7 @@ test('a saved sharing receipt survives a failed read without permitting a write 
     assert.equal(unrelated.length, 1);
     const key = 'wayfarer.visit-photos.1/owner/switches/retired';
     localStorage.setItem(key, JSON.stringify({ proof: 'retired-proof' }));
-    receipt = { operation: 'retired', state: 'unknown', reason: 'receipt-retired', kind: 'switches', trip: 'trip' };
+    receipt = { operation: 'retired', state: 'unknown', reason: 'receipt-retired', kind: 'switches', trip: 'trip', tripInstance: 'trip-instance' };
     settings = new Response(null, { status: 503 });
     await view.receipt.click();
     assert.equal(saved.textContent, 'Original save outcome unknown. Its receipt was retired.');
@@ -156,12 +157,94 @@ test('a saved sharing receipt survives a failed read without permitting a write 
     assert.equal(requests[editStart + 1].input.switches.revision, 'after-retirement');
 });
 
+/** A reused UUID cannot stand in for the original lifetime, even when the visible Trip can save. */
+for (const tripInstance of [undefined, 'original-instance']) {
+    test(`retired sharing history with ${tripInstance ? 'a known' : 'no'} Trip lifetime`, async t => {
+        const prefix = 'wayfarer.visit-photos.1/owner/switches/';
+        const old = prefix + 'old';
+        const newer = prefix + 'newer';
+        const pending = JSON.stringify({ proof: 'newer-proof' });
+        const response = { operation: 'old', kind: 'switches', state: 'unknown', reason: 'receipt-retired', trip: 'a', tripInstance };
+        const replacement = state('replacement-revision', false, true, 'a', 'replacement-instance');
+        const lateOriginalRead = Promise.withResolvers();
+        const calls = [];
+        let bRevision;
+        let bProgress = false;
+        let retrying = false;
+        const view = await mountViewer(async (url, options) => {
+            const path = url.split('/owner/')[1];
+            const proof = options.headers['X-Wayfarer-Photo-Reference'];
+            const body = options.body && JSON.parse(options.body);
+            calls.push({ request: `${options.method} ${path}`, proof, body });
+            if (path === 'trip/trip') return bRevision
+                ? Response.json(state(bRevision, bProgress, false)) : new Response(null, { status: 503 });
+            if (path === 'trip/a') {
+                if (retrying) await lateOriginalRead.promise;
+                return Response.json(replacement);
+            }
+            if (path === 'receipt') return proof === 'old-proof' ? Response.json(response) : new Response(null, { status: 204 });
+            if (path === 'prepare') return Response.json({ proof: 'new-save-proof' });
+            assert.equal(path, 'save');
+            bProgress = body.switches.progress;
+            bRevision = 'saved-revision';
+            return Response.json({ ...body.switches, operation: body.operation, state: 'applied', kind: 'switches', approved: 0 });
+        });
+        const { progress, journal, 'journal-dialog': dialog, 'journal-outcome': history,
+            'journal-current': current, 'journal-pending': pendingNotice, 'retry-settings': retry } = view;
+        localStorage.setItem(old, JSON.stringify({ proof: 'old-proof' }));
+        localStorage.setItem(newer, pending);
+        await view.receipt.click();
+        const afterRecovery = { history: history.textContent, current: current.textContent, disabled: [progress.disabled, journal.disabled] };
+        assert.equal(localStorage.getItem(old), null);
+        assert.match(pendingNotice.textContent, /Save unconfirmed/);
+        assert.equal(localStorage.getItem(newer), pending);
+
+        // An older page could already have stored the marker after an unsuccessful read of A.
+        localStorage.setItem(old, JSON.stringify({ proof: 'old-proof', retired: true, trip: 'a', tripInstance }));
+        const retryStart = calls.length;
+        bRevision = 'fresh-b-revision';
+        retrying = true;
+        const refreshing = retry.click();
+        await setImmediate();
+        assert.deepEqual([progress.checked, journal.checked, progress.disabled, journal.disabled], [false, false, false, false]);
+        progress.checked = true;
+        progress.change();
+        const draft = dialog.children.find(child => child.textContent === 'Visit progress on. Journal photos off.');
+        assert.ok(draft);
+        lateOriginalRead.resolve();
+        await refreshing;
+        const afterRetry = { history: history.textContent, current: current.textContent, draft: draft.textContent };
+        assert.ok(dialog.open && dialog.contains(draft));
+        assert.equal(localStorage.getItem(old), null);
+        const saveStart = calls.length;
+        await dialog.children.find(child => child.textContent === 'Save both reviewed settings').click();
+        const deliberate = calls.slice(saveStart);
+
+        if (process.env.WAYFARER_PHOTO_OVERLAP_TRACE) t.diagnostic(JSON.stringify({ receipt: response, replacement,
+            afterRecovery, afterRetry, recovery: calls.slice(0, retryStart), retry: calls.slice(retryStart, saveStart), deliberate }));
+        const expectedHistory = 'Original save outcome unknown. Its receipt was retired. ' + (tripInstance
+            ? 'The original Trip is no longer available.' : 'The original Trip’s current settings cannot be verified.');
+        assert.deepEqual(afterRecovery, { history: expectedHistory, current: 'Current settings unavailable.', disabled: [true, true] });
+        assert.deepEqual(afterRetry, { history: expectedHistory, current: '', draft: 'Visit progress on. Journal photos off.' });
+        assert.deepEqual(calls.slice(0, retryStart).map(call => call.request),
+            ['GET trip/trip', 'GET receipt', ...(tripInstance ? ['GET trip/a'] : []), 'GET receipt']);
+        assert.deepEqual(calls.slice(retryStart, saveStart).map(call => call.request), tripInstance ? ['GET trip/trip', 'GET trip/a'] : ['GET trip/trip']);
+        assert.deepEqual(deliberate.map(call => call.request), ['POST prepare', 'POST save', 'GET trip/trip']);
+        assert.deepEqual(deliberate[1].body, deliberate[0].body);
+        assert.equal(deliberate[1].proof, 'new-save-proof');
+        assert.deepEqual(deliberate[1].body.switches, { trip: 'trip', revision: 'fresh-b-revision', progress: true, journal: false });
+        assert.match(history.textContent, /Original save applied/);
+        assert.deepEqual([progress.checked, journal.checked, progress.disabled, journal.disabled], [true, false, false, false]);
+        assert.equal(localStorage.getItem(newer), pending);
+    });
+}
+
 /** Hold the receipt so Retry starts the older settings GET and Recover starts the authoritative one. */
 async function startSharingOverlap() {
     const calls = [];
     const settings = [];
     const heldReceipt = Promise.withResolvers();
-    const retired = { operation: 'old', kind: 'switches', trip: 'trip', state: 'unknown', reason: 'receipt-retired' };
+    const retired = { operation: 'old', kind: 'switches', trip: 'trip', tripInstance: 'trip-instance', state: 'unknown', reason: 'receipt-retired' };
     let recoveries = 0;
     let current = Response.json(state('initial', false, false));
     const view = await mountViewer(async (url, options) => {
@@ -195,7 +278,7 @@ async function startSharingOverlap() {
     current = new Response(null, { status: 503 });
     await view.receipt.click();
     const initialFailure = snapshot();
-    assert.deepEqual(JSON.parse(initialFailure.marker), { proof: 'old-proof', retired: true, trip: 'trip' });
+    assert.deepEqual(JSON.parse(initialFailure.marker), { proof: 'old-proof', retired: true, trip: 'trip', tripInstance: 'trip-instance' });
 
     current = null;
     const recover = view.receipt.click();

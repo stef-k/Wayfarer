@@ -17,10 +17,16 @@ if (root) {
     let recoveryBlocked = false;
     let retrying = false;
     let saving = false;
+    // Only an identifiable original lifetime can hold the visible Trip's recovery gate.
     const { save, blocked, retryCurrent } = recovery(root, 'switches', describeCurrent, gated => {
         recoveryBlocked = gated;
         updateAvailability();
-    });
+    }, attempt => attempt.tripInstance && attempt.trip === id && !replaced(attempt, trip));
+
+    /** A matching Trip ID can now belong to a different lifetime. */
+    function replaced(result, current) {
+        return result.tripInstance && current?.instance && result.tripInstance !== current.instance;
+    }
 
     /** Authorize only the requested Trip's current switch pair and revision. */
     async function readSettings(target) {
@@ -31,14 +37,23 @@ if (root) {
         return current;
     }
 
-    /** The visible read owns its status. A different Trip needs its own read to settle its proof. */
+    /** The visible read owns its status. An old Trip may be checked, but can never supply the visible revision. */
     async function describeCurrent(result, readVisible = reload) {
+        if (result.state === 'unknown' && (!result.trip || !result.tripInstance))
+            return { targetUnresolvable: true, text: 'The original Trip’s current settings cannot be verified.' };
         const target = result.trip ?? id;
-        if (target === id) return { fresh: Boolean(await readVisible()), text: '' };
+        const ended = { targetUnresolvable: true, text: 'The original Trip is no longer available.' };
+        if (target === id) {
+            const current = await readVisible();
+            return replaced(result, current) ? ended : { fresh: Boolean(current), text: '' };
+        }
         try {
             const original = await readSettings(target);
+            if (replaced(result, original)) return ended;
             return { fresh: true, text: `Current settings for the original Trip: Visit progress ${original.progress ? 'on' : 'off'}, journal photos ${original.journal ? 'on' : 'off'}.` };
-        } catch { return { fresh: false, text: 'Current settings for the original Trip are unavailable.' }; }
+        } catch (error) {
+            return error.status === 404 ? ended : { fresh: false, text: 'Current settings for the original Trip are unavailable.' };
+        }
     }
 
     /** A live revision and a settled recovery gate are both required before editing. */
@@ -66,6 +81,7 @@ if (root) {
             const current = await pending;
             if (settingsRead !== pending) return null;
             trip = current;
+            recoveryBlocked = blocked();
             render(current);
             updateAvailability();
             status.textContent = current.public ? ''

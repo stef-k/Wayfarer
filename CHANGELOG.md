@@ -5,10 +5,13 @@
 - Settle expired Timeline and Visit photo saves without resending the edit.
   Keep the original result separate from the current photo or sharing state,
   and preserve newer work when an old reply arrives. Retired photo saves
-  wait for the exact placement, and retrying current Trip sharing settings
-  lets the next deliberate save use the refreshed revision. When sharing
-  recovery and Retry overlap, only the latest settings read reports whether
-  current settings are available (#493).
+  wait for the exact saved placement, even after an Immich disconnect or
+  reconnection, so the owner can still remove the old attachment. A retired
+  sharing save on a deleted Trip does not block another Trip with current
+  settings. If an older proof cannot identify the original Trip lifetime,
+  its current settings are reported as unverifiable. When recovery and Retry
+  overlap, only the latest settings read reports whether current settings
+  are available (#493).
 
 - Recheck Immich eligibility on buffered public Trip and catalogue covers. A
   changed Timeline preview can be replaced privately on the same Location.
