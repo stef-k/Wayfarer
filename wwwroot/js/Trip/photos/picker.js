@@ -2,7 +2,7 @@ import { nearbyPicker } from './nearby.js';
 import { button, element } from './http.js';
 
 /** The ordered selection belongs to the entire dialog, not the current provider page. */
-export const photoPicker = (root, request, onAdd, opener, onCheck) => {
+export const photoPicker = (root, request, onAdd, opener, onCheck, writableBase) => {
     const dialog = root.querySelector('[data-photo-picker]');
     const large = root.querySelector('[data-photo-picker-preview]');
     for (const modal of [dialog, large]) {
@@ -22,10 +22,16 @@ export const photoPicker = (root, request, onAdd, opener, onCheck) => {
     let refusedDraft = null;
     let held = false;
     let refreshRequired = false;
+    let reviewRequired = false;
+
+    /** The same comparison authorizes the button and supplies the revision on submit. */
+    const saveBase = () => selected.size && !reviewRequired ? writableBase() : null;
 
     /** Browsing and selection do not authorize a save while recovery or freshness is unresolved. */
     const renderSaveControls = () => {
-        read('save').disabled = held || selected.size === 0;
+        read('save').disabled = !saveBase();
+        read('review').hidden = !reviewRequired;
+        read('review').disabled = held;
         read('check').hidden = !held;
         read('check').textContent = refreshRequired ? 'Refresh gallery' : 'Check original save';
     };
@@ -165,7 +171,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck) => {
             refusedDraft = null;
         }
         if (!held) read('save-status').textContent = '';
-        read('review').hidden = true;
+        reviewRequired = false;
         renderSelection();
         if (isCover) read('save').textContent = 'Use selected photo';
         dialog.showModal();
@@ -185,8 +191,9 @@ export const photoPicker = (root, request, onAdd, opener, onCheck) => {
         if (result.state === 'applied' && !newerSelection) {
             dialog.close();
         } else if (result.reason === 'gallery-changed' || result.state === 'applied') {
-            read('review').hidden = false;
+            reviewRequired = true;
             read('save-status').textContent = 'Review the current gallery before saving this selection. Your selection can be kept.';
+            renderSaveControls();
         } else if (!newerSelection) {
             read('save-status').textContent = 'Nothing was added. Keep or correct your selections and try again.';
         }
@@ -206,13 +213,16 @@ export const photoPicker = (root, request, onAdd, opener, onCheck) => {
     read('cancel').addEventListener('click', () => dialog.close());
     read('check').addEventListener('click', onCheck);
     read('review').addEventListener('click', () => {
+        if (!dialog.open || held || !reviewRequired) return;
+        // Return to the visible current gallery while carrying the selection into a deliberate reopen.
         refusedDraft = { items: Array.from(selected) };
         dialog.close();
     });
     read('save').addEventListener('click', () => {
-        if (held || !selected.size) return;
+        const base = saveBase();
+        if (!dialog.open || !base) return;
         const draft = { session, version: selectionVersion, items: Array.from(selected) };
-        onAdd(draft, draft.items.map(([, item]) => item.token));
+        onAdd(draft, draft.items.map(([, item]) => item.token), base);
     });
 
     /** Reports save or recovery status without discarding the selection. */

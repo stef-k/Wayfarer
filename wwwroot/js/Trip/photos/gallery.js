@@ -190,7 +190,6 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     const clear = root.querySelector('[data-cover-clear]');
     const coverState = cover ? coverDraftState(root, coverDraft) : null;
     let pickerBase = null;
-    let pickerOpenedWhileHeld = false;
     const add = root.querySelector('[data-photo-add]');
     const config = root.querySelector('[data-photo-settings]');
     const check = root.querySelector('[data-photo-refresh]');
@@ -273,9 +272,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
             picker.configureNearby(photoKind === 'place' ? result : null);
             if (releasesHold) {
                 recovery.galleryRefreshed();
-                // A picker opened for browsing did not yet have a writable comparison.
-                if (pickerOpenedWhileHeld) pickerBase = result;
-                pickerOpenedWhileHeld = false;
+                // A picker opened under a hold has no comparison yet. Never rebase an existing one here.
+                pickerBase ??= result;
             }
         } catch {
             if (reading !== generation) return false;
@@ -306,10 +304,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
             report();
         }
     };
-    const picker = photoPicker(root, request, (draft, selections) => {
-        if (writesHeld() || !pickerBase) return;
-        pickerOpenedWhileHeld = false;
-        const { revision, instance, coverUrl, coverVersion } = pickerBase;
+    const picker = photoPicker(root, request, (draft, selections, { revision, instance, coverUrl, coverVersion }) => {
         if (!cover) {
             edit('add', { selections }, revision, draft);
             return;
@@ -318,7 +313,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         root.querySelector('[data-photo-picker]').close();
         updateEditControls();
         report('');
-    }, add, () => stale || recovery.awaitingGallery ? refresh() : recovery.check());
+    }, add, () => stale || recovery.awaitingGallery ? refresh() : recovery.check(), () => writesHeld() ? null : pickerBase);
     const settings = config ? photoSettings(root, request, refresh, config) : null;
     const recovery = photoRecovery(request, storageKey, (text) => {
         if (text !== undefined) picker.status(text);
@@ -347,8 +342,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
 
     add.addEventListener('click', () => {
         if (!canBrowse()) return;
-        pickerBase = saved;
-        pickerOpenedWhileHeld = recovery.held;
+        // After deliberate review, reopening restores the tray against the gallery now on screen.
+        pickerBase = recovery.held ? null : saved;
         picker.open();
     });
     config?.addEventListener('click', () => settings?.open(saved));
