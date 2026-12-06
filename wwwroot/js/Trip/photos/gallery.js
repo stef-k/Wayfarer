@@ -231,6 +231,9 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     /** Leave the last checked photos and separate settings available without authorizing edits. */
     const updateEditControls = () => {
         const held = writesHeld();
+        // A picker opened under a hold needs its first comparison once writes are safe.
+        // A failed prepare needs no receipt. A settled save still needs an accepted owner read.
+        if (!held) pickerBase ??= saved;
         add.disabled = !canBrowse();
         root.querySelectorAll('[data-photo-edits]').forEach(controls => { controls.disabled = held; });
         picker.hold(held, stale || recovery.awaitingGallery);
@@ -270,11 +273,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
             root.hidden = !saved.enabled && !saved.connected && !saved.photos.length;
             root.querySelector('[data-photo-gallery]').replaceChildren(...rows);
             picker.configureNearby(photoKind === 'place' ? result : null);
-            if (releasesHold) {
-                recovery.galleryRefreshed();
-                // A picker opened under a hold has no comparison yet. Never rebase an existing one here.
-                pickerBase ??= result;
-            }
+            if (releasesHold) recovery.galleryRefreshed();
         } catch {
             if (reading !== generation) return false;
             stale = true;
