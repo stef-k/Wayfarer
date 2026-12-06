@@ -94,7 +94,7 @@ test('styled Visit journal move, Notes draft and independent sharing consent', a
                 asset: 'moved-asset', destination: mon };
             return route.abort('failed');
         }
-        return route.fulfill({ json: { operation: input.operation, state: 'applied', trip, tripInstance: instance, visit: placement,
+        return route.fulfill({ json: { operation: input.operation, state: 'applied', trip, visit: placement,
             kind: 'switches', progress: switches.progress, journal: switches.journal, approved: Number(input.include) } });
     });
     await context.route(visitPrefix + 'receipt', route => route.fulfill({ json: moveReceipt }));
