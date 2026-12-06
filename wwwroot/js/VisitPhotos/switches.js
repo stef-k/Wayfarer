@@ -4,7 +4,7 @@ import { renderProgressSharing } from '../Areas/User/Trip/shareProgressToggle.js
 const root = document.querySelector('#journal-switches');
 
 if (root) {
-    const id = root.dataset.trip;
+    const { trip: id, tripInstance: pageInstance } = root.dataset;
     const get = selector => root.querySelector(selector);
     const dialog = get('[data-journal-dialog]');
     const status = get('[data-journal-current]');
@@ -14,6 +14,8 @@ if (root) {
     let trip;
     let settingsRead;
     let settingsUnavailable = false;
+    let reopenRequired = !pageInstance;
+    const reopenMessage = 'This page no longer shows the current Trip. Reopen the Trip before changing sharing settings.';
     let recoveryBlocked = false;
     let retrying = false;
     let saving = false;
@@ -21,7 +23,7 @@ if (root) {
     const { save, blocked, retryCurrent } = recovery(root, 'switches', describeCurrent, gated => {
         recoveryBlocked = gated;
         updateAvailability();
-    }, attempt => attempt.tripInstance && attempt.trip === id && !replaced(attempt, trip));
+    }, attempt => attempt.trip === id && attempt.tripInstance === pageInstance && !!pageInstance);
 
     /** A matching Trip ID can now belong to a different lifetime. */
     function replaced(result, current) {
@@ -31,7 +33,7 @@ if (root) {
     /** Authorize only the requested Trip's current switch pair and revision. */
     async function readSettings(target) {
         const { trip: current } = await read(`trip/${target}`);
-        if (current?.id !== target || !current.revision ||
+        if (current?.id !== target || !current.revision || !current.instance ||
             typeof current.progress !== 'boolean' || typeof current.journal !== 'boolean')
             throw new Error('Current settings unavailable');
         return current;
@@ -39,8 +41,11 @@ if (root) {
 
     /** The visible read owns its status. An old Trip may be checked, but can never supply the visible revision. */
     async function describeCurrent(result, readVisible = reload) {
-        if (result.state === 'unknown' && (!result.trip || !result.tripInstance))
+        if (result.state === 'unknown' && (!result.trip || !result.tripInstance)) {
+            // A legacy proof has no attribution, even if a separate read can check this page.
+            if (!result.trip || result.trip === id) await readVisible();
             return { targetUnresolvable: true, text: 'The original Trip’s current settings cannot be verified.' };
+        }
         const target = result.trip ?? id;
         const ended = { targetUnresolvable: true, text: 'The original Trip is no longer available.' };
         if (target === id) {
@@ -59,7 +64,7 @@ if (root) {
     /** A live revision and a settled recovery gate are both required before editing. */
     function updateAvailability() {
         progress.disabled = journal.disabled = saving || recoveryBlocked || !trip?.public;
-        retry.hidden = !(settingsUnavailable || (recoveryBlocked && trip));
+        retry.hidden = reopenRequired || !(settingsUnavailable || (recoveryBlocked && trip));
         retry.disabled = retrying;
     }
 
@@ -70,16 +75,30 @@ if (root) {
         renderProgressSharing(settings.public && settings.progress);
     }
 
-    /** Only the latest read can publish the visible Trip's settings or grant a revision to edit. */
+    /** A later matching read cannot reauthorize this page once its Trip was replaced. */
+    function requireReopen() {
+        reopenRequired = true;
+        trip = null;
+        status.textContent = reopenMessage;
+        const notice = dialog.querySelector('[data-reopen-notice]');
+        if (notice) notice.textContent = reopenMessage;
+        updateAvailability();
+    }
+
+    /** A latest read can describe history, but only the page's pinned lifetime can supply an edit base. */
     async function reload() {
         trip = null;
         settingsUnavailable = false;
         updateAvailability();
-        status.textContent = 'Checking current settings…';
+        status.textContent = reopenRequired ? reopenMessage : 'Checking current settings…';
         const pending = settingsRead = readSettings(id);
         try {
             const current = await pending;
             if (settingsRead !== pending) return null;
+            if (reopenRequired || current.instance !== pageInstance) {
+                requireReopen();
+                return current;
+            }
             trip = current;
             recoveryBlocked = blocked();
             render(current);
@@ -89,7 +108,7 @@ if (root) {
             return current;
         } catch {
             if (settingsRead !== pending) return null;
-            status.textContent = 'Current settings unavailable.';
+            status.textContent = reopenRequired ? reopenMessage : 'Current settings unavailable.';
             settingsUnavailable = true;
             updateAvailability();
             return null;
@@ -131,6 +150,9 @@ if (root) {
         const label = other === 'progress' ? 'Show Visit Progress' : 'Show Journal Photos';
         const offer = checkbox(`Also turn ${enabled ? 'on' : 'off'} ${label}`);
         const summary = node('p', '', 'fw-semibold');
+        const notice = node('p', '', 'mb-0');
+        notice.setAttribute('role', 'status');
+        notice.setAttribute('data-reopen-notice', '');
         const bulk = node('div');
         const close = action('Cancel', () => dialog.close());
         const next = () => ({ trip: id, revision: base.revision, progress: base.progress, journal: base.journal,
@@ -139,7 +161,12 @@ if (root) {
         let loading = false;
         const isCurrent = () => dialog.open && dialog.contains(summary);
         const finish = action('Save both reviewed settings', async () => {
-            if (!isCurrent() || saving || blocked()) return;
+            if (!isCurrent() || saving) return;
+            if (reopenRequired) {
+                summary.textContent = reopenMessage;
+                return;
+            }
+            if (blocked()) return;
             if (!trip?.public || trip.revision !== base.revision) {
                 summary.textContent = 'Current settings changed or are unavailable. Cancel and reopen this review.';
                 return;
@@ -168,14 +195,17 @@ if (root) {
             try {
                 const result = await read(`trip/${id}?bulk=true`);
                 if (!isCurrent()) return;
-                if (result.trip.id !== id || result.trip.revision !== base.revision) throw new Error('Trip sharing changed');
+                if (result.trip.id === id && result.trip.instance && result.trip.instance !== pageInstance) requireReopen();
+                if (reopenRequired || result.trip.id !== id || result.trip.instance !== pageInstance ||
+                    result.trip.revision !== base.revision) throw new Error('Trip sharing changed');
                 const resultEntries = (result.bulk ?? []).map(item => bulkEntry(item, isCurrent));
                 entries = resultEntries;
                 bulk.replaceChildren(node('h3', 'First activation photo review', 'h6'),
                     node('p', 'Review and select only the exact photos you want included. Leave uncertain photos unselected. You can enable an empty gallery. Later additions are always private.'),
                     ...resultEntries.map(item => item.card));
             } catch {
-                if (isCurrent()) bulk.replaceChildren(node('p', 'Could not load a current review. Cancel and reopen these settings.'));
+                if (isCurrent()) bulk.replaceChildren(node('p', reopenRequired ? reopenMessage :
+                    'Could not load a current review. Cancel and reopen these settings.'));
             }
             finally {
                 loading = false;
@@ -188,7 +218,7 @@ if (root) {
             dialog.append(offer.label, node('p', 'Leave the offer unchecked to change only the requested switch.', 'small'));
             offer.input.addEventListener('change', () => void update());
         }
-        dialog.append(summary, bulk, finish, close);
+        dialog.append(summary, notice, bulk, finish, close);
         dialog.showModal();
         void update();
     };

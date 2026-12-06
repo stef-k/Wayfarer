@@ -49,9 +49,11 @@ defineEmits<{
         :is-saving="isSaving"
         @save="$emit('save')"
       />
-      <PlanningPhotos v-if="activeRegion && !activeRegion.isShadow" :key="activeRegion.id + ':cover'"
-        :target="activeRegion.id" kind="region-cover"  :cover-url="draft.coverImageRawUrl" @update:cover-url="$emit('coverSaved', $event)" />
-      <PlanningPhotos v-if="activeRegion && !activeRegion.isShadow" :key="activeRegion.id" :target="activeRegion.id" kind="region" />
+      <PlanningPhotos v-if="activeRegion && !activeRegion.isShadow" :key="(activeRegion.photoInstanceId ?? activeRegion.id) + ':cover'"
+        :target="activeRegion.id" :instance="activeRegion.photoInstanceId" kind="region-cover"
+        :cover-url="draft.coverImageRawUrl" @update:cover-url="$emit('coverSaved', $event)" />
+      <PlanningPhotos v-if="activeRegion && !activeRegion.isShadow" :key="activeRegion.photoInstanceId ?? activeRegion.id"
+        :target="activeRegion.id" :instance="activeRegion.photoInstanceId" kind="region" />
     </template>
 
     <template #footer>

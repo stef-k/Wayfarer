@@ -28,13 +28,14 @@ test('planning photos styled cover stages after picker cancel without saving oth
     const id = process.env.WAYFARER_E2E_TRIP_ID!;
     const prefix = `**/trip-photos/${id}/planning/trip-cover/${id}`;
     const image = await readFile(fixture);
-    const instance = '9f5d2528-9d8c-4950-94c5-929980e03add';
+    const snapshot = page.waitForResponse(response => new URL(response.url()).pathname === `/api/trips/${id}/editor`);
     const attached = '6b043b9d-748c-4349-8ef9-3bc77552e350';
     const editedUrl = 'https://images.example.test/edited.jpg';
     let saved = false;
     let writes = 0;
-    await context.route(`${prefix}/owner`, route => route.fulfill({ json: {
-        instance, revision: saved ? 'new-revision' : 'old-revision', coverVersion: 'version',
+    await context.route(`${prefix}/owner`, async route => route.fulfill({ json: {
+        instance: (await (await snapshot).json()).metadata.photoInstanceId,
+        revision: saved ? 'new-revision' : 'old-revision', coverVersion: 'version',
         enabled: true, connected: true, coverUrl: null, photos: saved ? [{ id: attached, shared: false,
             availability: 'available', visitorState: 'owner-only', url: `/trip-photos/${id}/planning/trip-cover/${id}/owner-image/${attached}` }] : []
     } }));
@@ -45,9 +46,10 @@ test('planning photos styled cover stages after picker cancel without saving oth
         headers: { 'X-Wayfarer-Photo-Selection': 'selected-preview' } }));
     await context.route(`${prefix}/owner-image/*`, route => route.fulfill({ body: image, contentType: 'image/jpeg' }));
     await context.route(`${prefix}/prepare`, route => route.fulfill({ json: { proof: 'exact-attempt' } }));
-    await context.route(`${prefix}/save`, route => {
+    await context.route(`${prefix}/save`, async route => {
         const input = route.request().postDataJSON();
-        expect(input).toMatchObject({ instance, kind: 'cover-photo', selections: ['selected-preview'], revision: 'old-revision' });
+        expect(input).toMatchObject({ instance: (await (await snapshot).json()).metadata.photoInstanceId,
+            kind: 'cover-photo', selections: ['selected-preview'], revision: 'old-revision' });
         saved = true;
         writes++;
         return route.fulfill({ json: { operation: input.operation, state: 'applied', savedRevision: 'new-revision', changed: [attached] } });

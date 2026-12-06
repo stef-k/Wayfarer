@@ -54,7 +54,8 @@ defineEmits<{
         :state="state"
         @save="$emit('save')"
       />
-      <PlanningPhotos v-if="activePlace" :key="activePlace.id" :target="activePlace.id" kind="place" />
+      <PlanningPhotos v-if="activePlace" :key="activePlace.photoInstanceId ?? activePlace.id"
+        :target="activePlace.id" :instance="activePlace.photoInstanceId" kind="place" />
     </template>
 
     <template #footer>

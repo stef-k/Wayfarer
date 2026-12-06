@@ -1,7 +1,7 @@
 @model Wayfarer.Models.Trip
-@* Owner journal and Visit progress settings are reviewed together but saved independently. *@
+@* Owner settings are reviewed against the Trip lifetime named by this Viewer. *@
 <section id="journal-switches" class="px-2 py-3 border-bottom" data-trip="@Model.Id" data-owner="@Model.UserId"
-         aria-labelledby="journal-switch-title">
+         data-trip-instance="@Model.TripInstanceId" aria-labelledby="journal-switch-title">
     <h2 class="h6" id="journal-switch-title">Visit progress and journal sharing</h2>
     <label class="form-check form-switch">
         <input type="checkbox" class="form-check-input" role="switch" data-progress disabled> Show Visit Progress

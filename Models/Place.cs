@@ -7,6 +7,9 @@ namespace Wayfarer.Models;
 
 public class Place : Wayfarer.Models.Planning.IPlanningTarget
 {
+        /// <summary>Database-assigned lifetime shared by the saved editor target and its photo uses.</summary>
+        internal Guid PhotoInstanceId { get; private set; }
+
         /// <summary>Owner-private typed intentions; public/raw serialization and ordinary forms never include them.</summary>
         [System.Text.Json.Serialization.JsonIgnore]
         [Newtonsoft.Json.JsonIgnore]

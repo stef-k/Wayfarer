@@ -78,6 +78,9 @@ public sealed record EditorTripMetadataDto(
     string? PublicUrl,
     string? ProgressPublicUrl)
 {
+    /// <summary>Saved target lifetime for the photo panel in this owner editor snapshot.</summary>
+    public Guid PhotoInstanceId { get; init; }
+
     /// <summary>Owner-private complete planning original; never emitted through reusable/public DTOs.</summary>
     public Wayfarer.Models.Planning.PlanningAggregate? Planning { get; init; }
     /// <summary>Current zone-rule limitations; stored civil values remain untouched.</summary>
@@ -111,6 +114,9 @@ public sealed record EditorRegionDto(
     bool IsShadow,
     EditorEntityCapabilitiesDto Capabilities)
 {
+    /// <summary>Saved target lifetime for the photo panel in this owner editor snapshot.</summary>
+    public Guid PhotoInstanceId { get; init; }
+
     /// <summary>Owner-private complete planning original; never emitted through reusable/public DTOs.</summary>
     public Wayfarer.Models.Planning.PlanningAggregate? Planning { get; init; }
     /// <summary>Current zone-rule limitations; stored civil values remain untouched.</summary>
@@ -140,6 +146,9 @@ public sealed record EditorPlaceDto(
     EditorPlaceVisitSummaryDto VisitSummary,
     EditorEntityCapabilitiesDto Capabilities)
 {
+    /// <summary>Saved target lifetime for the photo panel in this owner editor snapshot.</summary>
+    public Guid PhotoInstanceId { get; init; }
+
     /// <summary>Owner-private complete planning original; never emitted through reusable/public DTOs.</summary>
     public Wayfarer.Models.Planning.PlanningAggregate? Planning { get; init; }
     /// <summary>Current zone-rule limitations; stored civil values remain untouched.</summary>
@@ -171,6 +180,9 @@ public sealed record EditorAreaDto(
     int DisplayOrder,
     EditorEntityCapabilitiesDto Capabilities)
 {
+    /// <summary>Saved target lifetime for the photo panel in this owner editor snapshot.</summary>
+    public Guid PhotoInstanceId { get; init; }
+
     /// <summary>Owner-private complete planning original; never emitted through reusable/public DTOs.</summary>
     public Wayfarer.Models.Planning.PlanningAggregate? Planning { get; init; }
     /// <summary>Current zone-rule limitations; stored civil values remain untouched.</summary>

@@ -44,7 +44,8 @@ defineEmits<{
         :form-summary-errors="formSummaryErrors"
         @save="$emit('save')"
       />
-      <PlanningPhotos v-if="activeArea" :key="activeArea.id" :target="activeArea.id" kind="area" />
+      <PlanningPhotos v-if="activeArea" :key="activeArea.photoInstanceId ?? activeArea.id"
+        :target="activeArea.id" :instance="activeArea.photoInstanceId" kind="area" />
     </template>
 
     <template #footer>

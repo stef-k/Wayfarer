@@ -390,7 +390,7 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         var place = editor.GetProperty("placesById").GetProperty(placeId.ToString());
         Assert.Equal(new[] { "id", "tripId", "regionId", "name", "notesHtml", "address", "resolvedFeatureName",
             "resolvedFeatureType", "location", "iconName", "markerColor", "displayOrder", "visitSummary", "capabilities", "originalValues",
-            "planning", "planningDiagnostics" }.Order(),
+            "photoInstanceId", "planning", "planningDiagnostics" }.Order(),
             place.EnumerateObject().Select(item => item.Name).Order());
         Assert.Equal(placeId, place.GetProperty("id").GetGuid());
         return place;
