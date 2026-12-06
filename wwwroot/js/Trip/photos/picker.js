@@ -2,7 +2,7 @@ import { nearbyPicker } from './nearby.js';
 import { button, element } from './http.js';
 
 /** The ordered selection belongs to the entire dialog, not the current provider page. */
-export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
+export const photoPicker = (root, request, onAdd, opener, onCheck) => {
     const dialog = root.querySelector('[data-photo-picker]');
     const large = root.querySelector('[data-photo-picker-preview]');
     for (const modal of [dialog, large]) {
@@ -22,14 +22,12 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
     let refusedDraft = null;
     let held = false;
     let refreshRequired = false;
-    let unconfirmed = false;
 
     /** Browsing and selection do not authorize a save while recovery or freshness is unresolved. */
     const renderSaveControls = () => {
         read('save').disabled = held || selected.size === 0;
-        read('check').hidden = !held && !unconfirmed;
+        read('check').hidden = !held;
         read('check').textContent = refreshRequired ? 'Refresh gallery' : 'Check original save';
-        read('retry').hidden = held || !unconfirmed;
     };
 
     /** Dropping a selection from the ordered list also updates its current-page switch. */
@@ -166,7 +164,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
             for (const [key, item] of refusedDraft.items) selected.set(key, item);
             refusedDraft = null;
         }
-        if (!held && read('retry').hidden) read('save-status').textContent = '';
+        if (!held) read('save-status').textContent = '';
         read('review').hidden = true;
         renderSelection();
         if (isCover) read('save').textContent = 'Use selected photo';
@@ -207,7 +205,6 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
     read('next').addEventListener('click', () => browse({ ...context, page: context.page + 1 }));
     read('cancel').addEventListener('click', () => dialog.close());
     read('check').addEventListener('click', onCheck);
-    read('retry').addEventListener('click', onRetry);
     read('review').addEventListener('click', () => {
         refusedDraft = { items: Array.from(selected) };
         dialog.close();
@@ -218,11 +215,9 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, onRetry) => {
         onAdd(draft, draft.items.map(([, item]) => item.token));
     });
 
-    /** The dialog can recover its own unconfirmed save without discarding the selection. */
+    /** Reports save or recovery status without discarding the selection. */
     const status = (message) => {
         read('save-status').textContent = message;
-        unconfirmed = message.startsWith('Save unconfirmed');
-        renderSaveControls();
     };
 
     /** Updates the freshness fence without overwriting the selection or its status. */
