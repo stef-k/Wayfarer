@@ -6,15 +6,17 @@
   save. If its result is still unconfirmed, retry that exact save without
   closing the picker or losing new selections. Wait for a fresh read of the
   same target after a settled save before allowing another photo edit.
-  If preparation fails before a save is sent, keep the newer picker usable
-  with its selections and a valid comparison.
-  If a newer selection is made in the picker that sent the earlier save, keep
-  it and require review of the current gallery before enabling Add selected (#493).
+  If preparation fails before a save is sent, keep the selection and check
+  the owner gallery before allowing another save. If the comparison behind an
+  existing selection changed, require explicit review before adding photos
+  or committing a staged cover. Choosing an Immich cover still does not save
+  it (#493).
 
 - Keep Trip sharing and planning photo edits tied to the Trip or item the
   owner opened. If it was replaced while still on screen, keep drafts and
-  save history and ask the owner to reopen before editing. A reopened planning
-  item can save while the previous item's save is still unconfirmed (#493).
+  save history and ask the owner to reopen before editing or staging a cover.
+  A reopened Trip or planning item can save while the previous lifetime's save
+  is still unconfirmed (#493).
 
 - Settle expired Timeline and Visit photo saves without resending the edit.
   Keep the original result separate from the current photo or sharing state,
