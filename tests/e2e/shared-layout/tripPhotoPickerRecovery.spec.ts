@@ -191,6 +191,7 @@ test('styled Trip photos require review to save a newer selection in the same pi
     await expect(edits).toHaveCount(2);
     await expect(picker.locator('[data-picker-check]')).toBeHidden();
     await expect(selected).toHaveText(['Pines Remove']);
+    await expect(notice).toContainText('The earlier photo change was saved.');
     await expect(notice).toContainText('Review the current gallery');
     await expect(review).toBeEnabled();
     await review.scrollIntoViewIfNeeded();

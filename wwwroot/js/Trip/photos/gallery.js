@@ -363,7 +363,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         const text = result.state === 'unknown' ? 'The previous save result is no longer retained. Its outcome is unknown.' :
             result.state === 'applied' ? 'Photo change saved.' :
                 `Photo change not saved. ${refusals[result.reason] ?? 'Check the current gallery and try again.'}`;
-        picker.status(text);
+        // A receipt in a still-open picker describes the previous submission, not the tray now on screen.
+        picker.status(result.state === 'applied' ? 'The earlier photo change was saved.' : text);
         if (JSON.parse(attempt.body).instance === instance) {
             if (!cover && result.state !== 'unknown') picker.outcome(result, attempt);
             coverState?.outcome(result, attempt, historical);
