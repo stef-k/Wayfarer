@@ -3,6 +3,7 @@ import { photoPicker } from './picker.js';
 import { photoSettings } from './settings.js';
 import { photoRecovery } from './recovery.js';
 import { coverComparison, coverDraftState, sameCoverComparison, storedCoverDraft } from './coverDraft.js';
+import { refusalReason, selectionCorrection } from './refusal.js';
 
 const visibility = {
     visible: 'Visible',
@@ -13,15 +14,11 @@ const visibility = {
     'media-unavailable': 'Hidden — media unavailable'
 };
 
-const refusals = {
-    'gallery-changed': 'The saved gallery or connection changed.',
-    'selection-invalid': 'A selected preview no longer belongs to the current photo source. Remove it and select the photo again.',
-    'selection-changed': 'A selected preview changed. Remove it from the selection and deliberately select the new preview.',
-    'photo-unavailable': 'At least one selected photo is unavailable.',
-    'media-unavailable': 'The media is unavailable.',
-    'preview-changed': 'The preview changed. Reselect it to attach the new image owner-only.',
-    'gallery-limit': 'This gallery can contain at most 30 photos.',
-    'attempt-expired': 'The attempt expired without a retained save result.'
+/** Keep a single submitted photo identifiable even after the selection on screen changes. */
+const refusedChangeText = (reason, draft) => {
+    const name = draft?.stage?.name ?? (draft?.items?.length === 1 ? draft.items[0]?.[1]?.name : null);
+    return ['The earlier photo change was not saved.', refusalReason(reason),
+        name && `The submitted photo was ${name}.`].filter(Boolean).join(' ');
 };
 
 /** Gallery navigation only knows the projection given to it, never hidden rows. */
@@ -207,6 +204,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     let generation = 0;
     let message = '';
     let history = '';
+    let refusal;
     let stale = false;
     let readingOwner = false;
     let reopenRequired = !instance;
@@ -241,6 +239,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         Boolean(saved && base?.instance === saved.instance && base.revision === saved.revision);
     /** A stage is not authority to replace a different saved source. */
     const stageNeedsReview = () => stage?.value && !matchesSaved(stage.value);
+    /** A refusal may guide only the unchanged picker tray or the exact cover stage that was submitted. */
+    const correctionFor = draftMatches => !reopenRequired && draftMatches ? selectionCorrection(refusal?.reason, cover) : '';
 
     /** A replacement observed by a preview or owner read permanently fences this mounted editor. */
     const markReplaced = () => {
@@ -256,7 +256,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         const freshness = reopenRequired ? reopenMessage : stale ? (saved ? `Showing the last checked ${subject}.` :
             `Current ${subject} unavailable.`) : '';
         const pending = recovery.pending;
-        status.textContent = [message, history, freshness].filter(Boolean).join(' ');
+        status.textContent = [message, refusal?.text, history, freshness].filter(Boolean).join(' ');
         retry.hidden = pickerRetry.hidden = !pending || recovery.busy;
         retry.disabled = pickerRetry.disabled = !root.isConnected || reopenRequired || readingOwner || verifyingRetry;
         check.hidden = !cover && !stale && !pending && !recovery.awaitingGallery && !recovery.hasPrevious;
@@ -272,9 +272,10 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         const sourceReviewed = matchesSaved(coverState.base);
         if (staged) {
             const selection = staged.name ? `${staged.name} selected.` : 'Immich photo selected.';
+            const correction = correctionFor(staged.key && staged.key === refusal?.draft?.stage?.key);
             const next = held ? 'Selection kept.' : needsReview ? 'Review the saved cover before saving your selection.' :
-                'Save cover to replace the saved source.';
-            status.textContent += ` ${selection} ${next}`;
+                correction ? '' : 'Save cover to replace the saved source.';
+            status.textContent += ` ${[selection, next, correction].filter(Boolean).join(' ')}`;
         }
         add.textContent = 'Choose Immich cover';
         saveCover.hidden = !staged;
@@ -346,6 +347,10 @@ const mountOwner = (root, request, open, coverDraft = null) => {
             render();
         }
     };
+    /** The picker recomputes guidance on every selection edit, not just when a receipt arrives. */
+    const decidePicker = base => ({
+        ...pickerDecision(base), history: refusal?.text, correction: correctionFor(picker.matchesDraft(refusal?.draft))
+    });
     const picker = photoPicker(root, request, (draft, selections, base) => {
         if (!cover) {
             edit('add', { selections }, base, draft);
@@ -354,18 +359,19 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         stage.set({ key: crypto.randomUUID(), ...base, name: draft.items[0][1].name, selections });
         root.querySelector('[data-photo-picker]').close();
         render('');
-    }, add, () => stale || recovery.awaitingGallery ? refresh() : recovery.check(), pickerDecision, markReplaced);
+    }, add, () => stale || recovery.awaitingGallery ? refresh() : recovery.check(), decidePicker, markReplaced);
     const settings = config ? photoSettings(root, request, refresh, config) : null;
     const recovery = photoRecovery(request, storageKey, (text) => {
         if (text !== undefined) picker.status(text);
         render(text);
     }, (result, attempt, historical) => {
+        const sameLifetime = JSON.parse(attempt.body).instance === instance;
+        refusal = result.state === 'refused' ? { text: refusedChangeText(result.reason, attempt.draft),
+            reason: result.reason, draft: sameLifetime ? attempt.draft : null } : null;
         const text = result.state === 'unknown' ? 'The previous save result is no longer retained. Its outcome is unknown.' :
-            result.state === 'applied' ? 'Photo change saved.' :
-                `Photo change not saved. ${refusals[result.reason] ?? 'Check the current gallery and try again.'}`;
-        // A receipt in a still-open picker describes the previous submission, not the tray now on screen.
+            result.state === 'applied' ? 'Photo change saved.' : '';
         picker.status(result.state === 'applied' ? 'The earlier photo change was saved.' : text);
-        if (JSON.parse(attempt.body).instance === instance) {
+        if (sameLifetime) {
             if (!cover && result.state !== 'unknown') picker.outcome(result, attempt);
             coverState?.outcome(result, attempt, historical);
             if (stage?.value && result.state === 'applied' && stage.value.key === attempt.draft?.key) stage.set(null);

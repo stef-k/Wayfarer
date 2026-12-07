@@ -17,6 +17,7 @@ test('styled Trip photos picker preserves order and recovers a lost reply indepe
     let saved = false;
     let failFreshRead = false;
     let retainedOperation = '';
+    let prepares = 0;
     let writes = 0;
     let lookedUp = false;
     const commit = Promise.withResolvers<void>();
@@ -43,7 +44,10 @@ test('styled Trip photos picker preserves order and recovers a lost reply indepe
         headers: { 'X-Wayfarer-Photo-Selection': new URL(route.request().url()).searchParams.get('handle') ?? '' }
     }));
     await context.route(`${prefix}/owner-image/*`, route => route.fulfill({ contentType: 'image/jpeg', body: image }));
-    await context.route(`${prefix}/prepare`, route => route.fulfill({ json: { proof: 'retained-attempt' } }));
+    await context.route(`${prefix}/prepare`, route => {
+        ++prepares;
+        return route.fulfill({ json: { proof: 'retained-attempt' } });
+    });
     await context.route(`${prefix}/save`, async route => {
         ++writes;
         const body = route.request().postDataJSON();
@@ -119,12 +123,34 @@ test('styled Trip photos picker preserves order and recovers a lost reply indepe
     await expect(gallery.getByRole('status').first()).toContainText('Current gallery unavailable.');
     expect(lookedUp).toBe(true);
     failFreshRead = false;
-    await gallery.getByRole('button', { name: 'Check save and refresh gallery' }).click();
-    await expect(gallery.locator('[data-photo-gallery] > li').first()).toContainText('Saved choice — Owner only');
-    await expect(gallery.locator('[data-photo-gallery] > li').last()).toContainText('Visitor visibility at last check — Visible');
-    await expect(gallery.locator('[data-photo-gallery] > li').first().locator('img')).toHaveAttribute('src', /owner-image\/third$/);
-    expect(writes).toBe(1);
-    await page.screenshot({ path: info.outputPath('trip-photo-owner.png') });
+    // The receipt has settled. Refresh only reads the newer owner order.
+    const refresh = gallery.getByRole('button', { name: 'Refresh gallery', exact: true });
+    const recoveryText = await gallery.getByRole('status').first().textContent();
+    const [read] = await Promise.all([
+        page.waitForResponse(response => response.url().endsWith(`/trip-photos/${trip}/owner`) && response.status() === 200),
+        refresh.click()
+    ]);
+    const rows = gallery.locator('[data-photo-gallery] > li');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText('Saved choice — Owner only');
+    await expect(rows.last()).toContainText('Visitor visibility at last check — Visible');
+    await expect(rows.first().locator('img')).toHaveAttribute('src', /owner-image\/third$/);
+    await expect(rows.last().locator('img')).toHaveAttribute('src', /owner-image\/second$/);
+    expect(await read.json()).toMatchObject({ revision: 'current-after-reorder' });
+    expect({ prepares, writes }).toEqual({ prepares: 1, writes: 1 });
+    const screenshot = await page.screenshot({ path: info.outputPath('trip-photo-owner.png') });
+    const evidence = process.env.WAYFARER_PHOTO_EVIDENCE_DIR;
+    if (evidence) {
+        await writeFile(join(evidence, 'styled-trip-refresh.png'), screenshot);
+        await writeFile(join(evidence, 'styled-trip-refresh.json'), JSON.stringify({
+            revision: process.env.WAYFARER_PHOTO_EVIDENCE_REVISION,
+            route: new URL(page.url()).pathname, locale: await page.locator('html').getAttribute('lang'),
+            picker: geometry, recoveryText,
+            read: { method: read.request().method(), status: read.status(), revision: 'current-after-reorder' },
+            order: await rows.locator('img').evaluateAll(images => images.map(image => image.getAttribute('src')?.split('/').at(-1))),
+            prepares, writes
+        }, null, 2) + '\n');
+    }
 
     // Empty live visitor projection leaves the real public Trip readable, with no gallery node.
     await context.clearCookies();

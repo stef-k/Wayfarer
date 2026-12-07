@@ -169,14 +169,14 @@ test('a recreated Trip can check the original Trip gallery slot without retrying
     const history = [];
     const recovery = photoRecovery(async (endpoint, options) => {
         calls.push({ endpoint, ...options });
-        return Response.json({ operation: old.operation, state: 'applied' });
+        return Response.json({ operation: old.operation, state: 'refused', reason: 'selection-changed' });
     }, key, () => {}, () => assert.fail('The historical result must not settle the replacement'), {
         instance: replacement, tripGallery: true, reportHistory: text => history.push(text)
     });
     await recovery.check();
     await recovery.retry(replacement);
     assert.deepEqual(calls, [{ endpoint: 'receipt', proof: old.proof }]);
-    assert.match(history[0], /earlier target.*saved/);
+    assert.deepEqual(history, ['An earlier target’s photo change was not saved. A selected preview changed.']);
     assert.equal(stored.size, 0);
     assert.equal(recovery.held, false);
 });

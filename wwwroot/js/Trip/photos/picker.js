@@ -31,7 +31,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
         read('review').hidden = !state.review;
         read('check').hidden = !state.check;
         if (state.check) read('check').textContent = state.check;
-        read('save-status').textContent = [message, state.notice].filter(Boolean).join(' ');
+        read('save-status').textContent = [message, state.history, state.correction, state.notice].filter(Boolean).join(' ');
     };
 
     /** Dropping a selection from the ordered list also updates its current-page switch. */
@@ -183,6 +183,9 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
         void browse({ page: 1, albums: false, name: 'All photos' }, false);
     };
 
+    /** A version match is meaningful only in the same still-open dialog. */
+    const matchesDraft = draft => Boolean(dialog.open && draft && draft.session === session && draft.version === selectionVersion);
+
     /** Only a matching applied result can close its unchanged picker. Reads decide whether a draft needs review. */
     const outcome = (result, attempt) => {
         const draft = attempt.draft;
@@ -192,8 +195,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
                 carriedDraft = { ...draft, base: draft.base ?? JSON.parse(attempt.body) };
             return;
         }
-        if (draft.session !== session) return;
-        if (result.state === 'applied' && draft.version === selectionVersion) dialog.close();
+        if (result.state === 'applied' && matchesDraft(draft)) dialog.close();
     };
 
     large.addEventListener('close', () => previewOpener?.focus());
@@ -226,5 +228,5 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
 
     /** Reports save or recovery status without discarding the selection. */
     const status = (text) => { message = text; };
-    return { open, outcome, status, render: renderSaveControls, configureNearby: nearby.configure };
+    return { open, outcome, status, matchesDraft, render: renderSaveControls, configureNearby: nearby.configure };
 };

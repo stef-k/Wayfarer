@@ -1,3 +1,5 @@
+import { refusalReason } from './refusal.js';
+
 const unconfirmed = 'Save unconfirmed. Check the original save before making another saved change.';
 
 /** Identifies an older attempt from its exact request, never from the newly read gallery. */
@@ -67,7 +69,8 @@ const terminalOutcome = async (response, operation) => {
 const previousStatus = outcome => {
     if (!outcome) return 'An earlier target’s photo save is still unconfirmed.';
     if (outcome.state === 'applied') return 'An earlier target’s photo change was saved.';
-    if (outcome.state === 'refused') return 'An earlier target’s photo change was not saved.';
+    if (outcome.state === 'refused')
+        return ['An earlier target’s photo change was not saved.', refusalReason(outcome.reason)].filter(Boolean).join(' ');
     return 'An earlier target’s photo save is no longer retained. Its outcome is unknown.';
 };
 
