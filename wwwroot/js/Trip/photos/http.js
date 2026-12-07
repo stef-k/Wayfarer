@@ -12,7 +12,7 @@ export const photoHttp = (root) => {
         if (proof) headers['X-Wayfarer-Trip-Attempt'] = proof;
         const url = route.startsWith('settings/') ? `/trip-photos/${route}` : `${base}/${route}`;
         const response = await fetch(url, { method, headers, body, signal, cache: 'no-store', redirect: 'error' });
-        if (!response.ok) throw new Error('Trip photo request unavailable');
+        if (!response.ok) throw Object.assign(new Error('Trip photo request unavailable'), { status: response.status });
         return response;
     };
 };

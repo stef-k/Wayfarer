@@ -1,7 +1,12 @@
 /** A cover comparison carries the lifetime, gallery revision and authored source version together. */
-const comparison = (state) => ({
+export const coverComparison = (state) => ({
     instance: state.instance, revision: state.revision, coverVersion: state.coverVersion, coverBase: state.coverUrl ?? null
 });
+
+/** A gallery revision alone cannot detect an independent change to the authored cover. */
+export const sameCoverComparison = (base, current) => Boolean(base && current &&
+    base.instance === current.instance && base.revision === current.revision &&
+    base.coverVersion === current.coverVersion && (base.coverBase ?? null) === (current.coverUrl ?? null));
 
 /** Keeps each staged selection on its original target, including drafts saved before lifetime-keyed storage. */
 export const storedCoverDraft = (storageKey, instance) => {
@@ -29,7 +34,7 @@ export const storedCoverDraft = (storageKey, instance) => {
 };
 
 /** Keeps the current saved source separate from the comparison used by a local cover draft. */
-export const coverDraftState = (root, field) => {
+export const coverDraftState = (root, field, onReview) => {
     const current = root.querySelector('[data-cover-current]');
     const review = root.querySelector('[data-cover-review]');
     let saved;
@@ -37,15 +42,14 @@ export const coverDraftState = (root, field) => {
     let acknowledgement;
 
     /** A reachable review action does not write or change the form input. */
-    const render = (held) => {
-        review.hidden = !saved || (base?.instance === saved.instance && base?.revision === saved.revision &&
-            base?.coverVersion === saved.coverVersion && base?.coverBase === (saved.coverUrl ?? null));
+    const render = (held, stagedNeedsReview) => {
+        review.hidden = !saved || (sameCoverComparison(base, saved) && !stagedNeedsReview);
         review.disabled = held;
     };
     review.addEventListener('click', () => {
-        if (!saved) return;
-        base = comparison(saved);
-        render(false);
+        if (review.hidden || review.disabled) return;
+        base = coverComparison(saved);
+        onReview(base);
     });
 
     /** A read can initialize a clean field, but never silently rebase a draft or an attempt. */
@@ -55,11 +59,11 @@ export const coverDraftState = (root, field) => {
             saved.coverUrl ? `Saved cover — Image URL: ${saved.coverUrl}` : 'Saved cover — No cover';
         current.hidden = false;
         if (acknowledgement?.revision === saved.revision && field?.read() === acknowledgement.input) {
-            base = comparison(saved);
+            base = coverComparison(saved);
             field?.write(saved.coverUrl ?? '');
         }
         acknowledgement = null;
-        if (!base && field?.read() === (saved.coverUrl ?? '')) base = comparison(saved);
+        if (!base && field?.read() === (saved.coverUrl ?? '')) base = coverComparison(saved);
     };
 
     /** A receipt has no current-state authority. Retain the submitted comparison when the input is newer. */

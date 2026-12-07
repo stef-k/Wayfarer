@@ -215,6 +215,18 @@ public sealed partial class TripPhotoPostgresTests
         Assert.NotEqual(original.Instance, replacement.Instance);
         Assert.Empty(replacement.Photos);
 
+        // Even a new preview handle for this same UUID may only populate the replacement editor.
+        var pickerUrl = $"/trip-photos/{scenario.Trip.Id:D}/{scope.Route}picker";
+        var page = await scenario.OwnerClient.GetFromJsonAsync<PickerPage>(pickerUrl + "?page=1");
+        var handle = Uri.EscapeDataString(Assert.IsType<PickerPage>(page).Items[0].Handle);
+        var imageUrl = $"{pickerUrl}-image?handle={handle}&instance=";
+        using var oldPreview = await scenario.OwnerClient.GetAsync(imageUrl + original.Instance);
+        Assert.Equal(HttpStatusCode.Conflict, oldPreview.StatusCode);
+        Assert.False(oldPreview.Headers.Contains("X-Wayfarer-Photo-Selection"));
+        using var newPreview = await scenario.OwnerClient.GetAsync(imageUrl + replacement.Instance);
+        Assert.Equal(HttpStatusCode.OK, newPreview.StatusCode);
+        Assert.True(newPreview.Headers.Contains("X-Wayfarer-Photo-Selection"));
+
         var noLoss = await importer.ReviewNativeForBearerAsync(StreamOf(file), owner, _ => Task.FromResult(true), CancellationToken.None);
         await importer.ImportNativeForBearerAsync(StreamOf(file), owner, TripImportMode.Upsert, new(noLoss.Token, []),
             _ => Task.FromResult(true), CancellationToken.None);

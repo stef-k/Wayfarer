@@ -99,3 +99,84 @@ test('planning recovery discovers an earlier lifetime slot but Retry sends only 
     assert.deepEqual(calls.slice(1), [{ endpoint: 'prepare', method: 'POST', body: save.body }, save, save]);
     assert.equal(stored.get(original[0]), original[1], 'A’s exact entry survives B’s save and retry');
 });
+
+test('a late permit cannot dispatch after a newer comparison was observed', async () => {
+    const stored = useSessionStorage();
+    const permit = Promise.withResolvers();
+    const calls = [];
+    let mayDispatch = true;
+    let refreshes = 0;
+    const recovery = photoRecovery(async endpoint => {
+        calls.push(endpoint);
+        assert.equal(endpoint, 'prepare');
+        return permit.promise;
+    }, 'changed-while-preparing', () => {}, () => assert.fail('No dispatched save to settle'), {
+        canDispatch: () => mayDispatch, refreshGallery: () => { refreshes++; }
+    });
+    const pending = recovery.send({ operation: 'cove', revision: 'original' });
+    // The owner reads a newer comparison while the prepare response is still held.
+    mayDispatch = false;
+    permit.resolve(Response.json({ proof: 'old-comparison-proof' }));
+    await pending;
+    assert.deepEqual(calls, ['prepare']);
+    assert.equal(stored.size, 0);
+    assert.equal(recovery.awaitingGallery, true);
+    assert.equal(refreshes, 1);
+});
+
+test('a response returning to a detached editor leaves the attempt for the current editor to check', async () => {
+    const stored = useSessionStorage();
+    const saved = Promise.withResolvers();
+    const dispatched = Promise.withResolvers();
+    const result = { operation: 'cove', state: 'applied', savedRevision: 'at-commit' };
+    const calls = [];
+    let mounted = true;
+    const request = async endpoint => {
+        calls.push(endpoint);
+        if (endpoint === 'prepare') return Response.json({ proof: 'exact-proof' });
+        if (endpoint === 'receipt') return Response.json(result);
+        dispatched.resolve();
+        return saved.promise;
+    };
+    const key = 'photo-remount';
+    const old = photoRecovery(request, key, () => {}, () => assert.fail('Detached editor cannot settle'), {
+        ownsView: () => mounted
+    });
+    const pending = old.send({ operation: result.operation, revision: 'before' });
+    await dispatched.promise;
+    mounted = false;
+    saved.resolve(Response.json(result));
+    await pending;
+
+    const outcomes = [];
+    const reopened = photoRecovery(request, key, () => {}, outcome => outcomes.push(outcome));
+    assert.equal(reopened.pending, true);
+    await reopened.check();
+    assert.deepEqual(outcomes, [result]);
+    assert.deepEqual(calls, ['prepare', 'save', 'receipt']);
+    assert.equal(stored.size, 0);
+    assert.equal(reopened.awaitingGallery, true);
+});
+
+test('a recreated Trip can check the original Trip gallery slot without retrying its save', async () => {
+    const stored = useSessionStorage();
+    const key = 'wayfarer.trip-photos.1/owner/same-trip-id';
+    const original = '10101010-1010-1010-1010-101010101010';
+    const replacement = '20202020-2020-2020-2020-202020202020';
+    const old = { operation: 'old', body: JSON.stringify({ instance: original }), proof: 'old-proof' };
+    stored.set(`${key}/${original}`, JSON.stringify(old));
+    const calls = [];
+    const history = [];
+    const recovery = photoRecovery(async (endpoint, options) => {
+        calls.push({ endpoint, ...options });
+        return Response.json({ operation: old.operation, state: 'applied' });
+    }, key, () => {}, () => assert.fail('The historical result must not settle the replacement'), {
+        instance: replacement, tripGallery: true, reportHistory: text => history.push(text)
+    });
+    await recovery.check();
+    await recovery.retry(replacement);
+    assert.deepEqual(calls, [{ endpoint: 'receipt', proof: old.proof }]);
+    assert.match(history[0], /earlier target.*saved/);
+    assert.equal(stored.size, 0);
+    assert.equal(recovery.held, false);
+});

@@ -35,12 +35,14 @@ public sealed class TripPhotoOwnerController(TripPhotoProjection photos, TripPho
     public async Task<IActionResult> Picker(Guid trip, int page, bool albums, string? album, CancellationToken ct, [FromRoute] string? kind = null, [FromRoute] Guid? target = null) =>
         await picker.BrowseAsync(trip, Owner, page, albums, album, ct, Scope(kind, target)) is { } result ? Ok(result) : NotFound();
 
-    /// <summary>The selected preview token travels with its exact normalized image bytes.</summary>
+    /// <summary>The selected preview token travels with its exact bytes and cannot populate a retired editor.</summary>
     [HttpGet("planning/{kind}/{target:guid}/picker-image")]
     [HttpGet("picker-image")]
-    public async Task<IActionResult> Preview(Guid trip, string handle, CancellationToken ct, [FromRoute] string? kind = null, [FromRoute] Guid? target = null)
+    public async Task<IActionResult> Preview(Guid trip, string handle, CancellationToken ct, [FromRoute] string? kind = null,
+        [FromRoute] Guid? target = null, [FromQuery] Guid? instance = null)
     {
         if (await picker.PreviewAsync(trip, Owner, handle, ct, Scope(kind, target)) is not { } result) return NotFound();
+        if (instance.HasValue && result.Instance != instance) return Conflict();
         Response.Headers["X-Wayfarer-Photo-Selection"] = result.Selection;
         return File(result.Bytes, "image/jpeg");
     }
