@@ -10,7 +10,10 @@ test('styled Trip picker corrects a refused second photo and saves the ordered p
     const image = await readFile('tests/Wayfarer.Tests/Fixtures/Imaging/quality.jpeg');
     const freshImage = await readFile('tests/Wayfarer.Tests/Fixtures/Imaging/resize.jpeg');
     const writes: { action: string; body: string | null; proof?: string }[] = [];
+    const receiptStarted = Promise.withResolvers<void>();
+    const releaseReceipt = Promise.withResolvers<void>();
     let instance = '';
+    let refusedOperation = '';
     let changed = false;
     let photos: object[] = [];
 
@@ -34,6 +37,14 @@ test('styled Trip picker corrects a refused second photo and saves the ordered p
         writes.push({ action: 'prepare', body: route.request().postData() });
         return route.fulfill({ json: { proof: `permit-${route.request().postDataJSON().operation}` } });
     });
+    await context.route(`${prefix}/receipt`, async route => {
+        expect(route.request().method()).toBe('GET');
+        expect(route.request().headers()['x-wayfarer-trip-attempt']).toBe(`permit-${refusedOperation}`);
+        receiptStarted.resolve();
+        await releaseReceipt.promise;
+        return route.fulfill({ json: { operation: refusedOperation, state: 'refused', reason: 'selection-changed',
+            selectionFailures: [{ index: 1, reason: 'selection-changed' }] } });
+    });
     await context.route(`${prefix}/save`, route => {
         const request = route.request();
         const edit = request.postDataJSON();
@@ -44,8 +55,8 @@ test('styled Trip picker corrects a refused second photo and saves the ordered p
         writes.push({ action: 'save', body: request.postData(), proof });
         if (writes.length === 2) {
             expect(edit.selections).toEqual(['Pines', 'Cove']);
-            return route.fulfill({ json: { operation: edit.operation, state: 'refused', reason: 'selection-changed',
-                selectionFailures: [{ index: 1, reason: 'selection-changed' }] } });
+            refusedOperation = edit.operation;
+            return route.abort('timedout');
         }
         expect(edit.selections).toEqual(['Pines', 'Cove-fresh']);
         photos = edit.selections.map((id: string) => ({ id, shared: false, availability: 'available',
@@ -60,7 +71,8 @@ test('styled Trip picker corrects a refused second photo and saves the ordered p
     await page.goto(`/User/Trip/View/${trip}`);
     const gallery = page.locator('#trip-photos');
     const rows = gallery.locator('[data-photo-gallery] > li');
-    await gallery.getByRole('button', { name: 'Add photos' }).click();
+    const add = gallery.getByRole('button', { name: 'Add photos' });
+    await add.click();
     const picker = page.getByRole('dialog', { name: 'Add photos' });
     const pines = picker.getByRole('checkbox', { name: 'Pines' });
     const cove = picker.getByRole('checkbox', { name: 'Cove' });
@@ -72,6 +84,16 @@ test('styled Trip picker corrects a refused second photo and saves the ordered p
     expect(writes).toHaveLength(0);
     changed = true;
     await save.click();
+    await expect(notice).toContainText('Save unconfirmed');
+    let beforeReceipt: (string | null)[] = [];
+    try {
+        await page.reload();
+        await receiptStarted.promise;
+        await add.click();
+        await expect(tray).toHaveText(['Pines Remove', 'Cove Remove']);
+        await expect(save).toBeDisabled();
+        beforeReceipt = await tray.allTextContents();
+    } finally { releaseReceipt.resolve(); }
     await expect(tray).toHaveText(['Pines Remove', 'Cove Remove Preview changed.']);
     await expect(notice).toContainText('Remove the marked selections, then browse again for fresh previews.');
     await expect(save).toBeDisabled();
@@ -109,7 +131,8 @@ test('styled Trip picker corrects a refused second photo and saves the ordered p
         await page.screenshot({ path: join(evidence, 'styled-trip-corrected.png') });
         await writeFile(join(evidence, 'styled-trip-correction.json'), JSON.stringify({
             revision: process.env.WAYFARER_PHOTO_EVIDENCE_REVISION, route: new URL(page.url()).pathname,
-            viewport: page.viewportSize(), locale: await page.locator('html').getAttribute('lang'), geometry, refused, writes,
+            viewport: page.viewportSize(), locale: await page.locator('html').getAttribute('lang'), geometry,
+            beforeReceipt, refused, writes,
             reloaded: await rows.allTextContents()
         }, null, 2) + '\n');
     }

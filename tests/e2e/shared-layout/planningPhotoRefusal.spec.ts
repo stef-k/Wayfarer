@@ -47,7 +47,9 @@ test('multi-add refusal follows the exact preview through reorder, review and re
     // This tray's position zero is index one in the original protected request.
     await pines.uncheck();
     await pines.check();
-    await picker.getByRole('button', { name: 'Check original save' }).click();
+    await page.reload();
+    await expect(page.locator('[data-photo-status]')).toContainText('The earlier photo change was not saved.');
+    await add.click();
     const review = picker.getByRole('button', { name: 'Review current gallery' });
     await expect(review).toBeVisible();
     /** Captures the token-matched row and deliberate-save gate for each restoration. */
@@ -83,10 +85,11 @@ const galleryCorrection = 'Remove the marked selections';
 const coverCorrection = 'Choose the staged Immich cover photo again';
 
 /** Loses Cove's reply and serves its refusal only after the owner has a draft to check. */
-async function mountRefusal(page: Page, kind: string, legacy = false) {
+async function mountRefusal(page: Page, kind: string, { legacy = false, keepPines = false } = {}) {
     const cover = kind.endsWith('-cover');
     let cove = '';
     let refusalReady = false;
+    let replacedPreview = false;
     let current = { ...owner, profileRevision: 'same-source' };
     const requests: { method: string; path: string; endpoint: string; status: number; body: string | null; proof?: string }[] = [];
     await mountPhotos(page, kind, async (route, url) => {
@@ -98,13 +101,16 @@ async function mountRefusal(page: Page, kind: string, legacy = false) {
             status, body, proof: request.headers()['x-wayfarer-trip-attempt'] });
         if (endpoint === 'owner') { record(200); return route.fulfill({ json: current }); }
         if (endpoint === 'picker') return route.fulfill({ json: { items: ['Cove', 'Pines'].map(tile), more: false } });
-        if (endpoint === 'picker-image') return route.fulfill({ body: 'preview',
-            headers: { 'X-Wayfarer-Photo-Selection': url.searchParams.get('handle')! } });
+        if (endpoint === 'picker-image') {
+            const name = url.searchParams.get('handle')!;
+            return route.fulfill({ body: 'preview',
+                headers: { 'X-Wayfarer-Photo-Selection': name === 'Cove' && replacedPreview ? 'Cove-fresh' : name } });
+        }
         if (endpoint === 'receipt') {
             if (!refusalReady) { record(204); return route.fulfill({ status: 204 }); }
             record(200);
             return route.fulfill({ json: { operation: cove, state: 'refused', reason: 'selection-changed',
-                ...(legacy ? {} : { selectionFailures: [{ index: 0, reason: 'selection-changed' }] }) } });
+                ...(legacy ? {} : { selectionFailures: [{ index: keepPines ? 1 : 0, reason: 'selection-changed' }] }) } });
         }
         if (endpoint === 'prepare') {
             record(200);
@@ -112,7 +118,7 @@ async function mountRefusal(page: Page, kind: string, legacy = false) {
         }
         expect(endpoint).toBe('save');
         const edit = request.postDataJSON();
-        if (edit.selections[0] === 'Cove') {
+        if (!cove) {
             cove = edit.operation;
             record(0);
             return route.abort('timedout');
@@ -134,6 +140,7 @@ async function mountRefusal(page: Page, kind: string, legacy = false) {
     const pines = picker.getByRole('checkbox', { name: 'Pines' });
 
     await open.click();
+    if (keepPines) await pines.check();
     await coveChoice.check();
     if (legacy) await pines.check();
     await confirm.click();
@@ -141,6 +148,7 @@ async function mountRefusal(page: Page, kind: string, legacy = false) {
     await expect(cover ? galleryStatus : notice).toContainText('Save unconfirmed');
     return { picker, notice, galleryStatus, open, confirm, saveCover, cancel, check, coveChoice, pines, requests,
         writes: () => requests.filter(request => request.method === 'POST'),
+        replacePreview: () => { replacedPreview = true; },
         settle: (revision = owner.revision) => { refusalReady = true; current = { ...current, revision }; } };
 }
 
@@ -152,10 +160,11 @@ async function retain(name: string, evidence: object) {
     }, null, 2) + '\n');
 }
 
-for (const draft of ['reload before refusal', 'edited before refusal', 'reopened', 'legacy receipt']) {
+for (const draft of ['replaced before reload', 'reopened', 'legacy receipt', 'cleared', 'cancelled']) {
     test(`photo refusal guidance follows the current Place draft (${draft})`, async ({ page }) => {
         const legacy = draft === 'legacy receipt';
-        const photo = await mountRefusal(page, 'place', legacy);
+        const keepPines = draft === 'replaced before reload';
+        const photo = await mountRefusal(page, 'place', { legacy, keepPines });
         const { picker, notice, galleryStatus, open, confirm, cancel, check, coveChoice, pines, requests, writes } = photo;
         if (draft === 'reopened') {
             await cancel.click();
@@ -169,44 +178,56 @@ for (const draft of ['reload before refusal', 'edited before refusal', 'reopened
             await expect(confirm).toBeDisabled();
             expect(requests.some(request => request.endpoint === 'receipt' && request.status === 204)).toBe(true);
             expect(writes()).toHaveLength(2);
-        } else if (draft === 'edited before refusal') {
+        } else if (keepPines) {
             await coveChoice.uncheck();
-            await pines.check();
+            photo.replacePreview();
+            await picker.getByRole('button', { name: 'All photos' }).click();
+            await coveChoice.check();
+        } else if (draft === 'cleared') {
+            await coveChoice.uncheck();
+        } else if (draft === 'cancelled') {
+            await cancel.click();
+        } else if (legacy) {
+            // Reopen a retained attempt written before there was separate picker intent storage.
+            await page.evaluate(() => sessionStorage.removeItem(
+                'wayfarer.trip-photos.1/owner/trip/place/target/picker-draft/lifetime'));
         }
 
         const revision = draft === 'reopened' ? 'tab-b-current' : owner.revision;
         photo.settle(revision);
-        if (draft === 'reload before refusal') {
+        if (draft !== 'reopened') {
             await page.reload();
-            await expect(galleryStatus).toContainText(history);
+            await expect(galleryStatus).toContainText('The earlier photo change was not saved.');
             await open.click();
         } else {
             await check.click();
         }
-        const historical = legacy ? 'The earlier photo change was not saved. A selected preview changed.' : history;
+        const historical = legacy || keepPines ? 'The earlier photo change was not saved. A selected preview changed.' : history;
         await expect(notice).toContainText(historical);
-        let unchanged;
-        if (draft === 'reload before refusal') {
-            await expect(coveChoice).toBeChecked();
-            await expect(notice).toContainText(galleryCorrection);
+        const tray = picker.locator('[data-picker-selected] li');
+        if (draft === 'cleared' || draft === 'cancelled') {
+            await expect(tray).toHaveCount(0);
+            await expect(coveChoice).not.toBeChecked();
+            await expect(notice).not.toContainText(galleryCorrection);
             await expect(confirm).toBeDisabled();
-            unchanged = await notice.textContent();
-            await coveChoice.uncheck();
-            await pines.check();
+            expect(writes()).toHaveLength(2);
+            await retain(`place-${draft}`, { tray: await tray.allTextContents(), notice: await notice.textContent(), requests });
+            return;
         } else if (legacy) {
-            await expect(picker.locator('[data-picker-selected] li')).toHaveText(['Cove Remove', 'Pines Remove']);
+            await expect(tray).toHaveText(['Cove Remove', 'Pines Remove']);
             await expect(notice).not.toContainText(galleryCorrection);
             await expect(confirm).toBeEnabled();
             await coveChoice.uncheck();
         }
 
-        await expect(picker.locator('[data-picker-selected] li')).toHaveText('Pines Remove');
+        const nextSelections = keepPines ? ['Pines', 'Cove-fresh'] : ['Pines'];
+        await expect(tray).toHaveText(nextSelections.map(token => `${token.replace('-fresh', '')} Remove`));
         await expect(pines).toBeChecked();
         await expect(notice).toContainText(historical);
         await expect(notice).not.toContainText(galleryCorrection);
         await expect(confirm).toBeEnabled();
         expect(writes()).toHaveLength(2);
-        const ready = { text: await notice.textContent(), selected: await pines.isChecked(), enabled: await confirm.isEnabled() };
+        const ready = { text: await notice.textContent(), tray: await tray.allTextContents(), enabled: await confirm.isEnabled() };
         await confirm.click();
         await expect(galleryStatus).toHaveText('Photo change saved.');
         await expect(picker).toBeHidden();
@@ -214,9 +235,9 @@ for (const draft of ['reload before refusal', 'edited before refusal', 'reopened
         const [, original, prepare, save] = writes();
         expect(save.body).toBe(prepare.body);
         expect(save.proof).toBe('Pines-permit');
-        expect(JSON.parse(save.body!)).toMatchObject({ instance: owner.instance, revision, kind: 'add', selections: ['Pines'] });
+        expect(JSON.parse(save.body!)).toMatchObject({ instance: owner.instance, revision, kind: 'add', selections: nextSelections });
         expect(JSON.parse(save.body!).operation).not.toBe(JSON.parse(original.body!).operation);
-        await retain(`place-${draft.replaceAll(' ', '-')}`, { unchanged, ready, requests });
+        await retain(`place-${draft.replaceAll(' ', '-')}`, { ready, requests });
     });
 }
 
@@ -225,6 +246,10 @@ test('photo refusal guides the unchanged Region cover stage, not the next picker
     const { picker, notice, galleryStatus, open, confirm, saveCover, check, cancel, pines, requests, writes } = photo;
     await open.click();
     await pines.check();
+    await page.reload();
+    await expect(galleryStatus).toContainText('Save unconfirmed');
+    await open.click();
+    await expect(pines).toBeChecked();
     photo.settle();
     await check.click();
     await expect(notice).toContainText(history);

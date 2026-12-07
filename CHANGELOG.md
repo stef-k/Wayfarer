@@ -11,8 +11,9 @@
   existing selection changed, require explicit review before adding photos
   or committing a staged cover. Choosing an Immich cover still does not save
   it. If an add is refused, keep the selected order and mark the exact previews
-  that need replacing, even when the tray is restored. Fresh selections are not
-  blocked by the earlier refusal (#493).
+  that need replacing, even when the tray is restored. Reload keeps newer
+  selections, including a cleared tray, and an earlier refusal cannot undo
+  those edits or bring back a cancelled selection (#493).
 
 - Keep Trip sharing and planning photo edits tied to the Trip or item the
   owner opened. If it was replaced while still on screen, keep drafts and

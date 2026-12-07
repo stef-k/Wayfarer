@@ -203,6 +203,7 @@ export const photoRecovery = (request, key, report, onOutcome,
         get held() { return busy || awaitingGallery || Boolean(attempts.current()); },
         get busy() { return busy; },
         get pending() { return Boolean(attempts.current()); },
+        get retained() { return attempts.current()?.attempt; },
         get hasPrevious() { return attempts.previous().length > 0; },
         get awaitingGallery() { return awaitingGallery; } };
 };

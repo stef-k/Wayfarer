@@ -3,7 +3,7 @@ import { button, element } from './http.js';
 import { selectionProblem } from './refusal.js';
 
 /** The ordered selection belongs to the entire dialog, not the current provider page. */
-export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onReplaced, refusal) => {
+export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onReplaced, drafts) => {
     const dialog = root.querySelector('[data-photo-picker]');
     const large = root.querySelector('[data-photo-picker-preview]');
     for (const modal of [dialog, large]) {
@@ -20,7 +20,6 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
     let context;
     let selectionVersion = 0;
     let session;
-    let carriedDraft = refusal.value?.draft;
     let base;
     let message = '';
     let renderedFailures;
@@ -34,9 +33,9 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
     /** Keep the affected rows in sync even when a refusal arrives after the owner edits the tray. */
     const render = (selectionChanged = false) => {
         const state = decide(base);
-        if (!base && state.writable) {
+        if (dialog.open && !base && state.writable) {
             base = state.writable;
-            if (dialog.open && refusal.value?.draft) refusal.keepDraft(snapshot());
+            if (drafts.value?.session === session) drafts.set(snapshot());
         }
         const needsCorrection = blocked(state.failures);
         read('save').disabled = !selected.size || !state.writable || needsCorrection;
@@ -87,7 +86,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
             selected.delete(key);
         }
         selectionVersion += 1;
-        if (refusal.value?.draft) refusal.keepDraft(snapshot());
+        drafts.set(snapshot());
         render(true);
         if (isCover) dialog.querySelectorAll('input[data-key]').forEach(choice => { choice.checked = selected.has(choice.dataset.key); });
     };
@@ -185,45 +184,35 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
         }
     }, () => void browse({ page: 1, albums: false, name: 'All photos' }, false));
 
-    /** Only a draft carried from review or recovered from a receipt keeps its comparison across opens. */
+    /** Opening restores the editable tray without creating a newer intent or rebasing an existing comparison. */
     const open = () => {
-        // The recovered draft can come from a different page load, so a local counter is not enough.
-        session = crypto.randomUUID();
-        selectionVersion = 0;
+        const draft = drafts.value;
+        session = draft?.session ?? crypto.randomUUID();
+        selectionVersion = draft?.version ?? 0;
         selected.clear();
-        base = carriedDraft?.base ?? null;
-        if (carriedDraft) {
-            for (const [key, item] of carriedDraft.items) selected.set(key, item);
-            carriedDraft = null;
-        }
+        base = draft?.base ?? null;
+        for (const [key, item] of draft?.items ?? []) selected.set(key, item);
         if (decide(null).writable) message = '';
-        render(true);
         if (isCover) {
             read('save').textContent = 'Use selected photo';
             read('review').textContent = 'Review current cover';
         }
         dialog.showModal();
+        render(true);
         void browse({ page: 1, albums: false, name: 'All photos' }, false);
     };
 
-    /** A version match is meaningful only in the same still-open dialog. */
-    const matchesDraft = draft => Boolean(dialog.open && draft && draft.session === session && draft.version === selectionVersion);
+    /** Cancel (or finish) this tray synchronously so a receipt cannot revive it before the close event. */
+    const discard = () => {
+        drafts.set(null);
+        dialog.close();
+    };
 
-    /** Retain a refused tray for correction, but never replace a newer open selection with the submitted tray. */
-    const outcome = (result, attempt) => {
-        const draft = attempt.draft;
-        if (!draft) return;
-        if (result.state === 'refused') {
-            if (dialog.open) refusal.keepDraft(snapshot());
-            else if (!session) {
-                carriedDraft = { ...draft, base: draft.base ?? JSON.parse(attempt.body) };
-                refusal.keepDraft(carriedDraft);
-            }
-        }
-        if (result.state === 'applied') {
-            carriedDraft = null;
-            if (matchesDraft(draft)) dialog.close();
-        }
+    /** Only a successful add of the unchanged draft consumes it. A refusal only annotates previews. */
+    const applied = submitted => {
+        const current = drafts.value;
+        if (current && submitted?.session && current.session === submitted.session &&
+            current.version === submitted.version) discard();
     };
 
     large.addEventListener('close', () => previewOpener?.focus());
@@ -232,21 +221,23 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
         clearPage();
         nearby.reset();
         selected.clear();
-        if (!carriedDraft && refusal.value?.draft) refusal.keepDraft(null);
         opener.focus();
     });
     read('all').addEventListener('click', () => browse({ page: 1, albums: false, name: 'All photos' }));
     read('albums').addEventListener('click', () => browse({ page: 1, albums: true, name: 'Albums' }));
     read('back').addEventListener('click', () => browse({ ...context, page: context.page - 1 }));
     read('next').addEventListener('click', () => browse({ ...context, page: context.page + 1 }));
-    read('cancel').addEventListener('click', () => dialog.close());
+    read('cancel').addEventListener('click', discard);
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        discard();
+    });
     read('check').addEventListener('click', () => { if (dialog.open && decide(base).check) onCheck(); });
     read('review').addEventListener('click', () => {
         const { review } = decide(base);
         if (!dialog.open || !review) return;
         // Carry exactly the comparison the owner returned to review, not a later response on reopen.
-        carriedDraft = { ...snapshot(), base: review };
-        if (refusal.value?.draft) refusal.keepDraft(carriedDraft);
+        drafts.set({ ...snapshot(), base: review });
         dialog.close();
     });
     read('save').addEventListener('click', () => {
@@ -254,9 +245,10 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
         if (!dialog.open || !selected.size || !writable || blocked(failures)) return;
         const draft = { ...snapshot(), base: writable };
         onAdd(draft, draft.items.map(([, item]) => item.token), writable);
+        if (isCover) discard();
     });
 
     /** Reports save or recovery status without discarding the selection. */
     const status = (text) => { message = text; };
-    return { open, outcome, status, render, configureNearby: nearby.configure };
+    return { open, applied, status, render, configureNearby: nearby.configure };
 };

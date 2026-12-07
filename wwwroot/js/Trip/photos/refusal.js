@@ -46,7 +46,7 @@ export const selectionProblem = (failures, token) => {
     return match ? problems[match.reason] : '';
 };
 
-/** A settled refusal and its correction tray can survive a reload without retaining write authority. */
+/** A settled refusal can survive reload without owning the editable tray or write authority. */
 export const storedSelectionRefusal = (storageKey, instance) => {
     const key = `${storageKey}/selection-refusal/${instance}`;
     let value;
@@ -61,5 +61,5 @@ export const storedSelectionRefusal = (storageKey, instance) => {
             else sessionStorage.removeItem(key);
         } catch { /* The current editor can still correct the selection. */ }
     };
-    return { get value() { return value; }, set, keepDraft: draft => { if (value) set({ ...value, draft }); } };
+    return { get value() { return value; }, set };
 };

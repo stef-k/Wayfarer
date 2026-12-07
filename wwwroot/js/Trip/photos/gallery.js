@@ -1,5 +1,6 @@
 import { button, element, photoHttp } from './http.js';
 import { photoPicker } from './picker.js';
+import { storedPickerDraft } from './pickerDraft.js';
 import { photoSettings } from './settings.js';
 import { photoRecovery } from './recovery.js';
 import { coverComparison, coverDraftState, sameCoverComparison, storedCoverDraft } from './coverDraft.js';
@@ -347,15 +348,6 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         ...pickerDecision(base), history: editRefusal || refusal.value?.text,
         failures: reopenRequired ? null : refusal.value?.failures
     });
-    const picker = photoPicker(root, request, (draft, selections, base) => {
-        if (!cover) {
-            edit('add', { selections }, base, draft);
-            return;
-        }
-        stage.set({ key: crypto.randomUUID(), ...base, name: draft.items[0][1].name, selections });
-        root.querySelector('[data-photo-picker]').close();
-        render('');
-    }, add, () => stale || recovery.awaitingGallery ? refresh() : recovery.check(), decidePicker, markReplaced, refusal);
     const settings = config ? photoSettings(root, request, refresh, config) : null;
     const recovery = photoRecovery(request, storageKey, (text) => {
         if (text !== undefined) picker.status(text);
@@ -371,7 +363,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
             result.state === 'applied' ? 'Photo change saved.' : '';
         picker.status(result.state === 'applied' ? 'The earlier photo change was saved.' : text);
         if (sameLifetime) {
-            if (!cover && result.state !== 'unknown') picker.outcome(result, attempt);
+            if (!cover && selectionEdit && result.state === 'applied') picker.applied(attempt.draft);
             coverState?.outcome(result, attempt, historical);
             if (stage?.value && result.state === 'applied' && stage.value.key === attempt.draft?.key) stage.set(null);
             if (stage && result.state === 'refused' && attempt.draft?.stage && !stage.value)
@@ -390,6 +382,15 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         // A receipt for an earlier lifetime reports history without touching current controls or drafts.
         reportHistory: text => { history = text; render(); }
     });
+    const drafts = storedPickerDraft(storageKey, instance, refusal.value?.draft, recovery.retained);
+    const picker = photoPicker(root, request, (draft, selections, base) => {
+        if (!cover) {
+            edit('add', { selections }, base, draft);
+            return;
+        }
+        stage.set({ key: crypto.randomUUID(), ...base, name: draft.items[0][1].name, selections });
+        render('');
+    }, add, () => stale || recovery.awaitingGallery ? refresh() : recovery.check(), decidePicker, markReplaced, drafts);
 
     add.addEventListener('click', () => {
         if (!root.isConnected || !canBrowse()) return;
