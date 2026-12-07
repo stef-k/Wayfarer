@@ -127,3 +127,75 @@ test('open photo picker does not retry when the lifetime check finds a replaceme
   expect(calls.map(({ method, endpoint }) => [method, endpoint])).toEqual([['GET', 'owner']]);
   await retain('after-lifetime-mismatch', { selected: 'Pines', requests: calls });
 });
+
+// Replay the retained prepare-only control at the mounted Place owner seam.
+test('open photo picker saves Pines after Cove prepare fails before dispatch', async ({ page }) => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const requests: { endpoint: string; method: string; status: number; body: unknown; proof?: string }[] = [];
+  const photos: { id: string; shared: boolean; availability: string; visitorState: string }[] = [];
+  await mountPhotos(page, 'place', async (route, url) => {
+    const endpoint = url.pathname.split('/').at(-1)!;
+    const request = route.request();
+    const body = request.postDataJSON();
+    const covePrepare = endpoint === 'prepare' && body.selections[0] === 'Cove';
+    requests.push({ endpoint, method: request.method(), status: covePrepare ? 503 : 200,
+      body, proof: request.headers()['x-wayfarer-trip-attempt'] });
+    if (endpoint === 'owner') return route.fulfill({ json: { ...owner, photos,
+      revision: photos.length ? 'after-pines' : owner.revision } });
+    if (endpoint === 'picker') return route.fulfill({ json: { items: ['Cove', 'Pines'].map(tile), more: false } });
+    if (endpoint === 'picker-image') return route.fulfill({ body: 'preview',
+      headers: { 'X-Wayfarer-Photo-Selection': url.searchParams.get('handle')! } });
+    if (covePrepare) {
+      started.resolve();
+      await release.promise;
+      return route.fulfill({ status: 503 });
+    }
+    if (endpoint === 'prepare') return route.fulfill({ json: { proof: 'pines-permit' } });
+    expect(endpoint).toBe('save');
+    expect(body.selections).toEqual(['Pines']);
+    photos.push({ id: 'pines', shared: false, availability: 'available', visitorState: 'owner-only' });
+    return route.fulfill({ json: { operation: body.operation, state: 'applied', savedRevision: 'after-pines' } });
+  });
+
+  const open = page.getByRole('button', { name: 'Add photos' });
+  const picker = page.locator('[data-photo-picker]');
+  const save = picker.getByRole('button', { name: 'Add selected' });
+  const pines = picker.getByRole('checkbox', { name: 'Pines' });
+  const posts = () => requests.filter(({ method }) => method === 'POST');
+  try {
+    await open.click();
+    await picker.getByRole('checkbox', { name: 'Cove' }).check();
+    await save.click();
+    await started.promise;
+    await picker.locator('[data-picker-cancel]').click();
+    await expect(picker.locator('[data-picker-grid]')).toBeEmpty();
+    await open.click();
+    await pines.check();
+    await expect(save).toBeDisabled();
+  } finally { release.resolve(); }
+
+  const notice = picker.locator('[data-picker-save-status]');
+  await expect(notice).toContainText('Could not prepare');
+  await expect(picker).toBeVisible();
+  await expect(pines).toBeChecked();
+  await expect(picker.locator('[data-picker-retry], [data-picker-check], [data-picker-review]').filter({ visible: true })).toHaveCount(0);
+  const afterFailure = { pickerOpen: await picker.isVisible(), pinesChecked: await pines.isChecked(),
+    saveEnabled: await save.isEnabled(), notice: await notice.textContent(), posts: posts() };
+  expect(afterFailure.posts.map(({ endpoint, status }) => [endpoint, status])).toEqual([['prepare', 503]]);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(picker).toBeHidden();
+  await expect(page.locator('[data-photo-status]')).toHaveText('Photo change saved.');
+  const gallery = page.locator('[data-photo-gallery] > li');
+  await expect(gallery).toHaveCount(1);
+  expect(posts().map(({ endpoint }) => endpoint)).toEqual(['prepare', 'prepare', 'save']);
+  const [cove, prepare, saved] = posts();
+  expect(saved).toMatchObject({ proof: 'pines-permit', body: { instance: owner.instance,
+    revision: owner.revision, kind: 'add', selections: ['Pines'] } });
+  expect(saved.body).toEqual(prepare.body);
+  expect(saved.body).not.toEqual(cove.body);
+  await retain('prepare-only-correction', { revision: process.env.WAYFARER_PHOTO_EVIDENCE_REVISION,
+    readRevision: owner.revision, afterFailure, requests, gallery: photos.map(photo => photo.id),
+    renderedRows: await gallery.count() });
+});

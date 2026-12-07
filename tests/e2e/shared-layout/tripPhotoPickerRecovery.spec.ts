@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** Models Cove's committed save, held receipt and independently verified owner revisions. */
@@ -10,6 +11,7 @@ async function controlPhotoRecovery(context: BrowserContext, page: Page, trip: s
     let lookups = 0;
     let coveChecked = false;
     let failFreshRead = true;
+    let pinesSaved = false;
     const writes: string[][] = [];
     const mutations: { endpoint: string; body: { operation: string; revision: string; selections: string[] } }[] = [];
     const receiptStarted = Promise.withResolvers<void>();
@@ -17,6 +19,7 @@ async function controlPhotoRecovery(context: BrowserContext, page: Page, trip: s
     const photos = ['cove', 'shore', 'pines'].map(id => ({
         id, shared: false, availability: 'available', visitorState: 'owner-only'
     }));
+    const currentPhotos = () => photos.slice(0, pinesSaved ? 3 : coveOperation ? 2 : 0);
 
     // Keep the actual owner route, layout and scripts. Record every photo POST, including prepare.
     page.on('request', request => {
@@ -29,10 +32,10 @@ async function controlPhotoRecovery(context: BrowserContext, page: Page, trip: s
         if (coveChecked && failFreshRead) return route.fulfill({ status: 503 });
         return route.fulfill({ json: {
             instance: await route.request().frame().locator('#trip-photos').getAttribute('data-instance'),
-            revision: writes.length === 2 ? 'after-pines' : coveChecked ? 'verified-after-cove' :
+            revision: pinesSaved ? 'after-pines' : coveChecked ? 'verified-after-cove' :
                 coveOperation ? 'seen-while-checking' : 'before-cove',
             profileRevision: 'photo-profile', enabled: true, connected: true, folderRules: { roots: [], rules: [] },
-            photos: photos.slice(0, coveOperation ? writes.length + 1 : 0)
+            photos: currentPhotos()
         } });
     });
     await context.route(`${prefix}/picker?*`, route => route.fulfill({ json: {
@@ -53,7 +56,10 @@ async function controlPhotoRecovery(context: BrowserContext, page: Page, trip: s
             return route.abort('timedout');
         }
         expect(selections).toEqual(['Pines']);
-        expect(revision).toBe('verified-after-cove');
+        if (revision !== 'verified-after-cove' || pinesSaved) {
+            return route.fulfill({ json: { operation, state: 'refused', reason: 'gallery-changed' } });
+        }
+        pinesSaved = true;
         return route.fulfill({ json: { operation, state: 'applied', savedRevision: 'after-pines' } });
     });
     await context.route(`${prefix}/receipt`, async route => {
@@ -66,15 +72,16 @@ async function controlPhotoRecovery(context: BrowserContext, page: Page, trip: s
     return {
         receiptStarted: receiptStarted.promise, releaseReceipt: releaseReceipt.resolve,
         restoreOwnerRead: () => { failFreshRead = false; }, writes, mutations,
-        get lookups() { return lookups; }, get coveOperation() { return coveOperation; }
+        get lookups() { return lookups; }, get coveOperation() { return coveOperation; },
+        gallery: () => currentPhotos().map(photo => photo.id)
     };
 }
 
-test('styled Trip photos report a recovered save without closing a newer picker', async ({ context, page }, info) => {
+/** Use the managed account and actual styled Trip Viewer in both picker histories. */
+async function openTripPhotos(context: BrowserContext, page: Page) {
     const { username, password } = loadSharedLayoutConfig();
     const trip = process.env.WAYFARER_E2E_TRIP_ID!;
     const transport = await controlPhotoRecovery(context, page, trip);
-    const { writes, mutations } = transport;
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/Identity/Account/Login');
     await page.getByLabel('Username').fill(username);
@@ -82,6 +89,12 @@ test('styled Trip photos report a recovered save without closing a newer picker'
     await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
     await page.goto(`/User/Trip/View/${trip}`);
     const owner = page.locator('#trip-photos');
+    return { owner, transport };
+}
+
+test('styled Trip photos report a recovered save without closing a newer picker', async ({ context, page }, info) => {
+    const { owner, transport } = await openTripPhotos(context, page);
+    const { writes, mutations } = transport;
     const status = owner.locator('[data-photo-status]');
     const edits = owner.locator('[data-photo-edits]');
     const add = owner.locator('[data-photo-add]');
@@ -151,4 +164,74 @@ test('styled Trip photos report a recovered save without closing a newer picker'
         writes, lookups: transport.lookups, mutations, duringRecovery: { newMutations: 0, saveDisabled: true },
         stale: { saveDisabled: true, openerDisabled: true, selectionKept: true }, ...observation
     }, null, 2));
+});
+
+// Replay the retained Place counterexample through the same owner controls on the styled Trip Viewer.
+test('styled Trip photos require review to save a newer selection in the same picker', async ({ context, page }, info) => {
+    const { owner, transport } = await openTripPhotos(context, page);
+    const add = owner.locator('[data-photo-add]');
+    const picker = owner.locator('[data-photo-picker]');
+    const save = picker.getByRole('button', { name: 'Add selected' });
+    const review = picker.getByRole('button', { name: 'Review current gallery' });
+    const notice = picker.locator('[data-picker-save-status]');
+    const check = picker.getByRole('button', { name: 'Check original save' });
+    const cove = picker.getByRole('checkbox', { name: 'Cove' });
+    const pines = picker.getByRole('checkbox', { name: 'Pines' });
+    const edits = owner.locator('[data-photo-edits]');
+    const selected = picker.locator('[data-picker-selected] li');
+    await add.click();
+    await cove.check();
+    await save.click();
+    await expect(notice).toContainText('Save unconfirmed');
+    await cove.uncheck();
+    await pines.check();
+    transport.restoreOwnerRead();
+    transport.releaseReceipt();
+    await check.click();
+    await expect(edits).toHaveCount(2);
+    await expect(picker.locator('[data-picker-check]')).toBeHidden();
+    await expect(selected).toHaveText(['Pines Remove']);
+    await expect(notice).toContainText('Review the current gallery');
+    await expect(review).toBeEnabled();
+    await review.scrollIntoViewIfNeeded();
+    const screenshots = process.env.WAYFARER_PHOTO_EVIDENCE_DIR;
+    const retain = (name: string) => screenshots ? join(screenshots, name) : info.outputPath(name);
+    const evidence = { revision: process.env.WAYFARER_PHOTO_EVIDENCE_REVISION,
+        route: new URL(page.url()).pathname, viewport: page.viewportSize(), theme: 'default',
+        locale: await page.locator('html').getAttribute('lang') };
+    const before = { notice: await notice.textContent(), selected: await selected.allTextContents(),
+        saveEnabled: await save.isEnabled(), reviewEnabled: await review.isEnabled(), gallery: transport.gallery(),
+        grid: await picker.locator('[data-picker-grid]').evaluate(node => getComputedStyle(node).display) };
+    expect(before.grid).toBe('grid');
+    await page.screenshot({ path: retain('same-dialog-review-required.png') });
+    await save.dispatchEvent('click');
+    await writeFile(retain('same-dialog-before-review.json'), JSON.stringify({ ...evidence, before }, null, 2));
+    expect(transport.mutations.map(({ endpoint }) => endpoint)).toEqual(['prepare', 'save']);
+    expect(before.saveEnabled).toBe(false);
+
+    await review.click();
+    await expect(picker).toBeHidden();
+    await expect(add).toBeFocused();
+    await add.click();
+    await expect(pines).toBeChecked();
+    await expect(notice).toBeEmpty();
+    await expect(save).toBeEnabled();
+    const reviewed = { notice: await notice.textContent(), saveEnabled: await save.isEnabled() };
+    expect(transport.mutations).toHaveLength(2);
+    await save.click();
+    await expect(picker).toBeHidden();
+    await expect(edits).toHaveCount(3);
+    const status = owner.locator('[data-photo-status]');
+    await expect(status).toHaveText('Photo change saved.');
+    expect(transport.writes).toEqual([['Cove'], ['Pines']]);
+    expect(transport.gallery()).toEqual(['cove', 'shore', 'pines']);
+    const [prepare, commit] = transport.mutations.slice(2);
+    expect([prepare.endpoint, commit.endpoint]).toEqual(['prepare', 'save']);
+    expect(prepare.body).toEqual(commit.body);
+    expect(commit.body).toMatchObject({ instance: await owner.getAttribute('data-instance'),
+        kind: 'add', revision: 'verified-after-cove', selections: ['Pines'] });
+    expect(commit.body.operation).not.toBe(transport.coveOperation);
+    await writeFile(retain('same-dialog-reviewed-save.json'), JSON.stringify({ ...evidence, before, reviewed,
+        requests: transport.mutations, result: { status: await status.textContent(),
+            gallery: transport.gallery(), renderedRows: await edits.count() } }, null, 2));
 });
