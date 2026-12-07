@@ -3,6 +3,118 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
+test('styled Trip picker corrects a refused second photo and saves the ordered private selection', async ({ context, page }) => {
+    const { username, password } = loadSharedLayoutConfig();
+    const trip = process.env.WAYFARER_E2E_TRIP_ID!;
+    const prefix = `**/trip-photos/${trip}`;
+    const image = await readFile('tests/Wayfarer.Tests/Fixtures/Imaging/quality.jpeg');
+    const freshImage = await readFile('tests/Wayfarer.Tests/Fixtures/Imaging/resize.jpeg');
+    const writes: { action: string; body: string | null; proof?: string }[] = [];
+    let instance = '';
+    let changed = false;
+    let photos: object[] = [];
+
+    // The real styled route owns the interaction. The routed PostgreSQL test owns admission and persistence.
+    await context.route(`${prefix}/owner`, async route => {
+        instance ||= await route.request().frame().locator('#trip-photos').getAttribute('data-instance') ?? '';
+        return route.fulfill({ json: { instance, revision: photos.length ? 'corrected' : 'reviewed', profileRevision: 'same-source',
+            enabled: true, connected: true, photos } });
+    });
+    await context.route(`${prefix}/picker?*`, route => route.fulfill({ json: {
+        items: ['Pines', 'Cove'].map(name => ({ key: name, handle: name, name })), more: false
+    } }));
+    await context.route(`${prefix}/picker-image?*`, route => {
+        const name = new URL(route.request().url()).searchParams.get('handle')!;
+        const fresh = changed && name === 'Cove';
+        return route.fulfill({ contentType: 'image/jpeg', body: fresh ? freshImage : image,
+            headers: { 'X-Wayfarer-Photo-Selection': fresh ? 'Cove-fresh' : name } });
+    });
+    await context.route(`${prefix}/owner-image/*`, route => route.fulfill({ contentType: 'image/jpeg', body: image }));
+    await context.route(`${prefix}/prepare`, route => {
+        writes.push({ action: 'prepare', body: route.request().postData() });
+        return route.fulfill({ json: { proof: `permit-${route.request().postDataJSON().operation}` } });
+    });
+    await context.route(`${prefix}/save`, route => {
+        const request = route.request();
+        const edit = request.postDataJSON();
+        const proof = request.headers()['x-wayfarer-trip-attempt'];
+        expect(request.postData()).toBe(writes.at(-1)?.body);
+        expect(proof).toBe(`permit-${edit.operation}`);
+        expect(edit).toMatchObject({ instance, revision: 'reviewed', kind: 'add' });
+        writes.push({ action: 'save', body: request.postData(), proof });
+        if (writes.length === 2) {
+            expect(edit.selections).toEqual(['Pines', 'Cove']);
+            return route.fulfill({ json: { operation: edit.operation, state: 'refused', reason: 'selection-changed',
+                selectionFailures: [{ index: 1, reason: 'selection-changed' }] } });
+        }
+        expect(edit.selections).toEqual(['Pines', 'Cove-fresh']);
+        photos = edit.selections.map((id: string) => ({ id, shared: false, availability: 'available',
+            visitorState: 'owner-only', url: `/trip-photos/${trip}/owner-image/${id}` }));
+        return route.fulfill({ json: { operation: edit.operation, state: 'applied', savedRevision: 'corrected' } });
+    });
+
+    await page.goto('/Identity/Account/Login');
+    await page.getByLabel('Username').fill(username);
+    await page.getByLabel('Password').fill(password);
+    await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
+    await page.goto(`/User/Trip/View/${trip}`);
+    const gallery = page.locator('#trip-photos');
+    const rows = gallery.locator('[data-photo-gallery] > li');
+    await gallery.getByRole('button', { name: 'Add photos' }).click();
+    const picker = page.getByRole('dialog', { name: 'Add photos' });
+    const pines = picker.getByRole('checkbox', { name: 'Pines' });
+    const cove = picker.getByRole('checkbox', { name: 'Cove' });
+    const save = picker.getByRole('button', { name: 'Add selected' });
+    const tray = picker.locator('[data-picker-selected] li');
+    const notice = picker.locator('[data-picker-save-status]');
+    await pines.check();
+    await cove.check();
+    expect(writes).toHaveLength(0);
+    changed = true;
+    await save.click();
+    await expect(tray).toHaveText(['Pines Remove', 'Cove Remove Preview changed.']);
+    await expect(notice).toContainText('Remove the marked selections, then browse again for fresh previews.');
+    await expect(save).toBeDisabled();
+    await expect(rows).toHaveCount(0);
+    const geometry = await picker.evaluate(dialog => {
+        const grid = dialog.querySelector('[data-picker-grid]')!;
+        return { width: dialog.getBoundingClientRect().width, columns: getComputedStyle(grid).gridTemplateColumns,
+            display: getComputedStyle(grid).display, overflow: getComputedStyle(dialog).overflowY };
+    });
+    expect(geometry.display).toBe('grid');
+    expect(geometry.columns.split(' ').length).toBeGreaterThan(1);
+    expect(geometry.overflow).toBe('auto');
+    const refused = { text: await notice.textContent(), tray: await tray.allTextContents(), canSave: await save.isEnabled() };
+    const evidence = process.env.WAYFARER_PHOTO_EVIDENCE_DIR;
+    if (evidence) await page.screenshot({ path: join(evidence, 'styled-trip-refused.png') });
+
+    await picker.getByRole('button', { name: 'Remove Cove' }).press('Enter');
+    const browse = picker.getByRole('button', { name: 'All photos' });
+    await expect(browse).toBeFocused();
+    await browse.press('Enter');
+    await cove.check();
+    await expect(tray).toHaveText(['Pines Remove', 'Cove Remove']);
+    await expect(notice).not.toContainText('Remove the marked');
+    await expect(save).toBeEnabled();
+    expect(writes).toHaveLength(2);
+    await save.click();
+    await expect(gallery.locator('[data-photo-status]')).toHaveText('Photo change saved.');
+    await page.reload();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first().locator('img')).toHaveAttribute('src', /owner-image\/Pines$/);
+    await expect(rows.last().locator('img')).toHaveAttribute('src', /owner-image\/Cove-fresh$/);
+    await expect(rows.locator('div').filter({ hasText: 'Saved choice — Owner only' })).toHaveCount(2);
+    expect(writes.map(item => item.action)).toEqual(['prepare', 'save', 'prepare', 'save']);
+    if (evidence) {
+        await page.screenshot({ path: join(evidence, 'styled-trip-corrected.png') });
+        await writeFile(join(evidence, 'styled-trip-correction.json'), JSON.stringify({
+            revision: process.env.WAYFARER_PHOTO_EVIDENCE_REVISION, route: new URL(page.url()).pathname,
+            viewport: page.viewportSize(), locale: await page.locator('html').getAttribute('lang'), geometry, refused, writes,
+            reloaded: await rows.allTextContents()
+        }, null, 2) + '\n');
+    }
+});
+
 test('styled Trip photos picker preserves order and recovers a lost reply independently of current state', async ({ context, page }, info) => {
     const { username, password } = loadSharedLayoutConfig();
     const trip = process.env.WAYFARER_E2E_TRIP_ID!;

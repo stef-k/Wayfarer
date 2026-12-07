@@ -3,12 +3,87 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mountPhotos, owner, tile } from './planningPhotoMount';
 
+test('multi-add refusal follows the exact preview through reorder, review and reload', async ({ page }) => {
+    let pendingOperation = '';
+    let settled = false;
+    let writes = 0;
+    await mountPhotos(page, 'place', async (route, url) => {
+        const endpoint = url.pathname.split('/').at(-1);
+        if (endpoint === 'owner') return route.fulfill({ json: { ...owner, revision: settled ? 'after-tab-b' : owner.revision } });
+        if (endpoint === 'picker') return route.fulfill({ json: { items: ['Pines', 'Cove'].map(tile), more: false } });
+        if (endpoint === 'picker-image') {
+            const name = url.searchParams.get('handle');
+            return route.fulfill({ body: 'preview', headers: {
+                'X-Wayfarer-Photo-Selection': name === 'Cove' && settled ? 'Cove-fresh' : name!
+            } });
+        }
+        if (endpoint === 'receipt') {
+            expect(route.request().method()).toBe('GET');
+            settled = true;
+            return route.fulfill({ json: { operation: pendingOperation, state: 'refused', reason: 'selection-changed',
+                selectionFailures: [{ index: 1, reason: 'selection-changed' }] } });
+        }
+        ++writes;
+        if (endpoint === 'prepare') return route.fulfill({ json: { proof: 'exact-permit' } });
+        expect(endpoint).toBe('save');
+        const edit = route.request().postDataJSON();
+        expect(edit.selections).toEqual(['Pines', 'Cove']);
+        pendingOperation = edit.operation;
+        return route.abort('timedout');
+    });
+
+    const add = page.getByRole('button', { name: 'Add photos' });
+    const picker = page.locator('[data-photo-picker]');
+    const notice = picker.locator('[data-picker-save-status]');
+    const selected = picker.locator('[data-picker-selected] li');
+    const save = picker.getByRole('button', { name: 'Add selected' });
+    const pines = picker.getByRole('checkbox', { name: 'Pines' });
+    const cove = picker.getByRole('checkbox', { name: 'Cove' });
+    await add.click();
+    await pines.check();
+    await cove.check();
+    await save.click();
+    await expect(notice).toContainText('Save unconfirmed');
+    // This tray's position zero is index one in the original protected request.
+    await pines.uncheck();
+    await pines.check();
+    await picker.getByRole('button', { name: 'Check original save' }).click();
+    const review = picker.getByRole('button', { name: 'Review current gallery' });
+    await expect(review).toBeVisible();
+    /** Captures the token-matched row and deliberate-save gate for each restoration. */
+    const assertRefusedTray = async () => {
+        await expect(selected.first()).toHaveText('Cove Remove Preview changed.');
+        await expect(selected.last()).toHaveText('Pines Remove');
+        await expect(save).toBeDisabled();
+        return { notice: await notice.textContent(), selected: await selected.allTextContents(), canSave: await save.isEnabled() };
+    };
+    const reordered = await assertRefusedTray();
+    await review.click();
+    await add.click();
+    const reviewed = await assertRefusedTray();
+    await page.reload();
+    await add.click();
+    const restored = await assertRefusedTray();
+    await save.dispatchEvent('click');
+    expect(writes).toBe(2);
+
+    await cove.uncheck();
+    await expect(selected).toHaveText('Pines Remove');
+    await cove.check();
+    await expect(selected).toHaveText(['Pines Remove', 'Cove Remove']);
+    await expect(notice).toContainText('The earlier photo change was not saved.');
+    await expect(notice).not.toContainText('Remove the marked');
+    await expect(save).toBeEnabled();
+    await retain('place-multi-refusal', { reordered, reviewed, restored, writes,
+        corrected: { notice: await notice.textContent(), selected: await selected.allTextContents(), canSave: await save.isEnabled() } });
+});
+
 const history = 'The earlier photo change was not saved. A selected preview changed. The submitted photo was Cove.';
-const galleryCorrection = 'Remove it from the selection';
+const galleryCorrection = 'Remove the marked selections';
 const coverCorrection = 'Choose the staged Immich cover photo again';
 
 /** Loses Cove's reply and serves its refusal only after the owner has a draft to check. */
-async function mountRefusal(page: Page, kind: string) {
+async function mountRefusal(page: Page, kind: string, legacy = false) {
     const cover = kind.endsWith('-cover');
     let cove = '';
     let refusalReady = false;
@@ -28,7 +103,8 @@ async function mountRefusal(page: Page, kind: string) {
         if (endpoint === 'receipt') {
             if (!refusalReady) { record(204); return route.fulfill({ status: 204 }); }
             record(200);
-            return route.fulfill({ json: { operation: cove, state: 'refused', reason: 'selection-changed' } });
+            return route.fulfill({ json: { operation: cove, state: 'refused', reason: 'selection-changed',
+                ...(legacy ? {} : { selectionFailures: [{ index: 0, reason: 'selection-changed' }] }) } });
         }
         if (endpoint === 'prepare') {
             record(200);
@@ -59,6 +135,7 @@ async function mountRefusal(page: Page, kind: string) {
 
     await open.click();
     await coveChoice.check();
+    if (legacy) await pines.check();
     await confirm.click();
     if (cover) await saveCover.click();
     await expect(cover ? galleryStatus : notice).toContainText('Save unconfirmed');
@@ -75,9 +152,10 @@ async function retain(name: string, evidence: object) {
     }, null, 2) + '\n');
 }
 
-for (const draft of ['unchanged', 'edited before refusal', 'reopened']) {
+for (const draft of ['reload before refusal', 'edited before refusal', 'reopened', 'legacy receipt']) {
     test(`photo refusal guidance follows the current Place draft (${draft})`, async ({ page }) => {
-        const photo = await mountRefusal(page, 'place');
+        const legacy = draft === 'legacy receipt';
+        const photo = await mountRefusal(page, 'place', legacy);
         const { picker, notice, galleryStatus, open, confirm, cancel, check, coveChoice, pines, requests, writes } = photo;
         if (draft === 'reopened') {
             await cancel.click();
@@ -98,22 +176,35 @@ for (const draft of ['unchanged', 'edited before refusal', 'reopened']) {
 
         const revision = draft === 'reopened' ? 'tab-b-current' : owner.revision;
         photo.settle(revision);
-        await check.click();
-        await expect(notice).toContainText(history);
-        await expect(confirm).toBeEnabled();
+        if (draft === 'reload before refusal') {
+            await page.reload();
+            await expect(galleryStatus).toContainText(history);
+            await open.click();
+        } else {
+            await check.click();
+        }
+        const historical = legacy ? 'The earlier photo change was not saved. A selected preview changed.' : history;
+        await expect(notice).toContainText(historical);
         let unchanged;
-        if (draft === 'unchanged') {
+        if (draft === 'reload before refusal') {
             await expect(coveChoice).toBeChecked();
             await expect(notice).toContainText(galleryCorrection);
+            await expect(confirm).toBeDisabled();
             unchanged = await notice.textContent();
             await coveChoice.uncheck();
             await pines.check();
+        } else if (legacy) {
+            await expect(picker.locator('[data-picker-selected] li')).toHaveText(['Cove Remove', 'Pines Remove']);
+            await expect(notice).not.toContainText(galleryCorrection);
+            await expect(confirm).toBeEnabled();
+            await coveChoice.uncheck();
         }
 
         await expect(picker.locator('[data-picker-selected] li')).toHaveText('Pines Remove');
         await expect(pines).toBeChecked();
-        await expect(notice).toContainText(history);
+        await expect(notice).toContainText(historical);
         await expect(notice).not.toContainText(galleryCorrection);
+        await expect(confirm).toBeEnabled();
         expect(writes()).toHaveLength(2);
         const ready = { text: await notice.textContent(), selected: await pines.isChecked(), enabled: await confirm.isEnabled() };
         await confirm.click();
@@ -142,6 +233,8 @@ test('photo refusal guides the unchanged Region cover stage, not the next picker
     const newerPicker = await notice.textContent();
     await cancel.click();
     await expect(galleryStatus).toContainText(coverCorrection);
+    await expect(saveCover).toBeDisabled();
+    await saveCover.dispatchEvent('click');
     const refusedStage = await galleryStatus.textContent();
     await open.click();
     await pines.check();

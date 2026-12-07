@@ -14,8 +14,12 @@ public sealed record PhotoEdit(Guid Operation, Guid Instance, Guid Revision, str
 internal sealed record PhotoAttempt(string Owner, Guid Trip, Guid Instance, Guid Operation, string Digest,
     DateTimeOffset ExecuteUntil, DateTimeOffset RetainUntil, PlanningPhotoScope? Scope = null);
 
+/// <summary>Owner-only evidence about a zero-based index in the exact submitted selection array.</summary>
+internal sealed record PhotoSelectionFailure(int Index, string Reason);
+
 /// <summary>Terminal result. Its historical attachment IDs and revision never replace a fresh gallery read.</summary>
-internal sealed record PhotoOutcome(Guid Operation, string State, string Reason, Guid? SavedRevision, Guid[] Changed);
+internal sealed record PhotoOutcome(Guid Operation, string State, string Reason, Guid? SavedRevision, Guid[] Changed,
+    PhotoSelectionFailure[]? SelectionFailures = null);
 
 /// <summary>Atomic Trip-photo edits and durable exact-attempt lookup. No provider wait holds a writer fence.</summary>
 public sealed class TripPhotoMutations
@@ -155,12 +159,34 @@ public sealed class TripPhotoMutations
     private async Task<PhotoEditPlan> AddAsync(PhotoRead read, string[] selections, CancellationToken ct)
     {
         var bindings = selections.Select(selection => picker.Resolve(selection, read, "selection")).ToArray();
-        if (bindings.Any(binding => binding?.Digest == null)) return PhotoEditPlan.Refused("selection-invalid");
+        var invalid = SelectionFailures(bindings, binding => binding?.Digest == null ? "selection-invalid" : null);
+        if (invalid.Length > 0) return PhotoEditPlan.Refused("selection-invalid", invalid);
         var selected = bindings.OfType<PickerBinding>().DistinctBy(binding => (binding.Id, binding.Digest)).ToArray();
+        // A conflicting pair does not establish which representation should replace the other.
         if (selected.Select(binding => binding.Id).Distinct().Count() != selected.Length)
             return PhotoEditPlan.Refused("selection-invalid");
+        var failures = await CheckSelectionsAsync(read, selected, ct);
+        if (failures.Count > 0)
+        {
+            // Validate each representation once, but return the failure at every original request index.
+            var affected = SelectionFailures(bindings, binding => binding == null ? null : failures.GetValueOrDefault(binding));
+            return PhotoEditPlan.Refused(affected.Any(item => item.Reason == "selection-changed")
+                ? "selection-changed" : "photo-unavailable", affected);
+        }
+        if (read.Scope?.IsCover != true) return PhotoEditPlan.Add(read.Gallery.Photos, selected, read.Profile.ConnectionId);
+        return PhotoEditPlan.Add([], selected, read.Profile.ConnectionId) with { ChangesCover = true };
+    }
+
+    /// <summary>Maps known failures to original input order, including repeated tokens for the same representation.</summary>
+    private static PhotoSelectionFailure[] SelectionFailures(PickerBinding?[] submitted, Func<PickerBinding?, string?> reason) =>
+        submitted.Select((binding, index) => reason(binding) is { } code ? new PhotoSelectionFailure(index, code) : null)
+            .OfType<PhotoSelectionFailure>().ToArray();
+
+    /// <summary>Checks each distinct representation without retaining the provider preview or metadata in the refusal.</summary>
+    private async Task<Dictionary<PickerBinding, string>> CheckSelectionsAsync(PhotoRead read, PickerBinding[] selected, CancellationToken ct)
+    {
         var access = profiles.Access(read.Trip.Owner, read.Profile, read.Policy);
-        var checks = new PhotoAssessment[selected.Length];
+        var failures = new string?[selected.Length];
         await Parallel.ForEachAsync(Enumerable.Range(0, selected.Length), new ParallelOptions
         {
             MaxDegreeOfParallelism = 4, CancellationToken = ct
@@ -168,13 +194,17 @@ public sealed class TripPhotoMutations
         {
             var binding = selected[index];
             var result = await admission.CheckAsync(access, binding.Id, binding.Digest, read.Profile.Rules, false, token);
-            checks[index] = result with { Preview = null };
+            failures[index] = result.State switch
+            {
+                PhotoAdmission.Changed => "selection-changed",
+                PhotoAdmission.Unavailable => "photo-unavailable",
+                _ => null
+            };
         });
-        if (checks.Any(check => check.State is PhotoAdmission.Changed or PhotoAdmission.Unavailable))
-            return PhotoEditPlan.Refused(checks.Any(check => check.State == PhotoAdmission.Changed)
-                ? "selection-changed" : "photo-unavailable");
-        if (read.Scope?.IsCover != true) return PhotoEditPlan.Add(read.Gallery.Photos, selected, read.Profile.ConnectionId);
-        return PhotoEditPlan.Add([], selected, read.Profile.ConnectionId) with { ChangesCover = true };
+        var resultByBinding = new Dictionary<PickerBinding, string>();
+        for (var index = 0; index < selected.Length; index++)
+            if (failures[index] is { } reason) resultByBinding.Add(selected[index], reason);
+        return resultByBinding;
     }
 
     /// <summary>Remove and unshare remain possible when no provider bytes can be retrieved.</summary>
@@ -237,7 +267,7 @@ public sealed class TripPhotoMutations
     /// <summary>Saves only a changed valid order. A refused attempt records no gallery mutation.</summary>
     private async Task<PhotoOutcome> SaveAsync(PhotoAttempt attempt, PhotoRead read, PhotoEditPlan plan, CancellationToken ct)
     {
-        if (plan.Photos == null) return Refused(attempt, plan.Reason ?? "edit-refused");
+        if (plan.Photos == null) return Refused(attempt, plan.Reason ?? "edit-refused", plan.SelectionFailures);
         var changed = plan.ChangesCover || plan.Changed.Length != 0;
         var revision = changed ? Guid.NewGuid() : read.Gallery.Revision;
         if (changed) await SaveUseAsync(read, new(revision, plan.Photos), plan, ct);
@@ -268,6 +298,6 @@ public sealed class TripPhotoMutations
     };
 
     /// <summary>Stable bounded refusal, not a provider error message or saved gallery snapshot.</summary>
-    private static PhotoOutcome Refused(PhotoAttempt attempt, string reason) =>
-        new(attempt.Operation, "refused", reason, null, []);
+    private static PhotoOutcome Refused(PhotoAttempt attempt, string reason, PhotoSelectionFailure[]? selectionFailures = null) =>
+        new(attempt.Operation, "refused", reason, null, [], selectionFailures);
 }

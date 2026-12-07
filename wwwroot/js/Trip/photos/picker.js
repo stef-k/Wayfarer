@@ -1,8 +1,9 @@
 import { nearbyPicker } from './nearby.js';
 import { button, element } from './http.js';
+import { selectionProblem } from './refusal.js';
 
 /** The ordered selection belongs to the entire dialog, not the current provider page. */
-export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onReplaced) => {
+export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onReplaced, refusal) => {
     const dialog = root.querySelector('[data-photo-picker]');
     const large = root.querySelector('[data-photo-picker-preview]');
     for (const modal of [dialog, large]) {
@@ -19,31 +20,52 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
     let context;
     let selectionVersion = 0;
     let session;
-    let carriedDraft;
+    let carriedDraft = refusal.value?.draft;
     let base;
     let message = '';
+    let renderedFailures;
 
-    /** Browsing and selection do not authorize a save while recovery or freshness is unresolved. */
-    const renderSaveControls = () => {
+    /** Comparison and exact-token correction independently gate the deliberate save. */
+    const blocked = failures => Array.from(selected.values()).some(item => selectionProblem(failures, item.token));
+
+    /** Retain the current editable order, not a restored copy of the pre-edit submission. */
+    const snapshot = () => ({ session, version: selectionVersion, items: Array.from(selected), base });
+
+    /** Keep the affected rows in sync even when a refusal arrives after the owner edits the tray. */
+    const render = (selectionChanged = false) => {
         const state = decide(base);
-        base ??= state.writable;
-        read('save').disabled = !selected.size || !state.writable;
+        if (!base && state.writable) {
+            base = state.writable;
+            if (dialog.open && refusal.value?.draft) refusal.keepDraft(snapshot());
+        }
+        const needsCorrection = blocked(state.failures);
+        read('save').disabled = !selected.size || !state.writable || needsCorrection;
         read('review').hidden = !state.review;
         read('check').hidden = !state.check;
         if (state.check) read('check').textContent = state.check;
-        read('save-status').textContent = [message, state.history, state.correction, state.notice].filter(Boolean).join(' ');
+        const correction = needsCorrection ? 'Remove the marked selections, then browse again for fresh previews.' : '';
+        read('save-status').textContent = [message, state.history, correction, state.notice].filter(Boolean).join(' ');
+        if (selectionChanged || renderedFailures !== state.failures) renderSelection(state.failures);
+        renderedFailures = state.failures;
     };
 
     /** Dropping a selection from the ordered list also updates its current-page switch. */
-    const renderSelection = () => {
+    const renderSelection = failures => {
         read('count').textContent = `(${selected.size})`;
-        renderSaveControls();
         read('selected').replaceChildren(...Array.from(selected, ([key, item]) => {
             const row = element('li', null, 'mb-1');
-            row.append(item.name, ' ', button('Remove', () => {
+            const problem = selectionProblem(failures, item.token);
+            const remove = button('Remove', () => {
                 change(key, item, false);
-                read('save').focus();
-            }));
+                const nextProblem = read('selected').querySelector('[data-picker-refused] button');
+                (nextProblem ?? (problem || read('save').disabled ? read('all') : read('save'))).focus();
+            });
+            remove.setAttribute('aria-label', `Remove ${item.name}`);
+            row.append(item.name, ' ', remove);
+            if (problem) {
+                row.dataset.pickerRefused = '';
+                row.append(' ', element('span', problem, 'fw-semibold text-danger'));
+            }
             return row;
         }));
         read('grid').querySelectorAll('input[data-key]').forEach((input) => {
@@ -56,7 +78,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
         if (select && !selected.has(key)) {
             if (isCover) selected.clear();
             if (selected.size === 30) {
-                renderSelection();
+                render(true);
                 read('save-status').append(' Select at most 30 photos.');
                 return;
             }
@@ -65,7 +87,8 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
             selected.delete(key);
         }
         selectionVersion += 1;
-        renderSelection();
+        if (refusal.value?.draft) refusal.keepDraft(snapshot());
+        render(true);
         if (isCover) dialog.querySelectorAll('input[data-key]').forEach(choice => { choice.checked = selected.has(choice.dataset.key); });
     };
 
@@ -174,7 +197,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
             carriedDraft = null;
         }
         if (decide(null).writable) message = '';
-        renderSelection();
+        render(true);
         if (isCover) {
             read('save').textContent = 'Use selected photo';
             read('review').textContent = 'Review current cover';
@@ -186,16 +209,21 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
     /** A version match is meaningful only in the same still-open dialog. */
     const matchesDraft = draft => Boolean(dialog.open && draft && draft.session === session && draft.version === selectionVersion);
 
-    /** Only a matching applied result can close its unchanged picker. Reads decide whether a draft needs review. */
+    /** Retain a refused tray for correction, but never replace a newer open selection with the submitted tray. */
     const outcome = (result, attempt) => {
         const draft = attempt.draft;
         if (!draft) return;
-        if (!dialog.open) {
-            if (result.state === 'refused' && !session)
+        if (result.state === 'refused') {
+            if (dialog.open) refusal.keepDraft(snapshot());
+            else if (!session) {
                 carriedDraft = { ...draft, base: draft.base ?? JSON.parse(attempt.body) };
-            return;
+                refusal.keepDraft(carriedDraft);
+            }
         }
-        if (result.state === 'applied' && matchesDraft(draft)) dialog.close();
+        if (result.state === 'applied') {
+            carriedDraft = null;
+            if (matchesDraft(draft)) dialog.close();
+        }
     };
 
     large.addEventListener('close', () => previewOpener?.focus());
@@ -204,6 +232,7 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
         clearPage();
         nearby.reset();
         selected.clear();
+        if (!carriedDraft && refusal.value?.draft) refusal.keepDraft(null);
         opener.focus();
     });
     read('all').addEventListener('click', () => browse({ page: 1, albums: false, name: 'All photos' }));
@@ -216,17 +245,18 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onRep
         const { review } = decide(base);
         if (!dialog.open || !review) return;
         // Carry exactly the comparison the owner returned to review, not a later response on reopen.
-        carriedDraft = { items: Array.from(selected), base: review };
+        carriedDraft = { ...snapshot(), base: review };
+        if (refusal.value?.draft) refusal.keepDraft(carriedDraft);
         dialog.close();
     });
     read('save').addEventListener('click', () => {
-        const { writable } = decide(base);
-        if (!dialog.open || !selected.size || !writable) return;
-        const draft = { session, version: selectionVersion, items: Array.from(selected), base: writable };
+        const { writable, failures } = decide(base);
+        if (!dialog.open || !selected.size || !writable || blocked(failures)) return;
+        const draft = { ...snapshot(), base: writable };
         onAdd(draft, draft.items.map(([, item]) => item.token), writable);
     });
 
     /** Reports save or recovery status without discarding the selection. */
     const status = (text) => { message = text; };
-    return { open, outcome, status, matchesDraft, render: renderSaveControls, configureNearby: nearby.configure };
+    return { open, outcome, status, render, configureNearby: nearby.configure };
 };

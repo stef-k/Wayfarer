@@ -10,8 +10,9 @@
   the owner gallery before allowing another save. If the comparison behind an
   existing selection changed, require explicit review before adding photos
   or committing a staged cover. Choosing an Immich cover still does not save
-  it. A refused save remains visible as history, but instructions to change a
-  selection apply only to the same unchanged draft (#493).
+  it. If an add is refused, keep the selected order and mark the exact previews
+  that need replacing, even when the tray is restored. Fresh selections are not
+  blocked by the earlier refusal (#493).
 
 - Keep Trip sharing and planning photo edits tied to the Trip or item the
   owner opened. If it was replaced while still on screen, keep drafts and
