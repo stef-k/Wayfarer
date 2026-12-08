@@ -4,7 +4,7 @@ import { storedPickerDraft } from './pickerDraft.js';
 import { photoSettings } from './settings.js';
 import { photoRecovery } from './recovery.js';
 import { coverComparison, coverDraftState, sameCoverComparison, storedCoverDraft } from './coverDraft.js';
-import { refusalText, refusedSelection, selectionProblem, storedSelectionRefusal } from './refusal.js';
+import { refusalText, selectionProblem, storedSelectionRefusal } from './refusal.js';
 
 const visibility = {
     visible: 'Visible',
@@ -235,7 +235,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     /** A stage is not authority to replace a different saved source. */
     const stageNeedsReview = () => stage?.value && !matchesSaved(stage.value);
     /** A staged choice with an exact refused token must be replaced by a fresh preview before Save cover. */
-    const coverProblem = () => !reopenRequired && selectionProblem(refusal.value?.failures, stage?.value?.selections?.[0]);
+    const coverProblem = () => !reopenRequired && selectionProblem(refusal.failures, stage?.value?.selections?.[0]);
 
     /** A replacement observed by a preview or owner read permanently fences this mounted editor. */
     const markReplaced = () => {
@@ -251,7 +251,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         const freshness = reopenRequired ? reopenMessage : stale ? (saved ? `Showing the last checked ${subject}.` :
             `Current ${subject} unavailable.`) : '';
         const pending = recovery.pending;
-        status.textContent = [message, editRefusal || refusal.value?.text, history, freshness].filter(Boolean).join(' ');
+        status.textContent = [message, editRefusal || refusal.text, history, freshness].filter(Boolean).join(' ');
         retry.hidden = pickerRetry.hidden = !pending || recovery.busy;
         retry.disabled = pickerRetry.disabled = !root.isConnected || reopenRequired || readingOwner || verifyingRetry;
         check.hidden = !cover && !stale && !pending && !recovery.awaitingGallery && !recovery.hasPrevious;
@@ -345,8 +345,8 @@ const mountOwner = (root, request, open, coverDraft = null) => {
     };
     /** Share receipt history independently of the exact tokens that can still need correction. */
     const decidePicker = base => ({
-        ...pickerDecision(base), history: editRefusal || refusal.value?.text,
-        failures: reopenRequired ? null : refusal.value?.failures
+        ...pickerDecision(base), history: editRefusal || refusal.text,
+        failures: reopenRequired ? null : refusal.failures
     });
     const settings = config ? photoSettings(root, request, refresh, config) : null;
     const recovery = photoRecovery(request, storageKey, (text) => {
@@ -357,8 +357,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         const sameLifetime = submitted.instance === instance;
         const selectionEdit = sameLifetime && ['add', 'cover-photo'].includes(submitted.kind);
         editRefusal = result.state === 'refused' && !selectionEdit ? refusalText(result.reason, attempt.draft) : '';
-        if (selectionEdit && result.state === 'refused') refusal.set(refusedSelection(result, submitted, attempt.draft));
-        if (selectionEdit && result.state === 'applied') refusal.set(null);
+        if (selectionEdit && result.state !== 'unknown') refusal.record(result, submitted, attempt.draft);
         const text = result.state === 'unknown' ? 'The previous save result is no longer retained. Its outcome is unknown.' :
             result.state === 'applied' ? 'Photo change saved.' : '';
         picker.status(result.state === 'applied' ? 'The earlier photo change was saved.' : text);
@@ -382,7 +381,7 @@ const mountOwner = (root, request, open, coverDraft = null) => {
         // A receipt for an earlier lifetime reports history without touching current controls or drafts.
         reportHistory: text => { history = text; render(); }
     });
-    const drafts = storedPickerDraft(storageKey, instance, refusal.value?.draft, recovery.retained);
+    const drafts = storedPickerDraft(storageKey, instance, refusal.legacyDraft, recovery.retained);
     const picker = photoPicker(root, request, (draft, selections, base) => {
         if (!cover) {
             edit('add', { selections }, base, draft);

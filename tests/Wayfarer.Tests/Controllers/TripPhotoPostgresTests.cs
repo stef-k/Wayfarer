@@ -125,7 +125,7 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
         for (var index = 0; index < ids.Length; index++) assets[ids[index]] = before[index];
     }
 
-    /// <summary>A refused multi-add keeps original indices through deduplication and receipt lookup, then saves only a fresh choice.</summary>
+    /// <summary>A refused multi-add keeps original indices and its correction preserves an already saved choice.</summary>
     [PostgresFact]
     public async Task MultiAddReceiptIdentifiesExactFailuresAndCorrectionPersistsPrivatelyInOrder()
     {
@@ -153,12 +153,15 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
         Assert.Equal(before.Revision, unchanged.Revision);
         Assert.Empty(unchanged.Photos);
 
+        var savedFirst = await scenario.EditAsync("add", selections: [selections[0]]);
+        Assert.Equal("applied", savedFirst.State);
+        var firstAttachment = Assert.Single(savedFirst.Changed);
         assets[ids[2]] = third;
         var fresh = (await scenario.SelectionsAsync())[1];
         var corrected = await scenario.EditAsync("add", selections: [selections[0], fresh, fresh]);
         Assert.Equal("applied", corrected.State);
         var reloaded = await scenario.OwnerAsync();
-        Assert.Equal(corrected.Changed, reloaded.Photos.Select(photo => photo.Id));
+        Assert.Equal([firstAttachment, Assert.Single(corrected.Changed)], reloaded.Photos.Select(photo => photo.Id));
         Assert.All(reloaded.Photos, photo => Assert.False(photo.Shared));
         Assert.Empty(await scenario.PublicAsync());
 

@@ -84,6 +84,64 @@ const history = 'The earlier photo change was not saved. A selected preview chan
 const galleryCorrection = 'Remove the marked selections';
 const coverCorrection = 'Choose the staged Immich cover photo again';
 
+test('a later attributed or batch-only refusal preserves earlier exact-preview guidance', async ({ page }) => {
+    const writes: string[] = [];
+    await mountPhotos(page, 'place', async (route, url) => {
+        const endpoint = url.pathname.split('/').at(-1)!;
+        if (endpoint === 'owner') return route.fulfill({ json: owner });
+        if (endpoint === 'picker') return route.fulfill({ json: { items: ['Cove', 'Pines', 'Dunes'].map(tile), more: false } });
+        if (endpoint === 'picker-image') return route.fulfill({ body: 'preview', headers: {
+            'X-Wayfarer-Photo-Selection': url.searchParams.get('handle')!
+        } });
+        writes.push(endpoint);
+        if (endpoint === 'prepare') return route.fulfill({ json: { proof: 'permit' } });
+        expect(endpoint).toBe('save');
+        const { operation, selections } = route.request().postDataJSON();
+        expect(selections).toEqual(writes.length === 2 ? ['Pines'] : ['Dunes']);
+        return route.fulfill({ json: { operation, state: 'refused', reason: 'photo-unavailable',
+            ...(writes.length === 2 ? { selectionFailures: [{ index: 0, reason: 'photo-unavailable' }] } : {}) } });
+    });
+
+    // Older tabs kept the draft and its first receipt in a single record.
+    await page.evaluate(text => sessionStorage.setItem(
+        'wayfarer.trip-photos.1/owner/trip/place/target/selection-refusal/lifetime', JSON.stringify({
+            text, failures: [{ token: 'Cove', reason: 'selection-changed' }],
+            draft: { session: 'legacy', version: 1, items: [['Cove', { token: 'Cove', name: 'Cove' }]] }
+        })), history);
+    await page.reload();
+    const add = page.getByRole('button', { name: 'Add photos' });
+    const picker = page.locator('[data-photo-picker]');
+    const notice = picker.locator('[data-picker-save-status]');
+    const tray = picker.locator('[data-picker-selected] li');
+    const save = picker.getByRole('button', { name: 'Add selected' });
+    const choice = (name: string) => picker.getByRole('checkbox', { name, exact: true });
+    await add.click();
+    await expect(tray).toHaveText(['Cove Remove Preview changed.']);
+    await choice('Cove').uncheck();
+    await choice('Pines').check();
+    await save.click();
+    await expect(tray).toHaveText(['Pines Remove Preview unavailable.']);
+    await choice('Cove').check();
+    const attributed = ['Pines Remove Preview unavailable.', 'Cove Remove Preview changed.'];
+    await expect(tray).toHaveText(attributed);
+
+    await choice('Pines').uncheck();
+    await choice('Cove').uncheck();
+    await choice('Dunes').check();
+    await save.click();
+    await expect(notice).toContainText('The submitted photo was Dunes.');
+    await choice('Pines').check();
+    await choice('Cove').check();
+    await page.reload();
+    await add.click();
+    await expect(notice).toContainText('The submitted photo was Dunes.');
+    await expect(tray).toHaveText(['Dunes Remove', ...attributed]);
+    await expect(save).toBeDisabled();
+    await save.dispatchEvent('click');
+    expect(writes).toEqual(['prepare', 'save', 'prepare', 'save']);
+    await retain('successive-refusals', { tray: await tray.allTextContents(), notice: await notice.textContent(), writes });
+});
+
 /** Loses Cove's reply and serves its refusal only after the owner has a draft to check. */
 async function mountRefusal(page: Page, kind: string, { legacy = false, keepPines = false } = {}) {
     const cover = kind.endsWith('-cover');

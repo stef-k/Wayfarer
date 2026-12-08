@@ -28,38 +28,43 @@ export const refusalText = (reason, draft) => {
 };
 
 /** Resolve receipt ordinals against the protected request, not the current tray or a label. */
-export const refusedSelection = (outcome, edit, draft) => {
-    const failures = [];
-    if (Array.isArray(outcome.selectionFailures)) {
-        for (const failure of outcome.selectionFailures) {
-            const { index, reason } = failure ?? {};
-            const token = Number.isInteger(index) && index >= 0 ? edit.selections?.[index] : null;
-            if (typeof token === 'string' && Object.hasOwn(problems, reason)) failures.push({ token, reason });
-        }
-    }
-    return { text: refusalText(outcome.reason, draft), failures };
+const attributedFailures = (outcome, edit) => {
+    if (!Array.isArray(outcome.selectionFailures)) return [];
+    return outcome.selectionFailures.flatMap(failure => {
+        const { index, reason } = failure ?? {};
+        const token = Number.isInteger(index) && index >= 0 ? edit.selections?.[index] : null;
+        return typeof token === 'string' && Object.hasOwn(problems, reason) ? [[token, reason]] : [];
+    });
 };
 
 /** Guidance follows the exact preview even when its label, position or picker session is different. */
 export const selectionProblem = (failures, token) => {
-    const match = failures?.find(failure => failure.token === token);
-    return match ? problems[match.reason] : '';
+    const reason = failures?.get(token);
+    return Object.hasOwn(problems, reason) ? problems[reason] : '';
 };
 
-/** A settled refusal can survive reload without owning the editable tray or write authority. */
+/** Keep one marker per refused token in this tab and lifetime, not a log of submitted operations. */
 export const storedSelectionRefusal = (storageKey, instance) => {
     const key = `${storageKey}/selection-refusal/${instance}`;
-    let value;
-    try { value = JSON.parse(sessionStorage.getItem(key)); }
+    let stored;
+    try { stored = JSON.parse(sessionStorage.getItem(key)); }
     catch { /* Nothing recoverable from local draft storage. */ }
+    let text = stored?.text;
+    let failures = new Map(Array.isArray(stored?.failures)
+        ? stored.failures.filter(marker => typeof marker?.token === 'string').map(({ token, reason }) => [token, reason])
+        : []);
 
-    /** Keep the live decision even if browser storage is temporarily unavailable. */
-    const set = next => {
-        value = next;
+    /** A terminal result replaces history but only attributed refusals add or update guidance. */
+    const record = (outcome, edit, draft) => {
+        const refused = outcome.state === 'refused';
+        const attributed = refused ? attributedFailures(outcome, edit) : [];
+        if (attributed.length) failures = new Map([...failures, ...attributed]);
+        text = refused ? refusalText(outcome.reason, draft) : null;
         try {
-            if (value) sessionStorage.setItem(key, JSON.stringify(value));
+            const markers = Array.from(failures, ([token, reason]) => ({ token, reason }));
+            if (text || markers.length) sessionStorage.setItem(key, JSON.stringify({ text, failures: markers }));
             else sessionStorage.removeItem(key);
         } catch { /* The current editor can still correct the selection. */ }
     };
-    return { get value() { return value; }, set };
+    return { get text() { return text; }, get failures() { return failures; }, legacyDraft: stored?.draft, record };
 };

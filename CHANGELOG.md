@@ -11,7 +11,7 @@
   existing selection changed, require explicit review before adding photos
   or committing a staged cover. Choosing an Immich cover still does not save
   it. If an add is refused, keep the selected order and mark the exact previews
-  that need replacing, even when the tray is restored. Reload keeps newer
+  that need replacing, even after another photo save or a reload. Reload keeps newer
   selections, including a cleared tray, and an earlier refusal cannot undo
   those edits or bring back a cancelled selection (#493).
 
