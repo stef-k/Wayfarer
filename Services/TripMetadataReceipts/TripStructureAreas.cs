@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
 using Wayfarer.Models.Dtos.Editor;
@@ -69,7 +70,7 @@ internal sealed class TripStructureAreas(ApplicationDbContext db, IDataProtectio
         return new(changed, new { areaOrder = Vector(write.TargetId, await ReadAreasAsync(write.TargetId, write.Token)) });
     }
 
-    /// <summary>Signs the original Area and exact sibling order from one owned preview snapshot.</summary>
+    /// <summary>Signs the original Area and exact surviving order from one authorized preview snapshot.</summary>
     internal async Task<object> PreviewAsync(TripStructureWrite write)
     {
         var root = PlaceStructuralRequest.Fields(write.Payload, "expected");
@@ -78,20 +79,37 @@ internal sealed class TripStructureAreas(ApplicationDbContext db, IDataProtectio
         var material = originals.GetValueOrDefault("area");
         ValidateMaterial(material);
         await using var snapshot = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, write.Token);
+        if (!write.Web) await ReadmitPreviewAsync(write);
         var area = await FindTargetAsync(write);
         var areas = await ReadAreasAsync(area.RegionId, write.Token);
         if (!PlaceStructuralRequest.Equal(material, Material(area)) || !PlaceStructuralRequest.Equal(order, Orders(areas)))
             throw Stale();
+        var survivingAreaIds = Survivors(areas, area.Id).Select(item => item.Id).ToArray();
         var photos = await AreaPhotoLossAsync(write);
         var instance = await db.Trips.Where(trip => trip.Id == write.TripId).Select(trip => trip.TripInstanceId).SingleAsync(write.Token);
         var expiresAt = time.GetUtcNow().AddMinutes(10);
-        var approval = Approval(write, area, areas, instance, photos, expiresAt);
+        var approval = Approval(write, area, areas, survivingAreaIds, instance, photos, expiresAt);
         var token = protection.CreateProtector(Purpose).Protect(JsonSerializer.Serialize(approval));
-        return new
+        var preview = new Dictionary<string, object>
         {
-            contract = TripMetadataIdentity.StructureVersion, write.TripId, areaId = area.Id, area.RegionId, area.Name,
-            hasPlanning = area.Planning != null, photoLoss = PlanningPhotoLoss.Describe(photos), confirmation = new { token, expiresAt }
+            ["contract"] = TripMetadataIdentity.StructureVersion, ["tripId"] = write.TripId, ["areaId"] = area.Id,
+            ["regionId"] = area.RegionId, ["name"] = area.Name, ["hasPlanning"] = area.Planning != null,
+            ["photoLoss"] = PlanningPhotoLoss.Describe(photos), ["confirmation"] = new { token, expiresAt }
         };
+        // The Web client checks its exact response keys, but its protected approval binds the same order.
+        if (!write.Web) preview.Add("survivingAreaIds", survivingAreaIds);
+        return preview;
+    }
+
+    /// <summary>Denies a bearer preview if revocation wins either before the snapshot or before its authority row locks.</summary>
+    private static async Task ReadmitPreviewAsync(TripStructureWrite write)
+    {
+        try { await write.Readmit(write.Token); }
+        catch (Exception error) when (error.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure })
+        {
+            // Repeatable Read cannot lock a row changed after its snapshot. Do not retry with a new snapshot.
+            throw TripMetadataOperations.AuthorityUnavailable();
+        }
     }
 
     /// <summary>Rechecks consent against stored material and order before removing the Area and normalizing its siblings.</summary>
@@ -111,12 +129,15 @@ internal sealed class TripStructureAreas(ApplicationDbContext db, IDataProtectio
         var area = areas.SingleOrDefault(item => item.Id == write.TargetId) ?? throw Stale();
         var photos = await AreaPhotoLossAsync(write);
         if (!write.Web && photos.Any(row => row.Count > 0)) throw PlanningPhotoLoss.ReviewRequired();
-        if (approval.ExpiresAt <= time.GetUtcNow() || approval != Approval(write, area, areas, trip.TripInstanceId, photos, approval.ExpiresAt))
+        var survivors = Survivors(areas, area.Id);
+        var survivingAreaIds = survivors.Select(item => item.Id).ToArray();
+        if (approval.ExpiresAt <= time.GetUtcNow()
+            || approval != Approval(write, area, areas, survivingAreaIds, trip.TripInstanceId, photos, approval.ExpiresAt))
             throw new TripMetadataMutationRejected(409, "area-deletion-preview-stale", "Review a fresh Area deletion preview.");
         await PlanningPhotoLoss.RetireApprovedAsync(db, photos, write.Web, write.Token);
         var planningDigest = TripStructureDigests.Planning(area.Planning);
         await db.Areas.Where(item => item.Id == area.Id).ExecuteDeleteAsync(write.Token);
-        await SetOrderAsync(areas.Where(item => item.Id != area.Id), write.Token);
+        await SetOrderAsync(survivors, write.Token);
         await StampAsync(trip, write.Token);
         return new(true, new
         {
@@ -162,6 +183,9 @@ internal sealed class TripStructureAreas(ApplicationDbContext db, IDataProtectio
     private Task<Area[]> ReadAreasAsync(Guid regionId, CancellationToken token) =>
         db.Areas.AsNoTracking().Where(area => area.RegionId == regionId).OrderBy(area => area.DisplayOrder == null)
             .ThenBy(area => area.DisplayOrder).ThenBy(area => area.Name).ThenBy(area => area.Id).ToArrayAsync(token);
+
+    /// <summary>Preserves the database ordering of the rows left after deletion.</summary>
+    private static IEnumerable<Area> Survivors(Area[] areas, Guid deletedId) => areas.Where(area => area.Id != deletedId);
 
     /// <summary>Writes changed orders only, including a null-to-numeric change.</summary>
     private async Task<bool> SetOrderAsync(IEnumerable<Area> ordered, CancellationToken token)
@@ -233,11 +257,11 @@ internal sealed class TripStructureAreas(ApplicationDbContext db, IDataProtectio
     /// <summary>Returns the committed visible order while preserving each nullable value.</summary>
     private static object Vector(Guid regionId, IEnumerable<Area> areas) => new { regionId, items = areas.Select(Item).ToArray() };
 
-    /// <summary>Binds both exact original comparisons, scope and expiry to this approval.</summary>
-    private static AreaApproval Approval(TripStructureWrite write, Area area, Area[] areas,
+    /// <summary>Binds originals, resulting order, scope and expiry without changing the decodable token envelope.</summary>
+    private static AreaApproval Approval(TripStructureWrite write, Area area, Area[] areas, Guid[] survivingAreaIds,
         Guid tripInstance, PlanningPhotoLoss[] photos, DateTimeOffset expiresAt) =>
         new(write.Subject, write.Web, write.TripId, area.Id, area.RegionId,
-            PlaceStructuralRequest.Hash(new { area = Material(area), areas = Orders(areas), tripInstance, photos }), expiresAt);
+            PlaceStructuralRequest.Hash(new { area = Material(area), areas = Orders(areas), survivingAreaIds, tripInstance, photos }), expiresAt);
 
     /// <summary>Includes the exact Area lifetime even when its gallery is empty.</summary>
     private Task<PlanningPhotoLoss[]> AreaPhotoLossAsync(TripStructureWrite write) =>

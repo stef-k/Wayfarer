@@ -130,8 +130,12 @@ internal sealed class TripMetadataOperations(ApplicationDbContext db, TripMetada
         var active = await db.Users.FromSqlInterpolated($"SELECT * FROM public.\"AspNetUsers\" WHERE \"Id\" = {subject} AND \"IsActive\" FOR SHARE")
             .AsNoTracking().ToListAsync(token);
         if (active.Count == 0 || revalidateCredential != null && !await revalidateCredential(active[0], token))
-            throw new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
+            throw AuthorityUnavailable();
     }
+
+    /// <summary>Refuses lost account or credential authority without disclosing operation evidence.</summary>
+    internal static TripMetadataMutationRejected AuthorityUnavailable() =>
+        new(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
 
     /// <summary>Signals that this request supplies no operation settlement.</summary>
     internal static TripMetadataMutationRejected Unavailable() =>
