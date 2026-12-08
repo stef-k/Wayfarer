@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Recheck the incoming API credential before showing an Area deletion preview.
+  Bind both Web and bearer approvals to the reviewed order of surviving Areas.
+  When that order changes, require a fresh preview before deletion (#1043).
+
 - Keep the Trip and planning photo pickers available while checking an earlier
   save. If its result is still unconfirmed, retry that exact save without
   closing the picker or losing new selections. Wait for a fresh read of the

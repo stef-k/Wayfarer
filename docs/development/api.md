@@ -1221,6 +1221,7 @@ synchronization cursor is promised.
 | Create Place | `POST /api/trips/{tripId}/conditional/places` | Original destination and complete nullable Place order set; absent fallback additionally needs Region-set proof. See [checked creation](trip-creation.md). |
 | Update Place | Conditional scalar PATCH or prepared coordinate/move/order actions | [Supported Place contracts](trip-place-structure.md); unconditional Place PUT rejects without mutation. |
 | Delete Place | Preview/confirmed POST `/api/trips/{tripId}/conditional/places/{placeId}/deletion-preview` and `/deletion` | Content-bound confirmation even without dependents; see [Place deletion](trip-place-deletion.md). |
+| Delete Area | `POST /api/trips/{tripId}/conditional/areas/{areaId}/deletion-preview`, then the typed `/deletion/receipt` routes | Exact Area and sibling originals, then a separate confirmation bound to the reviewed survivor order. |
 
 The supported Web and bearer creation contracts, examples, acknowledgement rules,
 atomic footprints and unknown-outcome holds are documented in
@@ -1228,6 +1229,27 @@ atomic footprints and unknown-outcome holds are documented in
 POSTs reject unconditional creation. Current Web uses the protected creation URLs;
 no new client falls back to unconditional creation. Server-generated identities
 are not durable retry receipts.
+
+The bearer Area deletion preview accepts `expected.area` with the exact owner
+`id`, `regionId`, `displayOrder`, `name`, `notes`, `fillHex`, `geometry`, and
+`planning` (use `geometryIdentity` for `geometry`). Include every sibling,
+including the target, with `id` and nullable `displayOrder` in `expected.areas`. Input order is
+irrelevant. The private, no-store preview rechecks the incoming bearer and
+returns a ten-minute `confirmation` and `survivingAreaIds`. The latter excludes
+the target and uses saved numeric order with nulls last, then database Name
+collation, then ID. It is empty for the last Area. A late credential denial
+returns `401 mutation-authority-unavailable` without impact or confirmation.
+
+Under the same Area path, issue a permit with `POST deletion/receipt/operations`,
+then submit the frozen `receiptContract: "trip-region-place-area-receipt-1"` and
+`confirmationToken` with `X-Wayfarer-Trip-Attempt` to `POST deletion/receipt`.
+Do not submit `survivingAreaIds`. A changed surviving sequence or an eligible
+pre-change approval returns `409 area-deletion-preview-stale`. Saved photo loss
+requires Web review (`409 photo_loss_web_review_required` on bearer). Web keeps
+its existing preview keys and binds the order internally. Successful deletion
+preserves the Region and commits `result.areaOrder.items` with positions 1 through
+N. Exact replay and `GET deletion/receipt/operations/{operationId}` recover the
+recorded result and freshness, including retained pre-change receipts.
 
 Trip/Region/Place IDs are GUIDs. The authenticated account must own the Trip and
 related Region. Same-Trip Place moves, coordinates and complete ordering use
