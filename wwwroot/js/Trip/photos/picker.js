@@ -1,8 +1,9 @@
 import { nearbyPicker } from './nearby.js';
 import { button, element } from './http.js';
+import { selectionProblem } from './refusal.js';
 
 /** The ordered selection belongs to the entire dialog, not the current provider page. */
-export const photoPicker = (root, request, onAdd, opener, onCheck, writableBase) => {
+export const photoPicker = (root, request, onAdd, opener, onCheck, decide, onReplaced, drafts) => {
     const dialog = root.querySelector('[data-photo-picker]');
     const large = root.querySelector('[data-photo-picker-preview]');
     for (const modal of [dialog, large]) {
@@ -19,33 +20,51 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, writableBase)
     let context;
     let selectionVersion = 0;
     let session;
-    let refusedDraft = null;
-    let held = false;
-    let refreshRequired = false;
-    let reviewRequired = false;
+    let base;
+    let message = '';
+    let renderedFailures;
 
-    /** The same comparison authorizes the button and supplies the revision on submit. */
-    const saveBase = () => selected.size && !reviewRequired ? writableBase() : null;
+    /** Comparison and exact-token correction independently gate the deliberate save. */
+    const blocked = failures => Array.from(selected.values()).some(item => selectionProblem(failures, item.token));
 
-    /** Browsing and selection do not authorize a save while recovery or freshness is unresolved. */
-    const renderSaveControls = () => {
-        read('save').disabled = !saveBase();
-        read('review').hidden = !reviewRequired;
-        read('review').disabled = held;
-        read('check').hidden = !held;
-        read('check').textContent = refreshRequired ? 'Refresh gallery' : 'Check original save';
+    /** Retain the current editable order, not a restored copy of the pre-edit submission. */
+    const snapshot = () => ({ session, version: selectionVersion, items: Array.from(selected), base });
+
+    /** Keep the affected rows in sync even when a refusal arrives after the owner edits the tray. */
+    const render = (selectionChanged = false) => {
+        const state = decide(base);
+        if (dialog.open && !base && state.writable) {
+            base = state.writable;
+            if (drafts.value?.session === session) drafts.set(snapshot());
+        }
+        const needsCorrection = blocked(state.failures);
+        read('save').disabled = !selected.size || !state.writable || needsCorrection;
+        read('review').hidden = !state.review;
+        read('check').hidden = !state.check;
+        if (state.check) read('check').textContent = state.check;
+        const correction = needsCorrection ? 'Remove the marked selections, then browse again for fresh previews.' : '';
+        read('save-status').textContent = [message, state.history, correction, state.notice].filter(Boolean).join(' ');
+        if (selectionChanged || renderedFailures !== state.failures) renderSelection(state.failures);
+        renderedFailures = state.failures;
     };
 
     /** Dropping a selection from the ordered list also updates its current-page switch. */
-    const renderSelection = () => {
+    const renderSelection = failures => {
         read('count').textContent = `(${selected.size})`;
-        renderSaveControls();
         read('selected').replaceChildren(...Array.from(selected, ([key, item]) => {
             const row = element('li', null, 'mb-1');
-            row.append(item.name, ' ', button('Remove', () => {
+            const problem = selectionProblem(failures, item.token);
+            const remove = button('Remove', () => {
                 change(key, item, false);
-                read('save').focus();
-            }));
+                const nextProblem = read('selected').querySelector('[data-picker-refused] button');
+                (nextProblem ?? (problem || read('save').disabled ? read('all') : read('save'))).focus();
+            });
+            remove.setAttribute('aria-label', `Remove ${item.name}`);
+            row.append(item.name, ' ', remove);
+            if (problem) {
+                row.dataset.pickerRefused = '';
+                row.append(' ', element('span', problem, 'fw-semibold text-danger'));
+            }
             return row;
         }));
         read('grid').querySelectorAll('input[data-key]').forEach((input) => {
@@ -58,22 +77,25 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, writableBase)
         if (select && !selected.has(key)) {
             if (isCover) selected.clear();
             if (selected.size === 30) {
-                read('save-status').textContent = 'Select at most 30 photos.';
-            } else {
-                selected.set(key, item);
+                render(true);
+                read('save-status').append(' Select at most 30 photos.');
+                return;
             }
+            selected.set(key, item);
         } else if (!select) {
             selected.delete(key);
         }
         selectionVersion += 1;
-        renderSelection();
+        drafts.set(snapshot());
+        render(true);
         if (isCover) dialog.querySelectorAll('input[data-key]').forEach(choice => { choice.checked = selected.has(choice.dataset.key); });
     };
 
     /** Provider previews are same-origin responses. The selection token comes from the same bytes. */
     const loadTile = async (item, tile, signal) => {
         try {
-            const response = await request(`picker-image?${new URLSearchParams({ handle: item.handle })}`, { signal });
+            const query = new URLSearchParams({ handle: item.handle, instance: root.dataset.instance });
+            const response = await request(`picker-image?${query}`, { signal });
             const token = response.headers.get('X-Wayfarer-Photo-Selection');
             const blob = await response.blob();
             if (!token || signal.aborted) return;
@@ -97,8 +119,10 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, writableBase)
             const label = element('label', null, 'd-flex gap-2 align-items-start');
             label.append(choice, item.name);
             tile.replaceChildren(image, label, preview);
-        } catch {
-            if (!signal.aborted) tile.append(element('p', 'Preview unavailable', 'small text-body-secondary'));
+        } catch (error) {
+            if (signal.aborted) return;
+            if (error.status === 409) onReplaced();
+            tile.append(element('p', 'Preview unavailable', 'small text-body-secondary'));
         }
     };
 
@@ -160,47 +184,40 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, writableBase)
         }
     }, () => void browse({ page: 1, albums: false, name: 'All photos' }, false));
 
-    /** Opening or canceling starts a fresh session, except an explicitly refused draft recovered after reload. */
+    /** Opening restores the editable tray without creating a newer intent or rebasing an existing comparison. */
     const open = () => {
-        // The recovered draft can come from a different page load, so a local counter is not enough.
-        session = crypto.randomUUID();
-        selectionVersion = 0;
+        const draft = drafts.value;
+        session = draft?.session ?? crypto.randomUUID();
+        selectionVersion = draft?.version ?? 0;
         selected.clear();
-        if (refusedDraft) {
-            for (const [key, item] of refusedDraft.items) selected.set(key, item);
-            refusedDraft = null;
+        base = draft?.base ?? null;
+        for (const [key, item] of draft?.items ?? []) selected.set(key, item);
+        if (decide(null).writable) message = '';
+        if (isCover) {
+            read('save').textContent = 'Use selected photo';
+            read('review').textContent = 'Review current cover';
         }
-        if (!held) read('save-status').textContent = '';
-        reviewRequired = false;
-        renderSelection();
-        if (isCover) read('save').textContent = 'Use selected photo';
         dialog.showModal();
+        render(true);
         void browse({ page: 1, albums: false, name: 'All photos' }, false);
     };
 
-    /** A late result must not close a newer picker or destroy selections edited while the save was in flight. */
-    const outcome = (result, attempt) => {
-        const draft = attempt.draft;
-        if (!draft) return;
-        if (!dialog.open) {
-            if (result.state === 'refused' && !session) refusedDraft = draft;
-            return;
-        }
-        if (draft.session !== session) return;
-        const newerSelection = draft.version !== selectionVersion;
-        if (result.state === 'applied' && !newerSelection) {
-            dialog.close();
-        } else if (result.reason === 'gallery-changed' || result.state === 'applied') {
-            reviewRequired = true;
-            read('save-status').textContent = 'Review the current gallery before saving this selection. Your selection can be kept.';
-            renderSaveControls();
-        } else if (!newerSelection) {
-            read('save-status').textContent = 'Nothing was added. Keep or correct your selections and try again.';
-        }
+    /** Cancel (or finish) this tray synchronously so a receipt cannot revive it before the close event. */
+    const discard = () => {
+        drafts.set(null);
+        dialog.close();
+    };
+
+    /** Only a successful add of the unchanged draft consumes it. A refusal only annotates previews. */
+    const applied = submitted => {
+        const current = drafts.value;
+        if (current && submitted?.session && current.session === submitted.session &&
+            current.version === submitted.version) discard();
     };
 
     large.addEventListener('close', () => previewOpener?.focus());
     dialog.addEventListener('close', () => {
+        if (dialog.open) return;
         clearPage();
         nearby.reset();
         selected.clear();
@@ -210,31 +227,28 @@ export const photoPicker = (root, request, onAdd, opener, onCheck, writableBase)
     read('albums').addEventListener('click', () => browse({ page: 1, albums: true, name: 'Albums' }));
     read('back').addEventListener('click', () => browse({ ...context, page: context.page - 1 }));
     read('next').addEventListener('click', () => browse({ ...context, page: context.page + 1 }));
-    read('cancel').addEventListener('click', () => dialog.close());
-    read('check').addEventListener('click', onCheck);
+    read('cancel').addEventListener('click', discard);
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        discard();
+    });
+    read('check').addEventListener('click', () => { if (dialog.open && decide(base).check) onCheck(); });
     read('review').addEventListener('click', () => {
-        if (!dialog.open || held || !reviewRequired) return;
-        // Return to the visible current gallery while carrying the selection into a deliberate reopen.
-        refusedDraft = { items: Array.from(selected) };
+        const { review } = decide(base);
+        if (!dialog.open || !review) return;
+        // Carry exactly the comparison the owner returned to review, not a later response on reopen.
+        drafts.set({ ...snapshot(), base: review });
         dialog.close();
     });
     read('save').addEventListener('click', () => {
-        const base = saveBase();
-        if (!dialog.open || !base) return;
-        const draft = { session, version: selectionVersion, items: Array.from(selected) };
-        onAdd(draft, draft.items.map(([, item]) => item.token), base);
+        const { writable, failures } = decide(base);
+        if (!dialog.open || !selected.size || !writable || blocked(failures)) return;
+        const draft = { ...snapshot(), base: writable };
+        onAdd(draft, draft.items.map(([, item]) => item.token), writable);
+        if (isCover) discard();
     });
 
     /** Reports save or recovery status without discarding the selection. */
-    const status = (message) => {
-        read('save-status').textContent = message;
-    };
-
-    /** Updates the freshness fence without overwriting the selection or its status. */
-    const hold = (value, needsRefresh) => {
-        held = value;
-        refreshRequired = needsRefresh;
-        renderSaveControls();
-    };
-    return { open, outcome, status, hold, configureNearby: nearby.configure };
+    const status = (text) => { message = text; };
+    return { open, applied, status, render, configureNearby: nearby.configure };
 };

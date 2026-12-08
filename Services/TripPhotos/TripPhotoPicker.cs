@@ -57,7 +57,7 @@ public sealed partial class TripPhotoPicker
         var result = await admission.CheckAsync(profiles.Access(owner, read.Profile, read.Policy), reference.Id,
             null, read.Profile.Rules, false, ct);
         if (result.Preview == null || !await authority.IsCurrentAsync(read, ct)) return null;
-        return new(result.Preview.Bytes, Protect(reference with { Kind = "selection", Digest = result.Preview.Digest }));
+        return new(result.Preview.Bytes, Protect(reference with { Kind = "selection", Digest = result.Preview.Digest }), read.Instance);
     }
 
     /// <summary>Privately evaluates proposed rules without saving a policy or changing choices.</summary>
@@ -146,8 +146,8 @@ internal sealed record PickerItem(string Key, string Name, string Handle);
 /// <summary>Bounded page in the private picker.</summary>
 internal sealed record PickerPage(PickerItem[] Items, bool More);
 
-/// <summary>The approved view and the binding to include when the owner selects it.</summary>
-internal sealed record PickerPreview(byte[] Bytes, string Selection);
+/// <summary>The approved view and its selection and exact lifetime.</summary>
+internal sealed record PickerPreview(byte[] Bytes, string Selection, Guid Instance);
 
 
 /// <summary>Private rule evaluation, using either attachment positions or names from the first catalog page.</summary>

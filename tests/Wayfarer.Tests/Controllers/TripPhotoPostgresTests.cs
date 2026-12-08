@@ -125,6 +125,53 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
         for (var index = 0; index < ids.Length; index++) assets[ids[index]] = before[index];
     }
 
+    /// <summary>A refused multi-add keeps original indices and its correction preserves an already saved choice.</summary>
+    [PostgresFact]
+    public async Task MultiAddReceiptIdentifiesExactFailuresAndCorrectionPersistsPrivatelyInOrder()
+    {
+        await using var scenario = await StartAsync();
+        var assets = scenario.Provider.Assets;
+        for (var index = 0; index < 3; index++) scenario.Provider.Add();
+        await scenario.ConnectAsync("original-key");
+        var selections = await scenario.SelectionsAsync();
+        var ids = scenario.LastSelectionIds;
+        var before = await scenario.OwnerAsync();
+        var attempt = await scenario.PrepareAsync("add", selections: [selections[0], selections[1], selections[1], selections[2]]);
+        assets[ids[1]] = assets[ids[1]] with { Changed = true };
+        var third = assets[ids[2]];
+        assets[ids[2]] = third with { Offline = true };
+
+        using (var response = await scenario.SendAsync(attempt))
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var lookup = await scenario.LookupAsync(attempt);
+        var refused = Assert.IsType<PhotoOutcome>(await lookup.Content.ReadFromJsonAsync<PhotoOutcome>());
+        Assert.Equal(("refused", "selection-changed"), (refused.State, refused.Reason));
+        var failures = Assert.IsType<PhotoSelectionFailure[]>(refused.SelectionFailures);
+        Assert.Equal([new(1, "selection-changed"), new(2, "selection-changed"), new(3, "photo-unavailable")], failures);
+        Assert.Empty(refused.Changed);
+        var unchanged = await scenario.OwnerAsync();
+        Assert.Equal(before.Revision, unchanged.Revision);
+        Assert.Empty(unchanged.Photos);
+
+        var savedFirst = await scenario.EditAsync("add", selections: [selections[0]]);
+        Assert.Equal("applied", savedFirst.State);
+        var firstAttachment = Assert.Single(savedFirst.Changed);
+        assets[ids[2]] = third;
+        var fresh = (await scenario.SelectionsAsync())[1];
+        var corrected = await scenario.EditAsync("add", selections: [selections[0], fresh, fresh]);
+        Assert.Equal("applied", corrected.State);
+        var reloaded = await scenario.OwnerAsync();
+        Assert.Equal([firstAttachment, Assert.Single(corrected.Changed)], reloaded.Photos.Select(photo => photo.Id));
+        Assert.All(reloaded.Photos, photo => Assert.False(photo.Shared));
+        Assert.Empty(await scenario.PublicAsync());
+
+        await using var db = fixture.CreateContext();
+        var store = new TripPhotoStore(db);
+        var trip = Assert.IsType<PhotoTrip>(await store.TripAsync(scenario.Trip.Id, locked: false, default));
+        var persisted = await store.GalleryAsync(scenario.Trip.Id, trip, default);
+        Assert.Equal(ids[..2], persisted.Photos.Select(photo => photo.AssetId));
+    }
+
     /// <summary>Atomic multi-add, duplicate outcome, current read after reorder, and offline unshare/removal.</summary>
     [PostgresFact]
     public async Task LostReplyReceiptDoesNotReplaceNewerSavedOrder()

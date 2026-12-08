@@ -120,6 +120,7 @@ test('styled Trip photos report a recovered save without closing a newer picker'
         await expect(preview.locator('[data-picker-preview-image]')).toHaveJSProperty('naturalWidth', 64);
         await page.screenshot({ path: info.outputPath('pines-preview-during-cove-receipt.png') });
         await preview.getByRole('button', { name: 'Back to picker' }).click();
+        await picker.getByRole('button', { name: 'Remove Cove' }).click();
         await picker.getByRole('checkbox', { name: 'Pines' }).check();
         await expect(picker.locator('[data-picker-selected] li')).toHaveText(['Pines Remove']);
         await expect(save).toBeDisabled();
@@ -135,6 +136,8 @@ test('styled Trip photos report a recovered save without closing a newer picker'
     await expect(picker.getByRole('checkbox', { name: 'Pines' })).toBeChecked();
     transport.restoreOwnerRead();
     await picker.getByRole('button', { name: 'Refresh gallery' }).click();
+    await picker.getByRole('button', { name: 'Review current gallery' }).click();
+    await add.click();
     await expect(save).toBeEnabled();
     expect(mutations).toHaveLength(2);
     await page.screenshot({ path: info.outputPath('pines-after-cove-receipt.png') });
@@ -191,6 +194,7 @@ test('styled Trip photos require review to save a newer selection in the same pi
     await expect(edits).toHaveCount(2);
     await expect(picker.locator('[data-picker-check]')).toBeHidden();
     await expect(selected).toHaveText(['Pines Remove']);
+    await expect(notice).toContainText('The earlier photo change was saved.');
     await expect(notice).toContainText('Review the current gallery');
     await expect(review).toBeEnabled();
     await review.scrollIntoViewIfNeeded();

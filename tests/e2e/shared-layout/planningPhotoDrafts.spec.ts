@@ -12,7 +12,7 @@ for (const kind of ['place', 'region-cover'] as const) {
       id, shared: false, availability: 'available', visitorState: 'owner-only'
     })) };
     const retained = { instance: saved.instance, revision: saved.revision, coverVersion: saved.coverVersion };
-    const stage = cover ? { ...retained, key: 'staged', selections: ['Cove'] } : undefined;
+    const stage = cover ? { ...retained, coverBase: coverUrl, key: 'staged', selections: ['Cove'] } : undefined;
     const attempt = { operation: 'lost', proof: 'original-proof',
       body: JSON.stringify({ ...retained, kind: 'share' }) };
     const release = Promise.withResolvers<void>();
@@ -38,7 +38,7 @@ for (const kind of ['place', 'region-cover'] as const) {
     const actions = page.locator('[data-photo-edits]').first();
     try {
       await expect(page.locator('[data-photo-status]')).toHaveText('Checking the original save…' +
-        (cover ? ' Immich photo selected. Save cover to replace the saved source.' : ''));
+        (cover ? ' Immich photo selected. Selection kept.' : ''));
       const blocked = cover ? ['Save cover', 'Save URL cover', 'Clear cover'] : ['Remove photo', 'Move down'];
       for (const name of blocked) {
         const button = page.getByRole('button', { name, exact: true }).first();
@@ -112,7 +112,7 @@ for (const invalidate of ['off', 'radius'] as const) {
   });
 }
 
-test('planning photo mounted cover recovery keeps the URL draft on its original comparison', async ({ page }) => {
+test('planning photo mounted cover recovery blocks both replacement drafts until explicit comparison review', async ({ page }) => {
   const initialUrl = 'https://images.example.test/original.jpg';
   const draftUrl = 'https://images.example.test/draft.jpg';
   const tabB = 'https://images.example.test/tab-b.jpg';
@@ -122,6 +122,8 @@ test('planning photo mounted cover recovery keeps the URL draft on its original 
   const attempt = { operation: 'lost', proof: 'original-proof', draft: { input: initialUrl },
     body: JSON.stringify({ kind: 'cover-photo', instance: owner.instance, revision: owner.revision,
       coverVersion: owner.coverVersion, coverBase: initialUrl }) };
+  const stage = { instance: owner.instance, revision: owner.revision, coverVersion: owner.coverVersion,
+    coverBase: initialUrl, key: 'original-photo', selections: ['Cove'] };
   let saved = current;
   await mountPhotos(page, 'trip-cover', async (route, url) => {
     const endpoint = url.pathname.split('/').at(-1)!;
@@ -137,25 +139,34 @@ test('planning photo mounted cover recovery keeps the URL draft on its original 
       await route.fulfill({ json: { operation: body.operation, state: applied ? 'applied' : 'refused',
         reason: applied ? 'saved' : 'gallery-changed', savedRevision: saved.revision } });
     } else await route.fulfill({ status: 404 });
-  }, { input: draftUrl, attempt });
+  }, { input: draftUrl, attempt, stage });
   const input = page.getByLabel('Cover Image URL');
   const save = page.getByRole('button', { name: 'Save URL cover' });
-  await expect(page.locator('[data-photo-status]')).toHaveText('Photo change saved.');
+  await expect(page.locator('[data-photo-status]')).toContainText('Review the saved cover');
   await expect(page.locator('[data-cover-current]')).toHaveText(`Saved cover — Image URL: ${tabB}`);
   await expect(input).toHaveValue(draftUrl);
   expect(writes).toEqual([]);
 
-  await save.click();
-  await expect(page.locator('[data-photo-status]')).toContainText('Photo change not saved.');
-  expect(comparisons).toMatchObject([{ revision: owner.revision, coverVersion: owner.coverVersion, coverBase: initialUrl, url: draftUrl }]);
+  const saveCover = page.getByRole('button', { name: 'Save cover', exact: true });
+  await expect(save).toBeDisabled();
+  await expect(saveCover).toBeDisabled();
+  await save.dispatchEvent('click');
+  await saveCover.dispatchEvent('click');
+  expect(writes).toEqual([]);
   expect(saved).toEqual(current);
   await expect(input).toHaveValue(draftUrl);
 
   await page.getByRole('button', { name: 'Use saved cover as new comparison' }).click();
-  expect(writes).toEqual(['prepare', 'save']);
+  await expect(saveCover).toBeEnabled();
+  const reviewedStage = await page.evaluate(() => JSON.parse(sessionStorage.getItem(
+    'wayfarer.trip-photos.1/owner/trip/trip-cover/target/cover-draft/lifetime')!));
+  expect(reviewedStage).toMatchObject({ selections: ['Cove'], revision: current.revision,
+    coverVersion: current.coverVersion, coverBase: tabB });
+  expect(writes).toEqual([]);
   await save.click();
   await expect(page.locator('[data-cover-current]')).toHaveText(`Saved cover — Image URL: ${draftUrl}`);
-  expect(comparisons[1]).toMatchObject({ revision: current.revision, coverVersion: current.coverVersion, coverBase: tabB, url: draftUrl });
+  expect(writes).toEqual(['prepare', 'save']);
+  expect(comparisons).toMatchObject([{ revision: current.revision, coverVersion: current.coverVersion, coverBase: tabB, url: draftUrl }]);
 });
 
 test('planning photo mounted Region cover stays private until the replacement editor is opened', async ({ page }) => {
