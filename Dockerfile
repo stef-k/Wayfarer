@@ -14,7 +14,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.403-noble@sha256:de4fe90a98845d75910b9769
 ARG TARGETARCH
 COPY --from=node /usr/local/ /usr/local/
 # Signed Noble CA correction must precede NuGet/npm acquisition, even on a cached base.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates=20260816ubuntu0.24.04.1 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates=20261130ubuntu0.24.04.1 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Wayfarer.csproj Version.props global.json ./
@@ -35,7 +35,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/wayfarer-browsers
 # Correct the actual final OS store before browser acquisition. Mount patched Node
 # transiently; keep the published Playwright CLI/browser revision and runtime driver.
 RUN --mount=from=node,source=/usr/local/bin/node,target=/tmp/wayfarer-installer-node \
-    apt-get update && apt-get install -y --no-install-recommends ca-certificates=20260816ubuntu0.24.04.1 \
+    apt-get update && apt-get install -y --no-install-recommends ca-certificates=20261130ubuntu0.24.04.1 \
     && /tmp/wayfarer-installer-node .playwright/package/cli.js install-deps chromium \
     && /tmp/wayfarer-installer-node .playwright/package/cli.js install chromium \
     && apt-get update && apt-get install -y --no-install-recommends util-linux \
