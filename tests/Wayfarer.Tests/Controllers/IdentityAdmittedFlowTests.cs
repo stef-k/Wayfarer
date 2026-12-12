@@ -122,6 +122,13 @@ public sealed class IdentityAdmittedFlowTests : TestBase
         Assert.Null(codes.QuerySelector("#language-open"));
         Assert.Contains(result.Headers.GetValues("Set-Cookie"), cookie =>
             cookie.StartsWith(".AspNetCore.Mvc.CookieTempDataProvider=;", StringComparison.Ordinal));
+
+        // The packaged Logout handler must clear the session issued after recovery sign-in.
+        client.DefaultRequestHeaders.Remove("Cookie");
+        client.DefaultRequestHeaders.Add("Cookie", $"{authCookie.Split(';')[0]}; {manageCookie}");
+        using var logout = await client.PostAsync("/Identity/Account/Logout", Form(manageToken));
+        Assert.Contains(logout.Headers.GetValues("Set-Cookie"), cookie =>
+            cookie.StartsWith(".AspNetCore.Identity.Application=;", StringComparison.Ordinal));
     }
 
     /// <summary>Preserves configured provider names and keys, with a localized, one-time callback error.</summary>

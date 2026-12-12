@@ -45,7 +45,7 @@ verify package names and runtime dependencies for the chosen distribution.
 A practical native host needs:
 
 - a dedicated service account;
-- .NET 10 runtime (SDK on the build host);
+- ASP.NET Core Runtime 10.0.16 or later supported stable 10.0 patch (SDK on the build host);
 - PostgreSQL + PostGIS;
 - Node 24.22.1+ within Node 24/npm on the build host and browser-provisioning host;
 - Rust 1.90.0, C/C++, CMake and NASM on the native build host for the image helper;
@@ -568,7 +568,17 @@ Keep registration closed unless you intentionally operate an open instance.
 
 ## Updating a native installation
 
-Native updates are administrator-owned.
+Native updates are administrator-owned. For #1054, upgrade the ASP.NET Core
+runtime through your distribution or Microsoft package source and publish the
+corrected release into a fresh directory. Both steps are required. The host
+supplies Identity Core and Stores, while the publish supplies Identity EF and UI.
+
+Under the service environment, check `dotnet --list-runtimes` for both
+`Microsoft.NETCore.App` and `Microsoft.AspNetCore.App` at 10.0.16 or a later
+supported 10.0 patch. From the target directory run
+`DOTNET_HOST_TRACE=1 dotnet Wayfarer.dll version` and verify the release,
+selected framework paths and local Identity EF and UI assembly versions.
+After switching and restarting, verify the running release and account login.
 
 Before an update, complete the [native Linux ARM64 checks](#native-linux-arm64-sandbox)
 where applicable. Then:

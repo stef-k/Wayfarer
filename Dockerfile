@@ -14,7 +14,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.403-noble@sha256:de4fe90a98845d75910b9769
 ARG TARGETARCH
 COPY --from=node /usr/local/ /usr/local/
 # Signed Noble CA correction must precede NuGet/npm acquisition, even on a cached base.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates=20260816ubuntu0.24.04.1 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates=20261130ubuntu0.24.04.1 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Wayfarer.csproj Version.props global.json ./
@@ -27,7 +27,7 @@ RUN case "$TARGETARCH" in amd64) rid=linux-x64 ;; arm64) rid=linux-arm64 ;; *) e
     && dotnet build Wayfarer.csproj -c Release -r "$rid" --no-restore -p:ImageHelperPrebuilt=/image-helper/wayfarer-image \
     && dotnet publish Wayfarer.csproj -c Release -r "$rid" --self-contained false --no-build --no-restore -p:ImageHelperPrebuilt=/image-helper/wayfarer-image -o /publish
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.14-noble@sha256:de0ee358cdd672f7017a003bed21e9ac9ed48a27c922a59b18175b6e82fa7fee AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
 ARG TARGETARCH
 WORKDIR /app
 COPY --from=build /publish/.playwright/ ./.playwright/
@@ -35,7 +35,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/wayfarer-browsers
 # Correct the actual final OS store before browser acquisition. Mount patched Node
 # transiently; keep the published Playwright CLI/browser revision and runtime driver.
 RUN --mount=from=node,source=/usr/local/bin/node,target=/tmp/wayfarer-installer-node \
-    apt-get update && apt-get install -y --no-install-recommends ca-certificates=20260816ubuntu0.24.04.1 \
+    apt-get update && apt-get install -y --no-install-recommends ca-certificates=20261130ubuntu0.24.04.1 \
     && /tmp/wayfarer-installer-node .playwright/package/cli.js install-deps chromium \
     && /tmp/wayfarer-installer-node .playwright/package/cli.js install chromium \
     && apt-get update && apt-get install -y --no-install-recommends util-linux \

@@ -9,6 +9,19 @@ test ! -w /var/lib/wayfarer
 test ! -w /var/cache/wayfarer
 test ! -w /var/log/wayfarer
 test -z "$(dotnet --list-sdks)"
+# Inspect the actual framework and Identity assembly selection of the published app.
+trace=/tmp/wayfarer/host.trace
+DOTNET_HOST_TRACE=1 DOTNET_HOST_TRACEFILE="$trace" dotnet Wayfarer.dll version
+for framework in Microsoft.NETCore.App Microsoft.AspNetCore.App; do
+  grep -F "/shared/$framework/$ASPNET_VERSION]" "$trace" | grep -q '^Chose FX version'
+done
+for component in Core Stores; do
+  grep -F "/shared/Microsoft.AspNetCore.App/$ASPNET_VERSION/Microsoft.Extensions.Identity.$component.dll," "$trace" | grep -q '^Adding tpa entry:'
+done
+for component in EntityFrameworkCore UI; do
+  grep -Fq "Adding tpa entry: /app/Microsoft.AspNetCore.Identity.$component.dll, AssemblyVersion: $ASPNET_VERSION.0," "$trace"
+done
+rm "$trace"
 # Negated commands bypass sh errexit; explicitly fail if a build tool is present.
 if command -v node || command -v npm || command -v pwsh; then
   echo "Unexpected build tool in runtime image" >&2

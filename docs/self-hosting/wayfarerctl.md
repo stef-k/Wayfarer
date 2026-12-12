@@ -474,6 +474,14 @@ logs and NAS credentials do not.
 
 ## update
 
+For Identity servicing (#1054), select a supported replacement release that
+includes the rebuilt application and ASP.NET Core 10.0.16 or later serviced
+10.0 runtime. A source merge leaves existing deployments unchanged. Follow the
+normal plan and execution steps below, then check `wayfarerctl status` against
+the target release and its platform-specific application image. Confirm health
+and account access. The verified image supplies the runtime. No host .NET
+installation, database image change or new CLI flag is needed for this fix.
+
 Public stable planning:
 
 ```sh

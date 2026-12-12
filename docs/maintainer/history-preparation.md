@@ -248,9 +248,12 @@ AngleSharp 1.7.2 upstream build identities, TZDB `2026e (mapping: 49)`, and actu
 Text additionally requires effective ICU normalization,
 verified by a normalization control, and invariant sort version 31129 / identity
 `00007999-0000-0000-0000-00000000007f`. Time does not depend on this text profile.
-The maintained Noble image uses ICU 74.2 and runtime 10.0.14; native Ubuntu also
-qualifies on runtime 10.0.13. NuGet 10.0.14 packages do **not** imply that a probe
-executes on 10.0.14. No OS name, machine identity, path or architecture is an
+The Noble runtime pin and native security floor for #1054 are 10.0.16.
+On native Linux x64, 10.0.16 qualified both generations with the ICU and sort
+profile above. Historical time, parser, normalization, cursor and PostgreSQL
+resume fixtures retained their semantics with unchanged derivation inputs.
+Keep the existing IDs and prepared state. This servicing requires no rebuild.
+NuGet versions alone cannot establish the executing runtime. No OS name, machine identity, path or architecture is an
 admission condition. Framework-dependent and self-contained processes are checked
 by what they actually load. Versions below 10.0.13 and other .NET majors remain
 unsupported. Invariant mode, NLS, unknown artifacts and other globalization
