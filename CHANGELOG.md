@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Service ASP.NET Core Identity and the Noble runtime at 10.0.16 (#1054).
+  Install the replacement release when available. Native installations also
+  need a serviced ASP.NET Core 10 host and a restart. Supported Compose
+  installations receive the runtime with the replacement application image.
+
 - **Native Linux ARM64 upgrade prerequisite (#681).** Verify the
   [Chromium sandbox and service permissions](docs/self-hosting/native-manual.md#native-linux-arm64-sandbox)
   before switching releases. Affected Ubuntu hosts may need a narrowly scoped

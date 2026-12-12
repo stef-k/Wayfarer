@@ -144,17 +144,17 @@ Viewer-to-Editor journey and native browser zoom evidence.
 
 The compiled inventory has 31 Identity page models. The account routes below
 use the `/Identity/Account` prefix. `Manage/Index` also serves the Manage folder
-URL. Razor overrides use the page models from Identity UI 10.0.14. The package
+URL. Razor overrides use the page models from Identity UI 10.0.16. The package
 continues to provide handlers except for Wayfarer's existing Login, Register,
-Manage Index and EnableAuthenticator models. On a package upgrade, check the
+Manage Index, DeletePersonalData and EnableAuthenticator models. On a package upgrade, check the
 compiled route inventory, templates, validators and handler message map against
-the new package. [ASP.NET Core Identity UI source](https://github.com/dotnet/aspnetcore/tree/v10.0.14/src/Identity/UI/src/Areas/Identity/Pages/V5)
+the new package. [ASP.NET Core Identity UI source](https://github.com/dotnet/aspnetcore/tree/v10.0.16/src/Identity/UI/src/Areas/Identity/Pages/V5)
 
 | Compiled routes | Presentation owner |
 | --- | --- |
 | `Login`, `Register`, `Logout`, `AccessDenied`, `Lockout`, `/Identity/Error` | Identity catalog and shared shell. Login includes inactivity, session expiry and configured provider callback errors. |
 | `LoginWith2fa`, `LoginWithRecoveryCode`, `ExternalLogin` | Package-backed overrides retain pending sign-in cookies, callbacks, provider values and return URLs. |
-| `RegisterConfirmation`, `ConfirmEmail`, `ConfirmEmailChange`, `ResendEmailConfirmation` | Identity catalog at the rendered destination, including confirmation status and resend outcomes. Outbound mail follows the existing handlers. |
+| `RegisterConfirmation`, `ConfirmEmail`, `ConfirmEmailChange`, `ResendEmailConfirmation` | Identity catalog at the rendered destination, including confirmation status and resend outcomes. Resend and ForgotPassword send to the stored email address. |
 | `ForgotPassword`, `ForgotPasswordConfirmation`, `ResetPassword`, `ResetPasswordConfirmation` | Package-backed overrides, field and Identity policy errors, and an Identity message for missing reset codes. |
 | `Manage/Index`, `Manage/Email`, `Manage/ChangePassword`, `Manage/SetPassword`, `Manage/ExternalLogins` | Localized nested layout, navigation and status partial. Profile bootstraps the ProfilePhoto catalog for its independent crop editor and API feedback. |
 | `Manage/TwoFactorAuthentication`, `Manage/EnableAuthenticator`, `Manage/Disable2fa`, `Manage/ResetAuthenticator`, `Manage/GenerateRecoveryCodes`, `Manage/ShowRecoveryCodes` | Identity catalog, recovery-code counts and instructions. Authenticator keys, QR values and recovery codes pass through unchanged. |
