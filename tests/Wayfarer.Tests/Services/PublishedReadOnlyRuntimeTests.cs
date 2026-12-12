@@ -1,3 +1,8 @@
+using AngleSharp.Html.Parser;
+using Microsoft.AspNetCore.Identity;
+using NetTopologySuite.Geometries;
+using Wayfarer.Services;
+using Wayfarer.Util;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -13,7 +18,7 @@ namespace Wayfarer.Tests.Services;
 [Collection(PlaywrightEnvironmentTestCollection.Name)]
 public sealed class PublishedReadOnlyRuntimeTests
 {
-    /// <summary>Runs the real thumbnail endpoint against a disposable database and external writable roots.</summary>
+    /// <summary>Exercises public thumbnails and private owner PDFs against a disposable database and external writable roots.</summary>
     [PublishedRuntimeFact]
     [Trait("Category", "RequiresPlaywright")]
     [Trait("Category", "RequiresPublishedRuntime")]
@@ -28,7 +33,6 @@ public sealed class PublishedReadOnlyRuntimeTests
         try
         {
             database.RequireAvailable();
-            var tripId = await CreatePublicTripAsync(database);
             var app = Path.Combine(directory.Path, "app");
             CopyPublish(source, app);
             var before = Snapshot(app);
@@ -37,7 +41,7 @@ public sealed class PublishedReadOnlyRuntimeTests
             {
                 // A privileged process must not silently turn chmod into false read-only evidence.
                 Assert.Throws<UnauthorizedAccessException>(() => File.WriteAllText(Path.Combine(app, ".probe"), "probe"));
-                await RunPublishedHostAsync(app, directory.Path, database.ConnectionString, tripId);
+                await RunPublishedHostAsync(app, directory.Path, database);
                 Assert.Equal(before, Snapshot(app));
             }
             finally { SetWritable(app, true); }
@@ -45,23 +49,66 @@ public sealed class PublishedReadOnlyRuntimeTests
         finally { await database.DisposeAsync(); }
     }
 
-    /// <summary>Uses the established database owner and creates only a public trip in its disposable database.</summary>
-    private static async Task<Guid> CreatePublicTripAsync(PostgresMigrationTestFixture database)
+    /// <summary>Seed distinct map overlays under the bootstrapped owner with the normal User role.</summary>
+    private static async Task<(Trip Public, Trip Private)> SeedAsync(PostgresMigrationTestFixture database, string root)
     {
-        var user = await database.CreateUserAsync();
-        var trip = new Trip
+        await using var db = database.CreateContext();
+        var owner = db.Users.Single(user => user.UserName == "runtime-operator");
+        var role = db.Roles.Single(item => item.Name == "User");
+        if (!db.UserRoles.Any(item => item.UserId == owner.Id && item.RoleId == role.Id))
+            db.UserRoles.Add(new IdentityUserRole<string> { UserId = owner.Id, RoleId = role.Id });
+
+        Trip CreateTrip(bool visible)
         {
-            Id = Guid.NewGuid(), UserId = user.Id, Name = "Read-only runtime qualification",
-            IsPublic = true, CenterLat = 37.98, CenterLon = 23.73, Zoom = 2, UpdatedAt = DateTime.UtcNow
-        };
-        await using var context = database.CreateContext();
-        context.Trips.Add(trip);
-        await context.SaveChangesAsync();
-        return trip.Id;
+            var trip = new Trip
+            {
+                Id = Guid.NewGuid(), UserId = owner.Id, Name = visible ? "Public Delta" : "Cobalt Route 681",
+                IsPublic = visible, CenterLat = 0, CenterLon = 0, Zoom = 4, UpdatedAt = DateTime.UtcNow
+            };
+            var region = new Region { Id = Guid.NewGuid(), UserId = owner.Id, Trip = trip, Name = "Survey" };
+            db.Areas.Add(new Area
+            {
+                Id = Guid.NewGuid(), Region = region, Name = "Triangle", FillHex = visible ? "#FF5500" : "#0044FF",
+                Geometry = new Polygon(new LinearRing([new(-21, -12), new(21, -12), new(0, 15), new(-21, -12)]))
+                { SRID = 4326 }
+            });
+            db.Places.Add(new Place
+            {
+                Id = Guid.NewGuid(), Region = region, UserId = owner.Id, Name = "Meridian Station",
+                Location = new Point(0, 0) { SRID = 4326 }, IconName = "marker", MarkerColor = "bg-red"
+            });
+            return trip;
+        }
+
+        var trips = (CreateTrip(true), CreateTrip(false));
+        // A neutral PNG beneath the trip shapes keeps all three capture zooms independent of live tiles.
+        var tile = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
+        var provider = TileProviderCatalog.CreateCacheIdentity(ApplicationSettings.DefaultTileProviderKey,
+            ApplicationSettings.DefaultTileProviderUrlTemplate).Fingerprint;
+        var tiles = TestDirectory.Storage(root).Tiles;
+        Directory.CreateDirectory(Path.Combine(tiles, provider));
+        foreach (var zoom in new[] { 3, 4, 15 })
+        {
+            var center = 1 << (zoom - 1);
+            for (var x = center - 2; x < center + 2; x++)
+            for (var y = center - 2; y < center + 2; y++)
+            {
+                var reference = TileCacheStorage.CreateReference(provider, zoom, x, y);
+                await File.WriteAllBytesAsync(Path.Combine(tiles, reference), tile);
+                db.TileCacheMetadata.Add(new TileCacheMetadata
+                {
+                    Zoom = zoom, X = x, Y = y, TileLocation = new Point(x, y), Size = tile.Length,
+                    TileFilePath = reference, ProviderIdentity = provider, LastAccessed = DateTime.UtcNow,
+                    ExpiresAtUtc = DateTime.UtcNow.AddDays(1)
+                });
+            }
+        }
+        await db.SaveChangesAsync();
+        return trips;
     }
 
     /// <summary>Explicitly prepares the disposable database using the same published maintenance executable.</summary>
-    private static async Task PreparePublishedHostAsync(ProcessStartInfo start)
+    private static async Task PreparePublishedHostAsync(ProcessStartInfo start, string password)
     {
         start.RedirectStandardInput = true;
         foreach (var command in new[] { new[] { "database", "migrate" }, new[] { "database", "seed" },
@@ -72,7 +119,7 @@ public sealed class PublishedReadOnlyRuntimeTests
             var output = maintenance.StandardOutput.ReadToEndAsync();
             var error = maintenance.StandardError.ReadToEndAsync();
             if (command[0] == "admin")
-                await maintenance.StandardInput.WriteLineAsync("Runtime-" + Guid.NewGuid().ToString("N") + "!7");
+                await maintenance.StandardInput.WriteLineAsync(password);
             maintenance.StandardInput.Close();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             try { await maintenance.WaitForExitAsync(timeout.Token); }
@@ -83,7 +130,7 @@ public sealed class PublishedReadOnlyRuntimeTests
     }
 
     /// <summary>Exercises HTTP/static serving and the production loopback browser path; always stops the owned host.</summary>
-    private static async Task RunPublishedHostAsync(string app, string root, string connection, Guid tripId)
+    private static async Task RunPublishedHostAsync(string app, string root, PostgresMigrationTestFixture database)
     {
         var port = FreePort();
         var start = new ProcessStartInfo("dotnet")
@@ -97,7 +144,7 @@ public sealed class PublishedReadOnlyRuntimeTests
             ["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}",
             ["Kestrel__Endpoints__Http__Url"] = $"http://127.0.0.1:{port}",
             ["AllowedHosts"] = "wayfarer.example.com",
-            ["ConnectionStrings__DefaultConnection"] = connection,
+            ["ConnectionStrings__DefaultConnection"] = database.ConnectionString,
             ["Storage__DataRoot"] = Path.Combine(root, "data"),
             ["Storage__CacheRoot"] = Path.Combine(root, "cache"),
             ["Storage__LogRoot"] = Path.Combine(root, "logs"),
@@ -106,23 +153,20 @@ public sealed class PublishedReadOnlyRuntimeTests
             ["TMPDIR"] = Path.Combine(root, "temp")
         }) start.Environment[key] = value;
         Directory.CreateDirectory(Path.Combine(root, "temp"));
-        await PreparePublishedHostAsync(start);
+        var password = "Runtime-" + Guid.NewGuid().ToString("N") + "!7";
+        await PreparePublishedHostAsync(start, password);
+        var trips = await SeedAsync(database, root);
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         try
         {
-            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(60) };
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri($"http://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(60) };
             http.DefaultRequestHeaders.Host = "wayfarer.example.com";
             await WaitForHostAsync(http, process);
             using var asset = await http.GetAsync("/lib/leaflet/leaflet-1.9.4.js");
             Assert.Equal(HttpStatusCode.OK, asset.StatusCode);
-            using var snapshot = await http.GetAsync($"/Public/Trips/{tripId}/MapSnapshot");
-            Assert.Equal(HttpStatusCode.OK, snapshot.StatusCode);
-            var bytes = await snapshot.Content.ReadAsByteArrayAsync();
-            Assert.True(bytes.Length > 1000);
-            Assert.Equal(new byte[] { 0xff, 0xd8 }, bytes.Take(2));
-            Assert.NotEmpty(Directory.GetFiles(Path.Combine(root, "cache", "thumbnails", "trips"), "*.jpg"));
+            await CaptureAsync(http, root, trips.Public.Id, trips.Private.Id, password);
             Assert.NotEmpty(Directory.GetFiles(Path.Combine(root, "ring"), "key-*.xml"));
         }
         finally
@@ -146,6 +190,49 @@ public sealed class PublishedReadOnlyRuntimeTests
         }
         Assert.Equal(0, process.ExitCode);
         Assert.NotEmpty(Directory.GetFiles(Path.Combine(root, "logs"), "*", SearchOption.AllDirectories));
+    }
+
+    /// <summary>Reject redirects as capture successes and retain only synthetic outputs for visual review.</summary>
+    private static async Task CaptureAsync(HttpClient http, string root, Guid tripId, Guid privateId, string password)
+    {
+        var path = Path.Combine(root, "cache", "thumbnails", "trips", $"{tripId}-800x450.jpg");
+        Assert.False(File.Exists(path));
+        using var snapshot = await http.GetAsync($"/Public/Trips/{tripId}/MapSnapshot");
+        Assert.Equal(HttpStatusCode.OK, snapshot.StatusCode);
+        Assert.Equal("image/jpeg", snapshot.Content.Headers.ContentType?.MediaType);
+        var bytes = await snapshot.Content.ReadAsByteArrayAsync();
+        Assert.True(bytes.Length > 1000);
+        Assert.Equal(new byte[] { 0xff, 0xd8 }, bytes.Take(2));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+
+        var export = $"/Trip/ExportPdf/{privateId}";
+        using var denied = await http.GetAsync(export);
+        if (denied.StatusCode == HttpStatusCode.Redirect)
+            Assert.Contains("/Identity/Account/AccessDenied", denied.Headers.Location?.ToString());
+        else Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        const string login = "/Identity/Account/Login";
+        var form = new HtmlParser().ParseDocument(await http.GetStringAsync(login));
+        var token = form.QuerySelector("input[name=__RequestVerificationToken]")?.GetAttribute("value");
+        Assert.False(string.IsNullOrEmpty(token));
+        using var response = await http.PostAsync(login, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Input.Username"] = "runtime-operator", ["Input.Password"] = password,
+            ["__RequestVerificationToken"] = token
+        }));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        using var pdf = await http.GetAsync(export);
+        Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
+        Assert.Equal("application/pdf", pdf.Content.Headers.ContentType?.MediaType);
+        var document = await pdf.Content.ReadAsByteArrayAsync();
+        Assert.True(document.AsSpan().StartsWith("%PDF-"u8));
+        Assert.True(document.AsSpan().TrimEnd((byte)'\n').EndsWith("%%EOF"u8));
+        if (Environment.GetEnvironmentVariable("WAYFARER_TEST_ARTIFACT_DIRECTORY") is { Length: > 0 } evidence)
+        {
+            Directory.CreateDirectory(evidence);
+            await File.WriteAllBytesAsync(Path.Combine(evidence, "public.jpg"), bytes);
+            await File.WriteAllBytesAsync(Path.Combine(evidence, "owner.pdf"), document);
+        }
     }
 
     /// <summary>Bounds readiness without requiring Chromium during startup.</summary>
