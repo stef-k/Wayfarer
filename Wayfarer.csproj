@@ -23,23 +23,19 @@
 
 
         <!-- EF Core packages for .NET 10 -->
-        <PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.14" />
-        <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.14" />
-        <PackageReference Include="Microsoft.AspNetCore.Identity.UI" Version="10.0.14" />
-        <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.14">
+        <PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.16" />
+        <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
+        <PackageReference Include="Microsoft.AspNetCore.Identity.UI" Version="10.0.16" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
             <PrivateAssets>all</PrivateAssets>
         </PackageReference>
-        <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.14" />
-        <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.14" />
-        <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.14">
+        <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.16">
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
             <PrivateAssets>all</PrivateAssets>
         </PackageReference>
-
-        <!-- SqlClient 6.1.7 still admits vulnerable package-local PKCS 9.0.11.
-             Keep its 9.x family while requiring the assessed patched servicing version. -->
-        <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.22" />
 
         <PackageReference Include="MvcFrontendKit" Version="1.1.0" />
         <PackageReference Include="NetTopologySuite" Version="2.6.0" />

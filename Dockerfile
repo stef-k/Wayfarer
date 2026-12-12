@@ -27,7 +27,7 @@ RUN case "$TARGETARCH" in amd64) rid=linux-x64 ;; arm64) rid=linux-arm64 ;; *) e
     && dotnet build Wayfarer.csproj -c Release -r "$rid" --no-restore -p:ImageHelperPrebuilt=/image-helper/wayfarer-image \
     && dotnet publish Wayfarer.csproj -c Release -r "$rid" --self-contained false --no-build --no-restore -p:ImageHelperPrebuilt=/image-helper/wayfarer-image -o /publish
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.14-noble@sha256:de0ee358cdd672f7017a003bed21e9ac9ed48a27c922a59b18175b6e82fa7fee AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
 ARG TARGETARCH
 WORKDIR /app
 COPY --from=build /publish/.playwright/ ./.playwright/
