@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **Native Linux ARM64 upgrade prerequisite (#681).** Verify the
+  [Chromium sandbox and service permissions](docs/self-hosting/native-manual.md#native-linux-arm64-sandbox)
+  before switching releases. Affected Ubuntu hosts may need a narrowly scoped
+  AppArmor permission for the matched shell. Without it, new map thumbnails
+  and PDF exports may be unavailable. Docker and wayfarerctl require no changes.
+
 - Recheck the incoming API credential before showing an Area deletion preview.
   Bind both Web and bearer approvals to the reviewed order of surviving Areas.
   When that order changes, require a fresh preview before deletion (#1043).

@@ -381,8 +381,18 @@ per-user cache. Windows uses the same `dotnet` command from Command Prompt.
 No PowerShell installation is required. Any vendor-generated `.ps1` is unused.
 
 CI validates exactly one generated `browsers.json` and numeric Chromium revision
-with `tools/playwright_metadata.py`, retaining the OS/revision cache key and browser
-path. Python coverage/browser filesystem tests and Node cleanup tests run on Linux
+with `tools/playwright_metadata.py`. The browser cache key includes runner OS,
+architecture and revision. For published Linux capture checks set
+`WAYFARER_TEST_PUBLISH_DIRECTORY` to the release publish, load the guarded
+PostgreSQL connection and set `WAYFARER_TEST_ARTIFACT_DIRECTORY` to a private
+output directory. Run `dotnet test tests/Wayfarer.Tests -c Release --filter FullyQualifiedName~PublishedReadOnlyRuntimeTests`
+as a non-root user and confirm execution. Inspect the orange triangle and red
+marker in `public.jpg` and the blue overview in `owner.pdf` (Cobalt Route 681).
+Keep host logs private. Capture success alone cannot establish renderer isolation.
+For native ARM64 requalification see [#681](https://github.com/stef-k/Wayfarer/issues/681)
+and the [native prerequisites](../self-hosting/native-manual.md#native-linux-arm64-sandbox).
+
+Python coverage/browser filesystem tests and Node cleanup tests run on Linux
 and Windows:
 
 ~~~sh
