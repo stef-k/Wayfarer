@@ -1,0 +1,127 @@
+name: Native ARM64 681 published application
+on:
+  push:
+    branches: [fix/681-native-arm64-chromium-sandbox]
+    paths: ['.github/arm681/**', '.github/workflows/arm681.yml']
+permissions:
+  contents: read
+jobs:
+  application:
+    if: github.repository == 'stef-k/Wayfarer' && github.event_name == 'push' && github.ref == 'refs/heads/fix/681-native-arm64-chromium-sandbox'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: --use-openssl-ca
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      SSL_CERT_DIR: /etc/ssl/certs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare disposable host
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y ca-certificates cmake nasm pkg-config poppler-utils python3-pil
+          bash deployment/check-trust.sh
+          bash deployment/check-trust.sh --rustup
+          RUSTUP_USE_RUSTLS=1 rustup toolchain install 1.90.0 --profile minimal --component rustfmt --component clippy
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.x'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+      - name: Record host policy and publish the application
+        run: |
+          echo "$GITHUB_SHA $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT"
+          bash deployment/check-trust.sh --node
+          cat /etc/os-release
+          uname -a
+          lscpu
+          test "$(uname -m)" = aarch64
+          dotnet --info
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone user.max_user_namespaces user.max_pid_namespaces || true
+          sudo cat /sys/module/apparmor/parameters/enabled
+          sudo grep -Ei 'chrom|playwright|wayfarer' /sys/kernel/security/apparmor/profiles || true
+          systemctl --version
+          npm ci
+          npm run build
+          docker build -t db681 deploy/compose/db
+          docker run --name postgres681 -d -p 127.0.0.1:55432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -e POSTGRES_DB=wayfarer_import_tests -e POSTGRES_USER=wayfarer_ci db681
+          # Start with a new directory directly under the trusted filesystem root.
+          test -z "$(find / -maxdepth 0 \( ! -user root -o -perm /022 \) -print)"
+          sudo useradd --create-home --shell /usr/sbin/nologin wayfarer
+          sudo mkdir -m 0700 /wayfarer-681
+          sudo chown root:wayfarer /wayfarer-681
+          bash .github/arm681/build.sh "$RUNNER_TEMP/probe"
+          docker exec postgres681 psql -v ON_ERROR_STOP=1 -U wayfarer_ci -d wayfarer_import_tests \
+            -c 'CREATE EXTENSION postgis; SELECT current_database(), version(), postgis_lib_version();'
+          sudo cp -a "$RUNNER_TEMP/probe" /wayfarer-681/probe
+          sudo chown -R root:root /wayfarer-681/probe
+          # Root-owned publish output must allow the service to execute the bundled driver.
+          sudo chmod -R a+rX,go-w /wayfarer-681/probe
+          sudo chmod 0755 /wayfarer-681/probe/.playwright/node/linux-arm64/node
+          sudo chmod 0750 /wayfarer-681
+          sudo namei -l /wayfarer-681/probe/.playwright/node/linux-arm64/node
+      - name: Provision external Chromium and check libraries
+        run: |
+          sudo -u wayfarer mkdir -m700 /home/wayfarer/tmp
+          id wayfarer
+          sudo -u wayfarer /wayfarer-681/probe/.playwright/node/linux-arm64/node --version
+          sudo env PLAYWRIGHT_NODEJS_PATH="$(command -v node)" PLAYWRIGHT_BROWSERS_PATH=/wayfarer-681/wayfarer-browsers \
+            "$(command -v dotnet)" /wayfarer-681/probe/Wayfarer.dll playwright install --with-deps chromium
+          # Harden only this disposable installation before any service-side execution.
+          sudo chmod -R a+rX,go-w /wayfarer-681/wayfarer-browsers
+          shell=/wayfarer-681/wayfarer-browsers/chromium_headless_shell-1248/chrome-headless-shell-linux-arm64/chrome-headless-shell
+          sudo namei -l "$shell"
+          sudo file -L "$shell" "$(command -v dotnet)"
+          sudo sha256sum "$shell"
+          sudo -u wayfarer "$shell" --version
+          sudo -u wayfarer ldd "$shell"
+          for path in "$shell" /home/wayfarer/tmp /dev/shm; do
+            sudo findmnt -T "$path" -o TARGET,FSTYPE,OPTIONS
+            sudo df -h "$path"
+          done
+      - name: Verify the reviewed profile and verify all four renderer observations
+        run: |
+          sudo bash .github/arm681/qualify.sh "$(command -v dotnet)"
+          mkdir evidence
+          for name in owner.pdf public.jpg published.trx; do
+            sudo -u wayfarer cat "/home/wayfarer/output/$name" > "evidence/$name"
+          done
+          cd evidence
+          grep -q 'total="1" executed="1" passed="1" failed="0"' published.trx
+          sha256sum public.jpg owner.pdf
+          pdfinfo owner.pdf
+          pdftotext owner.pdf text.txt
+          grep -F 'Cobalt Route 681' text.txt
+          grep -F 'Meridian Station' text.txt
+          pdftoppm -scale-to 700 -f 3 -l 3 -singlefile -png owner.pdf overview
+          /usr/bin/python3 - <<'PY'
+          from PIL import Image
+          image = Image.open("public.jpg")
+          image.load()
+          assert image.size == (800, 450) and image.format == "JPEG"
+          assert sum(1 for r,g,b in image.getdata() if r > 230 and r-g > 8 and g-b > 3) > 5000
+          overview = Image.open("overview.png").convert("RGB")
+          assert sum(1 for r,g,b in overview.getdata() if b > 230 and b-r > 10 and b-g > 7) > 6000
+          print("Cold JPEG and private owner PDF verified, orange and blue map geometry present")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: synthetic-681
+          path: evidence/
+          if-no-files-found: error
+      - name: Verify database cleanup and remove disposable container
+        if: always()
+        run: |
+          if docker container inspect postgres681 >/dev/null 2>&1; then
+            trap 'docker rm -fv postgres681' EXIT
+            count=$(docker exec postgres681 psql -U wayfarer_ci -d wayfarer_import_tests -Atc "SELECT count(*) FROM pg_database WHERE starts_with(datname,'wayfarer_migration_tests_')")
+            test "$count" = 0
+          fi
+      - name: Record relevant AppArmor decisions
+        if: always()
+        run: |
+          sudo journalctl -k -b --no-pager | grep -Ei 'apparmor=.*(chrome-headless|wayfarer-681)' || true
