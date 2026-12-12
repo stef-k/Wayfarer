@@ -1,0 +1,5 @@
+abi <abi/4.0>,
+include <tunables/global>
+profile wayfarer-681-shell-1248 /wayfarer-681/wayfarer-browsers/chromium_headless_shell-1248/chrome-headless-shell-linux-arm64/chrome-headless-shell flags=(unconfined) {
+  userns,
+}
