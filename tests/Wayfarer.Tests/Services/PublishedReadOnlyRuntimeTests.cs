@@ -141,7 +141,6 @@ public sealed class PublishedReadOnlyRuntimeTests
         foreach (var (key, value) in new Dictionary<string, string>
         {
             ["ASPNETCORE_ENVIRONMENT"] = "Production", ["DOTNET_ENVIRONMENT"] = "Production",
-            ["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}",
             ["Kestrel__Endpoints__Http__Url"] = $"http://127.0.0.1:{port}",
             ["AllowedHosts"] = "wayfarer.example.com",
             ["ConnectionStrings__DefaultConnection"] = database.ConnectionString,
@@ -152,6 +151,8 @@ public sealed class PublishedReadOnlyRuntimeTests
             ["DataProtection__KeyRingPath"] = Path.Combine(root, "ring"),
             ["TMPDIR"] = Path.Combine(root, "temp")
         }) start.Environment[key] = value;
+        // Profile-photo housekeeping also expects the external data mount to exist at startup.
+        Directory.CreateDirectory(Path.Combine(root, "data"));
         Directory.CreateDirectory(Path.Combine(root, "temp"));
         var password = "Runtime-" + Guid.NewGuid().ToString("N") + "!7";
         await PreparePublishedHostAsync(start, password);
