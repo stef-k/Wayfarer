@@ -34,7 +34,7 @@ internal sealed class BrowserAdmission
 }
 
 /// <summary>Signals bounded unavailability without exposing browser or destination details.</summary>
-public sealed class BrowserUnavailableException(string message) : Exception(message);
+public sealed class BrowserUnavailableException(string message, Exception? cause = null) : Exception(message, cause);
 
 /// <summary>Owns one Chromium process for one admitted workflow, with active cancellation and bounded cleanup.</summary>
 internal sealed class BrowserWorkflow : IAsyncDisposable
@@ -56,29 +56,40 @@ internal sealed class BrowserWorkflow : IAsyncDisposable
 
     /// <summary>Launches once; startup failures dispose the driver and never retain a browser.</summary>
     internal static async Task<BrowserWorkflow> StartAsync(BrowserCapturePolicy policy, CancellationToken token,
-        Func<Task<IPlaywright>>? factory = null)
+        Func<Task<IPlaywright>>? factory = null, ILogger? logger = null)
     {
         token.ThrowIfCancellationRequested();
         var playwright = await (factory?.Invoke() ?? Playwright.CreateAsync());
         try
         {
             token.ThrowIfCancellationRequested();
-            var browser = await BrowserRuntime.LaunchAsync(playwright, new BrowserTypeLaunchOptions
-            {
-                Headless = true, Args = LaunchArguments(policy), Timeout = 30000
-            }).WaitAsync(token);
+            var options = LaunchOptions(policy, OperatingSystem.IsLinux(), RuntimeInformation.OSArchitecture,
+                Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"));
+            var browser = await BrowserRuntime.LaunchAsync(playwright, options, logger).WaitAsync(token);
             return new BrowserWorkflow(playwright, browser, policy, token);
         }
-        catch { playwright.Dispose(); throw; }
+        catch
+        {
+            try { playwright.Dispose(); }
+            catch (Exception) { logger?.LogWarning("Playwright driver cleanup failed after launch failure."); }
+            token.ThrowIfCancellationRequested();
+            throw;
+        }
     }
 
-    /// <summary>Keeps only loopback mapping and the existing native ARM64 compatibility arguments.</summary>
-    internal static string[] LaunchArguments(BrowserCapturePolicy policy)
+    /// <summary>Only the shipped .NET image's exact marker retains container isolation on Linux ARM64.</summary>
+    internal static BrowserTypeLaunchOptions LaunchOptions(BrowserCapturePolicy policy, bool linux,
+        Architecture architecture, string? container)
     {
         var args = new List<string> { $"--host-resolver-rules={policy.HostResolverRule}" };
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && RuntimeInformation.OSArchitecture == Architecture.Arm64)
-            args.AddRange(["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]);
-        return args.ToArray();
+        var options = new BrowserTypeLaunchOptions { Headless = true, Args = args, Timeout = 30000 };
+        if (linux && architecture == Architecture.Arm64)
+        {
+            if (container == "true") args.Add("--no-sandbox");
+            else options.ChromiumSandbox = true;
+            args.AddRange(["--disable-dev-shm-usage", "--disable-gpu"]);
+        }
+        return options;
     }
 
     /// <summary>Every isolated capture context receives the same policy before cookies or pages.</summary>

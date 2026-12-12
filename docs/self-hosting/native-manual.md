@@ -297,8 +297,13 @@ headroom. Run the web service only after maintenance/seeding/bootstrap succeed.
 
 ## Provision Playwright Chromium
 
-PDF generation uses the Chromium version matched to Wayfarer's
-Microsoft.Playwright package.
+**Before upgrading native Linux ARM64**, qualify the [sandbox prerequisite](#native-linux-arm64-sandbox)
+as the service identity on the staged release. Use separate, administrator-controlled
+release and browser directories. Substitute those paths throughout the examples
+below, including the unit. Do not reuse the previous browser cache for staging.
+
+PDF exports and public map thumbnails use the Chromium version matched to
+Wayfarer's Microsoft.Playwright package.
 
 The #939 source update selects Playwright 1.64.1 and Chrome for Testing/headless
 shell 156.0.8078.4 (revision 1248), replacing 1.63.0 / revision 1243. When adopting
@@ -347,6 +352,128 @@ Do not substitute an arbitrary system Chromium when the release expects a
 version-matched Playwright bundle.
 
 Keep temporary browser profiles outside the publish tree.
+
+### Native Linux ARM64 sandbox
+
+Check `uname -sm` for `Linux aarch64` on a native host. Wayfarer explicitly
+enables the Chromium renderer sandbox there. It omits `--no-sandbox` and keeps
+`--disable-dev-shm-usage` (temporary files, also supplied by Playwright) and
+`--disable-gpu` (the existing graphics path). Leave `DOTNET_RUNNING_IN_CONTAINER`
+unset in native units and environment files. Only the exact value `true` inherited
+by the shipped .NET image selects the ARM64 container behavior. Native AMD64
+and other platforms are unchanged. Neither Docker architecture nor wayfarerctl
+needs this profile or any new configuration. See [container isolation](../maintainer/application-container.md#chromium-and-isolation).
+
+#### Prepare and verify the installation
+
+1. Use root-owned, version-specific paths on a trusted filesystem. Before installation
+   check every ancestor including the provisioning Node and CLI paths with
+   `namei -l` and inspect ACLs. Reject writable ancestors, aliases, bind aliases,
+   symlinks in the executable path, hard-linked executables and mutable payloads.
+   Even `/opt` can be writable on some hosts. Stop if another user can replace
+   any component. Keep the profile and all its ancestors under the same controls.
+2. Use a private service group. Check `getent group wayfarer` and primary group
+   membership with `getent passwd`. Only the dedicated service may belong.
+   Create the new bundle directory with `sudo install -d -o root -g wayfarer -m 0750`
+   followed by its absolute path. Install as above, then check the resulting
+   tree as root. The following example assumes a root shell with `app` and
+   `bundle` set to the absolute staged directories. Use the actual revision
+   and architecture from the release. Stop on any mismatch.
+
+```bash
+set -eu
+metadata="$app/.playwright/package/browsers.json"
+jq '.browsers[] | select(.name=="chromium-headless-shell")' "$metadata"
+rev=$(jq -er '.browsers[] | select(.name=="chromium-headless-shell") | .revision' "$metadata")
+driver="$app/.playwright/node/linux-arm64/node"
+shell="$bundle/chromium_headless_shell-$rev/chrome-headless-shell-linux-arm64/chrome-headless-shell"
+test "$(realpath -e "$shell")" = "$shell"
+test "$(stat -c %h "$shell")" = 1
+namei -l "$driver" "$shell"
+test -z "$(find "$bundle" ! -type l \( ! -user root -o -perm /022 \) -print -quit)"
+chown root:wayfarer "$bundle" "$shell"
+chmod 0750 "$bundle" "$shell"
+file "$driver" "$shell"
+sha256sum "$driver" "$shell"
+sudo -u wayfarer "$driver" --version
+sudo -u wayfarer "$shell" --version
+sudo -u wayfarer ldd "$shell"
+sudo -u wayfarer test ! -w "$shell"
+sudo -u nobody test ! -x "$shell"
+```
+
+Record the canonical shell path, versions, ARM64 architecture and hashes.
+Check all library targets and links. If the bundled Node lacks execute permission,
+correct its mode as administrator before making the publish tree read-only.
+Give the service a private, writable external `TMPDIR` with adequate space.
+Keep the bundle and driver read-only to the service.
+
+#### Decide whether a scoped Ubuntu permission is necessary
+
+Exercise both captures on a staged instance with isolated data and the intended
+unit restrictions. If the sandbox works, no new profile is needed. On Ubuntu
+24.04 inspect `aa-status`, `sysctl kernel.apparmor_restrict_unprivileged_userns`
+and `journalctl -k -b` for a user namespace transition followed by an AppArmor
+denial. Keep the global restriction enabled. For an otherwise unconfined
+service requiring this exception, an administrator can use the following
+[qualified model](https://github.com/stef-k/Wayfarer/issues/681).
+Replace the name with a unique revision-specific name and the whole path with
+the verified literal absolute shell path. Use plain path components without
+spaces, variables or pattern characters.
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+profile wayfarer-shell-REV /REPLACE/WITH/VERIFIED/chrome-headless-shell flags=(unconfined) {
+  userns,
+}
+```
+
+This permission follows the path, without UID or digest binding. Every permitted
+caller, including a compromised service, can invoke the executable. Account for
+inherited execution by children. The profile itself provides no Chromium
+confinement. Never authorize a directory, Node or dotnet, grant capabilities,
+install privileged helpers, weaken existing confinement or relax global policy.
+Stop and escalate any conflict or need for broader permission.
+
+Inspect loaded names and existing policy sources, including attachments and
+patterns, for conflicts. Stage a new root-owned mode 0600 file outside the
+autoload directory. Check syntax with `sudo apparmor_parser -Q -K "$profile"`.
+After review install it under a new name in `/etc/apparmor.d/` for persistence,
+set `profile` to that file and use `sudo apparmor_parser -K -a "$profile"`
+to add it without replacing an existing profile. Verify the AppArmor service
+loads it at boot. Wayfarer never manages policy.
+
+#### Verify, recover and retire
+
+Restart the staged unit. As an anonymous visitor request a cold public
+`/Public/Trips/{id}/MapSnapshot` and decode the new 800×450 JPEG. As the
+owner export a private trip via `/Trip/ExportPdf/{id}` and check its text and
+map. During capture confirm the service UID, browser executable and, where used,
+profile name via `/proc/PID/attr/current`. Check the live renderer against its
+browser for separate user, PID and network namespaces, additional seccomp
+filtering, NoNewPrivs and zero effective capabilities. Confirm the global
+restriction remains unchanged. Repeat service and capture checks after reboot.
+
+If a launch fails, new thumbnails can be unavailable and PDF returns 503 with
+a ten-second retry hint. Existing valid cache entries survive. Other functions
+remain available. There is no unsandboxed retry. Check the release metadata,
+bundle and `ldd` output for missing binaries or libraries, then service access,
+mount execute flags, temporary space and permissions. Review namespace limits,
+AppArmor denials and systemd restrictions such as `RestrictNamespaces`.
+Correct the prerequisite, restart for changed unit settings and request a new
+capture. Keep raw browser logs and private trip data out of support reports.
+
+For each upgrade recheck paths, ownership, digests and release metadata. Stage
+and verify any new exact permission before switching. Keep the previous verified
+release, bundle and matching permission together for a bounded rollback window.
+Limit overlap to those two installations. To roll back, stop the new unit,
+restore compatible data as required below, restore the previous release and
+bundle settings, then restart and verify. After the window, stop obsolete users
+of the old shell, unload only its dedicated profile with
+`sudo apparmor_parser -K -R "$old_profile"`, verify removal and unchanged global
+restrictions, then retire its persistent file and obsolete bundle. Recheck
+the active captures.
 
 ## Configure systemd
 
@@ -443,7 +570,8 @@ Keep registration closed unless you intentionally operate an open instance.
 
 Native updates are administrator-owned.
 
-Before an update:
+Before an update, complete the [native Linux ARM64 checks](#native-linux-arm64-sandbox)
+where applicable. Then:
 
 1. stop Wayfarer writers;
 2. take a database backup;

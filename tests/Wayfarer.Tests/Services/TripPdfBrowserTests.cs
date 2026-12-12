@@ -82,6 +82,31 @@ public sealed class TripPdfBrowserTests : TestBase
         runtime.Playwright.Verify(p => p.Dispose(), Times.Once);
     }
 
+    /// <summary>A rejected launch releases the only free slot and leaves the next export usable.</summary>
+    [Fact]
+    public async Task RejectedLaunchFailsOnceAndNextExportCanRecover()
+    {
+        using var db = CreateDbContext();
+        var trip = Seed(db, 0);
+        using var occupied = BrowserAdmission.Shared.TryAcquire();
+        Assert.NotNull(occupied);
+        var rejected = Runtime();
+        rejected.Chromium.Setup(c => c.LaunchAsync(It.IsAny<BrowserTypeLaunchOptions>()))
+            .ThrowsAsync(new PlaywrightException("No usable sandbox"));
+        var razor = new Mock<IRazorViewRenderer>();
+        razor.Setup(r => r.RenderViewToStringAsync(It.IsAny<string>(), It.IsAny<object>()))
+            .ReturnsAsync("<head></head><body>itinerary</body>");
+        var service = Service(db, rejected.Playwright.Object, razor.Object);
+        await Assert.ThrowsAsync<BrowserUnavailableException>(() => service.GeneratePdfGuideAsync(trip.Id));
+        rejected.Chromium.Verify(c => c.LaunchAsync(It.IsAny<BrowserTypeLaunchOptions>()), Times.Once);
+        rejected.Playwright.Verify(p => p.Dispose(), Times.Once);
+        rejected.Page.Verify(p => p.PdfAsync(It.IsAny<PagePdfOptions>()), Times.Never);
+
+        var recovered = Service(db, Runtime().Playwright.Object, razor.Object);
+        using var pdf = await recovered.GeneratePdfGuideAsync(trip.Id);
+        Assert.True(pdf.Length > 0);
+    }
+
     /// <summary>Both caller disconnect and the fixed server deadline interrupt an active navigation and release admission.</summary>
     [Theory]
     [InlineData(false)]

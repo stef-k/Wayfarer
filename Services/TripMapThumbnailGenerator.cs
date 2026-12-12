@@ -162,7 +162,7 @@ public sealed partial class TripMapThumbnailGenerator : ITripMapThumbnailGenerat
         var policy = BrowserCapturePolicy.Resolve(_configuration);
         var settings = BuildCaptureSettings(tripId, lat, lon, zoom);
         if (policy == null || settings == null) return null;
-        await using var workflow = await BrowserWorkflow.StartAsync(policy, cancellationToken, playwrightFactory);
+        await using var workflow = await BrowserWorkflow.StartAsync(policy, cancellationToken, playwrightFactory, _logger);
         try
         {
             await using var context = await workflow.NewContextAsync(width, height);

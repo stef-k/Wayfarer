@@ -94,8 +94,9 @@ class ApplicationImageScopeTests(unittest.TestCase):
 
     def test_browser_workflow(self):
         """Explicit ARM64 launch behavior owns both browser and native image proof."""
-        self.assert_domains(['Services/BrowserWorkflow.cs'],
-                            SUBSTRATE | {'dotnet', 'playwright', 'arm64'})
+        for path in ['Services/BrowserWorkflow.cs', 'Services/BrowserRuntime.cs']:
+            with self.subTest(path=path):
+                self.assert_domains([path], SUBSTRATE | {'dotnet', 'playwright', 'arm64'})
 
     def test_shared_frontend_and_cleanup_wiring(self):
         """Shared smoke/host wiring retains both frontend and filesystem-safety evidence."""

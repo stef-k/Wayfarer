@@ -300,7 +300,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/wayfarer-dotnet-playwright
-          key: playwright-${{ runner.os }}-dotnet-chromium-${{ steps.playwright-metadata.outputs.chromium_revision }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-dotnet-chromium-${{ steps.playwright-metadata.outputs.chromium_revision }}
 
       - name: Install .NET Playwright Chromium
         if: needs.classify.outputs.run_playwright == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'

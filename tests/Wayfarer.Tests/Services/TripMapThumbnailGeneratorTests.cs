@@ -453,6 +453,22 @@ public class TripMapThumbnailGeneratorTests : IDisposable
         Assert.Equal(new byte[] { 1, 2 }, await File.ReadAllBytesAsync(path));
     }
 
+    /// <summary>A failed launch cannot publish a cold entry or replace a previously cached file.</summary>
+    [Fact]
+    public async Task UnavailableBrowserLeavesThumbnailCacheIntact()
+    {
+        var generator = new TripMapThumbnailGenerator(_logger.Object, _storage, _config,
+            _ => throw new BrowserUnavailableException("Launch failed"));
+        var id = Guid.NewGuid();
+        var path = _storage.Resolve($"{id}-800x450.jpg");
+        var updated = DateTime.UtcNow.AddMinutes(1);
+        Assert.Null(await generator.GetOrGenerateThumbnailAsync(id, 1, 2, 3, 800, 450, updated));
+        Assert.False(File.Exists(path));
+        await File.WriteAllBytesAsync(path, [1, 2]);
+        Assert.Null(await generator.GetOrGenerateThumbnailAsync(id, 1, 2, 3, 800, 450, updated));
+        Assert.Equal(new byte[] { 1, 2 }, await File.ReadAllBytesAsync(path));
+    }
+
     /// <summary>Unsupported dimensions cannot create cache files even for direct internal callers.</summary>
     [Theory]
     [InlineData(0, 0)]
