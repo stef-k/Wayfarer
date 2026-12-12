@@ -87,7 +87,7 @@ public partial class TripExportService
         var policy = BrowserCapturePolicy.Resolve(_configuration)
             ?? throw new BrowserUnavailableException("No trusted capture listener is configured.");
         var authCookie = trip.IsPublic ? null : policy.ApplicationCookies(_ctx.HttpContext!);
-        await using var workflow = await BrowserWorkflow.StartAsync(policy, cancellationToken, BrowserFactory);
+        await using var workflow = await BrowserWorkflow.StartAsync(policy, cancellationToken, BrowserFactory, _logger);
 
         /* 3 ── snapshots dictionary --------------------------------------- */
         var snap = new Dictionary<string, byte[]>();

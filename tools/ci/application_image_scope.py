@@ -59,9 +59,11 @@ IMAGE_HELPER_OWNERS = (
     'tools/image-helper/*', 'Util/ImageHelperSupervisor.cs', 'Util/ImageTransform.cs',
     'Util/ImageProxyHelper.cs', 'Util/DecodedImageResourceLimits.cs',
 )
+# Either shared browser owner can change effective launch on both architectures.
+BROWSER_LAUNCH = ('Services/BrowserWorkflow.cs', 'Services/BrowserRuntime.cs')
 # Explicit ABI, platform/RID, OCI-selection and native qualification owners.
-NATIVE_OWNERS = IMAGE_HELPER_OWNERS + (
-    'Dockerfile', '.dockerignore', 'Services/BrowserWorkflow.cs',
+NATIVE_OWNERS = IMAGE_HELPER_OWNERS + BROWSER_LAUNCH + (
+    'Dockerfile', '.dockerignore',
     'tools/release/image.py', 'tools/release/image-smoke.sh',
     'tools/release/db_image.py', 'tools/release/database-release.json',
     'tools/release/bundle.py', 'tools/release/public_bundle.py',
@@ -127,9 +129,9 @@ OWNERS = {
         'tools/release/*.py', 'tools/release/tests/*', 'tools/release/database-release.json',
         'tools/WayfarerCtl/ReleaseManifest.cs', 'Version.props', 'CHANGELOG.md',
     ),
-    'app_image': IMAGE_HELPER_OWNERS + (
+    'app_image': IMAGE_HELPER_OWNERS + BROWSER_LAUNCH + (
         'Dockerfile', '.dockerignore', 'Version.props', 'Services/AppVersionProvider.cs',
-        'CommandLine/AppVersionCli.cs', 'Services/BrowserRuntime.cs', 'Services/BrowserWorkflow.cs',
+        'CommandLine/AppVersionCli.cs',
         'tools/release/image.py', 'tools/release/image-smoke.sh',
         'package.json', 'package-lock.json', '.nvmrc', '.npmrc', 'frontend.config.yaml',
         'vite.config.*', 'tsconfig*.json', 'tools/build-*.mjs',
@@ -137,8 +139,8 @@ OWNERS = {
     # Native C# browser launch is exercised by qualify.py's thumbnail/PDF routes;
     # image-smoke.sh launches JS Chromium and cannot prove BrowserWorkflow's ARM branch.
     # The ingress driver uses the production image's browser in AMD64 Compose qualification.
-    'db_compose': ('deploy/compose/*', 'tools/release/db_image.py',
-                   'tools/release/database-release.json', 'Services/BrowserWorkflow.cs',
+    'db_compose': BROWSER_LAUNCH + ('deploy/compose/*', 'tools/release/db_image.py',
+                   'tools/release/database-release.json',
                    'tools/compose/managed_ingress.mjs',
                    'tools/compose/qualify_sse.py', 'tools/compose/sse-probe/*'),
     'operator': ('tools/WayfarerCtl/*', 'tools/compose/qualify_caddy_replacement.py',
