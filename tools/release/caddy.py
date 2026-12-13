@@ -139,7 +139,11 @@ def preflight(release):
     """Resolve compatibility before any create-only native-image or index write, with no publication side effects."""
     import bundle
     import public_bundle
-    prior = public_bundle.previous(release['tag'])
+    if 'predecessor' in release:
+        # The trusted prepare job checked both archives. Compare every immutable input again.
+        public_bundle.recheck(release['tag'], release['predecessor'])
+        return release['predecessor']
+    prior, manifests = public_bundle.resolve(release['tag'])
     if prior is None:
         return
     database = bundle.accepted_database()
@@ -147,8 +151,8 @@ def preflight(release):
                         if not path.name.endswith('.Designer.cs') and path.name[0].isdigit())
     replacement = False
     for platform in image.PLATFORMS:
-        with tempfile.TemporaryDirectory(prefix='wayfarer-compatibility-') as temporary:
-            source, fingerprint, _ = source_bundle(prior, platform, Path(temporary))
+        source = manifests[platform]
+        fingerprint = prior['fingerprints'][platform]
         target = dict(BundleContract=1, ConfigurationSchema=1, Platform=platform, Version=release['version'],
                       Images=dict(DatabaseDigest=next(item['platformDigest'] for item in database['platforms'] if item['platform'] == platform),
                                   CaddyDigest=bundle.CADDY),
@@ -159,3 +163,4 @@ def preflight(release):
         replacement |= source['Images']['CaddyDigest'] != target['Images']['CaddyDigest']
     if replacement:
         qualification()
+    return prior

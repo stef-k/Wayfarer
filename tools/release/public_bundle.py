@@ -197,6 +197,26 @@ def resolve(tag):
     return dict(decision, fingerprints=fingerprints), manifests
 
 
+def recheck(tag, expected):
+    """Reuse observed bytes only under identical public release, tag and asset authority."""
+    try:
+        actual = previous(tag)
+    except version.ValidationError as error:
+        raise version.ValidationError(f'{tag} predecessor recheck failed: {error}. Reconcile retained evidence.') from error
+    if actual is None and expected is None:
+        return
+    if not isinstance(expected, dict) or actual is None:
+        raise version.ValidationError(f'{tag} missing prepared predecessor decision; stop and reconcile')
+    fingerprints = expected.get('fingerprints', {})
+    changed = [key for key, value in actual.items() if expected.get(key) != value]
+    if (changed or set(fingerprints) != set(image.PLATFORMS) or
+            len(set(fingerprints.values())) != 2 or
+            not all(re.fullmatch('[a-f0-9]{64}', value) for value in fingerprints.values())):
+        raise version.ValidationError(
+            f"{tag} predecessor changed from {expected.get('tag')} to {actual['tag']} "
+            f"({', '.join(changed) or 'native fingerprints'}); reconcile retained bytes and occupied identities")
+
+
 def acquire_source(tag: str, directory: Path, operator: Path) -> tuple[dict, str]:
     """Validate public source bytes before extraction/execution; only the current trusted operator is run."""
     # The same anonymous product owner validates metadata/digest and safely stages the public source.
@@ -213,6 +233,17 @@ def acquire_source(tag: str, directory: Path, operator: Path) -> tuple[dict, str
     return manifest, inspected['Fingerprint']
 
 
+def native_boundary(predecessor, target, operator):
+    """Bind the operator's anonymous acquisition to the exact native preflight observation."""
+    with tempfile.TemporaryDirectory(prefix='wayfarer-public-source-') as temporary:
+        source, fingerprint = acquire_source(predecessor['tag'], Path(temporary), operator)
+    if (source['SourceRevision'] != predecessor['sourceRevision'] or
+            fingerprint != predecessor['fingerprints'][image.PLATFORM] or
+            source['Images']['PlatformDigest'] == target['Images']['PlatformDigest']):
+        raise version.ValidationError('native source differs from prepared predecessor or reuses target image')
+    return boundary(source, fingerprint, target)
+
+
 def boundary(source: dict, fingerprint: str, target: dict) -> dict:
     """Bind one exact source only after the accepted DB/proxy/layout/migration compatibility boundary."""
     for key in ('BundleContract', 'ConfigurationSchema', 'Platform'):
@@ -223,6 +254,10 @@ def boundary(source: dict, fingerprint: str, target: dict) -> dict:
         raise version.ValidationError('incompatible prior stable DB/proxy authority')
     if replacement:
         caddy.require(source, fingerprint, target)
+    elif (version.parse_semver(source['Version']) < (1, 9, 24) <= version.parse_semver(target['Version'])
+          and (source['Version'], target['Version']) != ('1.9.23', '1.9.24')):
+        # UpdateOptions.RequirePlanningBoundary allows only this historical same-proxy promotion.
+        raise version.ValidationError('unsupported same-proxy Planning promotion')
     # Conservative exact templates are stronger than #704 normalized topology comparison.
     for path in ('compose.yaml', 'external.yaml', 'caddy/Caddyfile', 'db/20-wayfarer.sh'):
         before = next(item['Sha256'] for item in source['Files'] if item['Path'] == path)
@@ -230,7 +265,8 @@ def boundary(source: dict, fingerprint: str, target: dict) -> dict:
         if before != after and not (replacement and path == 'compose.yaml'):
             raise version.ValidationError('incompatible prior stable topology payload')
     migrations = source['Application']['Migrations']
-    if target['Application']['Migrations'][:len(migrations)] != migrations:
+    if (not migrations or source['Application']['TerminalMigration'] != migrations[-1] or
+            target['Application']['Migrations'][:len(migrations)] != migrations):
         raise version.ValidationError('prior stable migrations are not an exact ordered prefix')
     # The accepted release-contract has no reference-seeding input; never infer support from metadata.
     if any(item.get('ReferenceSeeding') for item in source['Sources']):
@@ -240,13 +276,14 @@ def boundary(source: dict, fingerprint: str, target: dict) -> dict:
                 ReferenceSeeding=False, RetryRestriction='manual-recovery', Warning='Migration is forward-only; retain held recovery.')
 
 
-def publish(directory: Path, tag: str) -> dict:
+def publish(directory: Path, tag: str, predecessor=None) -> dict:
     """Never clobber/rebuild occupied identities; a rerun must reconcile using retained intended bytes."""
     import bundle
     release = metadata(tag)
     names = asset_names(tag)
     if any(item['name'] in names for item in release['assets']):
         raise version.ValidationError('stable asset identity already occupied; reconcile retained publication evidence, never rebuild/clobber')
+    recheck(tag, predecessor)
     subprocess.run(['gh', 'release', 'upload', tag, '--repo', REPOSITORY, *[str(directory / name) for name in names]], check=True)
     uploaded = metadata(tag)
     facts = {name: asset(uploaded, tag, name) for name in names}

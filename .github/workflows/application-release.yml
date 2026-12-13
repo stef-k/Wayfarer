@@ -20,9 +20,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  prepare:
     if: github.repository == 'stef-k/Wayfarer' && !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      decision: ${{ steps.prepare.outputs.decision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Signed APT authority corrects host roots before workflow-controlled acquisition.
+      - name: Correct and verify host trust before setup downloads
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends ca-certificates
+          bash deployment/check-trust.sh
+      - name: Verify the complete predecessor before native publication
+        id: prepare
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_SOURCE: ${{ github.sha }}
+        run: python3 tools/release/image.py prepare --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/preparation.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-preparation
+          path: ${{ runner.temp }}/preparation.json
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    env:
+      APPLICATION_PREPARATION: ${{ needs.prepare.outputs.decision }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -74,8 +110,11 @@ jobs:
 
   # A fresh runner and empty Docker config prove distribution without publisher credentials.
   anonymous-pull:
-    needs: publish
+    needs: [prepare, publish]
+    env:
+      APPLICATION_PREPARATION: ${{ needs.prepare.outputs.decision }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -111,7 +150,7 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           RELEASE_SOURCE: ${{ github.sha }}
           IMAGE_DIGEST: ${{ steps.publication.outputs.digest }}
-        run: python3 tools/release/image.py qualify --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --digest "$IMAGE_DIGEST" --output "$RUNNER_TEMP/image-evidence-${{ matrix.arch }}.json"
+        run: python3 tools/release/image.py qualify --inputs "$RUNNER_TEMP/publication/image-publication.json" --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --digest "$IMAGE_DIGEST" --output "$RUNNER_TEMP/image-evidence-${{ matrix.arch }}.json"
       - name: Explain public visibility gate
         if: failure()
         run: echo 'Anonymous qualification failed. If GHCR denied access, the maintainer must set the Wayfarer package visibility to public. Preserve the published digest; rerun only this failed job, never rebuild or overwrite the stable tag.'
@@ -123,7 +162,9 @@ jobs:
 
   # A single stable tag binds the two exact native manifests after both anonymous gates.
   publish-index:
-    needs: anonymous-pull
+    needs: [prepare, anonymous-pull]
+    env:
+      APPLICATION_PREPARATION: ${{ needs.prepare.outputs.decision }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -170,8 +211,11 @@ jobs:
 
   # Only this job can create Release assets; package publication remains in its existing job.
   deployment-bundle:
-    needs: [publish-index, anonymous-pull]
+    needs: [prepare, publish-index, anonymous-pull]
+    env:
+      APPLICATION_PREPARATION: ${{ needs.prepare.outputs.decision }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -198,6 +242,10 @@ jobs:
         with:
           dotnet-version: '10.x'
           dotnet-quality: 'ga'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-index
+          path: ${{ runner.temp }}/index
       - name: Pull accepted exact dependencies anonymously
         env:
           IMAGE_DIGEST: ${{ needs.publish-index.outputs.digest }}
@@ -218,7 +266,7 @@ jobs:
           IMAGE_DIGEST: ${{ needs.publish-index.outputs.digest }}
           DOCKER_CONFIG: ${{ runner.temp }}/anonymous-docker
         run: |
-          python3 -B tools/release/bundle.py --stable --publish --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" \
+          python3 -B tools/release/bundle.py --stable --index "$RUNNER_TEMP/index/image-index.json" --publish --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" \
             --app-digest "$IMAGE_DIGEST" --output "$RUNNER_TEMP/deployment"
       - name: Retain intended bytes and publication provenance for reconciliation
         if: always()

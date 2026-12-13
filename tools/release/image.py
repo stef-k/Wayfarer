@@ -136,10 +136,48 @@ def selected_digest(reference: str, selected: str = PLATFORM) -> str:
     return matches[0]
 
 
+def prepare(release: dict, output: Path) -> None:
+    """Establish one preflight result before either independent native publisher starts."""
+    import caddy
+    import public_bundle
+    prior = caddy.preflight(release)
+    public_bundle.recheck(release["tag"], prior)
+    decision = dict(tag=release["tag"], sourceRevision=release["sourceRevision"], predecessor=prior)
+    write_evidence(output, decision)
+    if "GITHUB_OUTPUT" in os.environ:
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
+            stream.write("decision=" + json.dumps(decision, separators=(",", ":")) + "\n")
+
+
+def prepared(tag: str, source: str) -> dict | None:
+    """Require the preparation job's exact source-bound decision, including for direct commands."""
+    try:
+        decision = json.loads(os.environ["APPLICATION_PREPARATION"])
+        if decision["tag"] == tag and decision["sourceRevision"] == source:
+            return decision["predecessor"]
+    except (KeyError, ValueError, TypeError) as error:
+        raise version.ValidationError("missing or malformed APPLICATION_PREPARATION evidence") from error
+    raise version.ValidationError("application preparation belongs to a different tag or source")
+
+
+def require_stage(path: Path, release: dict, digest: str, native: bool) -> None:
+    """Join the previous job's actual image identity and predecessor with the preparation output."""
+    if not path or not path.is_file():
+        raise version.ValidationError("prior application publication evidence required")
+    fact = json.loads(path.read_text())
+    keys = ("image", "tag", "sourceRevision", "version", "predecessor")
+    if (any(key not in fact or fact[key] != release[key] for key in keys)
+            or fact.get("manifestDigest") != digest
+            or native and (fact.get("platform") != PLATFORM or fact.get("platformDigest") != digest)
+            or not native and fact.get("qualification") != "two qualified native manifests bound to immutable index"):
+        raise version.ValidationError("published image or predecessor changed; reconcile retained stage evidence")
+
+
 def publish_index(release: dict, directory: Path, output: Path) -> None:
     """Join two already anonymously qualified native artifacts into one create-only release identity."""
     import caddy
-    caddy.preflight(release)
+    if caddy.preflight(release) != release.get("predecessor"):
+        raise version.ValidationError("missing prepared predecessor; stop and reconcile")
     facts = [json.loads(path.read_text()) for path in sorted(directory.glob("*.json"))]
     if len(facts) != 2 or {fact.get("platform") for fact in facts} != set(PLATFORMS):
         raise version.ValidationError("two distinct native platform evidence files required")
@@ -147,9 +185,16 @@ def publish_index(release: dict, directory: Path, output: Path) -> None:
     for fact in facts:
         if any(fact.get(key) != release[key] for key in ("image", "sourceRevision", "version", "tag")) or not fact.get("qualification", "").startswith("anonymous pull"):
             raise version.ValidationError("index inputs must be qualified exact-source release artifacts")
+        if fact.get("predecessor") != release.get("predecessor"):
+            raise version.ValidationError("native predecessor changed; reconcile both published images")
     for fact in facts:
         manifest_matches(repository + "@" + fact["platformDigest"], fact["platformDigest"], fact["configDigest"])
     ref = repository + ":" + release["tag"]
+    if repository == IMAGE and release.get("predecessor"):
+        version.stable_source(release["tag"], release["sourceRevision"])
+        write_evidence(output, {**release, "platforms": facts, "qualification": "index pending"})
+        import public_bundle
+        public_bundle.recheck(release["tag"], release["predecessor"])
     require_absent(ref)
     run("docker", "buildx", "imagetools", "create", "--tag", ref,
         *[repository + "@" + fact["platformDigest"] for fact in facts])
@@ -203,7 +248,8 @@ def publish(release: dict, output: Path) -> None:
     """Build/test once, recheck identity/absence, push one tag and preserve its digest."""
 
     import caddy
-    caddy.preflight(release)
+    if caddy.preflight(release) != release.get("predecessor"):
+        raise version.ValidationError("missing prepared predecessor; stop and reconcile")
     image = f"{IMAGE}:{release['tag']}"
     published = image + "-" + PLATFORM.split("/")[1]
     require_absent(image)
@@ -213,6 +259,9 @@ def publish(release: dict, output: Path) -> None:
     version.stable_source(release["tag"], release["sourceRevision"])
     require_absent(image)
     require_absent(published)
+    import public_bundle
+    write_evidence(output, evidence(release, inspected, None, "native push pending"))
+    public_bundle.recheck(release["tag"], release.get("predecessor"))
     run("docker", "tag", image, published)
     # --platform publishes a single manifest even on containerd-backed Docker engines.
     pushed = run("docker", "push", "--platform", PLATFORM, published)
@@ -252,7 +301,7 @@ def main() -> int:
     """Expose a non-push PR path and explicit stable publication/qualification paths."""
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["dry-run", "publish", "qualify", "index"])
+    parser.add_argument("command", choices=["dry-run", "prepare", "publish", "qualify", "index"])
     parser.add_argument("--inputs", type=Path)
     parser.add_argument("--tag")
     parser.add_argument("--source")
@@ -268,17 +317,22 @@ def main() -> int:
         ):
             raise version.ValidationError("publication requires the official release workflow")
         release = identity(args.tag, args.source)
-        if args.command == "index":
+        if args.command in ("publish", "qualify", "index"):
+            release["predecessor"] = prepared(args.tag, args.source)
+        if args.command == "prepare":
+            prepare(release, args.output)
+        elif args.command == "index":
             if args.inputs is None: raise version.ValidationError("qualified native --inputs required")
             publish_index(release, args.inputs, args.output)
         elif args.command == "publish":
             publish(release, args.output)
         elif args.command == "qualify":
+            require_stage(args.inputs, release, args.digest, native=True)
             anonymous(release, args.digest or "", args.output)
         else:
             inspected = qualify(release, build(release))
             write_evidence(args.output, evidence(release, inspected, None, "local dry-run only"))
-    except (version.ValidationError, subprocess.CalledProcessError) as exc:
+    except (version.ValidationError, subprocess.CalledProcessError, OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     return 0
