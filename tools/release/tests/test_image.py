@@ -253,12 +253,19 @@ def test_index_publication_rejects_mixed_release_or_duplicate_platform_before_wr
 
 
 @pytest.mark.parametrize("contradiction", [False, True])
-def test_published_index_binds_both_tested_manifests_and_retains_pending_identity(monkeypatch, tmp_path, contradiction):
+def test_published_index_binds_both_tested_manifests_and_retains_pending_identity(
+        monkeypatch, tmp_path, native_attempt, contradiction):
     """The index selects the tested manifests; a contradictory registry result retains the already-created digest."""
-    release = {"image": image.IMAGE, "tag": "v1.4.0", "version": "1.4.0", "sourceRevision": "a" * 40}
     import public_bundle
     from test_bundle import distribution
-    release["predecessor"] = None
+    # The first Compose release has a trusted preparation decision with no predecessor.
+    decision = dict(tag="v1.9.21", sourceRevision="a" * 40, predecessor=None, nativeAttempt="100/1")
+    monkeypatch.setenv("GITHUB_JOB", "publish-index")
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF",
+                       f"stef-k/Wayfarer/.github/workflows/application-release.yml@refs/tags/{decision['tag']}")
+    monkeypatch.setenv("APPLICATION_PREPARATION", json.dumps(decision))
+    release = dict(image=image.IMAGE, tag=decision["tag"], version="1.9.21",
+                   sourceRevision=decision["sourceRevision"], predecessor=decision["predecessor"])
     monkeypatch.setattr(version, "stable_source", lambda *args: None)
     target = dict(distribution(release["tag"]), assets=[])
     monkeypatch.setattr(public_bundle, "metadata", lambda tag: target)
@@ -284,7 +291,6 @@ def test_published_index_binds_both_tested_manifests_and_retains_pending_identit
         return json.dumps({"config": {"digest": args[-1].split("@")[1]}})
     monkeypatch.setattr(image, "run", registry)
     monkeypatch.setattr(image, "require_absent", lambda ref: None)
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
     output = tmp_path / "index.json"
     if contradiction:
         target["assets"].append(dict(name="wayfarer-v1.9.23-linux-amd64.tar.gz"))
