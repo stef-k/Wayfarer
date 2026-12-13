@@ -24,8 +24,9 @@ jobs:
     if: github.repository == 'stef-k/Wayfarer' && !github.event.release.draft && !github.event.release.prerelease
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
       actions: read
+      issues: read
+      contents: read
       packages: read
     outputs:
       decision: ${{ steps.prepare.outputs.decision }}
@@ -49,6 +50,9 @@ jobs:
         id: prepare
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QUALIFICATION_APPROVAL: ${{ vars.QUALIFICATION_APPROVAL }}
+          QUALIFICATION_RUN: ${{ vars.QUALIFICATION_RUN }}
+          RECOVERY_APPROVAL: ${{ vars.RECOVERY_APPROVAL }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           RELEASE_SOURCE: ${{ github.sha }}
         run: python3 tools/release/image.py prepare --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/preparation.json"
@@ -79,6 +83,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
+      actions: read
+      issues: read
       contents: read
       packages: write
     outputs:
@@ -135,6 +141,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     permissions:
+      actions: read
+      issues: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,6 +186,8 @@ jobs:
       APPLICATION_PREPARATION: ${{ needs.prepare.outputs.decision }}
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
+      issues: read
       contents: read
       packages: write
     outputs:
@@ -236,6 +246,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
+      actions: read
+      issues: read
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -300,9 +312,9 @@ jobs:
           path: ${{ runner.temp }}/deployment/publication.json
           if-no-files-found: warn
 
-  # Operational acceptance runs only for a genuine stable release, on a fresh unauthenticated Docker client.
-  public-compose-acceptance:
-    needs: deployment-bundle
+  # Keep verification code off the clean public acquisition runner.
+  verify-deployment:
+    needs: [prepare, deployment-bundle]
     strategy:
       # Each native installation retains its own outcome and diagnostics even if the other fails.
       fail-fast: false
@@ -315,6 +327,48 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
+      actions: read
+      issues: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Signed APT authority corrects host roots before workflow-controlled acquisition.
+      - name: Correct and verify host trust before setup downloads
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends ca-certificates
+          bash deployment/check-trust.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deployment-publication-evidence-${{ matrix.arch }}
+          path: ${{ runner.temp }}/publication
+      - name: Revalidate retained qualification before public acquisition
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLICATION_PREPARATION: ${{ needs.prepare.outputs.decision }}
+        run: python3 -B tools/release/qualification.py public --path "$RUNNER_TEMP/publication/publication.json"
+
+  # Operational acceptance runs only for a genuine stable release, on a fresh unauthenticated Docker client.
+  public-compose-acceptance:
+    needs: verify-deployment
+    strategy:
+      # Each native installation retains its own outcome and diagnostics even if the other fails.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      issues: read
       contents: read
     steps:
       # Signed APT authority corrects host roots before workflow-controlled acquisition.

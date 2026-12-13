@@ -514,6 +514,32 @@ python3 -B tools/ci/application_image_scope.py --base <full-base-sha> --head <fu
 
 Ordinary Markdown documentation has no product evidence owner (except executable release inputs such as the changelog/release installer documentation), so a documentation-only PR should take the cheap CI path. If a docs-only diff unexpectedly selects product .NET/frontend/browser/image/Compose qualification, diagnose the changed path/classifier result instead of accepting unrelated expensive work.
 
+The gate checks conditional outcomes and execution prerequisites independently.
+Playwright requires .NET. Update requires recovery, operator, DB Compose and
+application image in sequence. ARM64 requires a native image. Standalone Rust
+validation follows helper ownership while application builds retain the toolchain.
+Replacement and historical Planning have separate selectors. The refresh output
+identifies [release qualification](../maintainer/qualification.md) work even
+when CI deliberately skips native ingress.
+
+| Representative change | PR evidence and deferred work |
+|---|---|
+| Documentation, test-only dependency lock | Cheap checks for prose, .NET for the test lock. Neither changes shipped behavior. |
+| Backend, embedded WebLocales | .NET and material refresh. Imported browser scripts also require frontend and Playwright. |
+| npm lock | Frontend, cleanup safety, application image and ARM64. Refresh replacement before release. |
+| Dockerfile or Docker context policy | Both native images and applicable release refresh. |
+| Release tests | Release tooling without image builds. |
+| Operator diagnostics | Operator with DB and image prerequisites. No automatic ingress pair. |
+| Uninstall owner | Complete joined recovery and update journey. |
+| Workflow or gate | All eleven domains and both native ingress campaigns. |
+
+The ordinary Compose and restore lanes do not prove the standalone
+`qualify_sse.py` reconnect or privileged `qualify_restore_daemon.py` restart
+witnesses. Retain separate disposable-host results when those claims change.
+Historical elapsed costs were 1m30s for frontend plus tooling (47693765258),
+19m19s for ordinary application work (48098562141) and 48m21s for broad P1
+(49095777104). These are examples, not budgets.
+
 ## Code Guard
 
 The repository currently pins Agent Code Guard 0.5.1. Install that published version in an isolated environment such as pipx:

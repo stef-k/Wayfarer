@@ -2,11 +2,9 @@
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import subprocess
 import tarfile
-import tempfile
 
 import image
 import version
@@ -102,52 +100,18 @@ def transition(source, fingerprint, target):
     return 'ordinary', 1
 
 
-def require_qualification(directory, expected_scope, source_revision, prior=None, number=None):
-    """Both native receipts must come from the same successful source workflow and exact compatibility inputs."""
-    import native_evidence
-    receipts = [json.loads(path.read_text(), object_pairs_hook=native_evidence.unique) for path in directory.rglob('caddy-replacement-*.json')]
-    if len(receipts) != 2 or {item.get('platform') for item in receipts} != set(image.PLATFORMS):
-        raise version.ValidationError('Caddy replacement needs native AMD64 and ARM64 qualification receipts')
-    for receipt in receipts:
-        owner = receipt.get('targetOwner')
-        if not isinstance(owner, dict) or set(owner) != {'Name', 'Fingerprint', 'OperatorVersion', 'OperatorSha256'} or any(not re.fullmatch(r'[a-f0-9]{64}', owner.get(key, '')) for key in ('Fingerprint', 'OperatorSha256')):
-            raise version.ValidationError('unqualified Caddy replacement receipt authority')
-        if (receipt.get('result') != 'passed' or receipt.get('sourceRevision') != source_revision or
-                receipt.get('scopeSha256') != expected_scope or
-                receipt.get('sourceFingerprint') != POLICY['sources'][receipt['platform']] or
-                receipt.get('sourceCaddy') != POLICY['sourceCaddy'] or receipt.get('targetCaddy') != POLICY['targetCaddy'] or
-                receipt.get('recoveredOwner') != receipt.get('targetOwner') or not receipt.get('targetOwner') or
-                receipt.get('tlsStateReadable') != ['2.11.4', '2.11.7']):
-            raise version.ValidationError('unqualified Caddy replacement receipt authority')
-
-        if not prior or not number:
-            raise version.ValidationError('missing prepared qualification authority')
-        native_evidence.managed(receipt, receipt['platform'], source_revision, number, prior)
-
-
-def qualification():
-    """Reuse only successful hosted receipts matching the current complete compatibility scope."""
-    runs = json.loads(image.run('gh', 'run', 'list', '--repo', 'stef-k/Wayfarer', '--workflow', 'tests.yml',
-                                '--status', 'success', '--limit', '30', '--json', 'databaseId,headSha'))
-    expected = scope_hash()
-    for run in runs:
-        with tempfile.TemporaryDirectory(prefix='wayfarer-caddy-evidence-') as temporary:
-            directory = Path(temporary)
-            result = subprocess.run(['gh', 'run', 'download', str(run['databaseId']), '--repo', 'stef-k/Wayfarer',
-                                     '--pattern', 'caddy-replacement-*', '--dir', temporary], capture_output=True)
-            if result.returncode:
-                continue
-            try:
-                require_qualification(directory, expected, run['headSha'])
-                return
-            except version.ValidationError:
-                continue
-    raise version.ValidationError('no successful hosted Caddy replacement qualification matches current inputs; publication refused')
+def qualification(release, prior, kind):
+    """Bind the complete decision at preparation and check the same references thereafter."""
+    import qualification as evidence
+    expected = evidence.context(release['sourceRevision'], release['tag'], prior, kind)
+    bound = release.get('qualificationEvidence')
+    if 'predecessor' in release and not bound:
+        raise version.ValidationError('missing bound qualification')
+    release['qualificationEvidence'] = evidence.require(expected, bound)
 
 
 def preflight(release):
     """Resolve compatibility before any create-only native-image or index write, with no publication side effects."""
-    import bundle
     import public_bundle
     if 'predecessor' in release and os.environ.get('GITHUB_ACTIONS') == 'true':
         # Only the official workflow wires trusted preparation output into later jobs.
@@ -156,25 +120,34 @@ def preflight(release):
         if any(release.get(key) != value for key, value in decision.items()):
             raise version.ValidationError('predecessor differs from trusted workflow preparation')
         public_bundle.recheck(release['tag'], release['predecessor'], release)
+        import qualification as evidence
+        evidence.revalidate(release)
         return release['predecessor']
     prior, manifests = public_bundle.resolve(release['tag'], release if 'releaseId' in release else None)
     if prior is None:
         return
+    qualification(release, prior, requirements(release['version'], prior, manifests))
+    return prior
+
+
+def requirements(number, prior, manifests):
+    """Resolve preliminary compatibility for inspection without admitting publication."""
+    import bundle
     database = bundle.accepted_database()
     migrations = sorted(path.stem for path in (version.REPO_ROOT / 'Migrations').glob('*.cs')
                         if not path.name.endswith('.Designer.cs') and path.name[0].isdigit())
-    replacement = False
+    transitions = set()
     for platform in image.PLATFORMS:
         source = manifests[platform]
         fingerprint = prior['fingerprints'][platform]
-        target = dict(BundleContract=1, ConfigurationSchema=1, Platform=platform, Version=release['version'],
+        target = dict(BundleContract=1, ConfigurationSchema=1, Platform=platform, Version=number,
                       Images=dict(DatabaseDigest=next(item['platformDigest'] for item in database['platforms'] if item['platform'] == platform),
                                   CaddyDigest=bundle.CADDY),
                       Files=[dict(Path=path, Sha256=bundle.digest(version.REPO_ROOT / 'deploy/compose' / path))
                              for path in ('compose.yaml', *POLICY['unchanged'])],
                       Application=dict(Migrations=migrations), Operator=dict(UpdateReceiptSchemas=[1, 2], RestoreReceiptSchemas=[1, 2]))
         kind, _ = transition(source, fingerprint, target)
-        replacement |= kind == 'replacement'
-    if replacement:
-        qualification()
-    return prior
+        transitions.add(kind)
+    if len(transitions) != 1:
+        raise version.ValidationError('native transition disagreement')
+    return transitions.pop()

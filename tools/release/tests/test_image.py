@@ -136,6 +136,8 @@ def test_anonymous_qualification_uses_only_exact_digest(monkeypatch, tmp_path):
     monkeypatch.setattr(image, "manifest_matches", lambda ref, dg, config: observed.append((ref, dg)))
     monkeypatch.setattr(image, "evidence", lambda *args: {"qualification": args[-1]})
     monkeypatch.setenv("DOCKER_CONFIG", "/unused/publisher-config")
+    # This test isolates registry credentials from remote preparation reads.
+    monkeypatch.setattr("public_bundle.admit", lambda release: None)
     image.anonymous({}, digest, tmp_path / "evidence.json")
     assert observed[0] == ("docker", "pull", "--platform", "linux/amd64", expected)
     assert observed[1] == (expected, digest)
@@ -335,6 +337,8 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
     release.update(releaseId=42, nativeAttempt="100/1")
     target = dict(distribution(release["tag"]), id=42, assets=[], target_commitish=release["sourceRevision"],
                   url="https://api.github.com/repos/stef-k/Wayfarer/releases/42")
+    # Keep P1 race probes independent of hosted evidence retrieval.
+    monkeypatch.setattr("qualification.revalidate", lambda release: None)
     history = [distribution("v1.9.22"), target]
     exact = distribution("v1.9.22")
 
@@ -444,6 +448,8 @@ def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, 
     """Once one tag exists, retained outputs permit digest checks but cannot restart a writer."""
     import caddy
     release = dict(tag="v2.0.0", version="2.0.0", sourceRevision="d" * 40, image=image.IMAGE)
+    # Keep P1 race probes independent of hosted evidence retrieval.
+    monkeypatch.setattr("qualification.revalidate", lambda release: None)
     prior = dict(tag="v1.9.22")
     digest = "sha256:" + "a" * 64
     pushed = []

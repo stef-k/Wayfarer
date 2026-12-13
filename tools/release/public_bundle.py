@@ -312,6 +312,8 @@ def admit(publication, *, vacant=False):
     """Check exact and listed targets together with the prepared predecessor before a write."""
     target_assets(publication, vacant=vacant)
     recheck(publication['tag'], publication['predecessor'], publication, vacant=vacant)
+    import qualification
+    qualification.revalidate(publication)
 
 
 def acquire_source(tag: str, directory: Path, operator: Path) -> tuple[dict, str]:

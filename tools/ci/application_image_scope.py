@@ -91,7 +91,7 @@ NATIVE_OWNERS = IMAGE_HELPER_OWNERS + BROWSER_LAUNCH + (
 # Plain path patterns map current product contracts; '*' includes nested paths.
 OWNERS = {
     'dotnet': IMAGE_HELPER_OWNERS + (
-        'Resources/WebLocales.json', '*.cs', '*.cshtml', '*.razor', '*.csproj', '*.props', '*.targets', '*.pubxml',
+        'Resources/WebLocales.json', 'tools/release/caddy-replacement.json', '*.cs', '*.cshtml', '*.razor', '*.csproj', '*.props', '*.targets', '*.pubxml',
         '*.sln', '*.slnx', '*.resx', '*.sql', '*packages.lock.json',
         '*nuget.config', '*NuGet.Config', '*NuGet.config', '*global.json',
         '.config/dotnet-tools.json', 'appsettings*.json',
@@ -133,6 +133,7 @@ OWNERS = {
     ),
     'release_tooling': (
         'tools/release/caddy-replacement.json', 'tools/release/INSTALL.md', 'tools/release/*.py', 'tools/release/tests/*', 'tools/release/database-release.json',
+        'deploy/compose/compose.yaml', 'deploy/compose/external.yaml', 'deploy/compose/caddy/*',
         'tools/WayfarerCtl/ReleaseManifest.cs', 'Version.props', 'CHANGELOG.md',
     ),
     'app_image': IMAGE_HELPER_OWNERS + BROWSER_LAUNCH + (
@@ -172,12 +173,15 @@ SELECTORS = DOMAINS + ('replacement', 'planning', 'helper', 'refresh')
 # The separate native pair builds its own substrate. Generic diagnostics do not own ingress.
 INGRESS = (
     'deploy/compose/compose.yaml', 'deploy/compose/external.yaml', 'deploy/compose/caddy/*',
-    'tools/WayfarerCtl/*', 'tools/WayfarerRecovery*/*', 'tools/compose/qualify_ingress_inputs.py',
+    'Util/QuartzSnapshot.cs', 'tools/WayfarerCtl/*', 'tools/WayfarerRecovery*/*', 'tools/compose/qualify_ingress_inputs.py',
     'tools/compose/qualify_web_lifecycle.py', 'tools/compose/qualify_caddy_replacement.py',
     'tools/compose/qualify_update.py', 'tools/compose/qualify_ctl.py', 'tools/compose/qualify.py',
     'tools/release/native_evidence.py', 'tools/release/hosted*.py', 'tools/release/qualification*.py',
     'tools/release/caddy*', 'tools/release/bundle.py', 'tools/release/public_bundle.py',
-    'Services/*TripDispatch*', 'Middleware/*Dispatch*', 'Areas/User/Controllers/TripController*',
+    'Services/*TripDispatch*', 'Services/TripMetadataReceipts/*', 'Areas/Api/Controllers/TripLifecycle*',
+    'tools/release/recovery_evidence.py', 'tools/release/image.py', 'tools/release/database-release.json',
+    'tools/compose/qualify_recovery.py', 'tools/compose/qualify_restore_lifecycle.py',
+    'tools/compose/qualify_restore_cancellation.py', 'Middleware/*Dispatch*', 'Areas/User/Controllers/TripController*',
     'Migrations/*SegmentProviderDurationBasis*', 'Services/TrustedProxyConfiguration.cs',
 )
 
@@ -197,11 +201,12 @@ def classify(paths):
             continue
         if material(path):
             reasons['refresh'].add(f'{material(path)}: {path!r}')
-        if matches(path, INGRESS) and path != 'tools/WayfarerCtl/Diagnostics.cs':
+        if matches(path, INGRESS) and not matches(path, (
+                'tools/WayfarerCtl/Diagnostics.cs', 'tools/WayfarerCtl/Help.cs', 'tools/WayfarerCtl/Uninstall*.cs')):
             reasons['replacement'].add(f'ingress: {path!r}')
             if not matches(path, ('tools/release/caddy*', 'tools/compose/qualify_web_lifecycle.py')):
                 reasons['planning'].add(f'promotion: {path!r}')
-        if matches(path, IMAGE_HELPER_OWNERS):
+        if matches(path, IMAGE_HELPER_OWNERS) or path in ('Wayfarer.csproj', 'global.json'):
             reasons['helper'].add(f'native helper: {path!r}')
         if matches(path, ('tools/compose/qualify_sse.py', 'tools/compose/sse-probe/*',
                           'tools/compose/qualify_restore_daemon.py')):

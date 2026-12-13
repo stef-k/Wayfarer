@@ -172,7 +172,7 @@ def test_stable_assembly_skips_candidate_recipe(database_registry, tmp_path, mon
     monkeypatch.setattr(bundle.image, 'run', lambda *args: '' if args[0] == 'git' else inspect_registry(*args))
     supplied = 'sha256:' + 'c' * 64
     monkeypatch.setattr(bundle, 'stable_image', lambda *args: supplied)
-    monkeypatch.setattr(bundle.image, 'identity', lambda *args: {})
+    monkeypatch.setattr(bundle.image, 'identity', lambda tag, source: dict(tag=tag, sourceRevision=source))
     monkeypatch.setattr(bundle.image, 'inspect_image', lambda *args: {'RepoDigests': [bundle.image.IMAGE + '@' + supplied]})
     monkeypatch.setattr(db_image, 'inspect_payload', lambda *args: pytest.fail('stable must not inspect the candidate recipe'))
     # An existing output proves validation completed without building lifecycle payloads.

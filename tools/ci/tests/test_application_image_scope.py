@@ -171,7 +171,7 @@ class ApplicationImageScopeTests(unittest.TestCase):
         for path in ['tools/release/db_image.py', 'tools/release/database-release.json']:
             with self.subTest(path=path):
                 self.assert_domains([path], SUBSTRATE | {'release_tooling', 'arm64'})
-        self.assert_domains(['deploy/compose/caddy/Caddyfile'], SUBSTRATE)
+        self.assert_domains(['deploy/compose/caddy/Caddyfile'], SUBSTRATE | {'release_tooling'})
 
     def test_operator_only(self):
         """Ordinary operator work keeps exact-head substrate prerequisites, not lifecycle."""

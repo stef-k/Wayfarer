@@ -61,28 +61,6 @@ def test_compatibility_failure_precedes_every_publication_write(monkeypatch, tmp
             image.publish_index(dict(tag='v9999.0.0'), tmp_path, tmp_path / 'receipt')
 
 
-def test_missing_native_qualification_and_mismatched_owner_refuse(tmp_path):
-    """A generic green job or single architecture cannot qualify replacement publication."""
-    with pytest.raises(version.ValidationError, match='native AMD64 and ARM64'):
-        caddy.require_qualification(tmp_path, 'scope', 'head')
-    for platform in image.PLATFORMS:
-        (tmp_path / f'caddy-replacement-{platform.split("/")[1]}.json').write_text(json.dumps(dict(
-            result='passed', platform=platform, sourceRevision='head', scopeSha256='scope',
-            sourceFingerprint=caddy.POLICY['sources'][platform], sourceCaddy=caddy.POLICY['sourceCaddy'],
-            targetCaddy=caddy.POLICY['targetCaddy'],
-            targetOwner=dict(Name='candidate-v9999.0.0-' + 'c' * 40, Fingerprint='a' * 64, OperatorVersion='9999.0.0', OperatorSha256='b' * 64),
-            recoveredOwner=dict(Name='v1.9.22', Fingerprint='d' * 64, OperatorVersion='1.9.22', OperatorSha256='e' * 64),
-            tlsStateReadable=['2.11.4', '2.11.7'])))
-    with pytest.raises(version.ValidationError, match='receipt authority'):
-        caddy.require_qualification(tmp_path, 'scope', 'head')
-    for path in tmp_path.glob('*.json'):
-        receipt = json.loads(path.read_text())
-        receipt['recoveredOwner'] = receipt['targetOwner']
-        path.write_text(json.dumps(receipt))
-    with pytest.raises(version.ValidationError, match='missing prepared'):
-        caddy.require_qualification(tmp_path, 'scope', 'head')
-
-
 @pytest.mark.parametrize('supported', [False, True])
 def test_real_preflight_refuses_unsupported_or_unqualified_bridge_before_writes(monkeypatch, tmp_path, supported):
     """Exercise actual compatibility composition through publish, including genuine-template checks before qualification."""
@@ -98,7 +76,7 @@ def test_real_preflight_refuses_unsupported_or_unqualified_bridge_before_writes(
         {platform: {**source, 'Platform': platform} for platform in image.PLATFORMS}))
     monkeypatch.setattr(bundle, 'accepted_database', lambda: dict(platforms=[
         dict(platform=platform, platformDigest=source['Images']['DatabaseDigest']) for platform in image.PLATFORMS]))
-    def unqualified():
+    def unqualified(*args):
         raise version.ValidationError('unqualified transition')
     monkeypatch.setattr(caddy, 'qualification', unqualified)
     monkeypatch.setattr(image, 'build', lambda *args: pytest.fail('preflight reached image build'))
@@ -133,6 +111,11 @@ def test_same_proxy_progression(before, after, kind):
     source['Files'] = target['Files']
     source['Application'] = target['Application'] = dict(Migrations=[basis], TerminalMigration=basis)
     assert caddy.transition(source, fingerprint, target) == (kind, 3 if kind == 'planning' else 1)
+    if before == '1.9.21':
+        initial = '20260101000000_Initial'
+        source['Application'] = dict(Migrations=[initial], TerminalMigration=initial)
+        target['Application'] = dict(Migrations=[initial, basis], TerminalMigration=basis)
+        assert caddy.transition(source, fingerprint, target) == ('segment', 3)
     if kind == 'planning':
         target['Version'] = '2.0.0'
         with pytest.raises(version.ValidationError, match='Planning'):

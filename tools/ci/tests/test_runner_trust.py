@@ -14,9 +14,10 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / '.github/workflows/tests.yml'
 TRUST_STEP = 'Correct and verify host trust before setup downloads'
 CONSUMERS = {
+    'qualification.yml': ['admission', 'caddy-replacement'],
     'tests.yml': ['test', 'application-image', 'application-image-arm64', 'cleanup-safety', 'caddy-replacement'],
     'application-release.yml': ['prepare', 'publish', 'anonymous-pull', 'publish-index',
-                                'deployment-bundle', 'public-compose-acceptance'],
+                                'deployment-bundle', 'verify-deployment', 'public-compose-acceptance'],
     'database-image.yml': ['publish', 'anonymous-pull', 'publish-index'],
     'public-lifecycle-acceptance.yml': ['public-lifecycle-amd64'],
     'public-operator-acceptance.yml': ['public-operator-amd64'],

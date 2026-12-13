@@ -230,6 +230,8 @@ def assemble(output: Path, app_digest: str, capture_directory: Path | None = Non
         release.update(preparation)
         predecessor = release['predecessor']
         public_bundle.recheck(tag, predecessor, release, vacant=publishing)
+        import qualification
+        qualification.revalidate(release)
         db_digest = stable_database_digest()
     evidence = None
     if capture_directory or capture_evidence:

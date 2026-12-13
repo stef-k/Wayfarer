@@ -115,24 +115,15 @@ from its own deployment. Both deployments must agree on release source and
 application index. Preflight checks database, proxy, templates and ordered
 migration prefix for each native fingerprint.
 
-For the v1.9.22 Caddy bridge, the shared `caddy-replacement.json` policy permits only
-the reviewed old/new Compose hashes; other templates remain exact. Preflight also
-requires `caddy-replacement-amd64` and `caddy-replacement-arm64` artifacts from one
-successful `tests.yml` run, with matching source workflow identity, complete
-compatibility-input hash, exact public source fingerprints, target/recovery owner
-and old/new TLS readability. The managed journey checks protected Web Create and
-receipt recovery on fresh setup and on the accepted bridge. It also sends a
-delayed v1.9.22 Delete through the restored proxy and verifies that the Trip
-survives. A generic green job is insufficient. Discovery is
-bounded to the latest 30 successful source runs; missing, expired, incompatible or
-unavailable evidence fails closed before publication. There is no publication bypass.
-
-Qualification hashes product/tooling inputs separately from release numbering and
-prose, allowing a version-only release preparation or merge commit to reuse exact
-unchanged compatibility evidence. Native job logs and receipts identify the actual
-source/candidate heads and fixture authority. This candidate proof is not stable
-public acquisition or production installation acceptance. New stable releases still
-need normal version, independent-review, publication and public-acceptance gates.
+Before preparation, follow [Release qualification evidence](qualification.md)
+for independent approval, retrieval and non-publishing regeneration. The exact
+v1.9.22 Caddy bridge requires one coherent native attempt plus separate external
+and post-write recovery records. Keep historical promotion distinct. The
+prepared `qualificationEvidence` binds source, material scope, workflow, attempt,
+artifact identities, measured normal and disposable operators and recovery
+references. Revalidate those records before native publication, anonymous
+verification, index creation, stable assembly, deployment upload and the
+separate pre-acquisition check. The public installation runner stays checkout-free.
 
 ### Publication continuity and reconciliation
 

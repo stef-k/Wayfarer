@@ -730,6 +730,7 @@ jobs:
 
   # Qualify the historical proxy bridge and the separate same-proxy Planning promotion.
   caddy-replacement:
+    name: Managed ${{ matrix.arch }}
     needs: classify
     if: needs.classify.outputs.run_replacement == 'true'
     strategy:
@@ -806,10 +807,17 @@ jobs:
           if test "${{ needs.classify.outputs.run_planning }}" = true; then
             test "${{ steps.promotion.outcome }}" = success
           fi
+          python3 -B tools/release/qualification.py seal --path "$RUNNER_TEMP" --arch "${{ matrix.arch }}"
+      - name: Upload native qualification
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-${{ github.run_attempt }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/native.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: caddy-replacement-${{ matrix.arch }}
+          name: diagnostics-${{ github.run_attempt }}-${{ matrix.arch }}
           path: |
             ${{ runner.temp }}/caddy-replacement-${{ matrix.arch }}.json
             ${{ runner.temp }}/caddy-replacement-${{ matrix.arch }}-operations

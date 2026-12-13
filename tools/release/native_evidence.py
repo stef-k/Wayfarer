@@ -29,7 +29,7 @@ def observe(directory, inspect, protocol):
     raw = (directory / 'release.json').read_bytes().decode()
     manifest = json.loads(raw, object_pairs_hook=unique)
     files = {path: bundle.digest(directory / path) for path in bundle.PAYLOADS}
-    return dict(raw=raw, files=files, protocol=protocol, fingerprint=inspect['Fingerprint'],
+    return dict(raw=raw, files=files, protocol=protocol, inspected=inspect, fingerprint=inspect['Fingerprint'],
                 version=manifest['Version'], revision=manifest['SourceRevision'],
                 platform=manifest['Platform'], operatorSha256=files['wayfarerctl'])
 
@@ -50,6 +50,11 @@ def manifest_of(facts, platform):
     check(manifest['Platform'] == facts['platform'] == platform and manifest['Repository'] == image.SOURCE
           and manifest['SourceRevision'] == facts['revision'] and manifest['Version'] == facts['version'],
           'manifest source')
+    name = manifest['Tag'] or f"candidate-v{facts['version']}-{facts['revision']}"
+    inspected = facts['inspected']
+    check(inspected['Integrity'] == 'validated' and inspected['Release'] == name
+          and inspected['Status'] == manifest['Status'] and inspected['Fingerprint'] == facts['fingerprint']
+          and inspected['Images'] == 'not-qualified', 'native release inspect')
     return manifest
 
 
@@ -74,6 +79,10 @@ def candidate(facts, platform, revision, number, protocol):
         check(version.parse_semver(operator['MinimumVersion']) >= (1, 9, 24), 'operator floor')
     for key in ('UpdateReceiptSchemas', 'RestoreReceiptSchemas'):
         check(required.issubset(operator[key]), key)
+    migrations = sorted(path.stem for path in (version.REPO_ROOT / 'Migrations').glob('*.cs')
+                        if path.name[0].isdigit() and not path.name.endswith('.Designer.cs'))
+    check(manifest['Application']['Migrations'] == migrations
+          and manifest['Application']['TerminalMigration'] == migrations[-1], 'compiled migration inventory')
     db = next(row for row in bundle.accepted_database()['platforms'] if row['platform'] == platform)
     check(images['DatabaseDigest'] == db['platformDigest'] and images['CaddyDigest'] == bundle.CADDY
           and images['ApplicationRepository'] == image.IMAGE and images['ApplicationDigest'] == images['PlatformDigest']
@@ -119,6 +128,26 @@ def operations(record, source, target, boundary, protocol):
     check(len({UUID(value) for value in ids}) == len(ids), 'operation reuse')
 
 
+def installations(record, source, target, mode):
+    """Corroborate the actual platform and selected images in every persisted installation."""
+    for name in ('interruptedReceipt', 'restoredReceipt', 'acceptedReceipt', 'joinedRestoreReceipt'):
+        plan = record[name]['Plan']
+        if name == 'joinedRestoreReceipt':
+            sides = [(plan['Target'], source)]
+        else:
+            sides = [(plan['Current'], source), (plan['Target'], target)]
+            migrations = target['Application']['Migrations']
+            check(plan['TargetMigrations'] == migrations
+                  and plan['MigrationDelta'] == migrations[len(source['Application']['Migrations']):]
+                  and plan['Target']['IngressOperator'] == record['targetOwner'], 'migration or retained owner')
+        for installation, manifest in sides:
+            check(installation['Mode'] == mode and installation['Platform'] == manifest['Platform']
+                  and installation['AppDigest'] == manifest['Images']['PlatformDigest']
+                  and installation['DbDigest'] == manifest['Images']['DatabaseDigest'], 'installed payload')
+    check(record['acceptedReceipt']['Plan']['Current']['IngressOperator'] == record['targetOwner'],
+          'retained owner after restore')
+
+
 def managed(record, platform, revision, number, predecessor, protocol=2):
     """Bound qualification-only substitution to the operator and the constructed source boundary."""
     old, normal, exercised = (record[key] for key in ('predecessor', 'normal', 'target'))
@@ -136,6 +165,7 @@ def managed(record, platform, revision, number, predecessor, protocol=2):
     check(actual == expected, 'disposable substitution')
     owner = authority(exercised, f'candidate-v{number}-{revision}')
     operations(record, authority(old, predecessor['tag']), owner, boundary, protocol)
+    installations(record, source, actual, 'managed')
     lifecycle(record, source, actual)
     return owner
 
@@ -145,7 +175,8 @@ def lifecycle(record, source, target):
     for proxy, manifest in ((record['sourceProxy'], source), (record['recoveredProxy'], source),
                             (record['targetProxy'], target), (record['acceptedProxy'], target),
                             (record['fresh']['proxy'], target)):
-        check(proxy['reference'] == 'caddy@' + manifest['Images']['CaddyDigest']
+        expected_version = 'v2.11.4 ' if manifest is source else 'v2.11.7 '
+        check(proxy['version'].startswith(expected_version) and proxy['reference'] == 'caddy@' + manifest['Images']['CaddyDigest']
               and proxy['platform'] == manifest['Platform'] and proxy['mounts'], 'proxy')
     check(all(record['tls'][key] for key in ('account', 'certificate', 'volumes', 'leaf')), 'TLS')
     deletion = record['delayedDelete']

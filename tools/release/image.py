@@ -182,7 +182,8 @@ def prepare(release: dict, output: Path) -> None:
         except version.ValidationError as error:
             raise version.ValidationError(f"{ref}: {error}. Reconcile retained publication evidence.") from error
     decision = dict(tag=release["tag"], sourceRevision=release["sourceRevision"], predecessor=prior,
-                    nativeAttempt=attempt, releaseId=release["releaseId"])
+                    nativeAttempt=attempt, releaseId=release["releaseId"],
+                    qualificationEvidence=release.get("qualificationEvidence"))
     write_evidence(output, decision)
     if "GITHUB_OUTPUT" in os.environ:
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
@@ -202,7 +203,8 @@ def prepared(tag: str, source: str, *, native_write: bool = False) -> dict:
                         "reconcile retained bytes and all three tags before a full rerun")
             if type(decision["releaseId"]) is not int or decision["releaseId"] <= 0:
                 raise version.ValidationError("invalid prepared release ID")
-            return {key: decision[key] for key in ("predecessor", "releaseId", "nativeAttempt")}
+            return dict(predecessor=decision["predecessor"], releaseId=decision["releaseId"],
+                        nativeAttempt=decision["nativeAttempt"], qualificationEvidence=decision.get("qualificationEvidence"))
     except (KeyError, ValueError, TypeError) as error:
         raise version.ValidationError("missing or malformed APPLICATION_PREPARATION evidence") from error
     raise version.ValidationError("application preparation belongs to a different tag or source")
@@ -214,7 +216,8 @@ def require_stage(path: Path, release: dict, digest: str, native: bool) -> None:
         raise version.ValidationError("prior application publication evidence required")
     fact = json.loads(path.read_text())
     keys = ("image", "tag", "sourceRevision", "version", "predecessor", "releaseId", "nativeAttempt")
-    if (type(fact.get("releaseId")) is not int or any(key not in fact or fact[key] != release[key] for key in keys)
+    if (fact.get("qualificationEvidence") != release.get("qualificationEvidence")
+            or type(fact.get("releaseId")) is not int or any(key not in fact or fact[key] != release[key] for key in keys)
             or fact.get("manifestDigest") != digest
             or native and (fact.get("platform") != PLATFORM or fact.get("platformDigest") != digest)
             or not native and fact.get("qualification") != "two qualified native manifests bound to immutable index"):
@@ -234,6 +237,8 @@ def _index_inputs(release: dict, directory: Path) -> list:
         qualified = status == ANONYMOUS_SUCCESS if repository == IMAGE else status.startswith("anonymous pull")
         if not qualified:
             raise version.ValidationError("index inputs require successful anonymous qualification")
+        if fact.get("qualificationEvidence") != release.get("qualificationEvidence"):
+            raise version.ValidationError("native qualification changed, reconcile bound evidence")
         if fact.get("predecessor") != release.get("predecessor"):
             raise version.ValidationError("native predecessor changed; reconcile both published images")
     if repository == IMAGE:
@@ -354,6 +359,8 @@ def anonymous(release: dict, digest: str, output: Path) -> None:
 
     if not DIGEST.fullmatch(digest):
         raise version.ValidationError("invalid registry digest")
+    import public_bundle
+    public_bundle.admit(release)
     image = f"{IMAGE}@{digest}"
     with tempfile.TemporaryDirectory(prefix="wayfarer-anonymous-") as config:
         previous = os.environ.get("DOCKER_CONFIG")

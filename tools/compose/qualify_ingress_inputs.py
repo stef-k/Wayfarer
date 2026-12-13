@@ -84,11 +84,17 @@ def prepare(output, planning=False):
     if run('git', 'status', '--porcelain').stdout.strip():
         raise RuntimeError('qualification preparation requires a clean committed head')
     head = run('git', 'rev-parse', 'HEAD').stdout.strip()
+    caddy.version.check(False, False)
     version = caddy.version.read_version_state().version
     tag = 'v' + version
     decision, manifests = public_bundle.resolve(tag)
     if not decision:
         raise RuntimeError('No supported qualification predecessor')
+    expected_kind = caddy.requirements(version, decision, manifests)
+    if os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch':
+        expected = tuple(os.environ[key] for key in ('SOURCE', 'TARGET', 'PREDECESSOR', 'TRANSITION'))
+        if (head, tag, decision['tag'], expected_kind) != expected:
+            raise RuntimeError('Prepared source or resolved transition differs from approved dispatch')
     output.mkdir(parents=True, exist_ok=False)
     source, fingerprint, archive = caddy.source_bundle(decision['tag'], image.PLATFORM, output)
     assert source == manifests[image.PLATFORM] and fingerprint == decision['fingerprints'][image.PLATFORM]
@@ -112,6 +118,7 @@ def prepare(output, planning=False):
     assert old_facts['fingerprint'] == fingerprint
     shutil.copyfile(old / 'release.json', output / 'caddy-predecessor-manifest.json')
     kind, protocol = caddy.transition(source, fingerprint, json.loads(normal['raw']))
+    native_evidence.check(kind == expected_kind, 'observed transition differs from preflight')
     native_evidence.candidate(normal, image.PLATFORM, head, version, protocol)
     bridge = output / 'caddy-bridge'
     bridge_facts = None
@@ -121,7 +128,7 @@ def prepare(output, planning=False):
     execution = {key: os.environ.get(key) for key in (
         'GITHUB_REPOSITORY', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_EVENT_NAME',
         'GITHUB_WORKFLOW_SHA', 'GITHUB_WORKFLOW_REF', 'RUNNER_ARCH', 'GITHUB_JOB')}
-    execution.update(source=head, tree=run('git', 'rev-parse', 'HEAD^{tree}').stdout.strip())
+    execution.update(approval=os.getenv('QUALIFICATION_APPROVAL'), source=head, tree=run('git', 'rev-parse', 'HEAD^{tree}').stdout.strip())
     evidence = dict(qualificationRevision=head, decision=decision, transition=kind, normal=normal, execution=execution, scopeSha256=caddy.scope_hash(), platform=image.PLATFORM,
                     bridge=dict(oldBundle=str(old), targetBundle=str(bridge), predecessor=old_facts, target=bridge_facts))
     if planning:
@@ -131,7 +138,7 @@ def prepare(output, planning=False):
             target = build_candidate(historical, '1.9.24', db_digest, output / 'historical')
         evidence['planningNormal'] = bundle_facts(target)
         predecessor = build_candidate(PREDECESSOR, '1.9.23', db_digest, output / 'predecessor')
-        predecessor_facts = bundle_facts(predecessor)
+        predecessor_facts = bundle_facts(predecessor, target / 'wayfarerctl')
         shutil.copyfile(predecessor / 'release.json', output / 'planning-predecessor-manifest.json')
         target_facts = bind_candidate(predecessor, target, historical, output / 'planning-target-manifest.json')
         evidence['planning'] = dict(oldBundle=str(predecessor), targetBundle=str(target),
