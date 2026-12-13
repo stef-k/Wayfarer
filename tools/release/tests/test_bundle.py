@@ -279,30 +279,43 @@ def test_stable_source_boundary_is_exact_and_incompatibility_blocks():
             public_bundle.boundary(bad, 'e' * 64, target)
 
 
+def distribution(tag):
+    """Model complete public metadata for numeric selection without claiming published bytes."""
+    import public_bundle
+    url = f'{bundle.image.SOURCE}/releases'
+    names = [name for platform in bundle.image.PLATFORMS for name in public_bundle.asset_names(tag, platform)]
+    return dict(tag_name=tag, name=tag, draft=False, prerelease=False, id=1, target_commitish='a' * 40,
+                html_url=f'{url}/tag/{tag}', url='https://api.github.com/repos/stef-k/Wayfarer/releases/1',
+                assets=[dict(name=name, state='uploaded', size=123, digest='sha256:' + 'b' * 64, id=index,
+                             browser_download_url=f'{url}/download/{tag}/{name}')
+                        for index, name in enumerate(names, 1)])
+
+
 def test_prior_discovery_preserves_supported_baseline_and_chooses_highest_source(monkeypatch):
-    """The supported baseline needs no predecessor; later targets bind the highest supported asset."""
+    """A missing or partial stable publication cannot disappear behind platform filtering."""
     import public_bundle
-    releases = [dict(tag_name='v1.9.20', draft=False, prerelease=False,
-                     assets=[dict(name='wayfarer-v1.9.20-linux-amd64.tar.gz')]),
-                dict(tag_name='v1.9.21', draft=False, prerelease=False,
-                     assets=[dict(name='wayfarer-v1.9.21-linux-amd64.tar.gz')])]
+    releases = [distribution('v1.9.20'), dict(distribution('v1.9.99'), draft=True),
+                dict(distribution('v1.9.98'), prerelease=True), dict(tag_name='db-18', assets=[])]
     monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(releases))
+    monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
+    monkeypatch.setattr(public_bundle, 'metadata', distribution)
     assert public_bundle.previous('v1.9.21') is None
-    assert public_bundle.previous('v1.9.22') == 'v1.9.21'
-    releases.append(dict(tag_name='v1.9.22', draft=False, prerelease=False,
-                         assets=[dict(name='wayfarer-v1.9.22-linux-amd64.tar.gz')]))
-    assert public_bundle.previous('v1.9.23') == 'v1.9.22'
-
-
-def test_prior_discovery_refuses_transitional_fallback_or_new_baseline(monkeypatch):
-    """Missing supported assets cannot authorize a v1.9.20 source or an empty post-baseline source set."""
-    import public_bundle
-    releases = [dict(tag_name='v1.9.20', draft=False, prerelease=False,
-                     assets=[dict(name='wayfarer-v1.9.20-linux-amd64.tar.gz')]),
-                dict(tag_name='v1.9.21', draft=False, prerelease=False, assets=[])]
-    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(releases))
-    with pytest.raises(version.ValidationError, match='supported.*v1.9.21'):
+    with pytest.raises(version.ValidationError, match='no supported'):
         public_bundle.previous('v1.9.22')
+    for prior, target in [('v1.9.21', 'v1.9.22'), ('v1.9.22', 'v2.0.0'),
+                          ('v2.0.0', 'v2.0.1'), ('v2.0.1', 'v2.1.0'), ('v2.0.10', 'v2.1.0')]:
+        releases.append(distribution(prior))
+        assert public_bundle.previous(target)['tag'] == prior
+    partial = distribution('v1.9.23')
+    releases.append(partial)
+    partial['assets'] = partial['assets'][:1]
+    for platform in bundle.image.PLATFORMS:
+        monkeypatch.setattr(bundle.image, 'PLATFORM', platform)
+        with pytest.raises(version.ValidationError, match='incomplete v1.9.23'):
+            public_bundle.previous('v2.0.0')
+    partial['assets'] *= 2
+    with pytest.raises(version.ValidationError, match='found 2'):
+        public_bundle.previous('v2.0.0')
 
 
 def test_publication_does_not_clobber_or_rebuild_occupied_identity(monkeypatch, tmp_path):

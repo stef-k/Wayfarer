@@ -51,7 +51,12 @@ def source_bundle(tag, platform, directory):
         archive_digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     if archive.stat().st_size != asset['size'] or 'sha256:' + archive_digest != asset['digest']:
         raise version.ValidationError('predecessor archive differs from public authority')
-    with tarfile.open(archive) as tar:
+    return inspect_source(tag, platform, archive)
+
+
+def inspect_source(tag, platform, archive):
+    """Fingerprint a digest-verified native archive without running historical code."""
+    with tarfile.open(archive, 'r:gz') as tar:
         members = []
         for member in tar:
             members.append(member)

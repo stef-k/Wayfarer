@@ -312,17 +312,24 @@ def stable_source(tag: str, source: str) -> str:
     tagged = run_command(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"]).stdout.strip()
     if source != head or source != tagged:
         raise ValidationError("source, HEAD and tagged commit must agree")
+    require_remote_tag(tag, source)
+    if run_command(["git", "status", "--porcelain", "--untracked-files=all"]).stdout.strip():
+        raise ValidationError("stable publication requires a clean source checkout")
+    validate_github_release(tag)
+    return tag[1:]
+
+
+def require_remote_tag(tag: str, source: str) -> None:
+    """Compare a full source commit with a lightweight or peeled annotated release tag."""
+    if not re.fullmatch(r"[0-9a-f]{40}", source):
+        raise ValidationError(f"{tag} requires an exact release source commit")
     remote = run_command([
         "git", "ls-remote", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"
     ]).stdout.splitlines()
     refs = dict(line.split()[::-1] for line in remote)
     remote_commit = refs.get(f"refs/tags/{tag}^{{}}", refs.get(f"refs/tags/{tag}"))
     if remote_commit != source:
-        raise ValidationError("remote release tag must resolve to source")
-    if run_command(["git", "status", "--porcelain", "--untracked-files=all"]).stdout.strip():
-        raise ValidationError("stable publication requires a clean source checkout")
-    validate_github_release(tag)
-    return tag[1:]
+        raise ValidationError(f"remote release tag {tag} must resolve to source {source}")
 
 
 def validate_github_release(expected_tag: str) -> None:

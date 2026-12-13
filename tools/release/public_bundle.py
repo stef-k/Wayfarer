@@ -1,7 +1,10 @@
 """Public stable asset provenance, immediate prior-source binding and create-only publication."""
 from __future__ import annotations
 
+import hashlib
 import json
+import tarfile
+import tempfile
 from pathlib import Path
 import re
 import subprocess
@@ -17,12 +20,12 @@ METADATA_LIMIT = 1024 * 1024
 MINIMUM_COMPOSE_VERSION = (1, 9, 21)
 
 
-def asset_name(tag: str) -> str:
+def asset_name(tag: str, platform=None) -> str:
     """One versioned native platform identity, with no mutable aliases."""
     version.parse_semver(tag.removeprefix('v'))
     if not tag.startswith('v'):
         raise version.ValidationError('stable tag required')
-    return f'wayfarer-{tag}-{image.PLATFORM.replace("/", "-")}.tar.gz'
+    return f'wayfarer-{tag}-{(platform or image.PLATFORM).replace("/", "-")}.tar.gz'
 
 
 def metadata(tag: str) -> dict:
@@ -33,17 +36,17 @@ def metadata(tag: str) -> dict:
     return json.loads(text)
 
 
-def asset_names(tag: str) -> tuple[str, ...]:
+def asset_names(tag: str, platform=None) -> tuple[str, ...]:
     """The entire platform's create-only publication identity includes both archives and sidecars."""
-    deployment = asset_name(tag)
-    bootstrap = 'wayfarerctl-' + image.PLATFORM.replace('/', '-') + '.tar.gz'
+    deployment = asset_name(tag, platform)
+    bootstrap = 'wayfarerctl-' + (platform or image.PLATFORM).replace('/', '-') + '.tar.gz'
     return deployment, deployment + '.sha256', bootstrap, bootstrap + '.sha256'
 
 
-def asset(release: dict, tag: str, name: str | None = None) -> dict:
+def asset(release: dict, tag: str, name: str | None = None, platform=None) -> dict:
     """Require the same stable release/asset digest boundary as anonymous operator acquisition."""
-    expected = name or asset_name(tag)
-    if expected not in asset_names(tag):
+    expected = name or asset_name(tag, platform)
+    if expected not in asset_names(tag, platform):
         raise version.ValidationError('unsupported public asset identity')
     if (release.get('tag_name') != tag or release.get('name') != tag or
             release.get('draft') is not False or release.get('prerelease') is not False or
@@ -52,40 +55,146 @@ def asset(release: dict, tag: str, name: str | None = None) -> dict:
         raise version.ValidationError('invalid public stable release identity')
     matches = [item for item in release['assets'] if item['name'] == expected]
     if len(matches) != 1:
-        raise version.ValidationError('exactly one public deployment asset required')
+        raise version.ValidationError(f'incomplete {tag}: expected one uploaded {expected}, found {len(matches)}')
     result = matches[0]
     if (result.get('state') != 'uploaded' or type(result.get('size')) is not int or
             not 0 < result['size'] <= LIMIT or not re.fullmatch('sha256:[a-f0-9]{64}', result.get('digest', ''))):
-        raise version.ValidationError('invalid public asset size/state/digest')
+        raise version.ValidationError(f'invalid public asset size/state/digest for {expected}')
     return result
 
 
-def previous(tag: str) -> str | None:
-    """Require the highest supported predecessor after the Compose baseline; validation still fails closed."""
-    target = version.parse_semver(tag[1:])
-    if target <= MINIMUM_COMPOSE_VERSION:
+def _candidate(release, target):
+    """Stable application tags reserve their place even before the first upload."""
+    if release.get('draft') is True or release.get('prerelease') is True:
         return None
-    found = []
-    # Bound discovery to 1000 releases. Exhaustion is uncertainty, never evidence of a baseline.
+    tag = release['tag_name']
+    if not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+', tag):
+        if (re.match(r'v[0-9]', tag) or
+                any(item['name'].startswith(('wayfarer-v', 'wayfarerctl-linux-')) for item in release['assets'])):
+            raise version.ValidationError(f'malformed stable application tag {tag}')
+        return None
+    number = version.parse_semver(tag[1:])
+    return number if MINIMUM_COMPOSE_VERSION <= number < target else None
+
+
+def _highest(target):
+    """Exhaust bounded discovery before choosing a release, independent of runner architecture."""
+    found = {}
     for page in range(1, 11):
         text = image.run('gh', 'api', f'repos/{REPOSITORY}/releases?per_page=100&page={page}')
         if len(text.encode()) > 8 * METADATA_LIMIT:
             raise version.ValidationError('release discovery exceeds bound')
         releases = json.loads(text)
+        if not isinstance(releases, list) or len(releases) > 100:
+            raise version.ValidationError('invalid release discovery page')
         for release in releases:
-            candidate = release.get('tag_name', '')
-            if not re.fullmatch(r'v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', candidate):
-                continue
-            if (release.get('draft') or release.get('prerelease') or
-                    not MINIMUM_COMPOSE_VERSION <= version.parse_semver(candidate[1:]) < target):
-                continue
-            if any(item.get('name') == asset_name(candidate) for item in release['assets']):
-                found.append(candidate)
+            number = _candidate(release, target)
+            if number is not None:
+                if number in found:
+                    raise version.ValidationError(f"duplicate stable publication {release['tag_name']}")
+                found[number] = release
         if len(releases) < 100:
             if not found:
                 raise version.ValidationError('no supported Compose predecessor at or above v1.9.21')
-            return max(found, key=lambda value: version.parse_semver(value[1:]))
+            return found[max(found)]
     raise version.ValidationError('release discovery bound exhausted')
+
+
+def _distribution(release, tag):
+    """Keep immutable release and asset identities, excluding counters and mutable timestamps."""
+    assets = {}
+    for platform in image.PLATFORMS:
+        for name in asset_names(tag, platform):
+            item = asset(release, tag, name, platform)
+            if (type(item['id']) is not int or item['id'] <= 0 or
+                    item['browser_download_url'] != f'{image.SOURCE}/releases/download/{tag}/{name}'):
+                raise version.ValidationError(f'invalid public asset identity for {name}')
+            assets[name] = {key: item[key] for key in ('id', 'size', 'digest')}
+    if len({item['id'] for item in assets.values()}) != len(assets):
+        raise version.ValidationError(f'contradictory public asset IDs for {tag}')
+    if release['url'] != f"https://api.github.com/repos/{REPOSITORY}/releases/{release['id']}":
+        raise version.ValidationError(f'invalid release ID for {tag}')
+    return dict(tag=tag, releaseId=release['id'], sourceRevision=release['target_commitish'], assets=assets)
+
+
+def previous(tag: str) -> dict | None:
+    """Compare the highest listed release with exact metadata and the peeled remote tag."""
+    if not tag.startswith('v') or not tag.isascii():
+        raise version.ValidationError('stable tag required')
+    target = version.parse_semver(tag[1:])
+    if target <= MINIMUM_COMPOSE_VERSION:
+        return None
+    try:
+        listed = _highest(target)
+        prior = listed['tag_name']
+        decision = _distribution(listed, prior)
+        if decision != _distribution(metadata(prior), prior):
+            raise version.ValidationError(f'{prior} changed between discovery and exact lookup')
+        version.require_remote_tag(prior, decision['sourceRevision'])
+        return decision
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise version.ValidationError(f'malformed predecessor authority for {tag}: {error}') from error
+
+
+def _bootstrap(path, manifest):
+    """Compare the single bootstrap executable with the authenticated deployment payload."""
+    operator = next(item for item in manifest['Files'] if item['Path'] == 'wayfarerctl')
+    with tarfile.open(path, 'r:gz') as archive:
+        entry = archive.next()
+        if (not entry or not entry.isfile() or entry.name != 'wayfarerctl' or entry.mode != operator['Mode']
+                or not 0 < entry.size <= LIMIT
+                or hashlib.file_digest(archive.extractfile(entry), 'sha256').hexdigest() != operator['Sha256']
+                or archive.next() is not None):
+            raise version.ValidationError(f'bootstrap differs from deployed operator: {path.name}')
+
+
+def _download(decision, directory):
+    """Verify all eight observed assets, including exact checksum file contents."""
+    import bundle
+    tag = decision['tag']
+    patterns = [arg for name in decision['assets'] for arg in ('--pattern', name)]
+    image.run('gh', 'release', 'download', tag, '--repo', REPOSITORY, '--dir', str(directory), *patterns)
+    for name, fact in decision['assets'].items():
+        path = directory / name
+        if not path.is_file():
+            raise version.ValidationError(f'unavailable predecessor asset {name}')
+        if path.stat().st_size != fact['size'] or 'sha256:' + bundle.digest(path) != fact['digest']:
+            raise version.ValidationError(f'{tag} predecessor bytes contradict public metadata: {name}')
+        if name.endswith('.sha256'):
+            archive = name.removesuffix('.sha256')
+            expected = decision['assets'][archive]['digest'].removeprefix('sha256:')
+            if path.stat().st_size > 512 or path.read_bytes() != f'{expected}  {archive}\n'.encode():
+                raise version.ValidationError(f'invalid predecessor checksum {name}')
+
+
+def resolve(tag):
+    """Return portable decision evidence and verified manifests for compatibility preflight."""
+    decision = previous(tag)
+    manifests = {}
+    if decision is None:
+        return None, manifests
+    prior = decision['tag']
+    fingerprints = {}
+    try:
+        with tempfile.TemporaryDirectory(prefix='wayfarer-predecessor-') as temporary:
+            directory = Path(temporary)
+            _download(decision, directory)
+            for platform in image.PLATFORMS:
+                deployment, _, bootstrap, _ = asset_names(prior, platform)
+                source, fingerprint, _ = caddy.inspect_source(prior, platform, directory / deployment)
+                if source['SourceRevision'] != decision['sourceRevision']:
+                    raise version.ValidationError(f'{prior} {platform} source contradicts release tag')
+                _bootstrap(directory / bootstrap, source)
+                manifests[platform] = source
+                fingerprints[platform] = fingerprint
+        left, right = manifests.values()
+        if (left['Images']['ApplicationDigest'] != right['Images']['ApplicationDigest'] or
+                left['Images']['PlatformDigest'] == right['Images']['PlatformDigest'] or
+                left['Application'] != right['Application'] or left['Operator'] != right['Operator']):
+            raise version.ValidationError(f'{prior} contradictory native application identities')
+    except (tarfile.TarError, EOFError, ValueError, KeyError, TypeError, StopIteration) as error:
+        raise version.ValidationError(f'invalid predecessor distribution {prior}: {error}') from error
+    return dict(decision, fingerprints=fingerprints), manifests
 
 
 def acquire_source(tag: str, directory: Path, operator: Path) -> tuple[dict, str]:
