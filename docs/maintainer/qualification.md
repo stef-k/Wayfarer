@@ -37,6 +37,13 @@ unsupported. Keep the #758 repair limited to the public v1.9.21 baseline.
 | Stable publication | Published digests, anonymous pulls, verified index, newly measured stable bundles and immutable assets. |
 | Genuine public acceptance | Clean public bootstrap and applicable installed lifecycle witnesses. |
 
+The native consumer compares the actual selected executable to the target
+minimum and both receipt inventories. It reconstructs the release fingerprint,
+database profile, resource hashes and retained Planning owner. The normal
+candidate remains separate from the disposable operator and modified manifest.
+Ordinary inspection includes the installed executable's protocol. It cannot
+stand in for a selected replacement or historical promotion.
+
 A numbering change forces exact verification. Even an identical-tree merge has
 a new revision in its manifests. To inspect the narrower behavior of an earlier
 reviewed replacement at the same version, fetch its commit and use
@@ -60,10 +67,13 @@ actual values substituted. Approval covers this qualification alone.
 Use the reviewed official main workflow SHA for dispatch. Record the comment
 before starting the run. A new source or workflow needs its own review. For a
 PR use `pull_request`, the exercised head and the actual workflow merge SHA
-from the observation. The owner must independently verify that workflow and
-its source parent against the PR and run. PR review may follow execution.
-The API must still corroborate both commits. If the merge commit disappears
-or the PR skipped the producer, regenerate.
+from the attempt's Actions metadata. Inspect it with
+`gh api repos/stef-k/Wayfarer/actions/runs/$RUN/attempts/$ATTEMPT --jq .referenced_workflows`.
+Tests calls the local `managed.yml` at the caller commit. Require that unique
+resolved workflow SHA, the matching PR merge parents and chronology, and the
+actual observed checkout. A later merge with the same head parent cannot
+substitute. PR review may follow execution. If GitHub cannot corroborate the
+revision, preserve the narrower observation and regenerate on reviewed main.
 
 Only a maintainer authorized to dispatch Actions should run the next command,
 after setting the full approved SHA and numeric comment ID. The workflow reads
@@ -95,7 +105,9 @@ and the owner records through publication and reconciliation. Retention follows
 repository Actions settings. Check expiry before scheduling. Downloads are by
 immutable ID with size, SHA-256 and exact ZIP inventory checks. Each archive
 and member is limited to 4 MiB. Job and artifact listings must fit 100 entries.
-Diagnostics cannot replace either success artifact.
+Both native executions must start and finish inside that attempt. Artifact
+creation must fall inside the successful upload step. Diagnostics cannot
+replace either success artifact.
 
 | Observation | Recovery |
 |---|---|
@@ -110,43 +122,109 @@ Run 49095777104 shows a complete historical structure at its own revision only.
 
 ## Independent recovery inputs
 
-For replacement, the #1064 evidence custodian retains two separate reviewed
-Actions artifacts in the official repository at the exact source. Each contains
-only its corresponding JSON file. The owner reviews the producing workflow,
-commands, observations and artifact digests independently and records a separate
-unedited #1070 comment. Use positive numeric IDs, exact workflow paths and
-full SHA-256 digests.
+For replacement, #1064 supplies two separately retained artifacts. The owner
+reviews the producing code, actual runs and observations before recording the
+following JSON on #1070 as one unedited comment. Replace example IDs, byte
+sizes, hashes and paths. Use the comment ID as `RECOVERY_APPROVAL`.
 
 ~~~json
-{"purpose":"recovery","source":"FULL_SHA","target":"v2.0.0","external":{"id":101,"digest":"sha256:HEX","run":51,"workflow":".github/workflows/recovery.yml"},"b1":{"id":102,"digest":"sha256:HEX","run":52,"workflow":".github/workflows/recovery.yml"}}
+{
+  "purpose":"recovery", "source":"FULL_SHA", "target":"v2.0.0",
+  "external":{
+    "workflow":".github/workflows/recovery.yml", "run":51, "attempt":1, "job":71,
+    "id":101, "digest":"sha256:HEX", "size":12345, "administrator":"OPERATOR",
+    "policies":{"planning":"HEX", "closed":"HEX"}
+  },
+  "b1":{
+    "workflow":".github/workflows/recovery.yml", "run":52, "attempt":1, "job":72,
+    "id":102, "digest":"sha256:HEX", "size":12345
+  }
+}
 ~~~
 
-The IDs and workflow names are examples. Set `RECOVERY_APPROVAL` to the actual
-comment ID. Each proof identifies its representative `platform`, `claim`
-(`external` or `b1`), `context` from verification, `normalFingerprint`,
-`ingress`, `retainedOwner`, `restartVerified` and `result` equal to `passed`.
-Use the reviewed native target and its actual qualification operator.
-Supply the observed `targetOwner`, `recoveredOwner`, `interruptedOperation`,
+### Producer and retained records
+
+These are interface examples for #1064, not a workflow included here.
+Use an explicitly authorized official `workflow_dispatch` at the prepared
+commit. The owner must review that exact workflow and its exercised inputs.
+For each `KIND` of `external` or `b1`, use one native job named `Recovery KIND`,
+with the matching Ubuntu 24.04 runner label and successful step
+`Upload KIND recovery`. Retain `recovery-ATTEMPT-KIND` with only `KIND.json`.
+Record the numerical job ID from the attempt's jobs listing. The same
+listing, size, digest, interval and retrieval limits apply as for native
+qualification. A new job ID on a retry cannot move old observations into it.
+
+Use the actual reviewed native artifacts and operator. Arrange access to
+the exercised bytes during the demonstration. Rebuilding at the same SHA
+does not guarantee matching image and executable identities. Retain the
+held and preserved archives with the custodian, outside the public JSON.
+Exclude credentials, keys, proof tokens and personal data. Use disposable
+fixture identities and UTC timestamps ending in `Z` for the event log.
+
+Each record carries `claim`, representative `platform`, full `context` from
+verification, `normalFingerprint`, `ingress`, `result` equal to `passed` and
+`execution` with run, attempt, workflow path, source and numeric job.
+Retain `targetOwner`, `recoveredOwner`, `retainedOwner`, `interruptedOperation`,
 `acceptedOperation`, `interruptedReceipt`, `restoredReceipt`, `joinedRestoreReceipt`
-and `acceptedReceipt` from that journey. Retain the installation, update and
-restore plans, owner, schema, phases and held archive relationships used by
-`native_evidence.operations` and `installations`. Keep credentials out of evidence.
+and `acceptedReceipt` from the independent installation. Preserve native
+property order and configuration strings. The consumer verifies plan hashes,
+installation and archive UUIDs, both payload hashes, the restored generation
+and retry configuration. Record `restart` with `at`, `operator`, the reloaded
+`configuration` object and `health` equal to `healthy`.
 
-- `external.json` supplies independent external operations, `writersStopped`
-  and `httpsBeforeExposure` true, `policies` in planning, closed, planning order
-  and `legacyWriteStatus` 409.
-- `b1.json` supplies `mutation` with the interrupted `operation`, held
-  `archiveSha256`, acknowledged `receipt`, `preservedGeneration`, and true
-  `acknowledged`, `writersFenced` and `riskShownBeforeRestore`. Compare SHA-256
-  values of the same representative record in `archive`, `affected` and
-  `active`. Migration commencement alone says nothing about target writes.
-  A reconciled outcome requires active to match affected. For `accepted-loss`
-  require active to match archive and a separate `decision` comment ID.
-  The owner must record the informed administrator's decision separately,
-  with purpose `administrator-loss` and exact operation, affected, archive and
-  receipt values. A successful restore alone cannot decide later writes.
+For each `fence`, supply installation and operation UUIDs, `at` and
+`containers` keyed by `wayfarer` and `backup-scheduler`. Retain only the
+inspect fields `State.Running` and `HostConfig.RestartPolicy.Name`.
+Require stopped writers with restart disabled.
 
-Run verification again. P4 consumes `qualification.evaluate` and its separate
-recovery outcomes. Publication uses `require` and `revalidate` to enforce them.
-Technical evidence confers no release authorization. #1063 R7 owns real hosted
-access and propagation, #1064 the genuine demonstrations and #1067 final review.
+### External ingress
+
+Use `ingress` equal to `external`. Retain three `cutovers`, one for each
+interrupted update, joined restore and forward retry, in that order.
+Bind the administrator and distinct rendered policy SHA-256 values in the
+review comment. For each cutover record the following sequence.
+
+1. Capture the writer fence for that installation and operation.
+2. Record `policy` with installation, operation, administrator, mode, sha256
+   and at. Apply planning, closed and planning respectively.
+3. Before starting writers, record `https` with at, exact hostname and marker
+   URL in `url`, TLS verification result `tlsVerifyResult` zero, status 200 and
+   the actual `wayfarer-trip-dispatch-5-MODE` body. Keep `refusedPaths` in
+   `native_evidence.refusal_routes` order, with actual path, status and JSON
+   body for each POST. Require 409 and `trip-write-upgrade-required`.
+   In closed mode also record `protected` for the same refusal on
+   `/api/trip-lifecycle/web/trip-create/operations`.
+4. Record `writerStarted` only after verifying the marker and refusals.
+
+### Acknowledged post-write recovery
+
+Use a distinct protected Web Trip create. Keep `mutation` with installation,
+interrupted operation, `request` (tripId, subjectId, operationId, name and
+requestDigest), status 200 in `writeStatus` and the actual applied `receipt`.
+Use the same form fields as the managed create. The consumer recomputes
+the framed request digest and checks the resulting Trip and operation.
+
+- Record `migrationStarted` separately from `writesPossible`, then the
+  receipt completion, `acknowledgedAt`, `fence` and `preservedAt`.
+- Read back the same tripId, rows and receipt in each state. In `archive`
+  record zero rows, null receipt, held archive UUID in `archive` and sha256.
+  In `affected` record one row, the full receipt and `generation` from
+  PreviousGeneration, including null for the original generation.
+  In `preserved` supply the separately held archive UUID, sha256 and
+  `readback` of the affected state from those preserved bytes.
+- Stop for the administrator after preservation. Explain uncertainty and
+  possible loss. The owner records the informed choice in an unedited
+  #1070 comment with purpose `administrator-loss`, installation, operation,
+  the full archive and preserved objects, disposition and the literal risk
+  `later writes including unobserved changes may be lost`. Record the comment
+  ID in `decision`. Verify it before destructive restore. Keep writers fenced
+  if unresolved. Never infer consent from later success.
+- Record `restoreStarted`, then `activeAt` and the actual `active` readback
+  with CandidateGeneration in `generation`. A `reconciled` disposition
+  requires the acknowledged write and receipt. An `accepted-loss` choice
+  requires the observed absence. Neither authorizes automatic merging.
+
+P4 consumes `qualification.evaluate` and the separate recovery results.
+Publication calls `require` and `revalidate` against the bound references.
+Missing evidence stops dependent work. #1063 R7 owns actual hosted access
+and propagation, #1064 the demonstrations and #1067 final reconciliation.

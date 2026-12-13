@@ -520,7 +520,22 @@ application image in sequence. ARM64 requires a native image. Standalone Rust
 validation follows helper ownership while application builds retain the toolchain.
 Replacement and historical Planning have separate selectors. The refresh output
 identifies [release qualification](../maintainer/qualification.md) work even
-when CI deliberately skips native ingress.
+when CI deliberately skips native ingress. Program.cs registers the ingress
+middleware. It and the direct writer guards require both witnesses.
+The local managed workflow runs the published bridge even for an ordinary
+release predecessor when replacement regression was selected. In that case
+the v1.9.22 regression and the actual installed-owner inspection remain
+separate. Historical Planning uses the pinned v1.9.23 source and v1.9.24
+target. Sealing requires successful steps and actual joined operations.
+A first Segment transition cannot use an inspection-only result.
+
+The inventory includes tracked paths, modes and blobs. The Web SDK can
+compile C# and publish JSON under docs, and embed resources even under tests
+and tools. Native projects inherit build declarations under tools. Ordinary
+root, deployment and docs Markdown has no shipped consumer. Test-only sources
+removed from product compilation do not affect managed behavior. Only the
+literal version number is masked for reuse. Other Version.props edits affect
+the imported build and select broad validation.
 
 | Representative change | PR evidence and deferred work |
 |---|---|

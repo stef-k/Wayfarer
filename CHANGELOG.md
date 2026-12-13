@@ -5,7 +5,8 @@
 - Select managed ingress checks separately from ordinary operator CI. Require
   reviewed native qualification and independent recovery evidence throughout
   application publication. Maintainers can regenerate evidence without publishing
-  or editing unrelated source (#1070).
+  or editing unrelated source. Verify the actual producer attempt, selected
+  operator, writer refusals and pre-restore administrator decision (#1070).
 
 - Verify one complete public predecessor for both Linux architectures and
   stop stable application publication on conflicting release metadata,
