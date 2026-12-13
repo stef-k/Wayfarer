@@ -282,7 +282,20 @@ def test_published_index_binds_both_tested_manifests_and_retains_pending_identit
     assert ("verification pending" in result["qualification"]) == contradiction
 
 
-def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, tmp_path):
+@pytest.fixture
+def native_attempt(monkeypatch, tmp_path):
+    """Simulate GitHub's immutable context for the serialized release matrix."""
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "release")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "stef-k/Wayfarer")
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", "stef-k/Wayfarer/.github/workflows/application-release.yml@refs/tags/v2.0.0")
+    monkeypatch.setenv("GITHUB_RUN_ID", "100")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("GITHUB_JOB", "publish")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+
+
+def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, tmp_path, native_attempt):
     """Changing authority after successful preparation must strand evidence, never push or upload."""
     import public_bundle
     from test_bundle import distribution
@@ -298,11 +311,10 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
     monkeypatch.setattr(public_bundle, "metadata", distribution)
     monkeypatch.setattr(version, "require_remote_tag", lambda *args: None)
     monkeypatch.setattr(version, "stable_source", lambda *args: None)
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     prior = public_bundle.previous(release["tag"])
     prior["fingerprints"] = dict(zip(image.PLATFORMS, ["b" * 64, "c" * 64]))
     release["predecessor"] = prior
-    monkeypatch.setenv("APPLICATION_PREPARATION", json.dumps(release))
+    monkeypatch.setenv("APPLICATION_PREPARATION", json.dumps(dict(release, nativeAttempt="100/1")))
     monkeypatch.setattr(image, "require_absent", lambda ref: None)
     monkeypatch.setattr(image, "build", lambda release: history.append(distribution("v1.9.23")))
     monkeypatch.setattr(image, "qualify", lambda *args: {"Id": "sha256:" + "d" * 64})
@@ -339,3 +351,51 @@ def test_fresh_preparation_requires_all_application_tags_absent(monkeypatch, tmp
         image.prepare(release, tmp_path / "decision")
     assert not (tmp_path / "outputs").exists()
     assert not (tmp_path / "decision").exists()
+
+
+@pytest.mark.parametrize("order", [image.PLATFORMS, image.PLATFORMS[::-1]])
+def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, native_attempt, order):
+    """Once one tag exists, retained outputs permit digest checks but cannot restart a writer."""
+    import caddy
+    import public_bundle
+    release = dict(tag="v2.0.0", version="2.0.0", sourceRevision="d" * 40, image=image.IMAGE)
+    prior = dict(tag="v1.9.22")
+    digest = "sha256:" + "a" * 64
+    pushed = []
+
+    def registry(command, **kwargs):
+        assert command[:3] == ["docker", "manifest", "inspect"]
+        return subprocess.CompletedProcess(command, int(command[-1] not in pushed), stderr="manifest unknown")
+
+    def docker(*args):
+        if args[1] == "push":
+            pushed.append(args[-1])
+            return f"native: digest: {digest} size: 12"
+        if args[1] == "manifest":
+            return json.dumps(dict(config=dict(digest=digest)))
+        assert args[1] == "tag"
+
+    monkeypatch.setattr(image.subprocess, "run", registry)
+    monkeypatch.setattr(image, "run", docker)
+    monkeypatch.setattr(image, "build", lambda release: None)
+    monkeypatch.setattr(image, "qualify", lambda *args: {"Id": digest})
+    monkeypatch.setattr(version, "stable_source", lambda *args: None)
+    monkeypatch.setattr(caddy, "preflight", lambda release: prior)
+    monkeypatch.setattr(public_bundle, "recheck", lambda *args: None)
+    monkeypatch.setenv("GITHUB_JOB", "prepare")
+    image.prepare(release, tmp_path / "decision")
+    monkeypatch.setenv("APPLICATION_PREPARATION", (tmp_path / "decision").read_text())
+    monkeypatch.setenv("GITHUB_JOB", "publish")
+    release["predecessor"] = prior
+    for platform in order:
+        monkeypatch.setattr(image, "PLATFORM", platform)
+        release["platform"] = platform
+        if pushed:
+            for key, value in [("GITHUB_RUN_ATTEMPT", "2"), ("GITHUB_RUN_ID", "101"), ("GITHUB_ACTIONS", "false")]:
+                with monkeypatch.context() as retry:
+                    retry.setenv(key, value)
+                    assert image.prepared(release["tag"], release["sourceRevision"]) == prior
+                    with pytest.raises(version.ValidationError, match="reconcile"):
+                        image.publish(release, tmp_path / "retry")
+        image.publish(release, tmp_path / "receipt")
+    assert pushed == [image.IMAGE + ":v2.0.0-" + platform.split("/")[1] for platform in order]

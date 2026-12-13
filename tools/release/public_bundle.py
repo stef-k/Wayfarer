@@ -63,34 +63,31 @@ def asset(release: dict, tag: str, name: str | None = None, platform=None) -> di
     return result
 
 
-def _historical_number(value):
-    """Early native releases used bare numeric versions below the Compose floor."""
-    return (value.isascii() and version.SEMVER_CORE_PATTERN.fullmatch(value) is not None
-            and version.parse_semver(value) < MINIMUM_COMPOSE_VERSION)
-
-
 def _candidate(release, target):
-    """Stable application tags reserve their place even before the first upload."""
+    """Check independent application identities before excluding history or ranking candidates."""
     if release.get('draft') is True or release.get('prerelease') is True:
         return None
     tag = release['tag_name']
-    if not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+', tag):
-        # A bare historical number exempts only the tag, never conflicting publication evidence.
-        name = release.get('name') or ''
-        historical = _historical_number(tag)
-        if historical:
-            numeric_name = name.removeprefix('v')
-            named = (re.match(r'v[0-9]', name) or version.SEMVER_CORE_PATTERN.fullmatch(name))
-            application = named and not _historical_number(numeric_name)
-        else:
-            application = re.match(r'v?[0-9]+[.]', tag) or re.match(r'v[0-9]', name)
-        if (application or
-                any(item['name'].startswith(('wayfarer-v', 'wayfarerctl-linux-')) for item in release['assets'])):
+    core = tag.removeprefix('v')
+    name = release.get('name') or ''
+    named = re.match(r'v[0-9]', name) or version.SEMVER_CORE_PATTERN.fullmatch(name)
+    assets = [item['name'] for item in release['assets']
+              if item['name'].startswith(('wayfarer-v', 'wayfarerctl-linux-'))]
+    if not core.isascii() or not version.SEMVER_CORE_PATTERN.fullmatch(core):
+        if re.match(r'v?[0-9]+[.]', tag) or named or assets:
             raise version.ValidationError(f'malformed stable application tag {tag}')
         return None
-    number = version.parse_semver(tag[1:])
+
+    number = version.parse_semver(core)
     if max(number) > 999999:
         raise version.ValidationError(f'unsupported stable application version {tag}')
+    # Transitional distributions have their own versioned archives and unversioned bootstraps.
+    if (named and name.removeprefix('v') != core or
+            any(asset.startswith('wayfarer-v') and not asset.startswith(f'wayfarer-v{core}-')
+                for asset in assets)):
+        raise version.ValidationError(f'contradictory stable application identity for {tag}')
+    if not tag.startswith('v') and (number >= MINIMUM_COMPOSE_VERSION or assets):
+        raise version.ValidationError(f'malformed stable application tag {tag}')
     return number if MINIMUM_COMPOSE_VERSION <= number < target else None
 
 

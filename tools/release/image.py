@@ -136,6 +136,22 @@ def selected_digest(reference: str, selected: str = PLATFORM) -> str:
     return matches[0]
 
 
+def publication_attempt(job: str) -> str | None:
+    """Only the per-tag serialized workflow can coordinate concurrent native writers."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return None
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    if (os.environ.get("GITHUB_EVENT_NAME") != "release"
+            or os.environ.get("GITHUB_REPOSITORY") != "stef-k/Wayfarer"
+            or os.environ.get("GITHUB_JOB") != job
+            or not os.environ.get("GITHUB_WORKFLOW_REF", "").startswith(
+                "stef-k/Wayfarer/.github/workflows/application-release.yml@")
+            or not re.fullmatch(r"[1-9][0-9]*", run_id) or not re.fullmatch(r"[1-9][0-9]*", attempt)):
+        raise version.ValidationError("cannot identify application release attempt; reconcile retained evidence")
+    return f"{run_id}/{attempt}"
+
+
 def prepare(release: dict, output: Path) -> None:
     """Establish one preflight result before either independent native publisher starts."""
     import caddy
@@ -150,18 +166,25 @@ def prepare(release: dict, output: Path) -> None:
             require_absent(ref)
         except version.ValidationError as error:
             raise version.ValidationError(f"{ref}: {error}. Reconcile retained publication evidence.") from error
-    decision = dict(tag=release["tag"], sourceRevision=release["sourceRevision"], predecessor=prior)
+    decision = dict(tag=release["tag"], sourceRevision=release["sourceRevision"], predecessor=prior,
+                    nativeAttempt=publication_attempt("prepare"))
     write_evidence(output, decision)
     if "GITHUB_OUTPUT" in os.environ:
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
             stream.write("decision=" + json.dumps(decision, separators=(",", ":")) + "\n")
 
 
-def prepared(tag: str, source: str) -> dict | None:
+def prepared(tag: str, source: str, *, native_write: bool = False) -> dict | None:
     """Require the preparation job's exact source-bound decision, including for direct commands."""
     try:
         decision = json.loads(os.environ["APPLICATION_PREPARATION"])
         if decision["tag"] == tag and decision["sourceRevision"] == source:
+            if native_write:
+                attempt = publication_attempt("publish")
+                if not attempt or decision.get("nativeAttempt") != attempt:
+                    raise version.ValidationError(
+                        "native publication requires preparation in this workflow attempt; "
+                        "reconcile retained bytes and all three tags before a full rerun")
             return decision["predecessor"]
     except (KeyError, ValueError, TypeError) as error:
         raise version.ValidationError("missing or malformed APPLICATION_PREPARATION evidence") from error
@@ -262,6 +285,8 @@ def publish(release: dict, output: Path) -> None:
     published = image + "-" + PLATFORM.split("/")[1]
     require_absent(image)
     require_absent(published)
+    if prepared(release["tag"], release["sourceRevision"], native_write=True) != release["predecessor"]:
+        raise version.ValidationError("native preparation differs; reconcile retained evidence")
     build(release)
     inspected = qualify(release, image)
     version.stable_source(release["tag"], release["sourceRevision"])

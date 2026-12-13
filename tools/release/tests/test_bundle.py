@@ -395,20 +395,21 @@ def test_discovery_refuses_disagreement_and_exhaustion(monkeypatch):
         public_bundle.previous('v2.0.0')
 
 
-def test_bare_history_cannot_hide_supported_publication_on_later_page(monkeypatch):
-    """Either the name or distribution can contradict an otherwise unsupported bare tag."""
+@pytest.mark.parametrize('tag', ['1.0.23', 'v1.0.23', 'v1.9.20', 'v2.1.0', 'unrelated'])
+def test_excluded_tags_cannot_hide_supported_publication_on_later_page(monkeypatch, tag):
+    """Either independent signal must prevent fallback, even outside the selection interval."""
     import public_bundle
     first = [distribution('v1.9.22')] + [dict(draft=True)] * 99
-    bare = dict(tag_name='1.0.23', name='1.0.23', draft=False, prerelease=False, assets=[])
+    row = dict(tag_name=tag, name=tag, draft=False, prerelease=False, assets=[])
     monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(
-        first if args[-1].endswith('page=1') else [bare]))
+        first if args[-1].endswith('page=1') else [row]))
     monkeypatch.setattr(public_bundle, 'metadata', distribution)
     monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
     for platform in bundle.image.PLATFORMS:
         monkeypatch.setattr(bundle.image, 'PLATFORM', platform)
-        bare.update(name='v1.9.23', assets=[])
-        with pytest.raises(version.ValidationError, match='malformed stable application tag'):
+        row.update(name='v1.9.23', assets=[])
+        with pytest.raises(version.ValidationError, match='stable application'):
             public_bundle.previous('v2.0.0')
-        bare.update(name='1.0.23', assets=[dict(name=public_bundle.asset_name('v1.9.23'))])
-        with pytest.raises(version.ValidationError, match='malformed stable application tag'):
+        row.update(name=tag, assets=[dict(name=public_bundle.asset_name('v1.9.23'))])
+        with pytest.raises(version.ValidationError, match='stable application'):
             public_bundle.previous('v2.0.0')
