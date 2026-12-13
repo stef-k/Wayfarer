@@ -29,7 +29,21 @@ class ApplicationImageScopeTests(unittest.TestCase):
     def assert_domains(self, paths, expected):
         """Compare the complete selection so unexpected expensive lanes fail too."""
         result = scope.classify(paths)
-        self.assertEqual({domain for domain, reasons in result.items() if reasons}, expected)
+        self.assertEqual({domain for domain, reasons in result.items() if reasons and domain in scope.DOMAINS}, expected)
+
+    def test_managed_steps_and_refresh(self):
+        """Assert independent execution and publication decisions for representative changes."""
+        for path in ('Dockerfile', 'package-lock.json', 'Version.props'):
+            decision = scope.classify([path])
+            self.assertTrue(decision['refresh'])
+            self.assertFalse(decision['replacement'] or decision['planning'] or decision['update'])
+        self.assert_domains(['tests/packages.lock.json'], {'dotnet'})
+        self.assert_domains(['Resources/WebLocales.json'], {'dotnet'})
+        for name in ('localization/messages.js', 'util/notes-images.js', 'util/group-web-messages.js'):
+            self.assert_domains(['wwwroot/js/' + name], {'frontend', 'playwright', 'dotnet'})
+        self.assertFalse(scope.classify(['tools/WayfarerCtl/Diagnostics.cs'])['replacement'])
+        self.assertTrue(scope.classify(['tools/compose/qualify_web_lifecycle.py'])['replacement'])
+        self.assertTrue(all(scope.classify(['.github/workflows/tests.yml']).values()))
 
     def test_release_helper_only(self):
         """The #725 parser correction has no image, runtime or native ownership."""
@@ -261,7 +275,7 @@ class ApplicationImageScopeTests(unittest.TestCase):
     def test_unavailable_or_invalid_diff(self):
         """Malformed inputs, missing Git objects and failed subprocesses fail broad."""
         expected = {domain: ['diff unavailable or invalid; broad qualification required']
-                    for domain in scope.DOMAINS}
+                    for domain in scope.SELECTORS}
         for failure in [OSError(), subprocess.CalledProcessError(128, 'git'), ValueError()]:
             with self.subTest(failure=type(failure).__name__):
                 with patch.object(scope, 'changed_paths', side_effect=failure):
@@ -284,7 +298,7 @@ class ApplicationImageScopeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     scope.changed_paths('a' * 40, 'b' * 40)
                 result = scope.decision('a' * 40, 'b' * 40)
-                self.assertEqual({domain for domain, reasons in result.items() if reasons}, set(scope.DOMAINS))
+                self.assertEqual({domain for domain, reasons in result.items() if reasons}, set(scope.SELECTORS))
 
     def test_canonical_path_streams(self):
         """Empty diffs, hidden directories and literal Git filenames keep their exact identity."""
@@ -306,7 +320,7 @@ class ApplicationImageScopeTests(unittest.TestCase):
                     patch('builtins.print') as printed:
                 scope.main()
             self.assertEqual(output.read_text().splitlines(), [
-                f'run_{domain}={str(domain == "release_tooling").lower()}' for domain in scope.DOMAINS])
+                f'run_{domain}={str(domain in ("release_tooling", "refresh")).lower()}' for domain in scope.SELECTORS])
             lines = '\n'.join(str(call.args[0]) for call in printed.call_args_list)
             self.assertIn('RUN release_tooling:', lines)
             self.assertIn('SKIP app_image:', lines)
@@ -361,11 +375,11 @@ class CiGateTests(unittest.TestCase):
         step = workflow.split('      - name: Verify selected exact-head evidence\n', 1)[1]
         step = step.split('\n      - name:', 1)[0]
         bindings = dict(re.findall(r'^          (\w+): \$\{\{ needs\.classify\.outputs\.(run_\w+) }}$', step, re.M))
-        self.assertEqual(set(bindings.values()), {f'run_{domain}' for domain in scope.DOMAINS})
+        self.assertEqual(set(bindings.values()), {f'run_{domain}' for domain in scope.SELECTORS})
         self.selectors = tuple(bindings)
         self.script = textwrap.dedent(step.split('        run: |\n', 1)[1])
         self.env = dict(os.environ, EXPECTED_HEAD='a' * 40, CLASSIFIED_HEAD='a' * 40,
-                        CLASSIFY_RESULT='success', TEST_RESULT='success', CLEANUP_RESULT='skipped',
+                        TEST_STEPS='true', IMAGE_STEPS='true', ARM_STEPS='true', CLASSIFY_RESULT='success', TEST_RESULT='success', CLEANUP_RESULT='skipped',
                         IMAGE_RESULT='skipped', ARM_RESULT='skipped', CADDY_RESULT='skipped')
         self.env.update({selector: 'false' for selector in self.selectors})
 
@@ -382,12 +396,18 @@ class CiGateTests(unittest.TestCase):
         """Retaining both native results must never admit failed, cancelled or missing replacement evidence."""
         for result in ['success', 'failure', 'cancelled', 'skipped', '']:
             values = {**self.env, 'IMAGE_SELECTED': 'true', 'DB_COMPOSE_SELECTED': 'true',
-                      'OPERATOR_SELECTED': 'true', 'IMAGE_RESULT': 'success', 'CADDY_RESULT': result}
+                      'OPERATOR_SELECTED': 'true', 'REPLACEMENT_SELECTED': 'true', 'IMAGE_RESULT': 'success', 'CADDY_RESULT': result}
             with self.subTest(result=result):
                 gate = subprocess.run(['bash', '-c', self.script], env=values, capture_output=True, text=True)
                 self.assertEqual(gate.returncode == 0, result == 'success', gate.stderr)
                 if result != 'success':
                     self.assertIn("Selected evidence 'caddy-replacement'", gate.stderr)
+
+    def test_required_step_refusal(self):
+        """A green owning job cannot substitute for its conditional observations."""
+        for result in ('', 'false', 'skipped', 'failure', 'cancelled'):
+            values = dict(self.env, IMAGE_SELECTED='true', IMAGE_RESULT='success', IMAGE_STEPS=result)
+            self.assertNotEqual(subprocess.run(['bash', '-c', self.script], env=values).returncode, 0)
 
     def test_missing_blank_or_malformed_outputs(self):
         """Every expected selector must be present and exactly lowercase true or false."""
@@ -405,7 +425,7 @@ class CiGateTests(unittest.TestCase):
     def test_contradictory_amd64_prerequisites_fail(self):
         """Contradictions fail before job results, even when the owning runner succeeded."""
         cases = [
-            (('DB_COMPOSE_SELECTED',), 'DB Compose'),
+            (('PLAYWRIGHT_SELECTED',), 'PLAYWRIGHT'),            (('DB_COMPOSE_SELECTED',), 'DB Compose'),
             (('OPERATOR_SELECTED',), 'Operator'),
             (('RECOVERY_SELECTED',), 'Recovery'),
             (('UPDATE_SELECTED',), 'Update'),

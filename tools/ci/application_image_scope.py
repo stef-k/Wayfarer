@@ -6,10 +6,15 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'release'))
+from qualification_scope import material
 
 
 # The gate must prove itself, including publication/runner wiring and local actions.
-GATE_OWNERS = ('.github/workflows/*', '.github/actions/*', 'tools/ci/application_image_scope.py')
+GATE_OWNERS = ('.github/workflows/*', '.github/actions/*', 'tools/ci/application_image_scope.py',
+               'tools/release/qualification_scope.py', 'deployment/check-trust.sh', 'tools/ci/bootstrap-pip.sh')
 # Dedicated safety tests are also client files, but require only the cleanup matrix.
 # Legacy PowerShell patterns retain deletion ownership in migration diffs; no scripts are invoked.
 CLEANUP_OWNERS = (
@@ -86,7 +91,7 @@ NATIVE_OWNERS = IMAGE_HELPER_OWNERS + BROWSER_LAUNCH + (
 # Plain path patterns map current product contracts; '*' includes nested paths.
 OWNERS = {
     'dotnet': IMAGE_HELPER_OWNERS + (
-        '*.cs', '*.cshtml', '*.razor', '*.csproj', '*.props', '*.targets', '*.pubxml',
+        'Resources/WebLocales.json', '*.cs', '*.cshtml', '*.razor', '*.csproj', '*.props', '*.targets', '*.pubxml',
         '*.sln', '*.slnx', '*.resx', '*.sql', '*packages.lock.json',
         '*nuget.config', '*NuGet.Config', '*NuGet.config', '*global.json',
         '.config/dotnet-tools.json', 'appsettings*.json',
@@ -100,7 +105,8 @@ OWNERS = {
         'Views/Shared/_Layout.cshtml*', 'Views/Shared/_EmbedLayout.cshtml*',
         'Views/_ViewImports.cshtml', 'Views/_ViewStart.cshtml',
         'Views/Trip/Viewer.cshtml', 'Views/Trip/Print.cshtml', 'Views/Trip/Partials/*',
-        'wwwroot/js/embeddedMap.js', 'wwwroot/js/Trip/tripPopupBuilder.js',
+        'wwwroot/js/localization/messages.js', 'wwwroot/js/util/notes-images.js',
+        'wwwroot/js/util/group-web-messages.js', 'wwwroot/js/embeddedMap.js', 'wwwroot/js/Trip/tripPopupBuilder.js',
         'wwwroot/js/util/feature-metadata.js', 'wwwroot/js/Areas/User/Groups/Index.js',
         'wwwroot/lib/leaflet/*',
         'tests/Wayfarer.Tests/Services/BrowserCaptureBoundaryTests.cs',
@@ -126,7 +132,7 @@ OWNERS = {
         'tools/playwright_metadata.py', 'tools/tests/test_playwright_metadata.py',
     ),
     'release_tooling': (
-        'tools/release/*.py', 'tools/release/tests/*', 'tools/release/database-release.json',
+        'tools/release/caddy-replacement.json', 'tools/release/INSTALL.md', 'tools/release/*.py', 'tools/release/tests/*', 'tools/release/database-release.json',
         'tools/WayfarerCtl/ReleaseManifest.cs', 'Version.props', 'CHANGELOG.md',
     ),
     'app_image': IMAGE_HELPER_OWNERS + BROWSER_LAUNCH + (
@@ -144,7 +150,7 @@ OWNERS = {
                    'tools/compose/managed_ingress.mjs',
                    'tools/compose/qualify_sse.py', 'tools/compose/sse-probe/*'),
     'operator': ('tools/WayfarerCtl/*', 'tools/compose/qualify_caddy_replacement.py',
-                 'tools/compose/qualify_ingress_inputs.py',
+                 'tools/compose/qualify_ingress_inputs.py', 'tools/compose/qualify_web_lifecycle.py',
                  'tools/release/caddy.py', 'tools/release/caddy-replacement.json', 'tools/release/bundle.py',
                  'tools/release/public_bundle.py', 'tools/release/INSTALL.md'),
     'recovery': (
@@ -162,6 +168,18 @@ OWNERS = {
     'arm64': NATIVE_OWNERS + SHARED_BUILD,
 }
 DOMAINS = tuple(OWNERS)
+SELECTORS = DOMAINS + ('replacement', 'planning', 'helper', 'refresh')
+# The separate native pair builds its own substrate. Generic diagnostics do not own ingress.
+INGRESS = (
+    'deploy/compose/compose.yaml', 'deploy/compose/external.yaml', 'deploy/compose/caddy/*',
+    'tools/WayfarerCtl/*', 'tools/WayfarerRecovery*/*', 'tools/compose/qualify_ingress_inputs.py',
+    'tools/compose/qualify_web_lifecycle.py', 'tools/compose/qualify_caddy_replacement.py',
+    'tools/compose/qualify_update.py', 'tools/compose/qualify_ctl.py', 'tools/compose/qualify.py',
+    'tools/release/native_evidence.py', 'tools/release/hosted*.py', 'tools/release/qualification*.py',
+    'tools/release/caddy*', 'tools/release/bundle.py', 'tools/release/public_bundle.py',
+    'Services/*TripDispatch*', 'Middleware/*Dispatch*', 'Areas/User/Controllers/TripController*',
+    'Migrations/*SegmentProviderDurationBasis*', 'Services/TrustedProxyConfiguration.cs',
+)
 
 
 def matches(path, patterns):
@@ -171,19 +189,32 @@ def matches(path, patterns):
 
 def classify(paths):
     """Union exact path owners, then add only the existing execution prerequisites."""
-    reasons = {domain: set() for domain in DOMAINS}
+    reasons = {domain: set() for domain in SELECTORS}
     for path in sorted(set(paths)):
         if matches(path, GATE_OWNERS):
-            for domain in DOMAINS:
+            for domain in SELECTORS:
                 reasons[domain].add(f'gate self-test: {path!r}')
             continue
+        if material(path):
+            reasons['refresh'].add(f'{material(path)}: {path!r}')
+        if matches(path, INGRESS) and path != 'tools/WayfarerCtl/Diagnostics.cs':
+            reasons['replacement'].add(f'ingress: {path!r}')
+            if not matches(path, ('tools/release/caddy*', 'tools/compose/qualify_web_lifecycle.py')):
+                reasons['planning'].add(f'promotion: {path!r}')
+        if matches(path, IMAGE_HELPER_OWNERS):
+            reasons['helper'].add(f'native helper: {path!r}')
+        if matches(path, ('tools/compose/qualify_sse.py', 'tools/compose/sse-probe/*',
+                          'tools/compose/qualify_restore_daemon.py')):
+            print(f'Standalone witness {path!r} pending separate disposable execution, outside PR substrate')
         # Only these Markdown files are executable release inputs/payloads.
-        if path.endswith('.md') and path not in ('CHANGELOG.md', 'tools/release/INSTALL.md'):
+        if path.endswith('.md') and not material(path) and path not in ('CHANGELOG.md', 'tools/release/INSTALL.md'):
             continue
         if matches(path, CLEANUP_OWNERS):
             reasons['cleanup_safety'].add(f'owner: {path!r}')
             continue
         for domain, patterns in OWNERS.items():
+            if path.startswith('tests/') and matches(path, SHARED_BUILD) and domain != 'dotnet':
+                continue
             if matches(path, patterns):
                 reasons[domain].add(f'owner: {path!r}')
     # Ordered explicitly: no generic dependency framework or reverse inference.
@@ -192,7 +223,7 @@ def classify(paths):
     # Until CI has a separately proven immutable-substrate reuse contract, removing
     # operator -> db_compose -> app_image would under-classify operator evidence.
     for consumer, prerequisite in (
-        ('playwright', 'dotnet'), ('update', 'recovery'), ('recovery', 'operator'),
+        ('helper', 'dotnet'), ('arm64', 'app_image'), ('playwright', 'dotnet'), ('update', 'recovery'), ('recovery', 'operator'),
         ('operator', 'db_compose'), ('db_compose', 'app_image'),
     ):
         if reasons[consumer]:
@@ -225,7 +256,7 @@ def decision(base, head):
         return classify(changed_paths(base, head))
     except (ValueError, OSError, subprocess.CalledProcessError):
         return {domain: ['diff unavailable or invalid; broad qualification required']
-                for domain in DOMAINS}
+                for domain in SELECTORS}
 
 
 def main():
@@ -235,11 +266,13 @@ def main():
     parser.add_argument('--head', required=True)
     args = parser.parse_args()
     reasons = decision(args.base, args.head)
-    outputs = [f'run_{domain}={str(bool(reasons[domain])).lower()}' for domain in DOMAINS]
+    if reasons['refresh']:
+        print('Re-evaluate material scope and refresh applicable managed replacement and exact candidate evidence before publication.')
+    outputs = [f'run_{domain}={str(bool(reasons[domain])).lower()}' for domain in SELECTORS]
     if os.environ.get('GITHUB_OUTPUT'):
         with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
             stream.write('\n'.join(outputs) + '\n')
-    for domain, output in zip(DOMAINS, outputs):
+    for domain, output in zip(SELECTORS, outputs):
         print(output)
         if reasons[domain]:
             print(f'RUN {domain}: ' + '; '.join(reasons[domain]))
