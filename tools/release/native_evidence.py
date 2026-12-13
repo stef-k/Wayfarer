@@ -278,13 +278,34 @@ def managed(record, platform, revision, number, predecessor, protocol=2):
     name = predecessor['tag'] or f"candidate-v{old['version']}-{old['revision']}"
     operations(record, authority(old, name), owner, boundary, protocol)
     installations(record, source, actual, 'managed')
+    retained_floor(record['tripDispatchFloor'], owner)
     if protocol == 3:
         check(record['observedModes'] == ['planning', 'segment-only', 'planning']
-              and record['predecessorRefused'] == ['plan', 'dispatch-plan', 'accept', 'resume', 'restore']
-              and record['tripDispatchFloor']['trip-dispatch-minimum']['hex'] == '350a', 'Planning journey')
+              and record['predecessorRefused'] == ['plan', 'dispatch-plan', 'accept', 'resume', 'restore'],
+              'Planning journey')
     else:
         lifecycle(record, source, actual)
     return owner
+
+
+CONTRACT = 'trip-lifecycle-receipt-1'
+
+
+def create_permit_input(subject, fields):
+    """Hash the published form fields as ordered length-prefixed frames."""
+    registry = ('receiptContract', 'Id', 'Name', 'Notes', 'IsPublic', 'ShareProgressEnabled',
+                'CenterLat', 'CenterLon', 'Zoom', 'CoverImageUrl', 'submitAction')
+    frames = [CONTRACT, 'trip-create', 'web', subject, 'form', bytes(4)]
+    for field in registry:
+        frames.extend((field, int(field in fields).to_bytes(4, 'big')))
+        if field in fields:
+            frames.append(fields[field])
+    digest = hashlib.sha256()
+    for frame in frames:
+        data = frame.encode() if isinstance(frame, str) else frame
+        digest.update(len(data).to_bytes(4, 'big'))
+        digest.update(data)
+    return dict(contract=CONTRACT, scope=[], requestDigest='sha256:' + digest.hexdigest())
 
 
 def refusal_routes(trip):
@@ -303,6 +324,14 @@ def refusals(rows):
                    for path in refusal_routes(trip)], 'refusal routes and outcomes')
 
 
+def retained_floor(files, owner):
+    """Compare the protected on-disk Planning authority to the exercised executable."""
+    marker, retained = files['trip-dispatch-minimum'], files['trip-dispatch-planning-owner.json']
+    raw = json.dumps(owner, separators=(',', ':')).encode()
+    check(marker['hex'] == '350a' and marker['protection'] == retained['protection'] == '0:0:600:1'
+          and retained['sha256'] == hashlib.sha256(raw).hexdigest(), 'retained Planning operator')
+
+
 def lifecycle(record, source, target):
     """Require managed TLS, retained writer restrictions and real fresh and upgraded writes."""
     for proxy, manifest in ((record['sourceProxy'], source), (record['recoveredProxy'], source),
@@ -316,10 +345,17 @@ def lifecycle(record, source, target):
     check(deletion['status'] == 409 and deletion['refusal']['code'] == 'trip-write-upgrade-required'
           and deletion['tripRowsBefore'] == deletion['tripRowsAfter'] == 1 and deletion['sourceControlDeleted'],
           'restored writer')
-    for journey, key in ((record, 'tripDispatchFloor'), (record['fresh'], 'floor')):
+    retained_floor(record['fresh']['floor'], record['targetOwner'])
+    check(record['create']['receipt']['operationId'] != record['fresh']['create']['receipt']['operationId'],
+          'fresh write reused')
+    for journey in (record, record['fresh']):
         write = journey['create']
+        receipt = write['receipt']
+        fields = dict(receiptContract=CONTRACT, Id=receipt['result']['tripId'], Name='Managed protected Create')
+        permit = create_permit_input(receipt['subjectId'], fields)
         check(write['writeStatus'] == 200 and write['tripRows'] == 1 and write['writeBodyDiscarded']
               and write['receipt']['state'] == 'applied' and write['receipt']['result']['outcome'] == 'created'
-              and journey[key]['trip-dispatch-minimum']['hex'] == '350a',
+              and receipt['kind'] == 'trip-create' and receipt['adapter'] == 'web' and receipt['futureEffects'] is False
+              and all(receipt[k] == v for k, v in permit.items()),
               'protected lifecycle')
         refusals(journey['refusedPaths'])

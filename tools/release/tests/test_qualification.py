@@ -154,8 +154,11 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
     """Only a matching receipt, retained readback and prior informed choice authorize restore."""
     from uuid import uuid4
     operation, installation, trip = (str(uuid4()) for _ in range(3))
-    request = dict(tripId=trip, operationId=str(uuid4()), subjectId='subject', requestDigest='sha256:'+'1'*64)
-    receipt = dict(contract='trip-lifecycle-receipt-1', adapter='web', kind='trip-create', state='applied',
+    fields = dict(receiptContract=recovery_evidence.CONTRACT, Id=trip, Name='Acknowledged')
+    permit = recovery_evidence.create_permit_input('subject', fields)
+    request = dict(tripId=trip, operationId=str(uuid4()), subjectId='subject', name=fields['Name'],
+                   requestDigest=permit['requestDigest'])
+    receipt = dict(contract='trip-lifecycle-receipt-1', scope=[], futureEffects=False, adapter='web', kind='trip-create', state='applied',
                    result=dict(tripId=trip, outcome='created'), completedAtUtc='2026-01-01T10:03:00Z',
                    operationId=request['operationId'], subjectId='subject', requestDigest=request['requestDigest'])
     plan = dict(Archive=str(uuid4()), Captured='2026-01-01T10:00:00Z', SourceInstallation=installation,
@@ -181,7 +184,7 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
         when = '2026-01-01T10:07:00Z'
         monkeypatch.setattr(hosted, 'approved', lambda *_: (decision, when))
         recovery_evidence.disposition(proof)
-        for change in (dict(receipt='unrelated'), dict(request=dict(request, operationId=str(uuid4()))),
+        for change in (dict(receipt='unrelated'), dict(request=dict(request, name='Changed')), dict(request=dict(request, operationId=str(uuid4()))),
                        dict(preserved=dict(mutation['preserved'], readback=empty))):
             with pytest.raises(version.ValidationError):
                 recovery_evidence.disposition(dict(proof, mutation=dict(mutation, **change)))

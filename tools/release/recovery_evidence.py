@@ -7,7 +7,7 @@ import zipfile
 
 import hosted
 import version
-from native_evidence import check, operations, authority, manifest_of, installations, refusals
+from native_evidence import check, operations, authority, manifest_of, installations, refusals, create_permit_input, CONTRACT
 
 
 def fenced(event, installation, operation):
@@ -28,13 +28,15 @@ def disposition(proof):
     installation = restore['SourceInstallation']
     operation = proof['interruptedOperation']
     receipt, request = mutation['receipt'], mutation['request']
+    fields = dict(receiptContract=CONTRACT, Id=request['tripId'], Name=request['name'])
+    permit = create_permit_input(request['subjectId'], fields)
     check(mutation.get('acknowledged', True) is True and mutation.get('writersFenced', True) is True
-          and mutation.get('riskShownBeforeRestore', True) is True and isinstance(receipt, dict) and receipt['contract'] == 'trip-lifecycle-receipt-1'
+          and mutation.get('riskShownBeforeRestore', True) is True and isinstance(receipt, dict) and all(receipt[key] == value for key, value in permit.items())
           and receipt['kind'] == 'trip-create' and receipt['adapter'] == 'web'
           and receipt['state'] == 'applied' and receipt['result']['outcome'] == 'created'
           and receipt['result']['tripId'] == request['tripId'] and UUID(request['tripId']).int
           and receipt['subjectId'] == request['subjectId'] and receipt['operationId'] == request['operationId']
-          and UUID(request['operationId']).int and re.fullmatch('sha256:[a-f0-9]{64}', receipt['requestDigest'])
+          and UUID(request['operationId']).int and receipt['futureEffects'] is False
           and receipt['requestDigest'] == request['requestDigest'] and mutation['writeStatus'] == 200,
           'acknowledged mutation receipt')
     before, affected, preserved, active = (mutation[key] for key in ('archive', 'affected', 'preserved', 'active'))
@@ -152,6 +154,9 @@ def independent(kind, reference, context, natives):
         external(proof, reference)
     else:
         disposition(proof)
+        for journey in (native, native['fresh']):
+            check(proof['mutation']['request']['operationId'] != journey['create']['receipt']['operationId'],
+                  'managed acknowledgement reused')
     return dict(reference=reference, platform=platform, operation=proof['interruptedOperation'],
                 restore=proof['restoredReceipt']['RestoreOperation'], accepted=proof['acceptedOperation'])
 

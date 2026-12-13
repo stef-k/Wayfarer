@@ -1,32 +1,15 @@
 """Authenticated lifecycle requests through the managed Caddy listener."""
-import hashlib
 import json
 import re
 import tempfile
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from qualify_ingress_inputs import native_evidence
 
-CONTRACT = 'trip-lifecycle-receipt-1'
+CONTRACT = native_evidence.CONTRACT
 CREATE = '/api/trip-lifecycle/web/trip-create'
 REFUSAL = dict(status=409, code='trip-write-upgrade-required')
-
-
-def create_permit_input(subject, fields):
-    """Hash the published form fields as ordered length-prefixed frames."""
-    registry = ('receiptContract', 'Id', 'Name', 'Notes', 'IsPublic', 'ShareProgressEnabled',
-                'CenterLat', 'CenterLon', 'Zoom', 'CoverImageUrl', 'submitAction')
-    frames = [CONTRACT, 'trip-create', 'web', subject, 'form', bytes(4)]
-    for field in registry:
-        frames.extend((field, int(field in fields).to_bytes(4, 'big')))
-        if field in fields:
-            frames.append(fields[field])
-    digest = hashlib.sha256()
-    for frame in frames:
-        data = frame.encode() if isinstance(frame, str) else frame
-        digest.update(len(data).to_bytes(4, 'big'))
-        digest.update(data)
-    return dict(contract=CONTRACT, scope=[], requestDigest='sha256:' + digest.hexdigest())
 
 
 def sql(journey, query):
@@ -59,7 +42,7 @@ def protected_create(journey, cookie, token):
     trip = str(uuid4())
     subject = sql(journey, """SELECT "Id" FROM "AspNetUsers" WHERE "NormalizedUserName" = 'ADMIN'""")
     fields = dict(receiptContract=CONTRACT, Id=trip, Name='Managed protected Create')
-    request = create_permit_input(subject, fields)
+    request = native_evidence.create_permit_input(subject, fields)
     auth = ('-b', cookie, '-H', 'RequestVerificationToken: ' + token)
     permit = json.loads(journey.curl(CREATE + '/operations', *auth, '-H', 'Content-Type: application/json',
                                      '--data-binary', json.dumps(request)))
@@ -89,8 +72,7 @@ def request_status(journey, path, *args):
 def proxy_refusals(journey, fallback=False):
     """Check all superseded cookie route shapes and one protected POST in the restored mode."""
     trip = str(uuid4())
-    from native_evidence import refusal_routes
-    routes = refusal_routes(trip)
+    routes = native_evidence.refusal_routes(trip)
     observations = []
     if fallback:
         routes.append(CREATE + '/operations')
