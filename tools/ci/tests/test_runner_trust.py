@@ -15,7 +15,8 @@ WORKFLOW = ROOT / '.github/workflows/tests.yml'
 TRUST_STEP = 'Correct and verify host trust before setup downloads'
 CONSUMERS = {
     'qualification.yml': ['admission', 'caddy-replacement'],
-    'tests.yml': ['test', 'application-image', 'application-image-arm64', 'cleanup-safety', 'caddy-replacement'],
+    'tests.yml': ['test', 'application-image', 'application-image-arm64', 'cleanup-safety'],
+    'managed.yml': ['caddy-replacement'],
     'application-release.yml': ['prepare', 'publish', 'anonymous-pull', 'publish-index',
                                 'deployment-bundle', 'verify-deployment', 'public-compose-acceptance'],
     'database-image.yml': ['publish', 'anonymous-pull', 'publish-index'],
@@ -120,6 +121,8 @@ class RunnerTrustTests(unittest.TestCase):
         """An explicit rustls selection follows host/version/configuration checks on all users."""
         workflow = WORKFLOW.read_text()
         for job in ['test', 'application-image', 'application-image-arm64', 'caddy-replacement']:
+            if job == 'caddy-replacement':
+                workflow = (WORKFLOW.parent / 'managed.yml').read_text()
             body = job_body(workflow, job)
             self.assertIn('bash deployment/check-trust.sh --rustup\n          RUSTUP_USE_RUSTLS=1 rustup toolchain install 1.90.0', body)
 

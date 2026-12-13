@@ -1,4 +1,5 @@
 """Read-only, bounded GitHub authority for native qualification and retained evidence."""
+from datetime import datetime
 import hashlib
 import io
 import json
@@ -106,11 +107,36 @@ def run_metadata(run_id, attempt, source, workflow, event):
           and run['workflow_id'] == api('actions/workflows/' + EVENTS[event])['id'], 'producer workflow or conclusion')
     if event == 'pull_request':
         check(run['head_sha'] == source, 'PR source')
+        # A local reusable workflow is resolved by Actions at the caller's exact commit.
+        references = run['referenced_workflows']
+        prefix = REPOSITORY + '/.github/workflows/managed.yml'
+        check(len(references) == 1 and references[0]['sha'] == workflow
+              and references[0]['path'].split('@')[0] == prefix, 'missing or unrelated PR workflow revision')
         merge = api('commits/' + workflow)
-        check(merge['sha'] == workflow and merge['parents'][-1]['sha'] == source, 'PR workflow revision')
+        check(merge['sha'] == workflow and len(merge['parents']) == 2 and merge['parents'][1]['sha'] == source
+              and instant(merge['commit']['committer']['date']) <= instant(run['created_at']), 'PR workflow revision')
     else:
         check(run['head_sha'] == workflow and run['head_branch'] == 'main', 'dispatch workflow')
     return run
+
+
+def instant(value):
+    """Compare UTC observations, including subsecond producer timestamps."""
+    check(isinstance(value, str) and value.endswith('Z'), 'expected UTC timestamp')
+    return datetime.fromisoformat(value)
+
+
+def execution(run, job, artifact, upload):
+    """Inherited IDs can change. Require a real runner interval and upload within this attempt."""
+    step = distinct(job['steps'], upload)
+    check(job['run_id'] == run['id'] and job['run_attempt'] == run['run_attempt']
+          and job['conclusion'] == step['conclusion'] == 'success' and job['runner_id'] and job['runner_name']
+          and artifact['workflow_run']['id'] == run['id'] and artifact['workflow_run']['head_sha'] == run['head_sha'],
+          'producer job or artifact run')
+    start, end = instant(job['started_at']), instant(job['completed_at'])
+    check(instant(run['run_started_at']) <= start < end <= instant(run['updated_at'])
+          and start <= instant(step['started_at']) <= instant(artifact['created_at'])
+          <= instant(step['completed_at']) <= end, 'inherited execution or artifact outside upload interval')
 
 
 def pair(run, source, tree, workflow, approval):
@@ -123,16 +149,15 @@ def pair(run, source, tree, workflow, approval):
         earlier = {job['id'] for job in listing(f'{root}/attempts/{attempt-1}/jobs', 'jobs')}
     artifacts = listing(root + '/artifacts', 'artifacts')
     for arch, runner in (('amd64', 'X64'), ('arm64', 'ARM64')):
-        job = distinct(jobs, 'Managed ' + arch)
-        check(job['id'] not in earlier and job['conclusion'] == 'success' and job['run_id'] == run_id
-              and job['run_attempt'] == attempt and job['runner_id'] and job['runner_name'], 'inherited native job')
-        for name in ('Require actual native observations', 'Upload native qualification'):
-            check(distinct(job['steps'], name)['conclusion'] == 'success', name)
+        prefix = 'Native / ' if run['event'] == 'pull_request' else ''
+        job = distinct(jobs, prefix + 'Managed ' + arch)
+        check(job['id'] not in earlier, 'inherited native job')
+        check(distinct(job['steps'], 'Require actual native observations')['conclusion'] == 'success',
+              'native observations skipped')
         check(('ubuntu-24.04' if arch == 'amd64' else 'ubuntu-24.04-arm') in job['labels'],
               'native runner label')
         artifact = distinct(artifacts, f'qualification-{attempt}-{arch}')
-        check(artifact['workflow_run']['id'] == run_id and artifact['workflow_run']['head_sha'] == run['head_sha'],
-              'artifact run')
+        execution(run, job, artifact, 'Upload native qualification')
         record = download(artifact, 'native.json')
         if record.get('transition') == 'replacement':
             bridge = distinct(job['steps'], 'Qualify fresh Web lifecycle writes and the published Caddy bridge')

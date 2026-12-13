@@ -50,13 +50,16 @@ def test_independent_approval(monkeypatch, event):
 
 def test_native_attempt_and_regeneration(monkeypatch):
     """Model the inherited AMD64 job and ARM retry of 49099736643, then regenerate both."""
-    run = dict(id=49099736643, run_attempt=2, head_sha=SOURCE, event='pull_request', path='.github/workflows/tests.yml')
+    run = dict(id=49099736643, run_attempt=2, run_started_at='2026-12-13T15:12:27Z',
+               updated_at='2026-12-13T15:38:11Z', head_sha=SOURCE, event='pull_request', path='.github/workflows/tests.yml')
     prefix = 'actions/runs/49099736643'
     jobs, artifacts, responses = [], [], {}
     for i, arch in enumerate(('amd64', 'arm64')):
-        jobs.append(dict(id=10+i, name='Managed ' + arch, run_id=run['id'], run_attempt=2, runner_id=501+i,
+        jobs.append(dict(id=10+i, name='Native / Managed ' + arch, run_id=run['id'], run_attempt=2, runner_id=501+i,
+                         started_at='2026-12-13T15:13:00Z', completed_at='2026-12-13T15:38:00Z',
                          runner_name=arch, labels=[('ubuntu-24.04', 'ubuntu-24.04-arm')[i]], conclusion='success',
-                         steps=[dict(name=name, conclusion='success') for name in
+                         steps=[dict(name=name, conclusion='success', started_at='2026-12-13T15:37:00Z',
+                                     completed_at='2026-12-13T15:37:59Z') for name in
                                 ('Require actual native observations', 'Upload native qualification')]))
         execution = dict(GITHUB_REPOSITORY=hosted.REPOSITORY, GITHUB_RUN_ID=str(run['id']), GITHUB_RUN_ATTEMPT='2',
                          GITHUB_JOB='caddy-replacement', GITHUB_EVENT_NAME='pull_request', GITHUB_WORKFLOW_SHA=WORKFLOW,
@@ -67,7 +70,7 @@ def test_native_attempt_and_regeneration(monkeypatch):
             archive.writestr('native.json', json.dumps(dict(platform='linux/' + arch, execution=execution)))
         data = content.getvalue()
         responses[f'actions/artifacts/{100+i}/zip'] = data
-        artifacts.append(dict(id=100+i, workflow_run=dict(id=run['id'], head_sha=SOURCE), name='qualification-2-' + arch,
+        artifacts.append(dict(id=100+i, created_at='2026-12-13T15:37:56Z', workflow_run=dict(id=run['id'], head_sha=SOURCE), name='qualification-2-' + arch,
                               digest='sha256:' + hashlib.sha256(data).hexdigest(), expired=False, size_in_bytes=len(data)))
     previous = [dict(id=10)]
     responses[prefix + '/attempts/1/jobs?per_page=100'] = dict(total_count=1, jobs=previous)
@@ -83,7 +86,12 @@ def test_native_attempt_and_regeneration(monkeypatch):
     with pytest.raises(version.ValidationError, match='inherited'):
         read()
     previous[0]['id'] = 1
-    for change, reason in [(dict(expired=True), 'expired'), (dict(name='qualification-1-arm64'), 'missing'),
+    jobs[0]['started_at'] = '2026-12-13T10:43:30Z'
+    with pytest.raises(version.ValidationError, match='inherited'):
+        read()
+    jobs[0]['started_at'] = '2026-12-13T15:13:00Z'
+    for change, reason in [(dict(created_at='2026-12-13T11:05:03Z'), 'outside'),
+                           (dict(expired=True), 'expired'), (dict(name='qualification-1-arm64'), 'missing'),
                            (dict(digest='sha256:' + '0'*64), 'digest')]:
         listing['artifacts'] = [artifacts[0], dict(artifacts[1], **change)]
         with pytest.raises(version.ValidationError, match=reason):
