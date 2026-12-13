@@ -42,6 +42,11 @@ def corroborate(record, expected):
                  'normal candidate boundary')
     facts = dict(normal=native.authority(normal, f'candidate-v{number}-{source}'), protocol=actual['Operator'],
                  image=actual['Images']['PlatformDigest'], selected=protocol)
+    if protocol == 1:
+        native.check(old['protocol'] == manifest['Operator'], 'installed operator protocol')
+        facts.update(owner=native.authority(old, prior['tag']))
+    else:
+        facts.update(owner=facts['normal'])
     if kind == 'replacement':
         native.check(record['result'] == 'passed' and record['sourceRevision'] == source
                      and record['qualification'] == 'disposable' and record['sourceFingerprint'] == old['fingerprint']

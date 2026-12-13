@@ -123,6 +123,9 @@ def prepare(output, planning=False):
     native_evidence.candidate(normal, image.PLATFORM, head, version, protocol)
     bridge = output / 'caddy-bridge'
     bridge_facts = None
+    if protocol == 1:
+        # Only the authenticated installed owner supplies the ordinary execution protocol.
+        old_facts['protocol'] = json.loads(run(str(old / 'wayfarerctl'), 'release', 'protocol').stdout)
     if kind == 'replacement':
         shutil.copytree(target, bridge)
         bridge_facts = bind_candidate(old, bridge, head, output / 'caddy-bridge-manifest.json')

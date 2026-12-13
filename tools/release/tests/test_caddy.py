@@ -120,3 +120,48 @@ def test_same_proxy_progression(before, after, kind):
         target['Version'] = '2.0.0'
         with pytest.raises(version.ValidationError, match='Planning'):
             caddy.transition(source, fingerprint, target)
+
+
+@pytest.mark.parametrize('before,after', [('2.0.0', '2.0.1'), ('2.0.1', '2.1.0')])
+def test_installed_owner_and_candidate_contract(before, after):
+    """Reconstruct valid observations even when testing a contradictory compiled declaration."""
+    import hashlib
+    import bundle
+    import qualification
+
+    def observed(number, stable, minimum=before, major=18):
+        """Generate measured inventories and inspect identities for an ordinary future pair."""
+        revision = ('a' if stable else 'b') * 40
+        files = {path: bundle.digest(version.REPO_ROOT / ('tools/release' if path == 'INSTALL.md' else 'deploy/compose') / path)
+                 for path in bundle.PAYLOADS[:7]}
+        files.update({path: revision[:1]*64 for path in bundle.PAYLOADS[7:]})
+        migrations = sorted(p.stem for p in (version.REPO_ROOT / 'Migrations').glob('[0-9]*.cs')
+                            if not p.name.endswith('.Designer.cs'))
+        protocol = dict(Version=number, MinimumVersion=minimum, Contract=1, ManifestSchemas=[1], ArchiveSchemas=[1],
+                        InstallationSchemas=[1, 2, 3, 4], UpdateReceiptSchemas=[1, 2, 3], RestoreReceiptSchemas=[1, 2, 3])
+        release = dict(version=number, tag='v'+number, sourceRevision=revision)
+        db = next(row for row in bundle.accepted_database()['platforms'] if row['platform'] == image.PLATFORM)
+        app = dict(CompiledVersion=number, Migrations=migrations, TerminalMigration=migrations[-1])
+        manifest = bundle.release_manifest(release, 'sha256:'+revision[0]*64, app, protocol, None, (), stable, None,
+                                           db_digest=db['platformDigest'])
+        manifest['Images']['PostgreSqlMajor'] = major
+        manifest['Files'] = [dict(Path=k, Mode=bundle.mode(k), Sha256=v, Type='file') for k, v in files.items()]
+        raw = json.dumps(manifest)
+        digest = hashlib.sha256(b'wayfarer-release:1:1\n' + hashlib.sha256(raw.encode()).digest())
+        for path in sorted(files):
+            digest.update(path.encode()+b'\n'+bytes.fromhex(files[path]))
+        inspected = dict(Fingerprint=digest.hexdigest(), Integrity='validated', Status=manifest['Status'],
+                         Release=manifest['Tag'] or f'candidate-v{number}-{revision}', Images='not-qualified')
+        return dict(version=number, revision=revision, raw=raw, files=files, platform=image.PLATFORM, protocol=protocol,
+                    fingerprint=digest.hexdigest(), inspected=inspected, operatorSha256=files['wayfarerctl'])
+
+    old = observed(before, True)
+    prior = dict(fingerprints={image.PLATFORM: old['fingerprint']}, tag='v'+before, sourceRevision=old['revision'])
+    expected = qualification.context('b'*40, 'v'+after, prior, 'ordinary')
+    record = dict(platform=image.PLATFORM, predecessor=old, normal=observed(after, False), decision=prior,
+                  qualificationRevision=expected['source'], transition='ordinary', scopeSha256=caddy.scope_hash())
+    result = qualification.corroborate(record, expected)
+    assert result['selected'] == 1 and result['owner']['OperatorVersion'] == before
+    for changes in (dict(minimum=after), dict(minimum='99.0.0'), dict(major=17)):
+        with pytest.raises(version.ValidationError):
+            qualification.corroborate(dict(record, normal=observed(after, False, **changes)), expected)

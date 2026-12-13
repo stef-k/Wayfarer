@@ -89,16 +89,16 @@ def request_status(journey, path, *args):
 def proxy_refusals(journey, fallback=False):
     """Check all superseded cookie route shapes and one protected POST in the restored mode."""
     trip = str(uuid4())
-    routes = ['/uSeR/tRiP/cReAtE/', f'/USER/TRIP/DELETE/{trip}/', '/User/Trip/Clone',
-              '/user/trip/IMPORT/', '/User/Trip/ToggleShareProgress', '/API/TRIP-COMPOSITIONS/versions/',
-              '/api/TRIP-COMPOSITIONS/', f'/api/trip-compositions/{trip.replace("-", "")}/ACTIONS/',
-              f'/api/trip-compositions/{trip}/finish/', '/api/trip-compositions/COPY/']
+    from native_evidence import refusal_routes
+    routes = refusal_routes(trip)
+    observations = []
     if fallback:
         routes.append(CREATE + '/operations')
     for path in routes:
         status, body = request_status(journey, path, '-X', 'POST', '-H', 'X-Wayfarer-Verified-Trip-Ingress: 6')
         assert status == 409 and json.loads(body) == REFUSAL, (path, status)
-    return routes
+        observations.append(dict(path=path, status=status, body=json.loads(body)))
+    return observations
 
 
 def delayed_delete(journey, cookie):

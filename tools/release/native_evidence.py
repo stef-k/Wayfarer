@@ -50,6 +50,17 @@ def manifest_of(facts, platform):
     check(manifest['Platform'] == facts['platform'] == platform and manifest['Repository'] == image.SOURCE
           and manifest['SourceRevision'] == facts['revision'] and manifest['Version'] == facts['version'],
           'manifest source')
+    operator = manifest['Operator']
+    check(manifest['Schema'] == manifest['ConfigurationSchema'] == manifest['BundleContract'] == 1
+          and manifest.get('LegacyCapture') is None and operator['Contract'] == 1
+          and operator['ManifestSchemas'] == operator['ArchiveSchemas'] == [1]
+          and operator['InstallationSchemas'] == [1, 2, 3, 4]
+          and operator['Version'] == manifest['Application']['CompiledVersion'] == facts['version']
+          and version.parse_semver(operator['MinimumVersion']) <= version.parse_semver(operator['Version']),
+          'release or operator contract')
+    for key in ('UpdateReceiptSchemas', 'RestoreReceiptSchemas'):
+        check(operator[key] in ([1], [1, 2], [1, 2, 3]), key)
+    check(all(manifest['Images'][key] == value for key, value in bundle.DATABASE_PROFILE.items()), 'database profile')
     name = manifest['Tag'] or f"candidate-v{facts['version']}-{facts['revision']}"
     inspected = facts['inspected']
     check(inspected['Integrity'] == 'validated' and inspected['Release'] == name
@@ -93,6 +104,62 @@ def candidate(facts, platform, revision, number, protocol):
     return manifest
 
 
+def plan_identity(receipt):
+    """Match Plan.Hash over the ordered System.Text.Json bytes emitted by these ASCII fixtures."""
+    encoded = json.dumps(receipt['Plan'], separators=(',', ':'))
+    # Default .NET encoding escapes quotes inside OldConfiguration and HTML-sensitive characters.
+    encoded = encoded.replace(r'\"', r'\u0022')
+    for char in "&<>'`":
+        encoded = encoded.replace(char, f'\\u{ord(char):04X}')
+    check(hashlib.sha256(encoded.encode()).hexdigest() == receipt['PlanHash'], 'operation plan hash')
+
+
+def recovery_binding(config, manifest):
+    """Compare the retained backup source and layout with authenticated release files."""
+    files = {item['Path']: item['Sha256'] for item in manifest['Files']}
+    layout = hashlib.sha256(b''.join(bytes.fromhex(files[name]) for name in bundle.PAYLOADS[:4])).hexdigest()
+    payload = hashlib.sha256(b''.join(bytes.fromhex(files[name]) for name in bundle.PAYLOADS[-2:])).hexdigest()
+    backup = config['Backup']
+    source = backup['Source']
+    check(backup['Enabled'] is True and backup['PayloadSha256'] == source['PayloadFingerprint'] == payload
+          and source['BundleFingerprint'] == layout and source['ExpectedMigrations'] == manifest['Application']['Migrations']
+          and source['SourceRevision'] == manifest['SourceRevision'] and source['ApplicationVersion'] == manifest['Version']
+          and source['Project'] == config['Project'] and source['Platform'] == manifest['Platform']
+          and source['ApplicationImage'] == image.IMAGE + '@' + config['AppDigest']
+          and source['DatabaseImage'] == image.IMAGE + '-db@' + config['DbDigest'], 'recovery payload or layout')
+
+
+def configurations(record, source, target):
+    """Join activation, restore and retry to independently retained configuration snapshots."""
+    first = record['interruptedReceipt']
+    joined = record['joinedRestoreReceipt']
+    restore = joined['Plan']
+    current = first['Plan']['Current']
+    payload = current['Backup']['PayloadSha256']
+    check(restore['Target'] == current and restore['Root'] == first['Plan']['Root']
+          and restore['BundleFingerprint'] == current['Backup']['Source']['BundleFingerprint']
+          and restore['CapturePayloadFingerprint'] == restore['RestorePayloadFingerprint'] == payload
+          and restore['PreviousGeneration'] == current.get('StorageGeneration') and not restore['NewInstall']
+          and joined['WritesPossible'] is True and joined['OldConfiguration'] == first['NewConfiguration']
+          == record['restoredReceipt']['NewConfiguration'], 'restore payload or installation')
+    recovered = json.loads(joined['NewConfiguration'], object_pairs_hook=unique)
+    check(re.fullmatch('[a-f0-9]{32}', restore['CandidateGeneration'])
+          and recovered == dict(current, StorageGeneration=restore['CandidateGeneration'], IngressOperator=record['targetOwner'])
+          == record['acceptedReceipt']['Plan']['Current'], 'restored generation or retained configuration')
+    for update in (first, record['acceptedReceipt']):
+        plan = update['Plan']
+        before, after = plan['Current'], plan['Target']
+        active = json.loads(update['NewConfiguration'], object_pairs_hook=unique)
+        check(plan['Root'] == restore['Root'] and json.loads(plan['OldConfiguration'], object_pairs_hook=unique) == before
+              and after == dict(before, Bundle=after['Bundle'], AppDigest=after['AppDigest'],
+                                Release=after['Release'], IngressOperator=record['targetOwner'])
+              and dict(active, Backup=after['Backup']) == after
+              and active['Backup']['Generation'] == update['PlanHash']
+              and active['Backup']['Payload'] == after['Bundle'] + '/wayfarer-recovery', 'activation configuration')
+        recovery_binding(before, source)
+        recovery_binding(active, target)
+
+
 def operations(record, source, target, boundary, protocol):
     """Join interrupted, archived, restored and accepted plans to the held recovery archive."""
     interrupted = record['interruptedReceipt']
@@ -100,12 +167,18 @@ def operations(record, source, target, boundary, protocol):
     joined = record['joinedRestoreReceipt']
     accepted = record['acceptedReceipt']
     restore = joined['Plan']
+    for receipt in (interrupted, restored, joined, accepted):
+        plan_identity(receipt)
+    check(interrupted['RestoreOperation'] is None and not interrupted['RestoreAccepted']
+          and accepted['RestoreOperation'] is None and accepted['RecoverySha256'] != interrupted['RecoverySha256']
+          and UUID(restore['SourceInstallation']).int, 'archive or restore state')
     check(target == record['targetOwner'] == record['recoveredOwner'] == restore['OperatorOwner'], 'owner')
     for update in (interrupted, restored, accepted):
         plan = update['Plan']
         check(update['Schema'] == plan['UpdateProtocol'] == protocol and plan['OperatorOwner'] == target
               and plan['Current']['Release'] == source and plan['Target']['Release'] == target
               and plan['Boundary'] == boundary and plan['RecoveryRequirement'] == 'fresh-verified-quiesced-held'
+              and plan['Fencing'] == 'stop-app-jobs-ingress-scheduler;restart=no'
               and plan['Current']['Installation'] == plan['Target']['Installation'] == restore['SourceInstallation'],
               'update plan')
         check(update['MigrationPossible'] is True and update['WritesPossible'] is True
@@ -125,11 +198,12 @@ def operations(record, source, target, boundary, protocol):
           'held archive')
     ids = [record['interruptedOperation'], record['acceptedOperation'], restore['Operation'],
            restore['Archive'], accepted['RecoveryArchive']]
-    check(len({UUID(value) for value in ids}) == len(ids), 'operation reuse')
+    check(all(UUID(value).int for value in ids) and len({UUID(value) for value in ids}) == len(ids), 'operation reuse')
 
 
 def installations(record, source, target, mode):
     """Corroborate the actual platform and selected images in every persisted installation."""
+    configurations(record, source, target)
     for name in ('interruptedReceipt', 'restoredReceipt', 'acceptedReceipt', 'joinedRestoreReceipt'):
         plan = record[name]['Plan']
         if name == 'joinedRestoreReceipt':
@@ -170,6 +244,22 @@ def managed(record, platform, revision, number, predecessor, protocol=2):
     return owner
 
 
+def refusal_routes(trip):
+    """The ten legacy and composition POST shapes exercised through the listener."""
+    return ['/uSeR/tRiP/cReAtE/', f'/USER/TRIP/DELETE/{trip}/', '/User/Trip/Clone',
+              '/user/trip/IMPORT/', '/User/Trip/ToggleShareProgress', '/API/TRIP-COMPOSITIONS/versions/',
+              '/api/TRIP-COMPOSITIONS/', f'/api/trip-compositions/{trip.replace("-", "")}/ACTIONS/',
+              f'/api/trip-compositions/{trip}/finish/', '/api/trip-compositions/COPY/']
+
+
+def refusals(rows):
+    """Require one actual response per route, preserving the common trip identity."""
+    check(len(rows) == 10 and all(isinstance(row, dict) for row in rows), 'refusal observations')
+    trip = str(UUID(rows[1]['path'].split('/')[-2]))
+    check(rows == [dict(path=path, status=409, body=dict(status=409, code='trip-write-upgrade-required'))
+                   for path in refusal_routes(trip)], 'refusal routes and outcomes')
+
+
 def lifecycle(record, source, target):
     """Require managed TLS, retained writer restrictions and real fresh and upgraded writes."""
     for proxy, manifest in ((record['sourceProxy'], source), (record['recoveredProxy'], source),
@@ -187,5 +277,6 @@ def lifecycle(record, source, target):
         write = journey['create']
         check(write['writeStatus'] == 200 and write['tripRows'] == 1 and write['writeBodyDiscarded']
               and write['receipt']['state'] == 'applied' and write['receipt']['result']['outcome'] == 'created'
-              and journey[key]['trip-dispatch-minimum']['hex'] == '350a' and len(journey['refusedPaths']) >= 10,
+              and journey[key]['trip-dispatch-minimum']['hex'] == '350a',
               'protected lifecycle')
+        refusals(journey['refusedPaths'])

@@ -166,6 +166,11 @@ def stable_database_digest() -> str:
     return next(fact['manifestDigest'] for fact in evidence['platforms'] if fact['platform'] == image.PLATFORM)
 
 
+# Native manifest profile shared with read-only candidate inspection.
+DATABASE_PROFILE = {'PostgreSqlMajor': 18, 'Postgis': '3.6.4',
+                   'Citext': '1.8', 'Encoding': 'UTF8', 'Collation': 'C.UTF-8', 'CharacterType': 'C.UTF-8', 'LocaleProvider': 'c'}
+
+
 def release_manifest(release: dict, app_digest: str, application: dict, operator: dict,
                      bundle: Path, payloads: tuple, stable: bool, evidence: dict | None,
                      platform_digest: str | None = None, *, db_digest: str) -> dict:
@@ -174,8 +179,7 @@ def release_manifest(release: dict, app_digest: str, application: dict, operator
         'Version': release['version'], 'Tag': release['tag'] if stable else None, 'Repository': image.SOURCE,
         'SourceRevision': release['sourceRevision'], 'Platform': image.PLATFORM,
         'Images': {'ApplicationRepository': image.IMAGE, 'ApplicationDigest': app_digest, 'PlatformDigest': platform_digest or app_digest, 'OciVersion': release['version'],
-                   'DatabaseDigest': db_digest, 'CaddyDigest': CADDY, 'PostgreSqlMajor': 18, 'Postgis': '3.6.4',
-                   'Citext': '1.8', 'Encoding': 'UTF8', 'Collation': 'C.UTF-8', 'CharacterType': 'C.UTF-8', 'LocaleProvider': 'c'},
+                   'DatabaseDigest': db_digest, 'CaddyDigest': CADDY, **DATABASE_PROFILE},
         'Application': application, 'Operator': operator, 'Sources': [],
         'LegacyCapture': {'WorkerVersion': evidence['WorkerVersion'], 'ReleaseStatus': evidence['ReleaseStatus']} if evidence else None,
         'Files': [{'Path': name, 'Sha256': digest(bundle / name), 'Type': 'file', 'Mode': mode(name)} for name in sorted(payloads)]}

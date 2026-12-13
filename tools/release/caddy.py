@@ -86,7 +86,7 @@ def scope_hash(revision='HEAD'):
     return hashlib.sha256((inputs['payload'] + inputs['producer']).encode()).hexdigest()
 
 
-def transition(source, fingerprint, target):
+def selection(source, fingerprint, target):
     """Mirror UpdateOptions selection only after enforcing the shared release boundary."""
     import public_bundle
     public_bundle.boundary(source, fingerprint, target)
@@ -98,6 +98,27 @@ def transition(source, fingerprint, target):
     if basis in target['Application']['Migrations'] and basis not in source['Application']['Migrations']:
         return 'segment', 3
     return 'ordinary', 1
+
+
+def transition(source, fingerprint, target):
+    """Check selected ownership whenever measured operator declarations are available."""
+    kind, protocol = selection(source, fingerprint, target)
+    if version.parse_semver(source['Version']) >= version.parse_semver(target['Version']):
+        raise version.ValidationError('transition must advance the release')
+    # Preliminary compatibility has no compiled target. Never invent its minimum.
+    if 'MinimumVersion' in target['Operator']:
+        owner = source if protocol == 1 else target
+        operator = owner['Operator']
+        if (operator['Version'] != owner['Version'] or
+                version.parse_semver(operator['Version']) < version.parse_semver(target['Operator']['MinimumVersion'])):
+            raise version.ValidationError('selected operator below target minimum')
+        required = {1, protocol}
+        if version.parse_semver(target['Version']) >= (1, 9, 24):
+            required.add(3)
+        for key in ('UpdateReceiptSchemas', 'RestoreReceiptSchemas'):
+            if not required.issubset(operator[key]) or not required.issubset(target['Operator'][key]):
+                raise version.ValidationError('selected operator lacks ' + key)
+    return kind, protocol
 
 
 def qualification(release, prior, kind):
