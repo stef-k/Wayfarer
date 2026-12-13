@@ -24,6 +24,50 @@ def tls_facts():
 
 class ManagedIngressTests(unittest.TestCase):
     """Prove failure-closed joins without repeating issuer or product endpoint matrices."""
+    def test_disposable_bridge_and_planning_substitution(self):
+        """Intercept compilation and native CLI output while measuring actual before/after files."""
+        import hashlib
+        import qualify_ingress_inputs as inputs
+        from native_evidence import bundle
+
+        def publish(command, **kwargs):
+            """Supply only the disposable build output."""
+            if command[0] == 'dotnet':
+                operator = Path(command[-1])
+                operator.mkdir()
+                (operator / 'wayfarerctl').write_bytes(b'disposable')
+
+        def cli(*command):
+            """Identify which executable was inspected after the manifest write."""
+            if command[0] == 'git':
+                return
+            return Mock(stdout=json.dumps(dict(Fingerprint=Path(command[0]).read_text())))
+
+        for prior in ('1.9.22', '1.9.23'):
+            with self.subTest(prior=prior), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                old, target = root / 'old', root / 'target'
+                for path, number in ((old, prior), (target, '1.9.24')):
+                    path.mkdir()
+                    for name in bundle.PAYLOADS:
+                        (path / name).parent.mkdir(exist_ok=True, parents=True)
+                        (path / name).write_bytes(b'normal')
+                    manifest = dict(SourceRevision='head', Status='candidate', Version=number, Platform='linux/amd64',
+                                    Sources=[], Operator=dict(Fingerprint='disposable'),
+                                    Files=[dict(Path='wayfarerctl', Sha256=bundle.digest(path / 'wayfarerctl'))])
+                    (path / 'release.json').write_text(json.dumps(manifest))
+                with patch.object(inputs, 'run', cli), patch.object(subprocess, 'run', publish), \
+                        patch.object(inputs.public_bundle, 'boundary', return_value=dict(Version=prior)):
+                    normal = inputs.bundle_facts(target)
+                    result = inputs.bind_candidate(old, target, 'head', root / 'retained')
+                self.assertEqual(normal['fingerprint'], 'normal')
+                self.assertEqual(json.loads(normal['raw'])['Sources'], [])
+                self.assertEqual(result['fingerprint'], 'disposable')
+                self.assertEqual(result['raw'], (root / 'retained').read_text())
+                self.assertEqual(result['operatorSha256'], hashlib.sha256(b'disposable').hexdigest())
+                self.assertEqual(json.loads(result['raw'])['Files'][0]['Sha256'], result['operatorSha256'])
+                self.assertEqual(json.loads(result['raw'])['Sources'], [dict(Version=prior)])
+
     def test_failed_proxy_command_retains_exact_exit_and_stderr_without_stdin(self):
         """The missing hosted setup failure must remain diagnosable after disposable cleanup."""
         with tempfile.TemporaryDirectory() as directory:
