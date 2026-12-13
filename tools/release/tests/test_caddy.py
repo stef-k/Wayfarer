@@ -165,3 +165,39 @@ def test_installed_owner_and_candidate_contract(before, after):
     for changes in (dict(minimum=after), dict(minimum='99.0.0'), dict(major=17)):
         with pytest.raises(version.ValidationError):
             qualification.corroborate(dict(record, normal=observed(after, False, **changes)), expected)
+
+
+def test_material_tree_changes(tmp_path, monkeypatch):
+    """Exercise Git additions, deletions, renames, revision-only and imported declaration changes."""
+    import qualification_scope as inputs
+    import subprocess
+    monkeypatch.setattr(inputs, 'ROOT', tmp_path)
+
+    def tree():
+        """Use the tracked index without changing shared history."""
+        subprocess.run(['git', 'add', '.'], cwd=tmp_path, check=True)
+        return inputs.scope(subprocess.check_output(['git', 'write-tree'], cwd=tmp_path, text=True).strip())
+
+    subprocess.run(['git', 'init', '-q'], cwd=tmp_path, check=True)
+    props = tmp_path / 'Version.props'
+    original = (version.REPO_ROOT / props.name).read_text()
+    props.write_text(original)
+    first = tree()
+    for path in ('docs/Probe.cs', 'docs/Probe.json', 'tools/Directory.Build.props'):
+        file = tmp_path / path
+        file.parent.mkdir(exist_ok=True)
+        file.write_text('material')
+        added = tree()
+        moved = file.rename(file.with_name('Other' + file.suffix))
+        assert first['payload'] != added['payload'] != tree()['payload']
+        moved.unlink()
+        assert tree() == first
+    for name in ('deployment/README.md', 'docs/testing.md', 'tests/test.cs'):
+        file = tmp_path / name
+        file.parent.mkdir(exist_ok=True)
+        file.touch()
+    props.write_text(original.replace(version.read_version_state().version, '8.8.8'))
+    numbered = tree()
+    assert dict(first, identity=numbered['identity']) == numbered and first != numbered
+    props.write_text(original.replace('</Project>', '<Import Project="other.props"/></Project>'))
+    assert tree()['payload'] != first['payload']

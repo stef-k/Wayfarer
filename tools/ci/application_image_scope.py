@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'release'))
-from qualification_scope import material
+from qualification_scope import build_declaration, material
 
 
 # The gate must prove itself, including publication/runner wiring and local actions.
@@ -91,7 +91,7 @@ NATIVE_OWNERS = IMAGE_HELPER_OWNERS + BROWSER_LAUNCH + (
 # Plain path patterns map current product contracts; '*' includes nested paths.
 OWNERS = {
     'dotnet': IMAGE_HELPER_OWNERS + (
-        'Resources/WebLocales.json', 'tools/release/caddy-replacement.json', '*.cs', '*.cshtml', '*.razor', '*.csproj', '*.props', '*.targets', '*.pubxml',
+        'docs/*.json', 'docs/*.config', 'Resources/WebLocales.json', 'tools/release/caddy-replacement.json', '*.cs', '*.cshtml', '*.razor', '*.csproj', '*.props', '*.targets', '*.pubxml',
         '*.sln', '*.slnx', '*.resx', '*.sql', '*packages.lock.json',
         '*nuget.config', '*NuGet.Config', '*NuGet.config', '*global.json',
         '.config/dotnet-tools.json', 'appsettings*.json',
@@ -258,7 +258,12 @@ def changed_paths(base, head):
 def decision(base, head):
     """Fail broad when exact diff evidence is invalid or unavailable."""
     try:
-        return classify(changed_paths(base, head))
+        paths = changed_paths(base, head)
+        if 'Version.props' in paths:
+            ancestor = subprocess.check_output(['git', 'merge-base', base, head], text=True).strip()
+            if build_declaration(ancestor) != build_declaration(head):
+                return {domain: ['changed imported Version.props behavior'] for domain in SELECTORS}
+        return classify(paths)
     except (ValueError, OSError, subprocess.CalledProcessError):
         return {domain: ['diff unavailable or invalid; broad qualification required']
                 for domain in SELECTORS}
