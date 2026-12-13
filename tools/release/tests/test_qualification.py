@@ -132,16 +132,44 @@ def test_lost_recovery_stops_production_commands(monkeypatch, tmp_path, command)
             public_bundle.publish(tmp_path, release, {})
 
 
-def test_acknowledged_mutation_needs_disposition():
-    """Successful restore and a pre-write archive do not preserve a later acknowledgement."""
-    proof = dict(interruptedOperation='operation', interruptedReceipt=dict(RecoverySha256='archive'),
-                 mutation=dict(operation='operation', archiveSha256='archive', acknowledged=True, receipt='receipt',
-                               preservedGeneration='generation', writersFenced=True, riskShownBeforeRestore=True,
-                               archive='a'*64, affected='b'*64, active='a'*64, disposition='reconciled'))
-    with pytest.raises(version.ValidationError, match='later writes'):
+def test_acknowledged_mutation_needs_disposition(monkeypatch):
+    """Only a matching receipt, retained readback and prior informed choice authorize restore."""
+    from uuid import uuid4
+    operation, installation, trip = (str(uuid4()) for _ in range(3))
+    request = dict(tripId=trip, operationId=str(uuid4()), subjectId='subject', requestDigest='sha256:'+'1'*64)
+    receipt = dict(contract='trip-lifecycle-receipt-1', adapter='web', kind='trip-create', state='applied',
+                   result=dict(tripId=trip, outcome='created'), completedAtUtc='2026-01-01T10:03:00Z',
+                   operationId=request['operationId'], subjectId='subject', requestDigest=request['requestDigest'])
+    plan = dict(Archive=str(uuid4()), Captured='2026-01-01T10:00:00Z', SourceInstallation=installation,
+                PreviousGeneration=None, CandidateGeneration='c'*32)
+    container = dict(State=dict(Running=False), HostConfig=dict(RestartPolicy=dict(Name='no')))
+    fence = dict(at='2026-01-01T10:05:00Z', operation=operation, installation=installation,
+                 containers={'wayfarer': container, 'backup-scheduler': container})
+    empty = dict(tripId=trip, rows=0, receipt=None)
+    written = dict(tripId=trip, rows=1, receipt=receipt, generation=None)
+    mutation = dict(operation=operation, installation=installation, receipt=receipt, request=request, writeStatus=200,
+                    archive=dict(empty, archive=plan['Archive'], sha256='a'*64), affected=written,
+                    preserved=dict(archive=str(uuid4()), sha256='b'*64, readback=written), fence=fence,
+                    migrationStarted='2026-01-01T10:01:00Z', writesPossible='2026-01-01T10:02:00Z',
+                    acknowledgedAt='2026-01-01T10:04:00Z', preservedAt='2026-01-01T10:06:00Z',
+                    restoreStarted='2026-01-01T10:08:00Z', activeAt='2026-01-01T10:09:00Z', decision=4)
+    proof = dict(interruptedOperation=operation, joinedRestoreReceipt=dict(Plan=plan),
+                 interruptedReceipt=dict(RecoverySha256='a'*64), mutation=mutation, restart=dict(at='2026-01-01T10:10:00Z'))
+    for choice, state in [('reconciled', written), ('accepted-loss', empty)]:
+        mutation.update(disposition=choice, active=dict(state, generation=plan['CandidateGeneration']))
+        decision = dict(purpose='administrator-loss', installation=installation, operation=operation,
+                        archive=mutation['archive'], preserved=mutation['preserved'], disposition=choice,
+                        risk='later writes including unobserved changes may be lost')
+        when = '2026-01-01T10:07:00Z'
+        monkeypatch.setattr(hosted, 'approved', lambda *_: (decision, when))
         recovery_evidence.disposition(proof)
-    proof['mutation']['active'] = 'b'*64
-    recovery_evidence.disposition(proof)
+        for change in (dict(receipt='unrelated'), dict(request=dict(request, operationId=str(uuid4()))),
+                       dict(preserved=dict(mutation['preserved'], readback=empty))):
+            with pytest.raises(version.ValidationError):
+                recovery_evidence.disposition(dict(proof, mutation=dict(mutation, **change)))
+        when = '2026-01-01T11:00:00Z'
+        with pytest.raises(version.ValidationError, match='precede restore'):
+            recovery_evidence.disposition(proof)
 
 
 def test_bound_discovery_cannot_bypass_production(monkeypatch):

@@ -1,43 +1,128 @@
 """Separate technical recovery decisions for independent external ingress and post-write proof."""
+from datetime import datetime
+from uuid import UUID
 import re
+import json
 import zipfile
 
 import hosted
 import version
-from native_evidence import check, operations, authority, manifest_of, installations
+from native_evidence import check, operations, authority, manifest_of, installations, refusals
+
+
+def fenced(event, installation, operation):
+    """Retain the stopped writer and scheduler inspect results before any cutover."""
+    check(event['installation'] == installation and event['operation'] == operation
+          and set(event['containers']) == {'wayfarer', 'backup-scheduler'}, 'writer fence scope')
+    for container in event['containers'].values():
+        check(container['State']['Running'] is False and container['HostConfig']['RestartPolicy']['Name'] == 'no',
+              'writer still restartable')
+    return hosted.instant(event['at'])
 
 
 def disposition(proof):
-    """Verify one acknowledged later mutation against all three observed generations."""
+    """Correlate a protected Trip create with retained readbacks across the destructive cutoff."""
     mutation = proof['mutation']
-    before, exposed, active = (mutation[key] for key in ('archive', 'affected', 'active'))
-    check(all(re.fullmatch('[a-f0-9]{64}', value) for value in (before, exposed, active))
-          and before != exposed and mutation['acknowledged'] is True
-          and mutation['operation'] == proof['interruptedOperation']
-          and mutation['archiveSha256'] == proof['interruptedReceipt']['RecoverySha256']
-          and mutation['receipt'] and mutation['preservedGeneration'] and mutation['writersFenced'] is True
-          and mutation['riskShownBeforeRestore'] is True, 'B1 mutation and preservation')
-    if active == exposed:
-        check(mutation['disposition'] == 'reconciled', 'B1 reconciliation')
-    else:
-        check(active == before and mutation['disposition'] == 'accepted-loss', 'B1 later writes')
-        decision, _ = hosted.approved(mutation['decision'], 'administrator-loss')
-        check(decision == dict(purpose='administrator-loss', operation=mutation['operation'],
-                               affected=exposed, archive=before, receipt=mutation['receipt']),
-              'informed administrator decision')
+    update = proof['interruptedReceipt']
+    restore = proof['joinedRestoreReceipt']['Plan']
+    installation = restore['SourceInstallation']
+    operation = proof['interruptedOperation']
+    receipt, request = mutation['receipt'], mutation['request']
+    check(isinstance(receipt, dict) and receipt['contract'] == 'trip-lifecycle-receipt-1'
+          and receipt['kind'] == 'trip-create' and receipt['adapter'] == 'web'
+          and receipt['state'] == 'applied' and receipt['result']['outcome'] == 'created'
+          and receipt['result']['tripId'] == request['tripId'] and UUID(request['tripId']).int
+          and receipt['subjectId'] == request['subjectId'] and receipt['operationId'] == request['operationId']
+          and UUID(request['operationId']).int and re.fullmatch('sha256:[a-f0-9]{64}', receipt['requestDigest'])
+          and receipt['requestDigest'] == request['requestDigest'] and mutation['writeStatus'] == 200,
+          'acknowledged mutation receipt')
+    before, affected, preserved, active = (mutation[key] for key in ('archive', 'affected', 'preserved', 'active'))
+    empty = dict(tripId=request['tripId'], rows=0, receipt=None)
+    written = dict(tripId=request['tripId'], rows=1, receipt=receipt)
+    check(mutation['operation'] == operation and mutation['installation'] == installation
+          and before == dict(empty, archive=restore['Archive'], sha256=update['RecoverySha256'])
+          and affected == dict(written, generation=restore['PreviousGeneration'])
+          and preserved['readback'] == affected and preserved['archive'] != restore['Archive']
+          and UUID(preserved['archive']).int and re.fullmatch('[a-f0-9]{64}', preserved['sha256'])
+          and preserved['sha256'] not in (update['RecoverySha256'], '0'*64), 'preserved affected generation')
+    loss = mutation['disposition'] == 'accepted-loss'
+    check((loss or mutation['disposition'] == 'reconciled')
+          and active == dict(empty if loss else written, generation=restore['CandidateGeneration']),
+          'active generation contradicts administrator disposition')
+    decision, when = hosted.approved(mutation['decision'], 'administrator-loss')
+    check(decision == dict(purpose='administrator-loss', installation=installation, operation=operation,
+                           archive=before, preserved=preserved, disposition=mutation['disposition'],
+                           risk='later writes including unobserved changes may be lost'),
+          'informed administrator decision')
+    check(datetime.fromisoformat(restore['Captured']) < hosted.instant(mutation['migrationStarted'])
+          < hosted.instant(mutation['writesPossible']) <= hosted.instant(receipt['completedAtUtc'])
+          <= hosted.instant(mutation['acknowledgedAt']) < fenced(mutation['fence'], installation, operation)
+          <= hosted.instant(mutation['preservedAt']) < hosted.instant(when) < hosted.instant(mutation['restoreStarted'])
+          < hosted.instant(mutation['activeAt']) <= hosted.instant(proof['restart']['at']),
+          'administrator authorization must follow preservation and precede restore')
+
+
+def external(proof, reference):
+    """Verify ordered administrator policy, live HTTPS marker and actual refusal before writer start."""
+    restore = proof['joinedRestoreReceipt']['Plan']
+    host = restore['Target']['Hostname']
+    installation = restore['SourceInstallation']
+    events = proof['cutovers']
+    operations = (proof['interruptedOperation'], restore['Operation'], proof['acceptedOperation'])
+    check(proof['ingress'] == 'external' and len(events) == 3, 'external cutovers')
+    previous = datetime.fromisoformat(restore['Captured'])
+    for event, operation, mode in zip(events, operations, ('planning', 'closed', 'planning')):
+        stopped = fenced(event['fence'], installation, operation)
+        policy = event['policy']
+        probe = event['https']
+        check(previous < stopped <= hosted.instant(policy['at']) < hosted.instant(probe['at'])
+              < hosted.instant(event['writerStarted']) <= hosted.instant(proof['restart']['at']), 'external ordering')
+        check(policy['administrator'] == reference['administrator'] and policy['administrator']
+              and policy['operation'] == operation and policy['installation'] == installation
+              and policy['mode'] == mode and policy['sha256'] == reference['policies'][mode]
+              and re.fullmatch('[a-f0-9]{64}', policy['sha256'])
+              and probe['url'] == 'https://' + host + '/.well-known/wayfarer-trip-dispatch'
+              and probe['status'] == 200 and probe['tlsVerifyResult'] == 0
+              and probe['body'] == 'wayfarer-trip-dispatch-5-' + mode, 'administrator policy or HTTPS marker')
+        refusals(probe['refusedPaths'])
+        if mode == 'closed':
+            check(probe['protected'] == dict(path='/api/trip-lifecycle/web/trip-create/operations', status=409,
+                                             body=dict(status=409, code='trip-write-upgrade-required')),
+                  'restored writer exposed')
+        previous = hosted.instant(event['writerStarted'])
+    check(reference['policies']['planning'] != reference['policies']['closed'], 'external policy unchanged')
+
+
+def retrieve(kind, reference, source):
+    """Pin owner-reviewed recovery workflow, exact execution, upload and immutable artifact."""
+    run_id, attempt = hosted.number(reference['run']), hosted.number(reference['attempt'])
+    root = f'actions/runs/{run_id}'
+    path = f'{root}/attempts/{attempt}'
+    run = hosted.api(path)
+    workflow = reference['workflow']
+    check(re.fullmatch(r'\.github/workflows/[\w-]+\.ya?ml', workflow)
+          and run['id'] == run_id and run['run_attempt'] == attempt and run['conclusion'] == 'success'
+          and run['repository']['full_name'] == run['head_repository']['full_name'] == hosted.REPOSITORY
+          and run['head_sha'] == source and run['path'] == workflow and run['event'] == 'workflow_dispatch'
+          and run['workflow_id'] == hosted.api('actions/workflows/' + workflow.split('/')[-1])['id'],
+          kind + ' recovery workflow')
+    job = hosted.distinct(hosted.listing(path + '/jobs', 'jobs'), 'Recovery ' + kind)
+    artifact = hosted.distinct(hosted.listing(root + '/artifacts', 'artifacts'), f'recovery-{attempt}-{kind}')
+    check(job['id'] == reference['job'] and artifact['id'] == reference['id']
+          and artifact['digest'] == reference['digest'] and artifact['size_in_bytes'] == reference['size'],
+          kind + ' reviewed execution')
+    hosted.execution(run, job, artifact, 'Upload ' + kind + ' recovery')
+    proof = hosted.download(artifact, kind + '.json')
+    check(proof['execution'] == dict(run=run_id, attempt=attempt, workflow=workflow, source=source, job=job['id'])
+          and ('ubuntu-24.04' if proof['platform'] == 'linux/amd64' else 'ubuntu-24.04-arm') in job['labels']
+          and hosted.instant(job['started_at']) <= datetime.fromisoformat(proof['joinedRestoreReceipt']['Plan']['Captured'])
+          < hosted.instant(proof['restart']['at']) <= hosted.instant(artifact['created_at']), kind + ' execution interval')
+    return proof
 
 
 def independent(kind, reference, context, natives):
     """Owner-reviewed immutable inputs must independently establish the full operation join."""
-    metadata = hosted.api(f"actions/artifacts/{hosted.number(reference['id'])}")
-    check(metadata['id'] == reference['id'] and metadata['digest'] == reference['digest']
-          and metadata['workflow_run']['id'] == reference['run']
-          and metadata['workflow_run']['head_sha'] == context['source'], kind + ' provenance')
-    producer = hosted.api(f"actions/runs/{hosted.number(reference['run'])}")
-    check(producer['repository']['full_name'] == hosted.REPOSITORY and producer['head_sha'] == context['source']
-          and producer['conclusion'] == 'success' and producer['path'] == reference['workflow']
-          and producer['id'] == reference['run'], kind + ' reviewed producer')
-    proof = hosted.download(metadata, kind + '.json')
+    proof = retrieve(kind, reference, context['source'])
     check(proof['context'] == context and proof['claim'] == kind and proof['result'] == 'passed', kind)
     platform = proof['platform']
     native = natives[platform]
@@ -46,20 +131,21 @@ def independent(kind, reference, context, natives):
     boundary = manifest_of(native['target'], platform)['Sources'][0]
     check(proof['normalFingerprint'] == native['normal']['fingerprint']
           and proof['interruptedOperation'] != native['interruptedOperation']
-          and proof['restartVerified'] is True and proof['retainedOwner'] == owner, kind + ' independent execution')
+          and proof['retainedOwner'] == proof['restart']['operator'] == owner
+          and proof['restart']['configuration'] == json.loads(proof['acceptedReceipt']['NewConfiguration'])
+          and proof['restart']['health'] == 'healthy', kind + ' independent execution')
     operations(proof, source, owner, boundary, 2)
     check(proof['ingress'] in ('managed', 'external'), 'ingress mode')
     installations(proof, manifest_of(native['predecessor'], platform), manifest_of(native['target'], platform),
                   proof['ingress'])
+    for key in ('acceptedOperation', 'interruptedOperation'):
+        check(proof[key] != native[key], 'managed receipt substituted for recovery')
+    check(proof['restoredReceipt']['RestoreOperation'] != native['restoredReceipt']['RestoreOperation']
+          and proof['interruptedReceipt']['RecoveryArchive'] != native['interruptedReceipt']['RecoveryArchive']
+          and proof['joinedRestoreReceipt']['Plan']['SourceInstallation']
+          != native['joinedRestoreReceipt']['Plan']['SourceInstallation'], 'managed installation or archive reused')
     if kind == 'external':
-        for key in ('acceptedOperation', 'interruptedOperation'):
-            check(proof[key] != native[key], 'managed receipt substituted for external')
-        check(proof['restoredReceipt']['RestoreOperation'] != native['restoredReceipt']['RestoreOperation']
-              and proof['interruptedReceipt']['RecoveryArchive'] != native['interruptedReceipt']['RecoveryArchive'],
-              'external archive or restore reused')
-        check(proof['ingress'] == 'external' and proof['writersStopped'] is True and proof['httpsBeforeExposure'] is True
-              and proof['policies'] == ['planning', 'closed', 'planning'] and proof['legacyWriteStatus'] == 409,
-              'external policy and writer restrictions')
+        external(proof, reference)
     else:
         disposition(proof)
     return dict(reference=reference, platform=platform, operation=proof['interruptedOperation'],
