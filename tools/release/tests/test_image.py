@@ -295,12 +295,20 @@ def native_attempt(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
 
 
-def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, tmp_path, native_attempt):
+@pytest.mark.parametrize("drift", ["higher", "contradictory"])
+def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, tmp_path, native_attempt, drift):
     """Changing authority after successful preparation must strand evidence, never push or upload."""
     import public_bundle
     from test_bundle import distribution
     release = dict(image=image.IMAGE, tag="v2.0.0", version="2.0.0", sourceRevision="d" * 40)
     history = [distribution("v1.9.22")]
+    exact = distribution("v1.9.22")
+
+    def metadata(tag):
+        """Keep exact predecessor responses independent from the discovery page."""
+        if tag == release["tag"]:
+            return dict(assets=[])
+        return exact if tag == exact["tag_name"] else distribution(tag)
 
     def read(*args):
         if args[:2] != ("gh", "api"):
@@ -308,7 +316,7 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
         return json.dumps(history)
 
     monkeypatch.setattr(image, "run", read)
-    monkeypatch.setattr(public_bundle, "metadata", distribution)
+    monkeypatch.setattr(public_bundle, "metadata", metadata)
     monkeypatch.setattr(version, "require_remote_tag", lambda *args: None)
     monkeypatch.setattr(version, "stable_source", lambda *args: None)
     prior = public_bundle.previous(release["tag"])
@@ -316,15 +324,23 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
     release["predecessor"] = prior
     monkeypatch.setenv("APPLICATION_PREPARATION", json.dumps(dict(release, nativeAttempt="100/1")))
     monkeypatch.setattr(image, "require_absent", lambda ref: None)
-    monkeypatch.setattr(image, "build", lambda release: history.append(distribution("v1.9.23")))
+
+    def build(release):
+        """Simulate a higher release or an exact-only conflict after preparation."""
+        if drift == "higher":
+            history.append(distribution("v1.9.23"))
+        else:
+            exact["assets"].append(dict(name=public_bundle.asset_name("v1.9.23")))
+
+    monkeypatch.setattr(image, "build", build)
     monkeypatch.setattr(image, "qualify", lambda *args: {"Id": "sha256:" + "d" * 64})
     output = tmp_path / "intended.json"
-    with pytest.raises(version.ValidationError, match="changed from v1.9.22 to v1.9.23"):
+    reason = "changed from v1.9.22 to v1.9.23" if drift == "higher" else "contradictory stable application"
+    with pytest.raises(version.ValidationError, match=reason):
         image.publish(release, output)
     assert json.loads(output.read_text())["predecessor"] == prior
     monkeypatch.setattr(public_bundle.subprocess, "run", lambda *args, **kwargs: pytest.fail("uploaded"))
-    monkeypatch.setattr(public_bundle, "metadata", lambda tag: dict(assets=[]) if tag == release["tag"] else distribution(tag))
-    with pytest.raises(version.ValidationError, match="predecessor changed"):
+    with pytest.raises(version.ValidationError, match=reason):
         public_bundle.publish(tmp_path, release["tag"], prior)
 
 

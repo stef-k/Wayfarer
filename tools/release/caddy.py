@@ -37,14 +37,8 @@ def require(source, fingerprint, target):
 def source_bundle(tag, platform, directory):
     """Hash public bytes and bounded regular payloads without executing a historical operator."""
     import public_bundle
-    name = f'wayfarer-{tag}-{platform.replace("/", "-")}.tar.gz'
-    release = public_bundle.metadata(tag)
-    matches = [entry for entry in release['assets'] if entry['name'] == name]
-    if (release['tag_name'] != tag or release['draft'] or release['prerelease'] or len(matches) != 1):
-        raise version.ValidationError('unsupported public predecessor metadata')
-    asset = matches[0]
-    if asset['state'] != 'uploaded' or not 0 < asset['size'] <= public_bundle.LIMIT:
-        raise version.ValidationError('invalid predecessor asset')
+    name = public_bundle.asset_name(tag, platform)
+    asset = public_bundle.asset(public_bundle.metadata(tag), tag, name, platform)
     subprocess.run(['gh', 'release', 'download', tag, '--repo', public_bundle.REPOSITORY,
                     '--pattern', name, '--dir', str(directory)], check=True)
     archive = directory / name

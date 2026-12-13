@@ -385,9 +385,18 @@ def test_discovery_refuses_disagreement_and_exhaustion(monkeypatch):
     """An exact lookup cannot silently replace a listed bootstrap or incomplete history."""
     import public_bundle
     listed = distribution('v1.9.22')
-    listed['assets'][-1]['digest'] = 'sha256:' + 'c' * 64
-    monkeypatch.setattr(public_bundle, 'metadata', distribution)
+    exact = distribution('v1.9.22')
+    monkeypatch.setattr(public_bundle, 'metadata', lambda tag: exact)
+    monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
     monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([listed]))
+    clean = public_bundle.previous('v2.0.0')
+    exact['assets'].append(dict(name='notes.txt'))
+    assert public_bundle.previous('v2.0.0') == clean
+    exact['assets'].append(dict(name='wayfarer-v1.9.23-linux-amd64.tar.gz'))
+    with pytest.raises(version.ValidationError, match='contradictory stable application'):
+        public_bundle.previous('v2.0.0')
+    exact['assets'].pop()
+    listed['assets'][-1]['digest'] = 'sha256:' + 'c' * 64
     with pytest.raises(version.ValidationError, match='changed between'):
         public_bundle.previous('v2.0.0')
     monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([dict(draft=True)] * 100))

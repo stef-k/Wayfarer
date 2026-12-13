@@ -43,6 +43,20 @@ def asset_names(tag: str, platform=None) -> tuple[str, ...]:
     return deployment, deployment + '.sha256', bootstrap, bootstrap + '.sha256'
 
 
+def _application_assets(release):
+    """Check all versioned archives against the tag before selecting any native asset."""
+    tag = release['tag_name']
+    prefix = f"wayfarer-v{tag.removeprefix('v')}-"
+    assets = []
+    for item in release['assets']:
+        name = item['name']
+        if name.startswith('wayfarer-v') and not name.startswith(prefix):
+            raise version.ValidationError(f'contradictory stable application identity for {tag}')
+        if name.startswith(('wayfarer-v', 'wayfarerctl-linux-')):
+            assets.append(item)
+    return assets
+
+
 def asset(release: dict, tag: str, name: str | None = None, platform=None) -> dict:
     """Require the same stable release/asset digest boundary as anonymous operator acquisition."""
     expected = name or asset_name(tag, platform)
@@ -53,7 +67,7 @@ def asset(release: dict, tag: str, name: str | None = None, platform=None) -> di
             release.get('html_url') != f'{image.SOURCE}/releases/tag/{tag}' or
             not re.fullmatch(r'https://api.github.com/repos/stef-k/Wayfarer/releases/[1-9][0-9]*', release.get('url', ''))):
         raise version.ValidationError('invalid public stable release identity')
-    matches = [item for item in release['assets'] if item['name'] == expected]
+    matches = [item for item in _application_assets(release) if item['name'] == expected]
     if len(matches) != 1:
         raise version.ValidationError(f'incomplete {tag}: expected one uploaded {expected}, found {len(matches)}')
     result = matches[0]
@@ -71,8 +85,7 @@ def _candidate(release, target):
     core = tag.removeprefix('v')
     name = release.get('name') or ''
     named = re.match(r'v[0-9]', name) or version.SEMVER_CORE_PATTERN.fullmatch(name)
-    assets = [item['name'] for item in release['assets']
-              if item['name'].startswith(('wayfarer-v', 'wayfarerctl-linux-'))]
+    assets = _application_assets(release)
     if not core.isascii() or not version.SEMVER_CORE_PATTERN.fullmatch(core):
         if re.match(r'v?[0-9]+[.]', tag) or named or assets:
             raise version.ValidationError(f'malformed stable application tag {tag}')
@@ -81,10 +94,7 @@ def _candidate(release, target):
     number = version.parse_semver(core)
     if max(number) > 999999:
         raise version.ValidationError(f'unsupported stable application version {tag}')
-    # Transitional distributions have their own versioned archives and unversioned bootstraps.
-    if (named and name.removeprefix('v') != core or
-            any(asset.startswith('wayfarer-v') and not asset.startswith(f'wayfarer-v{core}-')
-                for asset in assets)):
+    if named and name.removeprefix('v') != core:
         raise version.ValidationError(f'contradictory stable application identity for {tag}')
     if not tag.startswith('v') and (number >= MINIMUM_COMPOSE_VERSION or assets):
         raise version.ValidationError(f'malformed stable application tag {tag}')
