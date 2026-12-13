@@ -33,6 +33,9 @@ class ApplicationImageScopeTests(unittest.TestCase):
 
     def test_managed_steps_and_refresh(self):
         """Assert independent execution and publication decisions for representative changes."""
+        for path in ('Program.cs', 'Areas/Api/Controllers/RejectLegacyWebLifecycleAttribute.cs'):
+            decision = scope.classify([path])
+            self.assertTrue(decision['replacement'] and decision['planning'])
         for path in ('Dockerfile', 'package-lock.json', 'Version.props'):
             decision = scope.classify([path])
             self.assertTrue(decision['refresh'])

@@ -172,6 +172,8 @@ DOMAINS = tuple(OWNERS)
 SELECTORS = DOMAINS + ('replacement', 'planning', 'helper', 'refresh')
 # The separate native pair builds its own substrate. Generic diagnostics do not own ingress.
 INGRESS = (
+    'Program.cs', 'Areas/Api/Controllers/TripEditorController*', 'Areas/Api/Controllers/TripPlanningController*',
+    'Areas/Api/Controllers/RequireTripStructureDispatchAttribute.cs', 'Areas/Api/Controllers/RejectLegacyWebLifecycleAttribute.cs',
     'deploy/compose/compose.yaml', 'deploy/compose/external.yaml', 'deploy/compose/caddy/*',
     'Util/QuartzSnapshot.cs', 'tools/WayfarerCtl/*', 'tools/WayfarerRecovery*/*', 'tools/compose/qualify_ingress_inputs.py',
     'tools/compose/qualify_web_lifecycle.py', 'tools/compose/qualify_caddy_replacement.py',

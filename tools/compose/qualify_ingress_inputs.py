@@ -80,7 +80,17 @@ def bind_candidate(source, target, revision, output):
     return bundle_facts(target)
 
 
-def prepare(output, planning=False):
+def extract(old, archive, source):
+    """Restore the authenticated native executable modes before inspection."""
+    old.mkdir()
+    with tarfile.open(archive) as tar:
+        tar.extractall(old, filter='data')
+    # Python's data filter adds owner write permission; restore the authenticated release modes.
+    for entry in source['Files']:
+        (old / entry['Path']).chmod(entry['Mode'])
+
+
+def prepare(output, planning=False, replacement=False):
     """Prepare the published bridge to this head and the independent same-proxy Planning promotion."""
     if run('git', 'status', '--porcelain').stdout.strip():
         raise RuntimeError('qualification preparation requires a clean committed head')
@@ -101,12 +111,7 @@ def prepare(output, planning=False):
     assert source == manifests[image.PLATFORM] and fingerprint == decision['fingerprints'][image.PLATFORM]
     public_bundle.recheck(tag, decision)
     old = output / 'old'
-    old.mkdir()
-    with tarfile.open(archive) as tar:
-        tar.extractall(old, filter='data')
-    # Python's data filter adds owner write permission; restore the authenticated release modes.
-    for entry in source['Files']:
-        (old / entry['Path']).chmod(entry['Mode'])
+    extract(old, archive, source)
     db_digest = source['Images']['DatabaseDigest']
     for reference in ('ghcr.io/stef-k/wayfarer@' + source['Images']['PlatformDigest'],
                       'ghcr.io/stef-k/wayfarer-db@' + db_digest,
@@ -126,7 +131,7 @@ def prepare(output, planning=False):
     if protocol == 1:
         # Only the authenticated installed owner supplies the ordinary execution protocol.
         old_facts['protocol'] = json.loads(run(str(old / 'wayfarerctl'), 'release', 'protocol').stdout)
-    if kind == 'replacement':
+    if kind in ('replacement', 'planning'):
         shutil.copytree(target, bridge)
         bridge_facts = bind_candidate(old, bridge, head, output / 'caddy-bridge-manifest.json')
     execution = {key: os.environ.get(key) for key in (
@@ -135,6 +140,17 @@ def prepare(output, planning=False):
     execution.update(approval=os.getenv('QUALIFICATION_APPROVAL'), source=head, tree=run('git', 'rev-parse', 'HEAD^{tree}').stdout.strip())
     evidence = dict(qualificationRevision=head, decision=decision, transition=kind, normal=normal, execution=execution, scopeSha256=caddy.scope_hash(), platform=image.PLATFORM,
                     bridge=dict(oldBundle=str(old), targetBundle=str(bridge), predecessor=old_facts, target=bridge_facts))
+    if replacement and kind != 'replacement':
+        # The PR owns a real regression even after the release predecessor moves on.
+        prior, pinned, archive = caddy.source_bundle('v1.9.22', image.PLATFORM, output)
+        native_evidence.check(pinned == caddy.POLICY['sources'][image.PLATFORM], 'regression predecessor')
+        run('docker', 'pull', 'ghcr.io/stef-k/wayfarer@' + prior['Images']['PlatformDigest'])
+        original, disposable = output / 'published', output / 'regression'
+        extract(original, archive, prior)
+        shutil.copytree(target, disposable)
+        evidence['regression'] = dict(oldBundle=str(original), targetBundle=str(disposable),
+                                      predecessor=bundle_facts(original, target / 'wayfarerctl'),
+                                      target=bind_candidate(original, disposable, head, output / 'regression-manifest.json'))
     if planning:
         # Keep the actual v1.9.24 tree once main has advanced beyond this fixture.
         historical = head if version == '1.9.24' else 'dae2f2811ff3b648a2c2cba91ee4575ae7f2c985'
@@ -166,8 +182,10 @@ def exact_pair(inputs, pair):
     expected = (expected_source, (caddy.version.read_version_state().version, head))
     if pair == 'planning':
         expected = (expected_source, ('1.9.24', inputs['planningNormal']['revision']))
+    if pair == 'regression':
+        expected = (('1.9.22', caddy.POLICY['sourceRevision']), expected[1])
     assert tuple((item['version'], item['revision']) for item in (predecessor, successor)) == expected
     assert predecessor['platform'] == successor['platform'] == image.PLATFORM
-    if pair == 'bridge':
+    if pair == 'regression' or (pair == 'bridge' and inputs['transition'] == 'replacement'):
         assert predecessor['fingerprint'] == caddy.POLICY['sources'][image.PLATFORM]
     return old, target, evidence

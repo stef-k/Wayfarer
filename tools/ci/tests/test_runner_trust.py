@@ -39,6 +39,26 @@ def step_script(body, name):
 
 class RunnerTrustTests(unittest.TestCase):
     """Every selected Linux acquisition shares signed APT and the effective-root guard."""
+    def test_selected_journeys_must_reach_native_sealing(self):
+        """Run the shipped outcome check and observe exactly which journeys sealing demands."""
+        body = job_body((WORKFLOW.parent / 'managed.yml').read_text(), 'caddy-replacement')
+        step = step_script(body, 'Require actual native observations')
+        for transition, bridge, regression, promotion, success in [
+                ('ordinary', 'skipped', 'skipped', 'success', False),
+                ('ordinary', 'skipped', 'success', 'success', True),
+                ('replacement', 'skipped', 'skipped', 'success', False),
+                ('replacement', 'success', 'skipped', 'skipped', False),
+                ('replacement', 'success', 'skipped', 'success', True)]:
+            values = {'steps.ingress-inputs.outputs.transition': transition, 'inputs.planning': 'true',
+                      'steps.bridge.outcome': bridge, 'steps.regression.outcome': regression,
+                      'steps.promotion.outcome': promotion, 'steps.ingress-inputs.outcome': 'success', 'matrix.arch': 'amd64'}
+            script = re.sub(r'\$\{\{ (.*?) \}\}', lambda match: values[match[1]], step)
+            result = subprocess.run(['bash', '-ec', 'python3() { echo "$@"; }\n' + script],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, success, result.stderr)
+            if success:
+                self.assertIn('seal --replacement --planning', result.stdout)
+
 
     def test_host_correction_and_guard_precede_acquisition(self):
         """Only checkout/source identity may precede correction; setup/API work follows it."""

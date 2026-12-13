@@ -120,7 +120,7 @@ jobs:
             "$RUNNER_TEMP/caddy-inputs/inputs.json" >> "$GITHUB_OUTPUT"
       - name: Qualify fresh Web lifecycle writes and the published Caddy bridge
         id: bridge
-        if: steps.ingress-inputs.outputs.transition == 'replacement'
+        if: steps.ingress-inputs.outputs.transition == 'replacement' || steps.ingress-inputs.outputs.transition == 'planning'
         run: |
           python3 -B tools/compose/qualify_caddy_replacement.py qualify --inputs "$RUNNER_TEMP/caddy-inputs/inputs.json" \
             --output "$RUNNER_TEMP/caddy-replacement-${{ matrix.arch }}.json"
@@ -128,8 +128,8 @@ jobs:
         run: |
           test "${{ steps.ingress-inputs.outcome }}" = success
           case "${{ steps.ingress-inputs.outputs.transition }}" in
-            replacement) test "${{ steps.bridge.outcome }}" = success ;;
-            ordinary|segment|planning) test -s "$RUNNER_TEMP/caddy-inputs/inputs.json" ;;
+            replacement|planning) test "${{ steps.bridge.outcome }}" = success ;;
+            ordinary) ;;
             *) exit 1 ;;
           esac
           python3 -B tools/release/qualification.py seal --path "$RUNNER_TEMP" --arch "${{ matrix.arch }}"

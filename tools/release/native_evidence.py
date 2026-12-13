@@ -238,9 +238,15 @@ def managed(record, platform, revision, number, predecessor, protocol=2):
     next(item for item in expected['Files'] if item['Path'] == 'wayfarerctl')['Sha256'] = exercised['operatorSha256']
     check(actual == expected, 'disposable substitution')
     owner = authority(exercised, f'candidate-v{number}-{revision}')
-    operations(record, authority(old, predecessor['tag']), owner, boundary, protocol)
+    name = predecessor['tag'] or f"candidate-v{old['version']}-{old['revision']}"
+    operations(record, authority(old, name), owner, boundary, protocol)
     installations(record, source, actual, 'managed')
-    lifecycle(record, source, actual)
+    if protocol == 3:
+        check(record['observedModes'] == ['planning', 'segment-only', 'planning']
+              and record['predecessorRefused'] == ['plan', 'dispatch-plan', 'accept', 'resume', 'restore']
+              and record['tripDispatchFloor']['trip-dispatch-minimum']['hex'] == '350a', 'Planning journey')
+    else:
+        lifecycle(record, source, actual)
     return owner
 
 

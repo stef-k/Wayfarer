@@ -55,17 +55,48 @@ def corroborate(record, expected):
                      and record['tlsStateReadable'] == ['2.11.4', '2.11.7'], 'managed observation')
         facts.update(exercised=native.managed(record, platform, source, number, prior),
                      interrupted=record['interruptedOperation'], accepted=record['acceptedOperation'])
+    elif kind == 'planning':
+        native.check(record['result'] == 'passed', 'Planning execution')
+        facts.update(exercised=native.managed(record, platform, source, number, prior, 3))
+    elif kind == 'segment':
+        raise version.ValidationError('First Segment requires its own historical execution, inspection is insufficient')
     return facts
 
 
-def seal(directory, arch):
+def observations(directory, arch, inputs, replacement, planning):
+    """Enforce each independently selected journey before producing a successful artifact."""
+    def journey(pair, stem, normal):
+        """Join the executed native files to this preparation, including historical fixtures."""
+        path = directory / f'{stem}-{arch}.json'
+        native.check(path.is_file(), 'missing ' + pair + ' journey')
+        result = json.loads(path.read_text(), object_pairs_hook=native.unique)
+        native.check(result['result'] == 'passed' and result['normal'] == inputs[normal]
+                     and result['execution'] == inputs['execution'] and result['platform'] == inputs['platform']
+                     and all(result[k] == inputs[pair][k] for k in ('predecessor', 'target')), pair + ' inputs')
+        return result
+
+    platform = inputs['platform']
+    if planning:
+        result = journey('planning', 'planning-promotion', 'planningNormal')
+        prior = dict(tag=None, sourceRevision='bf6ad80c66bc035383c66f5d49bea6e2bedca909',
+                     fingerprints={platform: result['predecessor']['fingerprint']})
+        native.check(result['predecessor']['version'] == '1.9.23', 'Planning predecessor')
+        native.managed(result, platform, result['normal']['revision'], '1.9.24', prior, 3)
+    kind = inputs['transition']
+    if replacement and kind != 'replacement':
+        result = journey('regression', 'replacement-regression', 'normal')
+        prior = dict(tag='v1.9.22', sourceRevision=caddy.POLICY['sourceRevision'], fingerprints=caddy.POLICY['sources'])
+        native.managed(result, platform, inputs['qualificationRevision'], inputs['normal']['version'], prior)
+    if kind in ('replacement', 'planning'):
+        return journey('bridge', 'caddy-replacement', 'normal')
+    native.check(kind == 'ordinary', 'missing substantive transition execution')
+    return dict(inputs, predecessor=inputs['bridge']['predecessor'])
+
+
+def seal(directory, arch, replacement=False, planning=False):
     """Produce one small successful artifact distinct from retained setup and fault diagnostics."""
-    inputs = json.loads((directory / 'caddy-inputs/inputs.json').read_text())
-    record = inputs
-    if inputs['transition'] == 'replacement':
-        record = json.loads((directory / f'caddy-replacement-{arch}.json').read_text())
-    else:
-        record['predecessor'] = inputs['bridge']['predecessor']
+    inputs = json.loads((directory / 'caddy-inputs/inputs.json').read_text(), object_pairs_hook=native.unique)
+    record = observations(directory, arch, inputs, replacement, planning)
     tag = 'v' + version.read_version_state().version
     expected = context(image.run('git', 'rev-parse', 'HEAD'), tag, inputs['decision'], inputs['transition'])
     native.check(image.PLATFORM == 'linux/' + arch == record['platform'], 'native architecture')
@@ -199,9 +230,11 @@ def main():
     parser.add_argument('command', choices=('admit', 'seal', 'verify', 'public', 'behavior'))
     parser.add_argument('--path', type=Path)
     parser.add_argument('--arch')
+    parser.add_argument('--replacement', action='store_true')
+    parser.add_argument('--planning', action='store_true')
     args = parser.parse_args()
     if args.command == 'seal':
-        seal(args.path, args.arch)
+        seal(args.path, args.arch, args.replacement, args.planning)
     elif args.command == 'admit':
         env = os.environ
         native.check(env['GITHUB_REPOSITORY'] == hosted.REPOSITORY and env['GITHUB_REF'] == 'refs/heads/main'

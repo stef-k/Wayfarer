@@ -180,3 +180,12 @@ def test_bound_discovery_cannot_bypass_production(monkeypatch):
     with pytest.raises(version.ValidationError, match='exhausted'):
         qualification.candidates(SOURCE, WORKFLOW, 'workflow_dispatch', None)
     assert qualification.candidates(SOURCE, WORKFLOW, 'workflow_dispatch', '12/3') == [(12, 3)]
+
+
+def test_ordinary_inspection_cannot_seal_selected_journeys(tmp_path):
+    """Neither historical requirement can be discharged by a successful candidate inspection."""
+    inputs = dict(platform='linux/amd64', transition='ordinary', bridge=dict(predecessor='prior'))
+    assert qualification.observations(tmp_path, 'amd64', inputs, False, False)['predecessor'] == 'prior'
+    for replacement, planning, missing in [(True, False, 'regression'), (True, True, 'planning')]:
+        with pytest.raises(version.ValidationError, match='missing ' + missing):
+            qualification.observations(tmp_path, 'amd64', inputs, replacement, planning)

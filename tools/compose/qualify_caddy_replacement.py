@@ -463,7 +463,7 @@ def qualify_journey(old, target, output, promotion=False, fresh=False):
 def qualify(inputs, pair, output):
     """Bind fresh and bridge observations to the exact native candidate and predecessor identities."""
     old, target, boundaries = exact_pair(inputs, pair)
-    promotion = pair == 'planning'
+    promotion = pair == 'planning' or (pair == 'bridge' and inputs['transition'] == 'planning')
     if not promotion:
         fresh_output = output.with_stem('lifecycle-fresh')
         fresh = qualify_journey(target, target, fresh_output, fresh=True)
@@ -471,7 +471,7 @@ def qualify(inputs, pair, output):
     receipt = qualify_journey(old, target, output, promotion)
     assert receipt['targetOwner']['Fingerprint'] == boundaries['target']['fingerprint']
     assert receipt['targetOwner']['OperatorSha256'] == boundaries['target']['operatorSha256']
-    receipt.update(normal=inputs['planningNormal' if promotion else 'normal'], decision=inputs['decision'],
+    receipt.update(normal=inputs['planningNormal' if pair == 'planning' else 'normal'], decision=inputs['decision'],
                    transition='planning' if promotion else inputs['transition'], execution=inputs['execution'],
                    platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
                    qualificationRevision=inputs['qualificationRevision'], scopeSha256=inputs['scopeSha256'],
@@ -486,12 +486,13 @@ def qualify(inputs, pair, output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('prepare', 'qualify'))
+    parser.add_argument('--replacement', action='store_true')
     parser.add_argument('--planning', action='store_true')
     parser.add_argument('--inputs', type=Path)
-    parser.add_argument('--pair', choices=('bridge', 'planning'), default='bridge')
+    parser.add_argument('--pair', choices=('bridge', 'planning', 'regression'), default='bridge')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.command == 'prepare':
-        prepare(args.output.resolve(), args.planning)
+        prepare(args.output.resolve(), args.planning, args.replacement)
     else:
         qualify(json.loads(args.inputs.read_text()), args.pair, args.output.resolve())
