@@ -80,9 +80,21 @@ jobs:
 
     outputs:
       verified: >-
-        ${{ (needs.classify.outputs.run_frontend != 'true' || (steps.install-frontend.outcome == 'success' && steps.audit-frontend.outcome == 'success' && steps.typecheck.outcome == 'success' && steps.run-deterministic.outcome == 'success' && steps.build-frontend.outcome == 'success' && steps.validate-built.outcome == 'success')) &&
-            (needs.classify.outputs.run_dotnet != 'true' || (steps.setup-net.outcome == 'success' && steps.restore-dependencies.outcome == 'success' && steps.restore-tools.outcome == 'success' && steps.prepare-ordinary.outcome == 'success' && steps.build-tests.outcome == 'success' && steps.verify-host-history.outcome == 'success' && steps.verify-ordinary-postgresql-prerequisite.outcome == 'success' && steps.ordinary-tests.outcome == 'success' && steps.verify-ordinary-postgresql-execution.outcome == 'success' && steps.verify-ordinary-postgresql-cleanup.outcome == 'success' && steps.retain-ordinary.outcome == 'success' && steps.run-protected.outcome == 'success')) &&
-            (needs.classify.outputs.run_playwright != 'true' || (steps.playwright-metadata.outcome == 'success' && steps.playwright-cache.outcome == 'success' && steps.run-net-playwright.outcome == 'success' && steps.verify-net-playwright.outcome == 'success')) &&
+        ${{ (needs.classify.outputs.run_frontend != 'true' || (steps.node.outcome == 'success' &&
+              steps.install-frontend.outcome == 'success' && steps.audit-frontend.outcome == 'success' &&
+              steps.typecheck.outcome == 'success' && steps.run-deterministic.outcome == 'success' &&
+              steps.build-frontend.outcome == 'success' && steps.validate-built.outcome == 'success')) &&
+            (needs.classify.outputs.run_dotnet != 'true' || (steps.setup-net.outcome == 'success' &&
+              steps.restore-dependencies.outcome == 'success' && steps.restore-tools.outcome == 'success' &&
+              steps.prepare-ordinary.outcome == 'success' && steps.build-tests.outcome == 'success' &&
+              steps.verify-host-history.outcome == 'success' && steps.verify-ordinary-postgresql-prerequisite.outcome == 'success' &&
+              steps.ordinary-tests.outcome == 'success' && steps.verify-ordinary-postgresql-execution.outcome == 'success' &&
+              steps.verify-ordinary-postgresql-cleanup.outcome == 'success' && steps.retain-ordinary.outcome == 'success' &&
+              steps.run-protected.outcome == 'success')) &&
+            (needs.classify.outputs.run_playwright != 'true' || (steps.node.outcome == 'success' &&
+              steps.playwright-metadata.outcome == 'success' && steps.playwright-cache.outcome == 'success' &&
+              (steps.playwright-cache.outputs.cache-hit == 'true' || steps.chromium.outcome == 'success') && steps.run-net-playwright.outcome == 'success' &&
+              steps.verify-net-playwright.outcome == 'success')) &&
             (needs.classify.outputs.run_helper != 'true' || (steps.validate-locked.outcome == 'success')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,6 +137,7 @@ jobs:
         run: echo "PASS test scope; classifier and Code Guard passed, no .NET/browser/frontend owner."
 
       - name: Setup Node
+        id: node
         if: needs.classify.outputs.run_frontend == 'true' || needs.classify.outputs.run_playwright == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -331,6 +344,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ runner.arch }}-dotnet-chromium-${{ steps.playwright-metadata.outputs.chromium_revision }}
 
       - name: Install .NET Playwright Chromium
+        id: chromium
         if: needs.classify.outputs.run_playwright == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 5
         run: |
@@ -462,11 +476,17 @@ jobs:
     outputs:
       verified: >-
         ${{ (needs.classify.outputs.run_release_tooling != 'true' || (steps.release-tooling.outcome == 'success')) &&
-            (needs.classify.outputs.run_app_image != 'true' || (steps.use-a-disposable.outcome == 'success' && steps.build-and-qualify.outcome == 'success')) &&
-            (needs.classify.outputs.run_db_compose != 'true' || (steps.qualify-production-compose.outcome == 'success')) &&
-            (needs.classify.outputs.run_operator != 'true' || (steps.prepare-native-helper.outcome == 'success' && steps.publish-self-contained.outcome == 'success' && steps.assemble-offline.outcome == 'success' && steps.qualify-operator.outcome == 'success')) &&
-            (needs.classify.outputs.run_recovery != 'true' || (steps.publish-recovery.outcome == 'success' && steps.qualify-shipped.outcome == 'success')) &&
-            (needs.classify.outputs.run_update != 'true' || (steps.prepare-reproducible.outcome == 'success' && steps.qualify-complete.outcome == 'success')) }}
+            (needs.classify.outputs.run_app_image != 'true' || (steps.use-a-disposable.outcome == 'success' &&
+              steps.build-and-qualify.outcome == 'success' && steps.image-dry-run.outcome == 'success')) &&
+            (needs.classify.outputs.run_db_compose != 'true' || (steps.db-dry-run.outcome == 'success' &&
+              steps.qualify-production-compose.outcome == 'success')) &&
+            (needs.classify.outputs.run_operator != 'true' || (steps.native-sdk.outcome == 'success' &&
+              steps.prepare-native-helper.outcome == 'success' && steps.publish-self-contained.outcome == 'success' &&
+              steps.assemble-offline.outcome == 'success' && steps.qualify-operator.outcome == 'success')) &&
+            (needs.classify.outputs.run_recovery != 'true' || (steps.publish-recovery.outcome == 'success' &&
+              steps.qualify-shipped.outcome == 'success')) &&
+            (needs.classify.outputs.run_update != 'true' || (steps.prepare-reproducible.outcome == 'success' &&
+              steps.update-qualification-provenance.outcome == 'success' && steps.qualify-complete.outcome == 'success')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -487,6 +507,7 @@ jobs:
           version: v29.1.3
           daemon-config: '{"features":{"containerd-snapshotter":true}}'
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        id: native-sdk
         if: needs.classify.outputs.run_operator == 'true'
         with:
           dotnet-version: '10.x'
@@ -513,6 +534,7 @@ jobs:
         if: needs.classify.outputs.run_app_image == 'true'
         run: python3 tools/release/image.py dry-run --output "$RUNNER_TEMP/image-evidence.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: image-dry-run
         if: needs.classify.outputs.run_app_image == 'true'
         with:
           name: image-dry-run
@@ -528,6 +550,7 @@ jobs:
             --db-version pg18.6-postgis3.6.4-bookworm --app-image "$image_id" \
             --output "$RUNNER_TEMP/db-dry-run.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: db-dry-run
         if: needs.classify.outputs.run_db_compose == 'true'
         with:
           name: db-dry-run
@@ -602,14 +625,17 @@ jobs:
             --probe tools/compose/recovery-probe/bin/Release/net10.0/RecoveryProbe.dll --app-digest "$image_digest" \
             --release-bundle "$RUNNER_TEMP/update/source" --update-bundle "$target_bundle" \
             --lifecycle-evidence "$RUNNER_TEMP/update/lifecycle.json"
+          test -s "$RUNNER_TEMP/update/evidence.json"
+          test -s "$RUNNER_TEMP/update/lifecycle.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: update-qualification-provenance
         if: always() && needs.classify.outputs.run_update == 'true'
         with:
           name: update-qualification-provenance
           path: |
             ${{ runner.temp }}/update/evidence.json
             ${{ runner.temp }}/update/lifecycle.json
-          if-no-files-found: warn
+          if-no-files-found: error
 
   # Native execution owns ARM64-specific facts; architecture-neutral matrices remain in the AMD64 lane.
   application-image-arm64:
@@ -626,9 +652,13 @@ jobs:
       SSL_CERT_DIR: /etc/ssl/certs
     outputs:
       verified: >-
-        ${{ (needs.classify.outputs.run_app_image != 'true' || (steps.use-a-disposable.outcome == 'success' && steps.prepare-and-execute.outcome == 'success' && steps.build-and-qualify.outcome == 'success')) &&
+        ${{ (needs.classify.outputs.run_app_image != 'true' || (steps.use-a-disposable.outcome == 'success' &&
+              steps.native-sdk.outcome == 'success' && steps.supervisor-results.outcome == 'success' &&
+              steps.native-results.outcome == 'success' && steps.prepare-and-execute.outcome == 'success' &&
+              steps.build-and-qualify.outcome == 'success')) &&
             (needs.classify.outputs.run_db_compose != 'true' || (steps.build-the-exact.outcome == 'success')) &&
-            (needs.classify.outputs.run_operator != 'true' || (steps.publish-native.outcome == 'success' && steps.assemble-and.outcome == 'success' && steps.exercise-native.outcome == 'success')) }}
+            (needs.classify.outputs.run_operator != 'true' || (steps.publish-native.outcome == 'success' &&
+              steps.assemble-and.outcome == 'success' && steps.exercise-native.outcome == 'success')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -648,6 +678,7 @@ jobs:
           version: v29.1.3
           daemon-config: '{"features":{"containerd-snapshotter":true}}'
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        id: native-sdk
         if: needs.classify.outputs.run_arm64 == 'true'
         with:
           dotnet-version: '10.x'
@@ -671,6 +702,7 @@ jobs:
           test -s "$RUNNER_TEMP/native-app/image-helper/THIRD-PARTY-LICENSES.txt"
           ldd "$RUNNER_TEMP/native-app/image-helper/wayfarer-image"
       - name: Retain native supervisor results
+        id: supervisor-results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -718,6 +750,7 @@ jobs:
             --inspector tools/WayfarerRecoverySource/bin/Release/net10.0/WayfarerRecoverySource.dll \
             --probe tools/compose/recovery-probe/bin/Release/net10.0/RecoveryProbe.dll --app-digest "$app_digest"
       - name: Retain exact native image and bundle evidence
+        id: native-results
         if: always() && needs.classify.outputs.run_arm64 == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -726,7 +759,7 @@ jobs:
             ${{ runner.temp }}/image-evidence.json
             ${{ runner.temp }}/db-evidence.json
             ${{ runner.temp }}/release/candidate-*/release.json
-          if-no-files-found: warn
+          if-no-files-found: error
 
   # Qualify the historical proxy bridge and the separate same-proxy Planning promotion.
   caddy-replacement:
@@ -867,6 +900,7 @@ jobs:
         run: |
           set -eu
           test "$CLASSIFY_RESULT" = success
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]
           test "$CLASSIFIED_HEAD" = "$EXPECTED_HEAD"
           test "$TEST_RESULT" = success
 
@@ -933,6 +967,9 @@ jobs:
           fi
           require_selected "$ARM_SELECTED" "$ARM_RESULT" application-image-arm64
           require_selected "$REPLACEMENT_SELECTED" "$CADDY_RESULT" caddy-replacement
+          if test "$REPLACEMENT_SELECTED" = true || test "$HELPER_SELECTED" = true; then
+            test "$REFRESH_SELECTED" = true
+          fi
           test "$TEST_STEPS" = true
           if test "$IMAGE_SELECTED" = true || test "$RELEASE_SELECTED" = true; then test "$IMAGE_STEPS" = true; fi
           if test "$ARM_SELECTED" = true; then test "$ARM_STEPS" = true; fi

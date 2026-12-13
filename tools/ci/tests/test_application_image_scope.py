@@ -396,12 +396,26 @@ class CiGateTests(unittest.TestCase):
         """Retaining both native results must never admit failed, cancelled or missing replacement evidence."""
         for result in ['success', 'failure', 'cancelled', 'skipped', '']:
             values = {**self.env, 'IMAGE_SELECTED': 'true', 'DB_COMPOSE_SELECTED': 'true',
-                      'OPERATOR_SELECTED': 'true', 'REPLACEMENT_SELECTED': 'true', 'IMAGE_RESULT': 'success', 'CADDY_RESULT': result}
+                      'OPERATOR_SELECTED': 'true', 'REPLACEMENT_SELECTED': 'true', 'REFRESH_SELECTED': 'true', 'IMAGE_RESULT': 'success', 'CADDY_RESULT': result}
             with self.subTest(result=result):
                 gate = subprocess.run(['bash', '-c', self.script], env=values, capture_output=True, text=True)
                 self.assertEqual(gate.returncode == 0, result == 'success', gate.stderr)
                 if result != 'success':
                     self.assertIn("Selected evidence 'caddy-replacement'", gate.stderr)
+
+    def test_conditional_steps_reach_gate(self):
+        """Every material conditional observation in a successful aggregate must reach its gate output."""
+        workflow = (SCRIPT.parents[2] / '.github/workflows/tests.yml').read_text()
+        for job in ('test', 'application-image', 'application-image-arm64'):
+            body = re.split(r'\n  (?=\S)', workflow.split(f'\n  {job}:\n')[1], maxsplit=1)[0]
+            outputs, steps = body.split('    steps:\n', 1)
+            for step in steps.split('      - ')[1:]:
+                if '        if: ' not in step or step.startswith('name: No product'):
+                    continue
+                with self.subTest(job=job, step=step.splitlines()[0]):
+                    identifier = re.search(r'^        id: ([\w-]+)$', step, re.M)
+                    self.assertIsNotNone(identifier)
+                    self.assertIn(f"steps.{identifier[1]}.outcome == 'success'", outputs)
 
     def test_required_step_refusal(self):
         """A green owning job cannot substitute for its conditional observations."""
