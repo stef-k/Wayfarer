@@ -1,6 +1,7 @@
 """Exact proxy bridge and read-only pre-publication compatibility qualification."""
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -139,8 +140,11 @@ def preflight(release):
     """Resolve compatibility before any create-only native-image or index write, with no publication side effects."""
     import bundle
     import public_bundle
-    if 'predecessor' in release:
-        # The trusted prepare job checked both archives. Compare every immutable input again.
+    if 'predecessor' in release and os.environ.get('GITHUB_ACTIONS') == 'true':
+        # Only the official workflow wires trusted preparation output into later jobs.
+        # Standalone invocations repeat the observations instead of trusting a supplied record.
+        if image.prepared(release['tag'], release['sourceRevision']) != release['predecessor']:
+            raise version.ValidationError('predecessor differs from trusted workflow preparation')
         public_bundle.recheck(release['tag'], release['predecessor'])
         return release['predecessor']
     prior, manifests = public_bundle.resolve(release['tag'])

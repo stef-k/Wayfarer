@@ -294,7 +294,8 @@ def distribution(tag):
 def test_prior_discovery_preserves_supported_baseline_and_chooses_highest_source(monkeypatch):
     """A missing or partial stable publication cannot disappear behind platform filtering."""
     import public_bundle
-    releases = [distribution('v1.9.20'), dict(distribution('v1.9.99'), draft=True),
+    releases = [dict(tag_name='1.1.0', name='1.1.0', assets=[]),
+                distribution('v1.9.20'), dict(distribution('v1.9.99'), draft=True),
                 dict(distribution('v1.9.98'), prerelease=True), dict(tag_name='db-18', assets=[])]
     monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(releases))
     monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
@@ -377,3 +378,17 @@ def test_publication_verifies_bootstrap_and_complete_asset_set(monkeypatch, tmp_
     next(item for item in assets if item['name'] == 'wayfarerctl-linux-amd64.tar.gz')['digest'] = 'sha256:' + 'f' * 64
     with pytest.raises(version.ValidationError, match='digest differs'):
         public_bundle.publish(tmp_path, tag)
+
+
+def test_discovery_refuses_disagreement_and_exhaustion(monkeypatch):
+    """An exact lookup cannot silently replace a listed bootstrap or incomplete history."""
+    import public_bundle
+    listed = distribution('v1.9.22')
+    listed['assets'][-1]['digest'] = 'sha256:' + 'c' * 64
+    monkeypatch.setattr(public_bundle, 'metadata', distribution)
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([listed]))
+    with pytest.raises(version.ValidationError, match='changed between'):
+        public_bundle.previous('v2.0.0')
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([dict(draft=True)] * 100))
+    with pytest.raises(version.ValidationError, match='exhausted'):
+        public_bundle.previous('v2.0.0')

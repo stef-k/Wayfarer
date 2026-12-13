@@ -28,7 +28,7 @@ def release_repo(tmp_path, monkeypatch):
     git("commit", "--quiet", "-m", "Release fixture")
     git("tag", "-a", "v1.4.0", "-m", "Release fixture")
     git("remote", "add", "origin", str(tmp_path))
-    monkeypatch.setattr(version, "validate_github_release", lambda tag: None)
+    monkeypatch.setattr(version, "validate_github_release", lambda tag, source: None)
     return git, git("rev-parse", "HEAD")
 
 
@@ -236,6 +236,10 @@ def test_index_publication_rejects_mixed_release_or_duplicate_platform_before_wr
     monkeypatch.setattr(image, "manifest_matches", lambda *args: None)
     with pytest.raises(version.ValidationError, match="exact-source"):
         image.publish_index(release, tmp_path, tmp_path / "result")
+    mixed = {**evidence, "platform": "linux/arm64", "predecessor": {"tag": "v1.9.22"}}
+    (tmp_path / "arm64.json").write_text(json.dumps(mixed))
+    with pytest.raises(version.ValidationError, match="native predecessor changed"):
+        image.publish_index(release, tmp_path, tmp_path / "result")
 
 
 @pytest.mark.parametrize("contradiction", [False, True])
@@ -276,3 +280,37 @@ def test_published_index_binds_both_tested_manifests_and_retains_pending_identit
     result = json.loads(output.read_text())
     assert result["manifestDigest"] == index and result["platforms"] == facts
     assert ("verification pending" in result["qualification"]) == contradiction
+
+
+def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, tmp_path):
+    """Changing authority after successful preparation must strand evidence, never push or upload."""
+    import public_bundle
+    from test_bundle import distribution
+    release = dict(image=image.IMAGE, tag="v2.0.0", version="2.0.0", sourceRevision="d" * 40)
+    history = [distribution("v1.9.22")]
+
+    def read(*args):
+        if args[:2] != ("gh", "api"):
+            pytest.fail(f"unexpected publication command {args}")
+        return json.dumps(history)
+
+    monkeypatch.setattr(image, "run", read)
+    monkeypatch.setattr(public_bundle, "metadata", distribution)
+    monkeypatch.setattr(version, "require_remote_tag", lambda *args: None)
+    monkeypatch.setattr(version, "stable_source", lambda *args: None)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    prior = public_bundle.previous(release["tag"])
+    prior["fingerprints"] = dict(zip(image.PLATFORMS, ["b" * 64, "c" * 64]))
+    release["predecessor"] = prior
+    monkeypatch.setenv("APPLICATION_PREPARATION", json.dumps(release))
+    monkeypatch.setattr(image, "require_absent", lambda ref: None)
+    monkeypatch.setattr(image, "build", lambda release: history.append(distribution("v1.9.23")))
+    monkeypatch.setattr(image, "qualify", lambda *args: {"Id": "sha256:" + "d" * 64})
+    output = tmp_path / "intended.json"
+    with pytest.raises(version.ValidationError, match="changed from v1.9.22 to v1.9.23"):
+        image.publish(release, output)
+    assert json.loads(output.read_text())["predecessor"] == prior
+    monkeypatch.setattr(public_bundle.subprocess, "run", lambda *args, **kwargs: pytest.fail("uploaded"))
+    monkeypatch.setattr(public_bundle, "metadata", lambda tag: dict(assets=[]) if tag == release["tag"] else distribution(tag))
+    with pytest.raises(version.ValidationError, match="predecessor changed"):
+        public_bundle.publish(tmp_path, release["tag"], prior)

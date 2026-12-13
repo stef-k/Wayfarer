@@ -315,7 +315,7 @@ def stable_source(tag: str, source: str) -> str:
     require_remote_tag(tag, source)
     if run_command(["git", "status", "--porcelain", "--untracked-files=all"]).stdout.strip():
         raise ValidationError("stable publication requires a clean source checkout")
-    validate_github_release(tag)
+    validate_github_release(tag, source)
     return tag[1:]
 
 
@@ -332,7 +332,7 @@ def require_remote_tag(tag: str, source: str) -> None:
         raise ValidationError(f"remote release tag {tag} must resolve to source {source}")
 
 
-def validate_github_release(expected_tag: str) -> None:
+def validate_github_release(expected_tag: str, source: str | None = None) -> None:
     """Require an exact non-draft, non-prerelease GitHub release."""
 
     result = run_command(
@@ -342,7 +342,7 @@ def validate_github_release(expected_tag: str) -> None:
             "view",
             expected_tag,
             "--json",
-            "tagName,name,isDraft,isPrerelease",
+            "tagName,name,isDraft,isPrerelease" + (",targetCommitish" if source else ""),
         ]
     )
     try:
@@ -356,6 +356,8 @@ def validate_github_release(expected_tag: str) -> None:
         "isDraft": False,
         "isPrerelease": False,
     }
+    if source:
+        expected["targetCommitish"] = source
     for key, expected_value in expected.items():
         if release.get(key) != expected_value:
             raise ValidationError(f"GitHub release {key} must be {expected_value!r}")

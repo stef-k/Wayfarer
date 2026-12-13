@@ -68,12 +68,17 @@ def _candidate(release, target):
     if release.get('draft') is True or release.get('prerelease') is True:
         return None
     tag = release['tag_name']
+    # Early native releases used bare numbers. Only unambiguous pre-Compose history is exempt.
+    if tag.isascii() and version.SEMVER_CORE_PATTERN.fullmatch(tag) and version.parse_semver(tag) < MINIMUM_COMPOSE_VERSION:
+        return None
     if not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+', tag):
-        if (re.match(r'v[0-9]', tag) or
+        if (re.match(r'v?[0-9]+[.]', tag) or re.match(r'v[0-9]', release.get('name') or '') or
                 any(item['name'].startswith(('wayfarer-v', 'wayfarerctl-linux-')) for item in release['assets'])):
             raise version.ValidationError(f'malformed stable application tag {tag}')
         return None
     number = version.parse_semver(tag[1:])
+    if max(number) > 999999:
+        raise version.ValidationError(f'unsupported stable application version {tag}')
     return number if MINIMUM_COMPOSE_VERSION <= number < target else None
 
 
@@ -122,6 +127,8 @@ def previous(tag: str) -> dict | None:
     if not tag.startswith('v') or not tag.isascii():
         raise version.ValidationError('stable tag required')
     target = version.parse_semver(tag[1:])
+    if max(target) > 999999:
+        raise version.ValidationError(f'unsupported stable application version {tag}')
     if target <= MINIMUM_COMPOSE_VERSION:
         return None
     try:
@@ -182,7 +189,10 @@ def resolve(tag):
             for platform in image.PLATFORMS:
                 deployment, _, bootstrap, _ = asset_names(prior, platform)
                 source, fingerprint, _ = caddy.inspect_source(prior, platform, directory / deployment)
-                if source['SourceRevision'] != decision['sourceRevision']:
+                if (source['SourceRevision'] != decision['sourceRevision'] or
+                        source['Application']['CompiledVersion'] != prior[1:] or
+                        source['Operator']['Version'] != prior[1:] or
+                        source['Images']['OciVersion'] != prior[1:]):
                     raise version.ValidationError(f'{prior} {platform} source contradicts release tag')
                 _bootstrap(directory / bootstrap, source)
                 manifests[platform] = source
@@ -209,9 +219,9 @@ def recheck(tag, expected):
         raise version.ValidationError(f'{tag} missing prepared predecessor decision; stop and reconcile')
     fingerprints = expected.get('fingerprints', {})
     changed = [key for key, value in actual.items() if expected.get(key) != value]
-    if (changed or set(fingerprints) != set(image.PLATFORMS) or
-            len(set(fingerprints.values())) != 2 or
-            not all(re.fullmatch('[a-f0-9]{64}', value) for value in fingerprints.values())):
+    if (changed or not isinstance(fingerprints, dict) or set(fingerprints) != set(image.PLATFORMS) or
+            not all(isinstance(value, str) and re.fullmatch('[a-f0-9]{64}', value) for value in fingerprints.values()) or
+            len(set(fingerprints.values())) != 2):
         raise version.ValidationError(
             f"{tag} predecessor changed from {expected.get('tag')} to {actual['tag']} "
             f"({', '.join(changed) or 'native fingerprints'}); reconcile retained bytes and occupied identities")
@@ -233,14 +243,22 @@ def acquire_source(tag: str, directory: Path, operator: Path) -> tuple[dict, str
     return manifest, inspected['Fingerprint']
 
 
-def native_boundary(predecessor, target, operator):
+def native_boundary(predecessor, target, executable):
     """Bind the operator's anonymous acquisition to the exact native preflight observation."""
     with tempfile.TemporaryDirectory(prefix='wayfarer-public-source-') as temporary:
-        source, fingerprint = acquire_source(predecessor['tag'], Path(temporary), operator)
+        source, fingerprint = acquire_source(predecessor['tag'], Path(temporary), executable)
     if (source['SourceRevision'] != predecessor['sourceRevision'] or
             fingerprint != predecessor['fingerprints'][image.PLATFORM] or
             source['Images']['PlatformDigest'] == target['Images']['PlatformDigest']):
         raise version.ValidationError('native source differs from prepared predecessor or reuses target image')
+    operator = target['Operator']
+    # Match the shipped Planning operator floor and retained receipt requirements.
+    planning = version.parse_semver(target['Version']) >= (1, 9, 24)
+    required = {1, 3} if planning else {1}
+    if (operator['Version'] != target['Version'] or
+            planning and version.parse_semver(operator['MinimumVersion']) < (1, 9, 24) or
+            any(not required.issubset(operator[key]) for key in ('UpdateReceiptSchemas', 'RestoreReceiptSchemas'))):
+        raise version.ValidationError('unsupported native target operator or recovery protocol')
     return boundary(source, fingerprint, target)
 
 
@@ -255,7 +273,8 @@ def boundary(source: dict, fingerprint: str, target: dict) -> dict:
     if replacement:
         caddy.require(source, fingerprint, target)
     elif (version.parse_semver(source['Version']) < (1, 9, 24) <= version.parse_semver(target['Version'])
-          and (source['Version'], target['Version']) != ('1.9.23', '1.9.24')):
+          and ((source['Version'], target['Version']) != ('1.9.23', '1.9.24')
+               or '20261129120000_SegmentProviderDurationBasis' not in source['Application']['Migrations'])):
         # UpdateOptions.RequirePlanningBoundary allows only this historical same-proxy promotion.
         raise version.ValidationError('unsupported same-proxy Planning promotion')
     # Conservative exact templates are stronger than #704 normalized topology comparison.

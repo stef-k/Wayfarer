@@ -15,7 +15,7 @@ WORKFLOW = ROOT / '.github/workflows/tests.yml'
 TRUST_STEP = 'Correct and verify host trust before setup downloads'
 CONSUMERS = {
     'tests.yml': ['test', 'application-image', 'application-image-arm64', 'cleanup-safety', 'caddy-replacement'],
-    'application-release.yml': ['publish', 'anonymous-pull', 'publish-index',
+    'application-release.yml': ['prepare', 'publish', 'anonymous-pull', 'publish-index',
                                 'deployment-bundle', 'public-compose-acceptance'],
     'database-image.yml': ['publish', 'anonymous-pull', 'publish-index'],
     'public-lifecycle-acceptance.yml': ['public-lifecycle-amd64'],

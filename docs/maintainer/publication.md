@@ -74,11 +74,28 @@ Wayfarer does not publish a mutable application `latest` image tag.
 
 ### Compatibility before the first write
 
-Both `image.py publish` and `image.py index` run the read-only `caddy.preflight`
-before build/tag/push/index operations. It discovers the supported public
-predecessor, checks both native archives against GitHub asset sizes/digests and
-their payload inventories, and validates the exact database, templates and ordered
-migration prefix. Bundle assembly still repeats the final exact-manifest boundary.
+Create the Release against the full source commit SHA. The release
+`target_commitish`, peeled remote tag and source must agree. The read-only
+`prepare` job runs `image.py prepare` and `caddy.preflight` once before the
+native matrix. Both runners receive the same decision.
+
+The v1.9.21 Compose baseline needs no predecessor. For every later target,
+`public_bundle.previous` scans at most ten 100-release pages. It ignores
+drafts, prereleases, unrelated tags and earlier unsupported history, including
+v1.9.20. It chooses the highest numeric stable application version below the
+target **before** checking assets. An empty or partial higher release blocks
+both architectures, even if an older release is complete. Discovery exhaustion,
+unavailable evidence, contradictory metadata or incompatible history stop
+publication. Never skip to another source.
+
+`public_bundle.resolve(target_tag)` supplies the decision and inspected manifests
+to compatibility and qualification callers. It compares listed and exact
+release identities and verifies both native deployments, their bootstrap
+archives and all four checksum files. Unique uploaded assets must match the
+observed sizes and SHA-256 digests. Each bootstrap must contain the operator
+from its own deployment. Both deployments must agree on release source and
+application index. Preflight checks database, proxy, templates and ordered
+migration prefix for each native fingerprint.
 
 For the v1.9.22 Caddy bridge, the shared `caddy-replacement.json` policy permits only
 the reviewed old/new Compose hashes; other templates remain exact. Preflight also
@@ -98,6 +115,44 @@ unchanged compatibility evidence. Native job logs and receipts identify the actu
 source/candidate heads and fixture authority. This candidate proof is not stable
 public acquisition or production installation acceptance. New stable releases still
 need normal version, independent-review, publication and public-acceptance gates.
+
+### Publication continuity and reconciliation
+
+The retained `application-preparation/preparation.json` binds target tag and
+revision to `predecessor` (release ID, tag, source revision, asset IDs, sizes,
+digests and fingerprints keyed by platform). The workflow passes the same JSON
+as `APPLICATION_PREPARATION`. Direct stable commands require the same trusted
+output. Never hand-author a decision. For read-only predecessor inspection
+before preparing a version, run from the repository root
+
+~~~sh
+PYTHONPATH=tools/release python3 -B -c 'import json, public_bundle, sys; print(json.dumps(public_bundle.resolve(sys.argv[1])[0], indent=2))' v2.0.0
+~~~
+
+This inspects public history only. Qualification callers should retain the
+decision with their own evidence and call `public_bundle.recheck(target_tag,
+decision)` before reuse. Rechecking compares the current selection, release,
+tag and immutable asset metadata. A matching digest binds the previously
+verified bytes. Counters and download times carry no compatibility authority.
+
+Native publication evidence carries that decision through anonymous qualification
+(`qualify --inputs image-publication.json`). The index requires both qualified
+records to agree. Stable assembly requires `--index image-index.json` and checks
+the actual application digest. The new operator acquires the exact predecessor
+again and must observe the prepared platform fingerprint before the final
+manifest can authorize its singleton source. Public operator selection and
+historical repair and promotion rules remain unchanged.
+
+Each native push, index creation and asset upload has its own predecessor
+recheck. GitHub and GHCR cannot commit atomically. If a check fails or an
+operation is interrupted, stop and compare the preparation record, native
+publication and qualification records, index evidence and deployment
+`publication.json` with the live tags, registry descriptors and public assets.
+Keep intended archives and sidecars. Account for sibling writes even when a
+job failed. Resolve unavailable evidence before deciding compatibility. For
+changed authority or occupied identities, reconcile the original bytes and
+obtain a reviewed disposition before proceeding. Never rebuild or overwrite
+an occupied identity.
 
 ## Anonymous qualification
 

@@ -190,7 +190,7 @@ def publish_index(release: dict, directory: Path, output: Path) -> None:
     for fact in facts:
         manifest_matches(repository + "@" + fact["platformDigest"], fact["platformDigest"], fact["configDigest"])
     ref = repository + ":" + release["tag"]
-    if repository == IMAGE and release.get("predecessor"):
+    if repository == IMAGE and "predecessor" in release:
         version.stable_source(release["tag"], release["sourceRevision"])
         write_evidence(output, {**release, "platforms": facts, "qualification": "index pending"})
         import public_bundle
@@ -257,11 +257,11 @@ def publish(release: dict, output: Path) -> None:
     build(release)
     inspected = qualify(release, image)
     version.stable_source(release["tag"], release["sourceRevision"])
-    require_absent(image)
-    require_absent(published)
     import public_bundle
     write_evidence(output, evidence(release, inspected, None, "native push pending"))
     public_bundle.recheck(release["tag"], release.get("predecessor"))
+    require_absent(image)
+    require_absent(published)
     run("docker", "tag", image, published)
     # --platform publishes a single manifest even on containerd-backed Docker engines.
     pushed = run("docker", "push", "--platform", PLATFORM, published)

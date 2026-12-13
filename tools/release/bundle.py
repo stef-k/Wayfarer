@@ -286,6 +286,8 @@ def main() -> int:
     parser.add_argument('--publish', action='store_true', help='Create-only assets on the exact existing stable Release')
     args = parser.parse_args()
     try:
+        if args.stable and (not args.tag or not args.source):
+            raise version.ValidationError('stable authoring requires exact tag/source')
         if args.publish and not args.stable:
             raise version.ValidationError('publication requires explicit stable mode')
         if args.publish:
@@ -297,7 +299,9 @@ def main() -> int:
             if any(item['name'] in public_bundle.asset_names(args.tag) for item in existing['assets']):
                 raise version.ValidationError('stable asset already exists; inspect retained evidence, do not rebuild')
         predecessor = None
-        if args.stable and args.db_digest is None:
+        if args.stable and args.db_digest is not None:
+            raise version.ValidationError('--db-digest is an unsupported override in stable mode')
+        if args.stable:
             predecessor = image.prepared(args.tag, args.source)
             release = dict(image=image.IMAGE, tag=args.tag, version=args.tag[1:], sourceRevision=args.source,
                            predecessor=predecessor)
