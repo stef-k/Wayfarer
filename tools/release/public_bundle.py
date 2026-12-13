@@ -47,6 +47,8 @@ def _application_assets(release):
     """Check all versioned archives against the tag before selecting any native asset."""
     tag = release['tag_name']
     prefix = f"wayfarer-v{tag.removeprefix('v')}-"
+    if not isinstance(release['assets'], list):
+        raise version.ValidationError(f'invalid application asset list for {tag}')
     assets = []
     for item in release['assets']:
         name = item['name']
@@ -57,17 +59,52 @@ def _application_assets(release):
     return assets
 
 
-def asset(release: dict, tag: str, name: str | None = None, platform=None) -> dict:
-    """Require the same stable release/asset digest boundary as anonymous operator acquisition."""
-    expected = name or asset_name(tag, platform)
-    if expected not in asset_names(tag, platform):
-        raise version.ValidationError('unsupported public asset identity')
+def _stable_assets(release, tag):
+    """Validate the public release and all application names before selecting a platform."""
     if (release.get('tag_name') != tag or release.get('name') != tag or
             release.get('draft') is not False or release.get('prerelease') is not False or
             release.get('html_url') != f'{image.SOURCE}/releases/tag/{tag}' or
             not re.fullmatch(r'https://api.github.com/repos/stef-k/Wayfarer/releases/[1-9][0-9]*', release.get('url', ''))):
         raise version.ValidationError('invalid public stable release identity')
-    matches = [item for item in _application_assets(release) if item['name'] == expected]
+    return _application_assets(release)
+
+
+def target_assets(tag: str, source: str) -> list:
+    """Bind each exact target observation to the intended stable source and release ID."""
+    try:
+        release = metadata(tag)
+        assets = _stable_assets(release, tag)
+        if (type(release['id']) is not int or
+                release['url'] != f"https://api.github.com/repos/{REPOSITORY}/releases/{release['id']}" or
+                release['target_commitish'] != source or not re.fullmatch('[a-f0-9]{40}', source)):
+            raise version.ValidationError(f'invalid release ID or source for {tag}')
+        return assets
+    except (version.ValidationError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise version.ValidationError(f'{tag} target validation failed: {error}. Stop and reconcile retained evidence.') from error
+
+
+def require_vacant(tag: str, source: str) -> tuple[str, ...]:
+    """Refuse even a lone native sidecar before assembly and again before upload."""
+    assets = target_assets(tag, source)
+    names = asset_names(tag)
+    for item in assets:
+        if item['name'] in names:
+            raise version.ValidationError(
+                f"{item['name']} already occupied; reconcile retained publication evidence, never rebuild/clobber")
+    return names
+
+
+def asset(release: dict, tag: str, name: str | None = None, platform=None) -> dict:
+    """Require the same stable release/asset digest boundary as anonymous operator acquisition."""
+    expected = name or asset_name(tag, platform)
+    if expected not in asset_names(tag, platform):
+        raise version.ValidationError('unsupported public asset identity')
+    return _uploaded_asset(_stable_assets(release, tag), tag, expected)
+
+
+def _uploaded_asset(assets, tag, expected):
+    """Check one intended identity within an already validated release."""
+    matches = [item for item in assets if item['name'] == expected]
     if len(matches) != 1:
         raise version.ValidationError(f'incomplete {tag}: expected one uploaded {expected}, found {len(matches)}')
     result = matches[0]
@@ -314,17 +351,14 @@ def boundary(source: dict, fingerprint: str, target: dict) -> dict:
                 ReferenceSeeding=False, RetryRestriction='manual-recovery', Warning='Migration is forward-only; retain held recovery.')
 
 
-def publish(directory: Path, tag: str, predecessor=None) -> dict:
+def publish(directory: Path, tag: str, source: str, predecessor=None) -> dict:
     """Never clobber/rebuild occupied identities; a rerun must reconcile using retained intended bytes."""
     import bundle
-    release = metadata(tag)
-    names = asset_names(tag)
-    if any(item['name'] in names for item in release['assets']):
-        raise version.ValidationError('stable asset identity already occupied; reconcile retained publication evidence, never rebuild/clobber')
+    names = require_vacant(tag, source)
     recheck(tag, predecessor)
     subprocess.run(['gh', 'release', 'upload', tag, '--repo', REPOSITORY, *[str(directory / name) for name in names]], check=True)
-    uploaded = metadata(tag)
-    facts = {name: asset(uploaded, tag, name) for name in names}
+    uploaded = target_assets(tag, source)
+    facts = {name: _uploaded_asset(uploaded, tag, name) for name in names}
     for name, value in facts.items():
         path = directory / name
         if value['size'] != path.stat().st_size or value['digest'] != 'sha256:' + bundle.digest(path):

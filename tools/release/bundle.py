@@ -294,10 +294,7 @@ def main() -> int:
             import os
             if os.environ.get('GITHUB_EVENT_NAME') != 'release' or os.environ.get('GITHUB_REPOSITORY') != public_bundle.REPOSITORY:
                 raise version.ValidationError('publication requires the official release workflow')
-            # Stop BEFORE rebuilding any already-public stable identity, including partial sidecar-only publication.
-            existing = public_bundle.metadata(args.tag)
-            if any(item['name'] in public_bundle.asset_names(args.tag) for item in existing['assets']):
-                raise version.ValidationError('stable asset already exists; inspect retained evidence, do not rebuild')
+            public_bundle.require_vacant(args.tag, args.source)
         predecessor = None
         if args.stable and args.db_digest is not None:
             raise version.ValidationError('--db-digest is an unsupported override in stable mode')
@@ -320,7 +317,7 @@ def main() -> int:
                 sources=json.loads((result / 'release.json').read_text())['Sources'], status='intended; upload pending')
             image.write_evidence(args.output / 'publication.json', publication)
             version.stable_source(args.tag, args.source)
-            public_bundle.publish(args.output.resolve(), args.tag, predecessor)
+            public_bundle.publish(args.output.resolve(), args.tag, args.source, predecessor)
             image.write_evidence(args.output / 'publication.json', {**publication, 'status': 'uploaded; public acceptance pending'})
         print(result)
         return 0

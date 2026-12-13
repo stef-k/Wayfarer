@@ -167,8 +167,16 @@ again and must observe the prepared platform fingerprint before the final
 manifest can authorize its singleton source. Public operator selection and
 historical repair and promotion rules remain unchanged.
 
-Each native push, index creation and asset upload has its own predecessor
-recheck. GitHub and GHCR cannot commit atomically. If a check fails or an
+Before each native push, index creation and asset upload, tooling checks
+the exact target Release and rechecks the predecessor. The index requires
+successful anonymous qualification of distinct native manifests and
+configs. Before assembly and again before upload, validate all versioned
+application asset names against the target tag before checking the four
+native names for occupancy. Sibling assets and supplementary notes can
+coexist with the new files. A lone native checksum or bootstrap blocks
+publication.
+
+GitHub and GHCR cannot commit atomically. If a check fails or an
 operation is interrupted, stop and compare the preparation record, native
 publication and qualification records, index evidence and deployment
 `publication.json` with the live tags, registry descriptors and public assets.

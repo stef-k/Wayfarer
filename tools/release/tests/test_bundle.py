@@ -325,19 +325,66 @@ def test_publication_does_not_clobber_or_rebuild_occupied_identity(monkeypatch, 
     import pytest
     import public_bundle
     import version
-    releases = dict(assets=[])
+    releases = distribution('v1.9.20')
     monkeypatch.setattr(public_bundle, 'metadata', lambda tag: releases)
     monkeypatch.setattr(public_bundle.subprocess, 'run', lambda *args, **kwargs: pytest.fail('must not upload'))
     for name in public_bundle.asset_names('v1.9.20'):
         releases['assets'] = [dict(name=name)]
         with pytest.raises(version.ValidationError, match='occupied'):
-            public_bundle.publish(tmp_path, 'v1.9.20')
+            public_bundle.publish(tmp_path, 'v1.9.20', 'a' * 40)
         monkeypatch.setenv('GITHUB_EVENT_NAME', 'release')
         monkeypatch.setenv('GITHUB_REPOSITORY', public_bundle.REPOSITORY)
         monkeypatch.setattr(sys, 'argv', ['bundle.py', '--stable', '--publish', '--tag', 'v1.9.20',
                                         '--source', 'a' * 40, '--app-digest', 'sha256:' + 'b' * 64, '--output', str(tmp_path)])
         monkeypatch.setattr(bundle, 'assemble', lambda *args, **kwargs: pytest.fail('must not rebuild'))
         assert bundle.main() == 1
+
+
+@pytest.mark.parametrize('observation', [1, 2])
+def test_contradictory_target_stops_before_dependent_work(monkeypatch, tmp_path, capsys, observation):
+    """Late target drift strands all intended digests, while early drift forbids assembly."""
+    import public_bundle
+    import subprocess
+    tag = 'v2.0.0'
+    target = dict(distribution(tag), assets=[])
+    conflict = dict(name='wayfarer-v1.9.23-linux-amd64.tar.gz')
+    responses = iter([target] * (observation - 1) + [dict(target, assets=[conflict])])
+    monkeypatch.setattr(public_bundle, 'metadata', lambda _: next(responses))
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'release')
+    monkeypatch.setenv('GITHUB_REPOSITORY', public_bundle.REPOSITORY)
+    monkeypatch.setattr(sys, 'argv', ['bundle.py', '--stable', '--publish', '--tag', tag,
+                        '--source', target['target_commitish'], '--app-digest', 'sha256:' + 'b' * 64,
+                        '--output', str(tmp_path)])
+    monkeypatch.setattr(bundle.image, 'prepared', lambda *args: dict(tag='v1.9.22'))
+    monkeypatch.setattr(bundle.image, 'require_stage', lambda *args, **kwargs: None)
+    monkeypatch.setattr(version, 'stable_source', lambda *args: None)
+
+    def assemble(directory, *args, **kwargs):
+        """Stand in for native authoring with distinct intended bytes."""
+        assert observation == 2
+        for name in public_bundle.asset_names(tag):
+            (directory / name).write_text(name)
+        (directory / 'wayfarerctl').write_text('operator')
+        (directory / 'release.json').write_text('{"Sources":[]}')
+        return directory
+
+    def inspect(command, **kwargs):
+        """Only local inspection may run. No upload is permitted."""
+        assert command[1:3] == ['release', 'inspect']
+        return subprocess.CompletedProcess(command, 0, '{"Fingerprint":"local"}')
+
+    monkeypatch.setattr(bundle, 'assemble', assemble)
+    monkeypatch.setattr(subprocess, 'run', inspect)
+    assert bundle.main() == 1
+    assert 'contradictory stable application' in capsys.readouterr().err
+    receipt = tmp_path / 'publication.json'
+    if observation == 2:
+        pending = json.loads(receipt.read_text())
+        assert pending['status'] == 'intended; upload pending'
+        assert pending['assets'] == {name: 'sha256:' + bundle.digest(tmp_path / name)
+                                     for name in public_bundle.asset_names(tag)}
+    else:
+        assert not receipt.exists()
 
 
 def test_stable_authoring_requires_exact_published_application_descriptor(monkeypatch):
@@ -356,9 +403,9 @@ def test_publication_verifies_bootstrap_and_complete_asset_set(monkeypatch, tmp_
     import version
     tag = 'v1.9.20'
     names = public_bundle.asset_names(tag)
-    release = dict(tag_name=tag, name=tag, draft=False, prerelease=False,
-                   html_url=f'{bundle.image.SOURCE}/releases/tag/{tag}',
-                   url='https://api.github.com/repos/stef-k/Wayfarer/releases/1', assets=[])
+    release = distribution(tag)
+    release['assets'] = [item for item in release['assets'] if item['name'] not in names]
+    release['assets'].append(dict(name='notes.txt'))
     assets = []
     for name in names:
         path = tmp_path / name
@@ -369,16 +416,16 @@ def test_publication_verifies_bootstrap_and_complete_asset_set(monkeypatch, tmp_
     monkeypatch.setattr(public_bundle, 'metadata', lambda _: release)
     def upload(command, **kwargs):
         calls.append(command)
-        release['assets'] = assets
+        release['assets'].extend(assets)
     monkeypatch.setattr(public_bundle.subprocess, 'run', upload)
-    facts = public_bundle.publish(tmp_path, tag)
+    facts = public_bundle.publish(tmp_path, tag, release['target_commitish'])
     assert set(facts) == set(names)
     assert calls == [['gh', 'release', 'upload', tag, '--repo', public_bundle.REPOSITORY,
                       *[str(tmp_path / name) for name in names]]]
     release['assets'] = []
     next(item for item in assets if item['name'] == 'wayfarerctl-linux-amd64.tar.gz')['digest'] = 'sha256:' + 'f' * 64
     with pytest.raises(version.ValidationError, match='digest differs'):
-        public_bundle.publish(tmp_path, tag)
+        public_bundle.publish(tmp_path, tag, release['target_commitish'])
 
 
 def test_discovery_refuses_disagreement_and_exhaustion(monkeypatch):

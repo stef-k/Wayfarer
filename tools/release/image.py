@@ -31,6 +31,7 @@ def native_platform(machine: str | None = None) -> str:
 
 PLATFORM = native_platform()
 RID = "linux-x64" if PLATFORM == "linux/amd64" else "linux-arm64"
+ANONYMOUS_SUCCESS = "anonymous pull and smoke passed"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -204,27 +205,47 @@ def require_stage(path: Path, release: dict, digest: str, native: bool) -> None:
         raise version.ValidationError("published image or predecessor changed; reconcile retained stage evidence")
 
 
-def publish_index(release: dict, directory: Path, output: Path) -> None:
-    """Join two already anonymously qualified native artifacts into one create-only release identity."""
-    import caddy
-    if caddy.preflight(release) != release.get("predecessor"):
-        raise version.ValidationError("missing prepared predecessor; stop and reconcile")
+def _index_inputs(release: dict, directory: Path) -> list:
+    """Reject inconsistent qualification records before contacting the registry."""
     facts = [json.loads(path.read_text()) for path in sorted(directory.glob("*.json"))]
     if len(facts) != 2 or {fact.get("platform") for fact in facts} != set(PLATFORMS):
         raise version.ValidationError("two distinct native platform evidence files required")
     repository = release["image"]
     for fact in facts:
-        if any(fact.get(key) != release[key] for key in ("image", "sourceRevision", "version", "tag")) or not fact.get("qualification", "").startswith("anonymous pull"):
+        if any(fact.get(key) != release[key] for key in ("image", "sourceRevision", "version", "tag")):
             raise version.ValidationError("index inputs must be qualified exact-source release artifacts")
+        status = fact.get("qualification", "")
+        qualified = status == ANONYMOUS_SUCCESS if repository == IMAGE else status.startswith("anonymous pull")
+        if not qualified:
+            raise version.ValidationError("index inputs require successful anonymous qualification")
         if fact.get("predecessor") != release.get("predecessor"):
             raise version.ValidationError("native predecessor changed; reconcile both published images")
+    if repository == IMAGE:
+        # A single-platform manifest and its architecture-specific config cannot serve both runners.
+        if (len({fact.get("platformDigest") for fact in facts}) != 2 or
+                len({fact.get("configDigest") for fact in facts}) != 2 or
+                any(fact.get("manifestDigest") != fact.get("platformDigest") for fact in facts)):
+            raise version.ValidationError("contradictory native manifests; reconcile qualified image evidence")
+    return facts
+
+
+def publish_index(release: dict, directory: Path, output: Path) -> None:
+    """Join two already anonymously qualified native artifacts into one create-only release identity."""
+    import caddy
+    if caddy.preflight(release) != release.get("predecessor"):
+        raise version.ValidationError("missing prepared predecessor; stop and reconcile")
+    facts = _index_inputs(release, directory)
+    repository = release["image"]
     for fact in facts:
         manifest_matches(repository + "@" + fact["platformDigest"], fact["platformDigest"], fact["configDigest"])
     ref = repository + ":" + release["tag"]
-    if repository == IMAGE and "predecessor" in release:
+    if repository == IMAGE:
+        if "predecessor" not in release:
+            raise version.ValidationError("missing application preparation; stop and reconcile")
         version.stable_source(release["tag"], release["sourceRevision"])
         write_evidence(output, {**release, "platforms": facts, "qualification": "index pending"})
         import public_bundle
+        public_bundle.target_assets(release["tag"], release["sourceRevision"])
         public_bundle.recheck(release["tag"], release["predecessor"])
     require_absent(ref)
     run("docker", "buildx", "imagetools", "create", "--tag", ref,
@@ -292,6 +313,7 @@ def publish(release: dict, output: Path) -> None:
     version.stable_source(release["tag"], release["sourceRevision"])
     import public_bundle
     write_evidence(output, evidence(release, inspected, None, "native push pending"))
+    public_bundle.target_assets(release["tag"], release["sourceRevision"])
     public_bundle.recheck(release["tag"], release.get("predecessor"))
     require_absent(image)
     require_absent(published)
@@ -322,7 +344,7 @@ def anonymous(release: dict, digest: str, output: Path) -> None:
             run("docker", "pull", "--platform", PLATFORM, image)
             inspected = qualify(release, image)
             manifest_matches(image, digest, config_digest(inspected))
-            write_evidence(output, evidence(release, inspected, digest, "anonymous pull and smoke passed"))
+            write_evidence(output, evidence(release, inspected, digest, ANONYMOUS_SUCCESS))
         finally:
             if previous is None:
                 os.environ.pop("DOCKER_CONFIG", None)

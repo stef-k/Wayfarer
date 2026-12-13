@@ -226,7 +226,9 @@ def test_index_selection_requires_one_exact_supported_manifest(monkeypatch, sele
 def test_index_publication_rejects_mixed_release_or_duplicate_platform_before_write(monkeypatch, tmp_path):
     """Native evidence cannot combine distinct sources or masquerade as two supported architectures."""
     release = {"image": image.IMAGE, "tag": "v1.4.0", "version": "1.4.0", "sourceRevision": "a" * 40}
-    evidence = {**release, "platform": "linux/amd64", "qualification": "anonymous pull passed"}
+    digest = "sha256:" + "c" * 64
+    evidence = {**release, "platform": "linux/amd64", "qualification": "anonymous pull and smoke passed",
+                "manifestDigest": digest, "platformDigest": digest, "configDigest": "sha256:" + "d" * 64}
     (tmp_path / "amd64.json").write_text(json.dumps(evidence))
     (tmp_path / "arm64.json").write_text(json.dumps(evidence))
     monkeypatch.setattr(image, "require_absent", lambda *args: pytest.fail("invalid evidence reached publication"))
@@ -241,15 +243,30 @@ def test_index_publication_rejects_mixed_release_or_duplicate_platform_before_wr
     with pytest.raises(version.ValidationError, match="native predecessor changed"):
         image.publish_index(release, tmp_path, tmp_path / "result")
 
+    # Two distinct labels cannot make one single-platform manifest serve both architectures.
+    for arm_digest in (digest, "sha256:" + "e" * 64):
+        arm = {**evidence, "platform": "linux/arm64", "platformDigest": arm_digest,
+               "configDigest": "sha256:" + "f" * 64}
+        (tmp_path / "arm64.json").write_text(json.dumps(arm))
+        with pytest.raises(version.ValidationError, match="native manifest"):
+            image.publish_index(release, tmp_path, tmp_path / "result")
+
 
 @pytest.mark.parametrize("contradiction", [False, True])
 def test_published_index_binds_both_tested_manifests_and_retains_pending_identity(monkeypatch, tmp_path, contradiction):
     """The index selects the tested manifests; a contradictory registry result retains the already-created digest."""
     release = {"image": image.IMAGE, "tag": "v1.4.0", "version": "1.4.0", "sourceRevision": "a" * 40}
+    import public_bundle
+    from test_bundle import distribution
+    release["predecessor"] = None
+    monkeypatch.setattr(version, "stable_source", lambda *args: None)
+    target = dict(distribution(release["tag"]), assets=[])
+    monkeypatch.setattr(public_bundle, "metadata", lambda tag: target)
     inputs = tmp_path / "inputs"
     inputs.mkdir()
-    facts = [{**release, "platform": platform, "platformDigest": "sha256:" + char * 64,
-              "configDigest": "sha256:" + "d" * 64, "qualification": "anonymous pull passed"}
+    facts = [{**release, "platform": platform, "manifestDigest": "sha256:" + char * 64,
+              "platformDigest": "sha256:" + char * 64, "configDigest": "sha256:" + char * 64,
+              "qualification": "anonymous pull and smoke passed"}
              for platform, char in zip(image.PLATFORMS, "bc")]
     for fact in facts:
         (inputs / (fact["platform"].split("/")[1] + ".json")).write_text(json.dumps(fact))
@@ -264,12 +281,17 @@ def test_published_index_binds_both_tested_manifests_and_retains_pending_identit
         if args[-1].endswith(index):
             return json.dumps({"manifests": [{"digest": index if contradiction else fact["platformDigest"],
                 "platform": {"os": "linux", "architecture": fact["platform"].split("/")[1]}} for fact in facts]})
-        return json.dumps({"config": {"digest": facts[0]["configDigest"]}})
+        return json.dumps({"config": {"digest": args[-1].split("@")[1]}})
     monkeypatch.setattr(image, "run", registry)
     monkeypatch.setattr(image, "require_absent", lambda ref: None)
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
     output = tmp_path / "index.json"
     if contradiction:
+        target["assets"].append(dict(name="wayfarer-v1.9.23-linux-amd64.tar.gz"))
+        with pytest.raises(version.ValidationError, match="contradictory stable application"):
+            image.publish_index(release, inputs, output)
+        assert not created and json.loads(output.read_text())["qualification"] == "index pending"
+        target["assets"].clear()
         with pytest.raises(version.ValidationError, match="contradicts"):
             image.publish_index(release, inputs, output)
         assert not (tmp_path / "outputs").exists()
@@ -295,7 +317,7 @@ def native_attempt(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
 
 
-@pytest.mark.parametrize("drift", ["higher", "contradictory"])
+@pytest.mark.parametrize("drift", ["higher", "contradictory", "target"])
 def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, tmp_path, native_attempt, drift):
     """Changing authority after successful preparation must strand evidence, never push or upload."""
     import public_bundle
@@ -307,7 +329,8 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
     def metadata(tag):
         """Keep exact predecessor responses independent from the discovery page."""
         if tag == release["tag"]:
-            return dict(assets=[])
+            assets = [dict(name=public_bundle.asset_name("v1.9.23"))] if drift == "target" else []
+            return dict(distribution(tag), assets=assets, target_commitish=release["sourceRevision"])
         return exact if tag == exact["tag_name"] else distribution(tag)
 
     def read(*args):
@@ -329,7 +352,7 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
         """Simulate a higher release or an exact-only conflict after preparation."""
         if drift == "higher":
             history.append(distribution("v1.9.23"))
-        else:
+        elif drift == "contradictory":
             exact["assets"].append(dict(name=public_bundle.asset_name("v1.9.23")))
 
     monkeypatch.setattr(image, "build", build)
@@ -341,7 +364,7 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
     assert json.loads(output.read_text())["predecessor"] == prior
     monkeypatch.setattr(public_bundle.subprocess, "run", lambda *args, **kwargs: pytest.fail("uploaded"))
     with pytest.raises(version.ValidationError, match=reason):
-        public_bundle.publish(tmp_path, release["tag"], prior)
+        public_bundle.publish(tmp_path, release["tag"], release["sourceRevision"], prior)
 
 
 @pytest.mark.parametrize("suffix,error", [
@@ -398,6 +421,7 @@ def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, 
     monkeypatch.setattr(version, "stable_source", lambda *args: None)
     monkeypatch.setattr(caddy, "preflight", lambda release: prior)
     monkeypatch.setattr(public_bundle, "recheck", lambda *args: None)
+    monkeypatch.setattr(public_bundle, "target_assets", lambda *args: [])
     monkeypatch.setenv("GITHUB_JOB", "prepare")
     image.prepare(release, tmp_path / "decision")
     monkeypatch.setenv("APPLICATION_PREPARATION", (tmp_path / "decision").read_text())
