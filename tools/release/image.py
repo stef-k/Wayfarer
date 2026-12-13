@@ -157,8 +157,22 @@ def prepare(release: dict, output: Path) -> None:
     """Establish one preflight result before either independent native publisher starts."""
     import caddy
     import public_bundle
+    # Bind the original published event even if the tag has since been reused.
+    attempt = publication_attempt("prepare")
+    observed = public_bundle.metadata(release["tag"])
+    if not isinstance(observed, dict):
+        raise version.ValidationError("missing exact release; stop and reconcile")
+    if attempt:
+        event = json.loads(Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text()).get("release")
+        if not isinstance(event, dict):
+            raise version.ValidationError("missing published release event; stop and reconcile")
+        release = dict(release, releaseId=event.get("id"))
+        public_bundle.observe_target(release, event)
+    else:
+        release = dict(release, releaseId=observed.get("id"))
+    public_bundle.observe_target(release, observed)
     prior = caddy.preflight(release)
-    public_bundle.recheck(release["tag"], prior)
+    public_bundle.recheck(release["tag"], prior, release)
     # Check siblings only here. Either writer may finish first once the matrix starts.
     index = f"{IMAGE}:{release['tag']}"
     native = [f"{index}-{platform.split('/')[1]}" for platform in PLATFORMS]
@@ -168,14 +182,14 @@ def prepare(release: dict, output: Path) -> None:
         except version.ValidationError as error:
             raise version.ValidationError(f"{ref}: {error}. Reconcile retained publication evidence.") from error
     decision = dict(tag=release["tag"], sourceRevision=release["sourceRevision"], predecessor=prior,
-                    nativeAttempt=publication_attempt("prepare"))
+                    nativeAttempt=attempt, releaseId=release["releaseId"])
     write_evidence(output, decision)
     if "GITHUB_OUTPUT" in os.environ:
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
             stream.write("decision=" + json.dumps(decision, separators=(",", ":")) + "\n")
 
 
-def prepared(tag: str, source: str, *, native_write: bool = False) -> dict | None:
+def prepared(tag: str, source: str, *, native_write: bool = False) -> dict:
     """Require the preparation job's exact source-bound decision, including for direct commands."""
     try:
         decision = json.loads(os.environ["APPLICATION_PREPARATION"])
@@ -186,7 +200,9 @@ def prepared(tag: str, source: str, *, native_write: bool = False) -> dict | Non
                     raise version.ValidationError(
                         "native publication requires preparation in this workflow attempt; "
                         "reconcile retained bytes and all three tags before a full rerun")
-            return decision["predecessor"]
+            if type(decision["releaseId"]) is not int or decision["releaseId"] <= 0:
+                raise version.ValidationError("invalid prepared release ID")
+            return {key: decision[key] for key in ("predecessor", "releaseId", "nativeAttempt")}
     except (KeyError, ValueError, TypeError) as error:
         raise version.ValidationError("missing or malformed APPLICATION_PREPARATION evidence") from error
     raise version.ValidationError("application preparation belongs to a different tag or source")
@@ -197,8 +213,8 @@ def require_stage(path: Path, release: dict, digest: str, native: bool) -> None:
     if not path or not path.is_file():
         raise version.ValidationError("prior application publication evidence required")
     fact = json.loads(path.read_text())
-    keys = ("image", "tag", "sourceRevision", "version", "predecessor")
-    if (any(key not in fact or fact[key] != release[key] for key in keys)
+    keys = ("image", "tag", "sourceRevision", "version", "predecessor", "releaseId", "nativeAttempt")
+    if (type(fact.get("releaseId")) is not int or any(key not in fact or fact[key] != release[key] for key in keys)
             or fact.get("manifestDigest") != digest
             or native and (fact.get("platform") != PLATFORM or fact.get("platformDigest") != digest)
             or not native and fact.get("qualification") != "two qualified native manifests bound to immutable index"):
@@ -221,6 +237,9 @@ def _index_inputs(release: dict, directory: Path) -> list:
         if fact.get("predecessor") != release.get("predecessor"):
             raise version.ValidationError("native predecessor changed; reconcile both published images")
     if repository == IMAGE:
+        if any(type(fact.get("releaseId")) is not int or fact["releaseId"] != release.get("releaseId")
+               or "nativeAttempt" not in fact or fact["nativeAttempt"] != release.get("nativeAttempt") for fact in facts):
+            raise version.ValidationError("native publication identity changed; reconcile qualified evidence")
         # A single-platform manifest and its architecture-specific config cannot serve both runners.
         if (len({fact.get("platformDigest") for fact in facts}) != 2 or
                 len({fact.get("configDigest") for fact in facts}) != 2 or
@@ -242,11 +261,10 @@ def publish_index(release: dict, directory: Path, output: Path) -> None:
     if repository == IMAGE:
         if "predecessor" not in release:
             raise version.ValidationError("missing application preparation; stop and reconcile")
-        version.stable_source(release["tag"], release["sourceRevision"])
         write_evidence(output, {**release, "platforms": facts, "qualification": "index pending"})
+        version.stable_source(release["tag"], release["sourceRevision"])
         import public_bundle
-        public_bundle.target_assets(release["tag"], release["sourceRevision"])
-        public_bundle.recheck(release["tag"], release["predecessor"])
+        public_bundle.admit(release)
     require_absent(ref)
     run("docker", "buildx", "imagetools", "create", "--tag", ref,
         *[repository + "@" + fact["platformDigest"] for fact in facts])
@@ -306,15 +324,15 @@ def publish(release: dict, output: Path) -> None:
     published = image + "-" + PLATFORM.split("/")[1]
     require_absent(image)
     require_absent(published)
-    if prepared(release["tag"], release["sourceRevision"], native_write=True) != release["predecessor"]:
+    decision = prepared(release["tag"], release["sourceRevision"], native_write=True)
+    if any(release.get(key) != value for key, value in decision.items()):
         raise version.ValidationError("native preparation differs; reconcile retained evidence")
     build(release)
     inspected = qualify(release, image)
-    version.stable_source(release["tag"], release["sourceRevision"])
     import public_bundle
     write_evidence(output, evidence(release, inspected, None, "native push pending"))
-    public_bundle.target_assets(release["tag"], release["sourceRevision"])
-    public_bundle.recheck(release["tag"], release.get("predecessor"))
+    version.stable_source(release["tag"], release["sourceRevision"])
+    public_bundle.admit(release)
     require_absent(image)
     require_absent(published)
     run("docker", "tag", image, published)
@@ -373,7 +391,7 @@ def main() -> int:
             raise version.ValidationError("publication requires the official release workflow")
         release = identity(args.tag, args.source)
         if args.command in ("publish", "qualify", "index"):
-            release["predecessor"] = prepared(args.tag, args.source)
+            release.update(prepared(args.tag, args.source))
         if args.command == "prepare":
             prepare(release, args.output)
         elif args.command == "index":
@@ -382,6 +400,8 @@ def main() -> int:
         elif args.command == "publish":
             publish(release, args.output)
         elif args.command == "qualify":
+            import public_bundle
+            public_bundle.target_assets(release)
             require_stage(args.inputs, release, args.digest, native=True)
             anonymous(release, args.digest or "", args.output)
         else:

@@ -177,7 +177,8 @@ def test_stable_assembly_skips_candidate_recipe(database_registry, tmp_path, mon
     monkeypatch.setattr(db_image, 'inspect_payload', lambda *args: pytest.fail('stable must not inspect the candidate recipe'))
     # An existing output proves validation completed without building lifecycle payloads.
     with pytest.raises(FileExistsError):
-        bundle.assemble(tmp_path, supplied, stable=True, tag='v1.9.20', source='a' * 40)
+        bundle.assemble(tmp_path, supplied, stable=True, tag='v1.9.20', source='a' * 40,
+                        preparation=dict(predecessor=None, releaseId=1))
 
 
 def test_archive_is_reproducible_and_checksum_external(tmp_path):
@@ -326,12 +327,14 @@ def test_publication_does_not_clobber_or_rebuild_occupied_identity(monkeypatch, 
     import public_bundle
     import version
     releases = distribution('v1.9.20')
+    decision = dict(tag='v1.9.20', sourceRevision='a' * 40, releaseId=1, predecessor=None, nativeAttempt='100/1')
+    monkeypatch.setenv('APPLICATION_PREPARATION', json.dumps(decision))
     monkeypatch.setattr(public_bundle, 'metadata', lambda tag: releases)
     monkeypatch.setattr(public_bundle.subprocess, 'run', lambda *args, **kwargs: pytest.fail('must not upload'))
     for name in public_bundle.asset_names('v1.9.20'):
         releases['assets'] = [dict(name=name)]
         with pytest.raises(version.ValidationError, match='occupied'):
-            public_bundle.publish(tmp_path, 'v1.9.20', 'a' * 40)
+            public_bundle.publish(tmp_path, decision, {})
         monkeypatch.setenv('GITHUB_EVENT_NAME', 'release')
         monkeypatch.setenv('GITHUB_REPOSITORY', public_bundle.REPOSITORY)
         monkeypatch.setattr(sys, 'argv', ['bundle.py', '--stable', '--publish', '--tag', 'v1.9.20',
@@ -340,7 +343,7 @@ def test_publication_does_not_clobber_or_rebuild_occupied_identity(monkeypatch, 
         assert bundle.main() == 1
 
 
-@pytest.mark.parametrize('observation', [1, 2])
+@pytest.mark.parametrize('observation', [1, 2, 3])
 def test_contradictory_target_stops_before_dependent_work(monkeypatch, tmp_path, capsys, observation):
     """Late target drift strands all intended digests, while early drift forbids assembly."""
     import public_bundle
@@ -350,18 +353,21 @@ def test_contradictory_target_stops_before_dependent_work(monkeypatch, tmp_path,
     conflict = dict(name='wayfarer-v1.9.23-linux-amd64.tar.gz')
     responses = iter([target] * (observation - 1) + [dict(target, assets=[conflict])])
     monkeypatch.setattr(public_bundle, 'metadata', lambda _: next(responses))
+    # After two valid exact responses, the final listing can still reveal a collision.
+    occupied = dict(target, assets=[dict(name=public_bundle.asset_names(tag)[1])])
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([occupied]))
     monkeypatch.setenv('GITHUB_EVENT_NAME', 'release')
     monkeypatch.setenv('GITHUB_REPOSITORY', public_bundle.REPOSITORY)
     monkeypatch.setattr(sys, 'argv', ['bundle.py', '--stable', '--publish', '--tag', tag,
                         '--source', target['target_commitish'], '--app-digest', 'sha256:' + 'b' * 64,
                         '--output', str(tmp_path)])
-    monkeypatch.setattr(bundle.image, 'prepared', lambda *args: dict(tag='v1.9.22'))
+    monkeypatch.setattr(bundle.image, 'prepared', lambda *args: dict(releaseId=1, predecessor=dict(tag='v1.9.22')))
     monkeypatch.setattr(bundle.image, 'require_stage', lambda *args, **kwargs: None)
     monkeypatch.setattr(version, 'stable_source', lambda *args: None)
 
     def assemble(directory, *args, **kwargs):
         """Stand in for native authoring with distinct intended bytes."""
-        assert observation == 2
+        assert observation >= 2
         for name in public_bundle.asset_names(tag):
             (directory / name).write_text(name)
         (directory / 'wayfarerctl').write_text('operator')
@@ -376,10 +382,12 @@ def test_contradictory_target_stops_before_dependent_work(monkeypatch, tmp_path,
     monkeypatch.setattr(bundle, 'assemble', assemble)
     monkeypatch.setattr(subprocess, 'run', inspect)
     assert bundle.main() == 1
-    assert 'contradictory stable application' in capsys.readouterr().err
+    reason = 'already occupied' if observation == 3 else 'contradictory stable application'
+    assert reason in capsys.readouterr().err
     receipt = tmp_path / 'publication.json'
-    if observation == 2:
+    if observation >= 2:
         pending = json.loads(receipt.read_text())
+        assert pending['releaseId'] == target['id']
         assert pending['status'] == 'intended; upload pending'
         assert pending['assets'] == {name: 'sha256:' + bundle.digest(tmp_path / name)
                                      for name in public_bundle.asset_names(tag)}
@@ -404,13 +412,14 @@ def test_publication_verifies_bootstrap_and_complete_asset_set(monkeypatch, tmp_
     tag = 'v1.9.20'
     names = public_bundle.asset_names(tag)
     release = distribution(tag)
+    native = {item['name']: item for item in release['assets'] if item['name'] in names}
     release['assets'] = [item for item in release['assets'] if item['name'] not in names]
     release['assets'].append(dict(name='notes.txt'))
     assets = []
     for name in names:
         path = tmp_path / name
         path.write_text(name)
-        assets.append(dict(name=name, state='uploaded', size=path.stat().st_size,
+        assets.append(dict(native[name], size=path.stat().st_size,
                            digest='sha256:' + bundle.digest(path)))
     calls = []
     monkeypatch.setattr(public_bundle, 'metadata', lambda _: release)
@@ -418,14 +427,22 @@ def test_publication_verifies_bootstrap_and_complete_asset_set(monkeypatch, tmp_
         calls.append(command)
         release['assets'].extend(assets)
     monkeypatch.setattr(public_bundle.subprocess, 'run', upload)
-    facts = public_bundle.publish(tmp_path, tag, release['target_commitish'])
+    decision = dict(tag=tag, sourceRevision=release['target_commitish'], releaseId=1, predecessor=None)
+    intended = {item['name']: item['digest'] for item in assets}
+    facts = public_bundle.publish(tmp_path, decision, intended)
     assert set(facts) == set(names)
     assert calls == [['gh', 'release', 'upload', tag, '--repo', public_bundle.REPOSITORY,
                       *[str(tmp_path / name) for name in names]]]
     release['assets'] = []
     next(item for item in assets if item['name'] == 'wayfarerctl-linux-amd64.tar.gz')['digest'] = 'sha256:' + 'f' * 64
     with pytest.raises(version.ValidationError, match='digest differs'):
-        public_bundle.publish(tmp_path, tag, release['target_commitish'])
+        public_bundle.publish(tmp_path, decision, intended)
+    release['assets'] = []
+    replacement = dict(release, id=2, url=release['url'][:-1] + '2')
+    responses = iter([release, replacement])
+    monkeypatch.setattr(public_bundle, 'metadata', lambda _: next(responses))
+    with pytest.raises(version.ValidationError, match='release ID'):
+        public_bundle.publish(tmp_path, decision, intended)
 
 
 def test_discovery_refuses_disagreement_and_exhaustion(monkeypatch):
@@ -469,3 +486,28 @@ def test_excluded_tags_cannot_hide_supported_publication_on_later_page(monkeypat
         row.update(name=tag, assets=[dict(name=public_bundle.asset_name('v1.9.23'))])
         with pytest.raises(version.ValidationError, match='stable application'):
             public_bundle.previous('v2.0.0')
+
+
+def test_publication_requires_one_consistent_listed_target(monkeypatch):
+    """Only publication needs a target. Sibling and supplementary additions leave native names free."""
+    import public_bundle
+    tag = 'v2.0.0'
+    publication = dict(tag=tag, releaseId=2, sourceRevision='a' * 40)
+    sibling = next(platform for platform in bundle.image.PLATFORMS if platform != bundle.image.PLATFORM)
+    target = dict(distribution(tag), id=2, url='https://api.github.com/repos/stef-k/Wayfarer/releases/2',
+                  assets=[dict(name='notes.txt'), dict(name=public_bundle.asset_name(tag, sibling))])
+    prior = distribution('v1.9.22')
+    listed = [prior]
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(listed))
+    monkeypatch.setattr(public_bundle, 'metadata', lambda _: prior)
+    monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
+    expected = public_bundle.previous(tag)
+    listed.append(target)
+    assert public_bundle.previous(tag, publication, vacant=True) == expected
+    for observations in ([], [target, target], [dict(target, draft=True)],
+                         [dict(target, target_commitish='f' * 40)],
+                         [dict(target, id=3, url=target['url'][:-1] + '3')],
+                         [dict(target, assets=[dict(name=public_bundle.asset_names(tag)[-1])])]):
+        listed[1:] = observations
+        with pytest.raises(version.ValidationError, match='reconcile'):
+            public_bundle.previous(tag, publication, vacant=True)

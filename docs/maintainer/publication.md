@@ -136,8 +136,8 @@ need normal version, independent-review, publication and public-acceptance gates
 
 ### Publication continuity and reconciliation
 
-The retained `application-preparation/preparation.json` binds target tag and
-revision to `predecessor` (release ID, tag, source revision, asset IDs, sizes,
+The retained `application-preparation/preparation.json` binds the target
+`releaseId`, exact tag and source revision to `predecessor` (release ID, tag, source revision, asset IDs, sizes,
 digests and fingerprints keyed by platform). The workflow passes the same JSON
 as `APPLICATION_PREPARATION`. Its `nativeAttempt` identifies the preparing
 run and attempt. Direct `image.py publish` requires the official workflow's
@@ -153,7 +153,10 @@ before preparing a version, run from the repository root
 PYTHONPATH=tools/release python3 -B -c 'import json, public_bundle, sys; print(json.dumps(public_bundle.resolve(sys.argv[1])[0], indent=2))' v2.0.0
 ~~~
 
-This inspects public history only. Qualification callers should retain the
+This inspects public history only. An unpublished target is valid for this
+command. P2 consumes the portable predecessor decision and the two verified
+manifests returned by `resolve`. It can recheck that decision without a release
+event, target ID or native write authority. Qualification callers should retain the
 decision with their own evidence and call `public_bundle.recheck(target_tag,
 decision)` before reuse. Rechecking compares the current selection, release,
 tag and immutable asset metadata. A matching digest binds the previously
@@ -167,6 +170,15 @@ again and must observe the prepared platform fingerprint before the final
 manifest can authorize its singleton source. Public operator selection and
 historical repair and promotion rules remain unchanged.
 
+Preparation compares the published event with the exact Release. Each target
+observation must retain the numeric ID, canonical API and tag URLs, exact
+tag and title, source commit and published stable status. This includes
+target entries in every predecessor scan during publication, even drafts
+and prereleases. A scan must find exactly one unambiguous target before
+it can authorize dependent work. Missing, duplicate or contradictory
+observations stop publication even when the predecessor is unchanged.
+The baseline needs no history scan and still checks the exact target.
+
 Before each native push, index creation and asset upload, tooling checks
 the exact target Release and rechecks the predecessor. The index requires
 successful anonymous qualification of distinct native manifests and
@@ -174,7 +186,14 @@ configs. Before assembly and again before upload, validate all versioned
 application asset names against the target tag before checking the four
 native names for occupancy. Sibling assets and supplementary notes can
 coexist with the new files. A lone native checksum or bootstrap blocks
-publication.
+publication. The final listing must still show all four names vacant.
+The uploader compares local files to the pending hashes before upload,
+then verifies the same Release ID, canonical download URLs and all four
+uploaded sizes and hashes. Only the completed receipt adds `uploadedAssets`
+with the actual unique asset IDs, sizes and digests.
+Public setup checks the completed native receipt against the release event
+and source before using its bootstrap digest. Do not reuse older publication
+records missing the target ID or preparing attempt.
 
 GitHub and GHCR cannot commit atomically. If a check fails or an
 operation is interrupted, stop and compare the preparation record, native

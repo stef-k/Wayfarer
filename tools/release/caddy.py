@@ -137,11 +137,12 @@ def preflight(release):
     if 'predecessor' in release and os.environ.get('GITHUB_ACTIONS') == 'true':
         # Only the official workflow wires trusted preparation output into later jobs.
         # Standalone invocations repeat the observations instead of trusting a supplied record.
-        if image.prepared(release['tag'], release['sourceRevision']) != release['predecessor']:
+        decision = image.prepared(release['tag'], release['sourceRevision'])
+        if any(release.get(key) != value for key, value in decision.items()):
             raise version.ValidationError('predecessor differs from trusted workflow preparation')
-        public_bundle.recheck(release['tag'], release['predecessor'])
+        public_bundle.recheck(release['tag'], release['predecessor'], release)
         return release['predecessor']
-    prior, manifests = public_bundle.resolve(release['tag'])
+    prior, manifests = public_bundle.resolve(release['tag'], release if 'releaseId' in release else None)
     if prior is None:
         return
     database = bundle.accepted_database()

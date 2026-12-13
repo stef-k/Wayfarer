@@ -69,29 +69,39 @@ def _stable_assets(release, tag):
     return _application_assets(release)
 
 
-def target_assets(tag: str, source: str) -> list:
-    """Bind each exact target observation to the intended stable source and release ID."""
+def target_assets(publication, *, vacant=False):
+    """Fetch one exact observation for the established publication."""
+    return observe_target(publication, metadata(publication['tag']), vacant=vacant)
+
+
+def observe_target(publication, release, *, vacant=False):
+    """Apply one target contract to event, exact and listed metadata, allowing sibling uploads."""
+    tag = publication['tag']
     try:
-        release = metadata(tag)
         assets = _stable_assets(release, tag)
-        if (type(release['id']) is not int or
-                release['url'] != f"https://api.github.com/repos/{REPOSITORY}/releases/{release['id']}" or
+        source = publication['sourceRevision']
+        expected = publication['releaseId']
+        if (type(expected) is not int or type(release['id']) is not int or release['id'] != expected or
+                release['url'] != f"https://api.github.com/repos/{REPOSITORY}/releases/{expected}" or
                 release['target_commitish'] != source or not re.fullmatch('[a-f0-9]{40}', source)):
-            raise version.ValidationError(f'invalid release ID or source for {tag}')
+            raise version.ValidationError(f'invalid release ID or source (expected {expected}, {source})')
+        if vacant:
+            names = asset_names(tag)
+            for item in assets:
+                if item['name'] in names:
+                    raise version.ValidationError(f"{item['name']} already occupied; never rebuild/clobber")
         return assets
     except (version.ValidationError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise version.ValidationError(f'{tag} target validation failed: {error}. Stop and reconcile retained evidence.') from error
 
 
-def require_vacant(tag: str, source: str) -> tuple[str, ...]:
-    """Refuse even a lone native sidecar before assembly and again before upload."""
-    assets = target_assets(tag, source)
-    names = asset_names(tag)
-    for item in assets:
-        if item['name'] in names:
-            raise version.ValidationError(
-                f"{item['name']} already occupied; reconcile retained publication evidence, never rebuild/clobber")
-    return names
+def _identifies_target(release, publication):
+    """A changed tag cannot hide the retained ID or another explicit target identity."""
+    tag = publication['tag']
+    return (release.get('tag_name') == tag or release.get('name') == tag or
+            release.get('id') == publication['releaseId'] or
+            release.get('url') == f"https://api.github.com/repos/{REPOSITORY}/releases/{publication['releaseId']}" or
+            release.get('html_url') == f'{image.SOURCE}/releases/tag/{tag}')
 
 
 def asset(release: dict, tag: str, name: str | None = None, platform=None) -> dict:
@@ -138,8 +148,9 @@ def _candidate(release, target):
     return number if MINIMUM_COMPOSE_VERSION <= number < target else None
 
 
-def _highest(target):
+def _highest(target, publication, vacant):
     """Exhaust bounded discovery before choosing a release, independent of runner architecture."""
+    seen_target = False
     found = {}
     for page in range(1, 11):
         text = image.run('gh', 'api', f'repos/{REPOSITORY}/releases?per_page=100&page={page}')
@@ -149,36 +160,50 @@ def _highest(target):
         if not isinstance(releases, list) or len(releases) > 100:
             raise version.ValidationError('invalid release discovery page')
         for release in releases:
+            if publication is not None and _identifies_target(release, publication):
+                observe_target(publication, release, vacant=vacant)
+                if seen_target:
+                    raise version.ValidationError('duplicate publication target; stop and reconcile')
+                seen_target = True
+                continue
             number = _candidate(release, target)
             if number is not None:
                 if number in found:
                     raise version.ValidationError(f"duplicate stable publication {release['tag_name']}")
                 found[number] = release
         if len(releases) < 100:
+            if publication is not None and not seen_target:
+                raise version.ValidationError('missing publication target; stop and reconcile')
             if not found:
                 raise version.ValidationError('no supported Compose predecessor at or above v1.9.21')
             return found[max(found)]
     raise version.ValidationError('release discovery bound exhausted')
 
 
-def _distribution(release, tag):
-    """Keep immutable release and asset identities, excluding counters and mutable timestamps."""
+def _asset_facts(observed, tag, names):
+    """Retain unique IDs and byte authority only after the required assets exist."""
     assets = {}
-    for platform in image.PLATFORMS:
-        for name in asset_names(tag, platform):
-            item = asset(release, tag, name, platform)
-            if (type(item['id']) is not int or item['id'] <= 0 or
-                    item['browser_download_url'] != f'{image.SOURCE}/releases/download/{tag}/{name}'):
-                raise version.ValidationError(f'invalid public asset identity for {name}')
-            assets[name] = {key: item[key] for key in ('id', 'size', 'digest')}
+    for name in names:
+        item = _uploaded_asset(observed, tag, name)
+        if (type(item.get('id')) is not int or item['id'] <= 0 or
+                item.get('browser_download_url') != f'{image.SOURCE}/releases/download/{tag}/{name}'):
+            raise version.ValidationError(f'invalid public asset identity for {name}')
+        assets[name] = {key: item[key] for key in ('id', 'size', 'digest')}
     if len({item['id'] for item in assets.values()}) != len(assets):
         raise version.ValidationError(f'contradictory public asset IDs for {tag}')
+    return assets
+
+
+def _distribution(release, tag):
+    """Compare the complete two-platform distribution without mutable counters or timestamps."""
+    names = [name for platform in image.PLATFORMS for name in asset_names(tag, platform)]
+    assets = _asset_facts(_stable_assets(release, tag), tag, names)
     if release['url'] != f"https://api.github.com/repos/{REPOSITORY}/releases/{release['id']}":
         raise version.ValidationError(f'invalid release ID for {tag}')
     return dict(tag=tag, releaseId=release['id'], sourceRevision=release['target_commitish'], assets=assets)
 
 
-def previous(tag: str) -> dict | None:
+def previous(tag: str, publication=None, *, vacant=False) -> dict | None:
     """Compare the highest listed release with exact metadata and the peeled remote tag."""
     if not tag.startswith('v') or not tag.isascii():
         raise version.ValidationError('stable tag required')
@@ -188,7 +213,7 @@ def previous(tag: str) -> dict | None:
     if target <= MINIMUM_COMPOSE_VERSION:
         return None
     try:
-        listed = _highest(target)
+        listed = _highest(target, publication, vacant)
         prior = listed['tag_name']
         decision = _distribution(listed, prior)
         if decision != _distribution(metadata(prior), prior):
@@ -230,9 +255,9 @@ def _download(decision, directory):
                 raise version.ValidationError(f'invalid predecessor checksum {name}')
 
 
-def resolve(tag):
+def resolve(tag, publication=None):
     """Return portable decision evidence and verified manifests for compatibility preflight."""
-    decision = previous(tag)
+    decision = previous(tag, publication)
     manifests = {}
     if decision is None:
         return None, manifests
@@ -263,12 +288,12 @@ def resolve(tag):
     return dict(decision, fingerprints=fingerprints), manifests
 
 
-def recheck(tag, expected):
+def recheck(tag, expected, publication=None, *, vacant=False):
     """Reuse observed bytes only under identical public release, tag and asset authority."""
     try:
-        actual = previous(tag)
+        actual = previous(tag, publication, vacant=vacant)
     except version.ValidationError as error:
-        raise version.ValidationError(f'{tag} predecessor recheck failed: {error}. Reconcile retained evidence.') from error
+        raise version.ValidationError(f'{tag} recheck failed; reconcile retained evidence: {error}') from error
     if actual is None and expected is None:
         return
     if not isinstance(expected, dict) or actual is None:
@@ -281,6 +306,12 @@ def recheck(tag, expected):
         raise version.ValidationError(
             f"{tag} predecessor changed from {expected.get('tag')} to {actual['tag']} "
             f"({', '.join(changed) or 'native fingerprints'}); reconcile retained bytes and occupied identities")
+
+
+def admit(publication, *, vacant=False):
+    """Check exact and listed targets together with the prepared predecessor before a write."""
+    target_assets(publication, vacant=vacant)
+    recheck(publication['tag'], publication['predecessor'], publication, vacant=vacant)
 
 
 def acquire_source(tag: str, directory: Path, operator: Path) -> tuple[dict, str]:
@@ -351,16 +382,18 @@ def boundary(source: dict, fingerprint: str, target: dict) -> dict:
                 ReferenceSeeding=False, RetryRestriction='manual-recovery', Warning='Migration is forward-only; retain held recovery.')
 
 
-def publish(directory: Path, tag: str, source: str, predecessor=None) -> dict:
-    """Never clobber/rebuild occupied identities; a rerun must reconcile using retained intended bytes."""
+def publish(directory: Path, publication: dict, intended: dict) -> dict:
+    """Bind the final vacancy check and uploaded bytes to the retained assembly decision."""
     import bundle
-    names = require_vacant(tag, source)
-    recheck(tag, predecessor)
+    tag = publication['tag']
+    names = asset_names(tag)
+    admit(publication, vacant=True)
+    if intended != {name: 'sha256:' + bundle.digest(directory / name) for name in names}:
+        raise version.ValidationError('intended asset bytes changed; stop and reconcile')
     subprocess.run(['gh', 'release', 'upload', tag, '--repo', REPOSITORY, *[str(directory / name) for name in names]], check=True)
-    uploaded = target_assets(tag, source)
-    facts = {name: _uploaded_asset(uploaded, tag, name) for name in names}
+    uploaded = target_assets(publication)
+    facts = _asset_facts(uploaded, tag, names)
     for name, value in facts.items():
-        path = directory / name
-        if value['size'] != path.stat().st_size or value['digest'] != 'sha256:' + bundle.digest(path):
+        if value['size'] != (directory / name).stat().st_size or value['digest'] != intended[name]:
             raise version.ValidationError('uploaded asset digest differs; stop and reconcile, never overwrite')
     return facts

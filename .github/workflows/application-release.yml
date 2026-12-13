@@ -366,7 +366,19 @@ jobs:
           asset=wayfarerctl-linux-${{ matrix.arch }}.tar.gz
           curl --fail --location --proto '=https' --proto-redir '=https' --max-time 600 \
             --output "$RUNNER_TEMP/$asset" "https://github.com/stef-k/Wayfarer/releases/download/$RELEASE_TAG/$asset"
-          expected="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["assets"][sys.argv[2]].removeprefix("sha256:"))' "$RUNNER_TEMP/publication/publication.json" "$asset")"
+          expected="$(python3 - "$RUNNER_TEMP/publication/publication.json" "$asset" <<'PYTHON'
+          import json, os, sys
+          # Never accept pending evidence or a receipt from a different release or platform.
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))["release"]
+          receipt = json.load(open(sys.argv[1]))
+          if (receipt["releaseId"] != event["id"] or receipt["tag"] != event["tag_name"]
+                  or receipt["source"] != os.environ["GITHUB_SHA"]
+                  or sys.argv[2] != "wayfarerctl-" + receipt["platform"].replace("/", "-") + ".tar.gz"
+                  or receipt["status"] != "uploaded; public acceptance pending"):
+              raise SystemExit("Deployment receipt differs from published release. Stop and reconcile.")
+          print(receipt["assets"][sys.argv[2]].removeprefix("sha256:"))
+          PYTHON
+          )"
           printf '%s  %s\n' "$expected" "$RUNNER_TEMP/$asset" | sha256sum --check
           sudo install -d -m 700 /tmp/wayfarer-public-acceptance/bootstrap
           sudo tar --extract --gzip --file "$RUNNER_TEMP/$asset" --directory /tmp/wayfarer-public-acceptance/bootstrap --no-same-owner

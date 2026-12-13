@@ -92,7 +92,7 @@ def test_real_preflight_refuses_unsupported_or_unqualified_bridge_before_writes(
     source['Application'].update(Migrations=migrations[:1], TerminalMigration=migrations[0])
     if not supported:
         source['Version'] = '1.9.21'
-    monkeypatch.setattr(public_bundle, 'resolve', lambda tag: (
+    monkeypatch.setattr(public_bundle, 'resolve', lambda tag, publication: (
         dict(fingerprints=caddy.POLICY['sources']),
         {platform: {**source, 'Platform': platform} for platform in image.PLATFORMS}))
     monkeypatch.setattr(bundle, 'accepted_database', lambda: dict(platforms=[

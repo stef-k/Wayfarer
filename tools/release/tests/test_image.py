@@ -225,7 +225,7 @@ def test_index_selection_requires_one_exact_supported_manifest(monkeypatch, sele
 
 def test_index_publication_rejects_mixed_release_or_duplicate_platform_before_write(monkeypatch, tmp_path):
     """Native evidence cannot combine distinct sources or masquerade as two supported architectures."""
-    release = {"image": image.IMAGE, "tag": "v1.4.0", "version": "1.4.0", "sourceRevision": "a" * 40}
+    release = dict(image=image.IMAGE, tag="v1.4.0", version="1.4.0", sourceRevision="a" * 40, releaseId=1, nativeAttempt="100/1")
     digest = "sha256:" + "c" * 64
     evidence = {**release, "platform": "linux/amd64", "qualification": "anonymous pull and smoke passed",
                 "manifestDigest": digest, "platformDigest": digest, "configDigest": "sha256:" + "d" * 64}
@@ -241,6 +241,10 @@ def test_index_publication_rejects_mixed_release_or_duplicate_platform_before_wr
     mixed = {**evidence, "platform": "linux/arm64", "predecessor": {"tag": "v1.9.22"}}
     (tmp_path / "arm64.json").write_text(json.dumps(mixed))
     with pytest.raises(version.ValidationError, match="native predecessor changed"):
+        image.publish_index(release, tmp_path, tmp_path / "result")
+
+    (tmp_path / "arm64.json").write_text(json.dumps({**mixed, "predecessor": None, "releaseId": 2}))
+    with pytest.raises(version.ValidationError, match="publication identity"):
         image.publish_index(release, tmp_path, tmp_path / "result")
 
     # Two distinct labels cannot make one single-platform manifest serve both architectures.
@@ -259,13 +263,12 @@ def test_published_index_binds_both_tested_manifests_and_retains_pending_identit
     import public_bundle
     from test_bundle import distribution
     # The first Compose release has a trusted preparation decision with no predecessor.
-    decision = dict(tag="v1.9.21", sourceRevision="a" * 40, predecessor=None, nativeAttempt="100/1")
+    decision = dict(tag="v1.9.21", releaseId=1, sourceRevision="a" * 40, predecessor=None, nativeAttempt="100/1")
     monkeypatch.setenv("GITHUB_JOB", "publish-index")
     monkeypatch.setenv("GITHUB_WORKFLOW_REF",
                        f"stef-k/Wayfarer/.github/workflows/application-release.yml@refs/tags/{decision['tag']}")
     monkeypatch.setenv("APPLICATION_PREPARATION", json.dumps(decision))
-    release = dict(image=image.IMAGE, tag=decision["tag"], version="1.9.21",
-                   sourceRevision=decision["sourceRevision"], predecessor=decision["predecessor"])
+    release = dict(image=image.IMAGE, version="1.9.21", **decision)
     monkeypatch.setattr(version, "stable_source", lambda *args: None)
     target = dict(distribution(release["tag"]), assets=[])
     monkeypatch.setattr(public_bundle, "metadata", lambda tag: target)
@@ -323,20 +326,25 @@ def native_attempt(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
 
 
-@pytest.mark.parametrize("drift", ["higher", "contradictory", "target"])
+@pytest.mark.parametrize("drift", ["higher", "contradictory", "target", "prerelease", "index"])
 def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, tmp_path, native_attempt, drift):
     """Changing authority after successful preparation must strand evidence, never push or upload."""
     import public_bundle
     from test_bundle import distribution
     release = dict(image=image.IMAGE, tag="v2.0.0", version="2.0.0", sourceRevision="d" * 40)
-    history = [distribution("v1.9.22")]
+    release.update(releaseId=42, nativeAttempt="100/1")
+    target = dict(distribution(release["tag"]), id=42, assets=[], target_commitish=release["sourceRevision"],
+                  url="https://api.github.com/repos/stef-k/Wayfarer/releases/42")
+    history = [distribution("v1.9.22"), target]
     exact = distribution("v1.9.22")
 
     def metadata(tag):
         """Keep exact predecessor responses independent from the discovery page."""
         if tag == release["tag"]:
             assets = [dict(name=public_bundle.asset_name("v1.9.23"))] if drift == "target" else []
-            return dict(distribution(tag), assets=assets, target_commitish=release["sourceRevision"])
+            if drift in ("prerelease", "index"):
+                history[1] = dict(target, prerelease=True)
+            return dict(target, assets=assets)
         return exact if tag == exact["tag_name"] else distribution(tag)
 
     def read(*args):
@@ -365,24 +373,57 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
     monkeypatch.setattr(image, "qualify", lambda *args: {"Id": "sha256:" + "d" * 64})
     output = tmp_path / "intended.json"
     reason = "changed from v1.9.22 to v1.9.23" if drift == "higher" else "contradictory stable application"
+    if drift in ("prerelease", "index"):
+        reason = "target validation failed"
+    if drift == "index":
+        monkeypatch.setattr(image, "manifest_matches", lambda *args: None)
+        for platform, char in zip(image.PLATFORMS, "bc"):
+            digest = "sha256:" + char * 64
+            fact = dict(release, platform=platform, manifestDigest=digest, platformDigest=digest,
+                        configDigest=digest, qualification=image.ANONYMOUS_SUCCESS)
+            image.write_evidence(tmp_path / (char + ".json"), fact)
+        with pytest.raises(version.ValidationError, match=reason):
+            image.publish_index(release, tmp_path, output)
+        assert json.loads(output.read_text())["qualification"] == "index pending"
+        return
     with pytest.raises(version.ValidationError, match=reason):
         image.publish(release, output)
     assert json.loads(output.read_text())["predecessor"] == prior
     monkeypatch.setattr(public_bundle.subprocess, "run", lambda *args, **kwargs: pytest.fail("uploaded"))
     with pytest.raises(version.ValidationError, match=reason):
-        public_bundle.publish(tmp_path, release["tag"], release["sourceRevision"], prior)
+        public_bundle.publish(tmp_path, release, {})
+
+
+@pytest.fixture
+def preparing_attempt(monkeypatch, tmp_path, native_attempt):
+    """Supply the published event separately from the current release response."""
+    import public_bundle
+    from test_bundle import distribution
+    target = dict(distribution("v2.0.0"), assets=[], target_commitish="d" * 40)
+    monkeypatch.setattr(public_bundle, "metadata", lambda tag: target)
+    monkeypatch.setattr(public_bundle, "recheck", lambda *args, **kwargs: None)
+    event = tmp_path / "event"
+    image.write_evidence(event, {"release": target})
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_JOB", "prepare")
+    return target
+
+
+def test_preparation_refuses_replaced_event_release(preparing_attempt, tmp_path):
+    """The tag and commit can survive deletion and recreation of the Release."""
+    preparing_attempt.update(id=2, url="https://api.github.com/repos/stef-k/Wayfarer/releases/2")
+    with pytest.raises(version.ValidationError, match="release ID"):
+        image.prepare(dict(tag="v2.0.0", sourceRevision="d" * 40), tmp_path / "decision")
 
 
 @pytest.mark.parametrize("suffix,error", [
     ("", ""), ("-amd64", ""), ("-arm64", ""), ("-arm64", "denied"),
 ])
-def test_fresh_preparation_requires_all_application_tags_absent(monkeypatch, tmp_path, suffix, error):
+def test_fresh_preparation_requires_all_application_tags_absent(monkeypatch, tmp_path, preparing_attempt, suffix, error):
     """Even a newly validated predecessor cannot authorize a second partial matrix."""
     import caddy
-    import public_bundle
     release = dict(tag="v2.0.0", sourceRevision="d" * 40)
     monkeypatch.setattr(caddy, "preflight", lambda release: {"tag": "v1.9.22"})
-    monkeypatch.setattr(public_bundle, "recheck", lambda *args: None)
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
 
     def registry(command, **kwargs):
@@ -399,10 +440,9 @@ def test_fresh_preparation_requires_all_application_tags_absent(monkeypatch, tmp
 
 
 @pytest.mark.parametrize("order", [image.PLATFORMS, image.PLATFORMS[::-1]])
-def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, native_attempt, order):
+def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, preparing_attempt, order):
     """Once one tag exists, retained outputs permit digest checks but cannot restart a writer."""
     import caddy
-    import public_bundle
     release = dict(tag="v2.0.0", version="2.0.0", sourceRevision="d" * 40, image=image.IMAGE)
     prior = dict(tag="v1.9.22")
     digest = "sha256:" + "a" * 64
@@ -426,13 +466,10 @@ def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, 
     monkeypatch.setattr(image, "qualify", lambda *args: {"Id": digest})
     monkeypatch.setattr(version, "stable_source", lambda *args: None)
     monkeypatch.setattr(caddy, "preflight", lambda release: prior)
-    monkeypatch.setattr(public_bundle, "recheck", lambda *args: None)
-    monkeypatch.setattr(public_bundle, "target_assets", lambda *args: [])
-    monkeypatch.setenv("GITHUB_JOB", "prepare")
     image.prepare(release, tmp_path / "decision")
     monkeypatch.setenv("APPLICATION_PREPARATION", (tmp_path / "decision").read_text())
     monkeypatch.setenv("GITHUB_JOB", "publish")
-    release["predecessor"] = prior
+    release.update(image.prepared(release["tag"], release["sourceRevision"]))
     for platform in order:
         monkeypatch.setattr(image, "PLATFORM", platform)
         release["platform"] = platform
@@ -440,7 +477,7 @@ def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, 
             for key, value in [("GITHUB_RUN_ATTEMPT", "2"), ("GITHUB_RUN_ID", "101"), ("GITHUB_ACTIONS", "false")]:
                 with monkeypatch.context() as retry:
                     retry.setenv(key, value)
-                    assert image.prepared(release["tag"], release["sourceRevision"]) == prior
+                    assert image.prepared(release["tag"], release["sourceRevision"])["predecessor"] == prior
                     with pytest.raises(version.ValidationError, match="reconcile"):
                         image.publish(release, tmp_path / "retry")
         image.publish(release, tmp_path / "receipt")
