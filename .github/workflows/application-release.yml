@@ -61,6 +61,9 @@ jobs:
           path: ${{ runner.temp }}/preparation.json
           if-no-files-found: error
 
+  # image.py binds both native writes to the run ID and attempt emitted by prepare.
+  # A selective rerun may retain that output. Only digest qualification can reuse
+  # it without fresh native admission or the downstream evidence joins.
   publish:
     needs: prepare
     env:
@@ -98,7 +101,7 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Validate release, build, qualify and publish once
+      - name: Require same-attempt preparation, build, qualify and publish once
         id: publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

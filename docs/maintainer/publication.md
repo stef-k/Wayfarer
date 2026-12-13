@@ -85,11 +85,21 @@ lookup stops both writers. Each writer still checks the common tag and its
 own tag immediately before pushing. Its sibling may already have completed
 under the same decision.
 
+The workflow serializes executions for each tag. The initial matrix and any
+full rerun consume the fresh preparation from that run ID **and** attempt.
+A selective rerun of native jobs with earlier successful preparation output
+fails before build, even if the public predecessor has reverted. If no write
+completed, reconcile any pending evidence and confirm all three tags are
+absent before rerunning the whole workflow. If a sibling completed or the
+registry response is uncertain, stop for reconciliation.
+
 The v1.9.21 Compose baseline needs no predecessor. For every later target,
 `public_bundle.previous` scans at most ten 100-release pages. It ignores
 drafts, prereleases, unrelated tags and earlier unsupported history, including
-v1.9.20. A bare pre-Compose version cannot hide a supported application
-name or distribution assets. Discovery chooses the highest numeric stable
+v1.9.20. Before filtering by version, discovery checks release names and
+versioned deployment assets against the tag. Neither bare nor prefixed history
+can hide another application version. A transitional release can have its
+own deployment archives and unversioned bootstrap assets. Discovery chooses the highest numeric stable
 application version below the target **before** checking assets. An empty
 or partial higher release blocks both architectures, even if an older release
 is complete. Discovery exhaustion,
@@ -129,8 +139,14 @@ need normal version, independent-review, publication and public-acceptance gates
 The retained `application-preparation/preparation.json` binds target tag and
 revision to `predecessor` (release ID, tag, source revision, asset IDs, sizes,
 digests and fingerprints keyed by platform). The workflow passes the same JSON
-as `APPLICATION_PREPARATION`. Direct stable commands require the same trusted
-output. Never hand-author a decision. For read-only predecessor inspection
+as `APPLICATION_PREPARATION`. Its `nativeAttempt` identifies the preparing
+run and attempt. Direct `image.py publish` requires the official workflow's
+`publish` job in that same attempt. Standalone `prepare` can inspect compatibility
+and registry availability but emits no native write authority. Never copy
+runner variables or hand-author a decision. A selective read-only `qualify`
+retry may reuse preparation and the matching pushed digest record. Index
+and stable bundle commands still require the trusted decision, matching
+upstream records and current authority. For read-only predecessor inspection
 before preparing a version, run from the repository root
 
 ~~~sh
