@@ -105,3 +105,35 @@ def test_real_preflight_refuses_unsupported_or_unqualified_bridge_before_writes(
     monkeypatch.setattr(image, 'run', lambda *args: pytest.fail('preflight reached publication'))
     with pytest.raises(version.ValidationError, match='unqualified transition' if supported else 'unsupported Caddy replacement'):
         image.publish(dict(tag='v9999.0.0', version='9999.0.0'), tmp_path / 'receipt')
+
+
+def test_material_and_exact_claims():
+    """Numbering and merge revisions cannot inherit an exact executable claim."""
+    import qualification_scope as inputs
+    for path in ('.dockerignore', 'package-lock.json', 'Dockerfile', 'wwwroot/js/site.js',
+                 'tools/image-helper/Cargo.lock', 'deploy/compose/Caddyfile', 'Resources/WebLocales.json'):
+        assert inputs.material(path) == 'payload'
+    for path in ('tests/packages.lock.json', 'tools/release/tests/test_image.py', 'docs/testing.md'):
+        assert inputs.material(path) is None
+    facts = dict(inputs.scope(), source='reviewed')
+    assert inputs.applicability(facts, dict(facts, source='merged')) == 'behavior-only'
+    assert inputs.applicability(facts, dict(facts, identity='next')) == 'behavior-only'
+    assert inputs.applicability(facts, dict(facts, payload='different')) == 'refresh-required'
+
+
+@pytest.mark.parametrize('before,after,kind', [
+    ('1.9.21', '1.9.22', 'ordinary'), ('1.9.23', '1.9.24', 'planning'),
+    ('2.0.0', '2.0.1', 'ordinary'), ('2.0.1', '2.1.0', 'ordinary')])
+def test_same_proxy_progression(before, after, kind):
+    """Controlled metadata exercises production compatibility without relabeling historical assets."""
+    source, fingerprint, target = pair()
+    basis = '20261129120000_SegmentProviderDurationBasis'
+    source['Version'], target['Version'] = before, after
+    source['Images']['CaddyDigest'] = target['Images']['CaddyDigest']
+    source['Files'] = target['Files']
+    source['Application'] = target['Application'] = dict(Migrations=[basis], TerminalMigration=basis)
+    assert caddy.transition(source, fingerprint, target) == (kind, 3 if kind == 'planning' else 1)
+    if kind == 'planning':
+        target['Version'] = '2.0.0'
+        with pytest.raises(version.ValidationError, match='Planning'):
+            caddy.transition(source, fingerprint, target)

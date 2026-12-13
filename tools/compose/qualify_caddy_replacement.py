@@ -471,7 +471,8 @@ def qualify(inputs, pair, output):
     receipt = qualify_journey(old, target, output, promotion)
     assert receipt['targetOwner']['Fingerprint'] == boundaries['target']['fingerprint']
     assert receipt['targetOwner']['OperatorSha256'] == boundaries['target']['operatorSha256']
-    receipt.update(normal=inputs['normal'], execution=inputs['execution'],
+    receipt.update(normal=inputs['planningNormal' if promotion else 'normal'], decision=inputs['decision'],
+                   transition='planning' if promotion else inputs['transition'], execution=inputs['execution'],
                    platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
                    qualificationRevision=inputs['qualificationRevision'], scopeSha256=inputs['scopeSha256'],
                    qualification='disposable', predecessor=boundaries['predecessor'], target=boundaries['target'],
@@ -485,11 +486,12 @@ def qualify(inputs, pair, output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('prepare', 'qualify'))
+    parser.add_argument('--planning', action='store_true')
     parser.add_argument('--inputs', type=Path)
     parser.add_argument('--pair', choices=('bridge', 'planning'), default='bridge')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.command == 'prepare':
-        prepare(args.output.resolve())
+        prepare(args.output.resolve(), args.planning)
     else:
         qualify(json.loads(args.inputs.read_text()), args.pair, args.output.resolve())

@@ -81,15 +81,25 @@ def inspect_source(tag, platform, archive):
     return manifest, fingerprint.hexdigest(), archive
 
 
-def scope_hash():
-    """Bind qualification to actual product/tooling bytes; release numbering and prose are separate authority."""
-    paths = image.run('git', 'ls-files').splitlines()
-    selected = [path for path in paths if path.endswith(('.cs', '.csproj', '.py', '.json', '.yaml', '.yml', '.sh', '.props', '.targets'))
-                and not path.startswith(('docs/', 'tests/', 'wwwroot/')) and path != 'Version.props']
-    digest = hashlib.sha256()
-    for path in sorted(selected + ['Dockerfile']):
-        digest.update(path.encode() + b'\n' + hashlib.sha256((version.REPO_ROOT / path).read_bytes()).digest())
-    return digest.hexdigest()
+def scope_hash(revision='HEAD'):
+    """Retain the behavioral scope independently of exact version and source identity."""
+    import qualification_scope
+    inputs = qualification_scope.scope(revision)
+    return hashlib.sha256((inputs['payload'] + inputs['producer']).encode()).hexdigest()
+
+
+def transition(source, fingerprint, target):
+    """Mirror UpdateOptions selection only after enforcing the shared release boundary."""
+    import public_bundle
+    public_bundle.boundary(source, fingerprint, target)
+    if source['Images']['CaddyDigest'] != target['Images']['CaddyDigest']:
+        return 'replacement', 2
+    if version.parse_semver(source['Version']) < (1, 9, 24) <= version.parse_semver(target['Version']):
+        return 'planning', 3
+    basis = '20261129120000_SegmentProviderDurationBasis'
+    if basis in target['Application']['Migrations'] and basis not in source['Application']['Migrations']:
+        return 'segment', 3
+    return 'ordinary', 1
 
 
 def require_qualification(directory, expected_scope, source_revision, prior=None, number=None):
@@ -163,8 +173,8 @@ def preflight(release):
                       Files=[dict(Path=path, Sha256=bundle.digest(version.REPO_ROOT / 'deploy/compose' / path))
                              for path in ('compose.yaml', *POLICY['unchanged'])],
                       Application=dict(Migrations=migrations), Operator=dict(UpdateReceiptSchemas=[1, 2], RestoreReceiptSchemas=[1, 2]))
-        public_bundle.boundary(source, fingerprint, target)
-        replacement |= source['Images']['CaddyDigest'] != target['Images']['CaddyDigest']
+        kind, _ = transition(source, fingerprint, target)
+        replacement |= kind == 'replacement'
     if replacement:
         qualification()
     return prior
