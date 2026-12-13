@@ -35,12 +35,22 @@ def managed_config(site):
             ' renewal_window_ratio 0.5\n}\n' + site)
 
 
-def assert_tls_transition(before, after, renewal=False):
-    """Fail closed on lost owners/storage or conflated issuance, replacement and renewal."""
+def assert_tls_owner(before, after):
+    """Reject account or volume changes even during a split renewal observation."""
     for key in ('account', 'volumes'):
         assert before[key] and before[key] == after[key], f'ACME {key} changed'
+
+
+def persisted_leaf(facts):
+    """Only the certificate file demonstrates leaf rotation, independent of key and metadata writes."""
+    return {path: digest for path, digest in facts['certificate'].items() if path.endswith('.crt')}
+
+
+def assert_tls_transition(before, after, renewal=False):
+    """Fail closed on lost owners/storage or conflated issuance, replacement and renewal."""
+    assert_tls_owner(before, after)
     if renewal:
-        assert before['certificate'] != after['certificate'], 'Persisted leaf did not renew'
+        assert persisted_leaf(before) != persisted_leaf(after), 'Persisted leaf did not renew'
         for key in ('fingerprint', 'serial'):
             assert before['leaf'][key] != after['leaf'][key], f'Served leaf {key} did not renew'
         assert ssl.cert_time_to_seconds(after['leaf']['notAfter']) > ssl.cert_time_to_seconds(before['leaf']['notAfter'])
@@ -335,11 +345,14 @@ class Stack:
         until = time.monotonic() + 360
         while time.monotonic() < until:
             after = self.tls_facts()
-            if after['leaf']['fingerprint'] != before['leaf']['fingerprint']:
+            # File hashes precede the handshake. Renewal can split those two reads.
+            assert_tls_owner(before, after)
+            if (after['leaf']['fingerprint'] != before['leaf']['fingerprint'] and
+                    persisted_leaf(after) != persisted_leaf(before)):
                 assert_tls_transition(before, after, renewal=True)
                 return after
             time.sleep(2)
-        raise TimeoutError('Automatic ACME renewal did not advance the served leaf within 360 seconds')
+        raise TimeoutError('Automatic ACME renewal did not advance both persisted and served leaves within 360 seconds')
 
     def browser_headers(self):
         """Prove exact application-owned framing headers survive this proxy without duplicates."""

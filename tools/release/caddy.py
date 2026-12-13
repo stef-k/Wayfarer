@@ -1,6 +1,7 @@
 """Exact proxy bridge and read-only pre-publication compatibility qualification."""
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -36,14 +37,8 @@ def require(source, fingerprint, target):
 def source_bundle(tag, platform, directory):
     """Hash public bytes and bounded regular payloads without executing a historical operator."""
     import public_bundle
-    name = f'wayfarer-{tag}-{platform.replace("/", "-")}.tar.gz'
-    release = public_bundle.metadata(tag)
-    matches = [entry for entry in release['assets'] if entry['name'] == name]
-    if (release['tag_name'] != tag or release['draft'] or release['prerelease'] or len(matches) != 1):
-        raise version.ValidationError('unsupported public predecessor metadata')
-    asset = matches[0]
-    if asset['state'] != 'uploaded' or not 0 < asset['size'] <= public_bundle.LIMIT:
-        raise version.ValidationError('invalid predecessor asset')
+    name = public_bundle.asset_name(tag, platform)
+    asset = public_bundle.asset(public_bundle.metadata(tag), tag, name, platform)
     subprocess.run(['gh', 'release', 'download', tag, '--repo', public_bundle.REPOSITORY,
                     '--pattern', name, '--dir', str(directory)], check=True)
     archive = directory / name
@@ -51,7 +46,12 @@ def source_bundle(tag, platform, directory):
         archive_digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     if archive.stat().st_size != asset['size'] or 'sha256:' + archive_digest != asset['digest']:
         raise version.ValidationError('predecessor archive differs from public authority')
-    with tarfile.open(archive) as tar:
+    return inspect_source(tag, platform, archive)
+
+
+def inspect_source(tag, platform, archive):
+    """Fingerprint a digest-verified native archive without running historical code."""
+    with tarfile.open(archive, 'r:gz') as tar:
         members = []
         for member in tar:
             members.append(member)
@@ -134,7 +134,15 @@ def preflight(release):
     """Resolve compatibility before any create-only native-image or index write, with no publication side effects."""
     import bundle
     import public_bundle
-    prior = public_bundle.previous(release['tag'])
+    if 'predecessor' in release and os.environ.get('GITHUB_ACTIONS') == 'true':
+        # Only the official workflow wires trusted preparation output into later jobs.
+        # Standalone invocations repeat the observations instead of trusting a supplied record.
+        decision = image.prepared(release['tag'], release['sourceRevision'])
+        if any(release.get(key) != value for key, value in decision.items()):
+            raise version.ValidationError('predecessor differs from trusted workflow preparation')
+        public_bundle.recheck(release['tag'], release['predecessor'], release)
+        return release['predecessor']
+    prior, manifests = public_bundle.resolve(release['tag'], release if 'releaseId' in release else None)
     if prior is None:
         return
     database = bundle.accepted_database()
@@ -142,8 +150,8 @@ def preflight(release):
                         if not path.name.endswith('.Designer.cs') and path.name[0].isdigit())
     replacement = False
     for platform in image.PLATFORMS:
-        with tempfile.TemporaryDirectory(prefix='wayfarer-compatibility-') as temporary:
-            source, fingerprint, _ = source_bundle(prior, platform, Path(temporary))
+        source = manifests[platform]
+        fingerprint = prior['fingerprints'][platform]
         target = dict(BundleContract=1, ConfigurationSchema=1, Platform=platform, Version=release['version'],
                       Images=dict(DatabaseDigest=next(item['platformDigest'] for item in database['platforms'] if item['platform'] == platform),
                                   CaddyDigest=bundle.CADDY),
@@ -154,3 +162,4 @@ def preflight(release):
         replacement |= source['Images']['CaddyDigest'] != target['Images']['CaddyDigest']
     if replacement:
         qualification()
+    return prior

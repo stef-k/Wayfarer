@@ -74,11 +74,46 @@ Wayfarer does not publish a mutable application `latest` image tag.
 
 ### Compatibility before the first write
 
-Both `image.py publish` and `image.py index` run the read-only `caddy.preflight`
-before build/tag/push/index operations. It discovers the supported public
-predecessor, checks both native archives against GitHub asset sizes/digests and
-their payload inventories, and validates the exact database, templates and ordered
-migration prefix. Bundle assembly still repeats the final exact-manifest boundary.
+Create the Release against the full source commit SHA. The release
+`target_commitish`, peeled remote tag and source must agree. The read-only
+`prepare` job runs `image.py prepare` and `caddy.preflight` once before the
+native matrix. Using the hosted Docker client with GHCR `packages: read`,
+preparation must confirm that the common application tag and its `-amd64`
+and `-arm64` tags are all absent before emitting a decision. Direct
+preparation requires the same Docker access. An occupied tag or inconclusive
+lookup stops both writers. Each writer still checks the common tag and its
+own tag immediately before pushing. Its sibling may already have completed
+under the same decision.
+
+The workflow serializes executions for each tag. The initial matrix and any
+full rerun consume the fresh preparation from that run ID **and** attempt.
+A selective rerun of native jobs with earlier successful preparation output
+fails before build, even if the public predecessor has reverted. If no write
+completed, reconcile any pending evidence and confirm all three tags are
+absent before rerunning the whole workflow. If a sibling completed or the
+registry response is uncertain, stop for reconciliation.
+
+The v1.9.21 Compose baseline needs no predecessor. For every later target,
+`public_bundle.previous` scans at most ten 100-release pages. It ignores
+drafts, prereleases, unrelated tags and earlier unsupported history, including
+v1.9.20. Before filtering by version, discovery checks release names and
+versioned deployment assets against the tag. Neither bare nor prefixed history
+can hide another application version. A transitional release can have its
+own deployment archives and unversioned bootstrap assets. Discovery chooses the highest numeric stable
+application version below the target **before** checking assets. An empty
+or partial higher release blocks both architectures, even if an older release
+is complete. Discovery exhaustion,
+unavailable evidence, contradictory metadata or incompatible history stop
+publication. Never skip to another source.
+
+`public_bundle.resolve(target_tag)` supplies the decision and inspected manifests
+to compatibility and qualification callers. It compares listed and exact
+release identities and verifies both native deployments, their bootstrap
+archives and all four checksum files. Unique uploaded assets must match the
+observed sizes and SHA-256 digests. Each bootstrap must contain the operator
+from its own deployment. Both deployments must agree on release source and
+application index. Preflight checks database, proxy, templates and ordered
+migration prefix for each native fingerprint.
 
 For the v1.9.22 Caddy bridge, the shared `caddy-replacement.json` policy permits only
 the reviewed old/new Compose hashes; other templates remain exact. Preflight also
@@ -98,6 +133,79 @@ unchanged compatibility evidence. Native job logs and receipts identify the actu
 source/candidate heads and fixture authority. This candidate proof is not stable
 public acquisition or production installation acceptance. New stable releases still
 need normal version, independent-review, publication and public-acceptance gates.
+
+### Publication continuity and reconciliation
+
+The retained `application-preparation/preparation.json` binds the target
+`releaseId`, exact tag and source revision to `predecessor` (release ID, tag, source revision, asset IDs, sizes,
+digests and fingerprints keyed by platform). The workflow passes the same JSON
+as `APPLICATION_PREPARATION`. Its `nativeAttempt` identifies the preparing
+run and attempt. Direct `image.py publish` requires the official workflow's
+`publish` job in that same attempt. Standalone `prepare` can inspect compatibility
+and registry availability but emits no native write authority. Never copy
+runner variables or hand-author a decision. A selective read-only `qualify`
+retry may reuse preparation and the matching pushed digest record. Index
+and stable bundle commands still require the trusted decision, matching
+upstream records and current authority. For read-only predecessor inspection
+before preparing a version, run from the repository root
+
+~~~sh
+PYTHONPATH=tools/release python3 -B -c 'import json, public_bundle, sys; print(json.dumps(public_bundle.resolve(sys.argv[1])[0], indent=2))' v2.0.0
+~~~
+
+This inspects public history only. An unpublished target is valid for this
+command. P2 consumes the portable predecessor decision and the two verified
+manifests returned by `resolve`. It can recheck that decision without a release
+event, target ID or native write authority. Qualification callers should retain the
+decision with their own evidence and call `public_bundle.recheck(target_tag,
+decision)` before reuse. Rechecking compares the current selection, release,
+tag and immutable asset metadata. A matching digest binds the previously
+verified bytes. Counters and download times carry no compatibility authority.
+
+Native publication evidence carries that decision through anonymous qualification
+(`qualify --inputs image-publication.json`). The index requires both qualified
+records to agree. Stable assembly requires `--index image-index.json` and checks
+the actual application digest. The new operator acquires the exact predecessor
+again and must observe the prepared platform fingerprint before the final
+manifest can authorize its singleton source. Public operator selection and
+historical repair and promotion rules remain unchanged.
+
+Preparation compares the published event with the exact Release. Each target
+observation must retain the numeric ID, canonical API and tag URLs, exact
+tag and title, source commit and published stable status. This includes
+target entries in every predecessor scan during publication, even drafts
+and prereleases. A scan must find exactly one unambiguous target before
+it can authorize dependent work. Missing, duplicate or contradictory
+observations stop publication even when the predecessor is unchanged.
+The baseline needs no history scan and still checks the exact target.
+
+Before each native push, index creation and asset upload, tooling checks
+the exact target Release and rechecks the predecessor. The index requires
+successful anonymous qualification of distinct native manifests and
+configs. Before assembly and again before upload, validate all versioned
+application asset names against the target tag before checking the four
+native names for occupancy. Sibling assets and supplementary notes can
+coexist with the new files. A lone native checksum or bootstrap blocks
+publication. The final listing must still show all four names vacant.
+The uploader compares local files to the pending hashes before upload,
+then verifies the same Release ID, canonical download URLs and all four
+uploaded sizes and hashes. Only the completed receipt adds `uploadedAssets`
+with the actual unique asset IDs, sizes and digests.
+Public setup checks the completed native receipt against the release event
+and source before using its bootstrap digest. Do not reuse older publication
+records missing the target ID or preparing attempt.
+
+GitHub and GHCR cannot commit atomically. If a check fails or an
+operation is interrupted, stop and compare the preparation record, native
+publication and qualification records, index evidence and deployment
+`publication.json` with the live tags, registry descriptors and public assets.
+Keep intended archives and sidecars. Account for sibling writes even when a
+job failed. A fresh preparation cannot resume a partial native publication.
+Do not rerun with a new decision to fill the missing platform.
+Resolve unavailable evidence before deciding compatibility. For
+changed authority or occupied identities, reconcile the original bytes and
+obtain a reviewed disposition before proceeding. Never rebuild or overwrite
+an occupied identity.
 
 ## Anonymous qualification
 

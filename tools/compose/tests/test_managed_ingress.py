@@ -180,7 +180,11 @@ esac
         after = copy.deepcopy(before)
         after['leaf'].update(fingerprint='e' * 64, serial='02', notAfter='Oct  3 15:01:00 2026 GMT')
         after['certificate'][next(iter(after['certificate']))] = 'f' * 64
-        assert_tls_transition(before, after, renewal=True)
+        # Storage can be sampled just before renewal and the live handshake just after it.
+        stack = Stack('/tmp/unused', 'app', 'db')
+        stack.tls_facts = Mock(side_effect=[{**before, 'leaf': after['leaf']}, after])
+        with patch('qualify.time.sleep'):
+            self.assertEqual(stack.renewal(before), after)
         for key in ('account', 'volumes', 'certificate', 'leaf'):
             with self.subTest(key=key):
                 invalid = copy.deepcopy(after)

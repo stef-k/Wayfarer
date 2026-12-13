@@ -180,9 +180,35 @@ def release_manifest(release: dict, app_digest: str, application: dict, operator
         'LegacyCapture': {'WorkerVersion': evidence['WorkerVersion'], 'ReleaseStatus': evidence['ReleaseStatus']} if evidence else None,
         'Files': [{'Path': name, 'Sha256': digest(bundle / name), 'Type': 'file', 'Mode': mode(name)} for name in sorted(payloads)]}
 
+def build_payloads(bundle, payloads, capture_directory):
+    """Build the native operator and recovery payloads and stage their fixed inventory."""
+    with tempfile.TemporaryDirectory(prefix='wayfarer-bundle-publish-') as temporary:
+        temp = Path(temporary)
+        for project, destination in [('WayfarerCtl', 'operator'), ('WayfarerRecovery', 'worker')]:
+            subprocess.run(['dotnet', 'publish', f'tools/{project}', '-c', 'Release', '-r', image.RID,
+                            '--self-contained', 'true', '-o', str(temp / destination)], check=True)
+        subprocess.run(['dotnet', 'build', 'tools/WayfarerRecoverySource', '-c', 'Release'], check=True)
+        for name in PAYLOADS[:6]:
+            target = bundle / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(version.REPO_ROOT / 'deploy/compose' / name, target)
+        shutil.copyfile(version.REPO_ROOT / 'tools/release/INSTALL.md', bundle / 'INSTALL.md')
+        shutil.copyfile(temp / 'operator/wayfarerctl', bundle / 'wayfarerctl')
+        shutil.copyfile(temp / 'worker/wayfarer-recovery', bundle / 'wayfarer-recovery')
+        shutil.copyfile(version.REPO_ROOT / 'tools/WayfarerRecoverySource/bin/Release/net10.0/WayfarerRecoverySource.dll',
+                        bundle / 'WayfarerRecoverySource.dll')
+    if capture_directory:
+        (bundle / 'capture').mkdir()
+        for name in CAPTURE_PAYLOADS:
+            shutil.copyfile(capture_directory / Path(name).name, bundle / name)
+    for name in payloads:
+        (bundle / name).chmod(mode(name))
+
+
 def assemble(output: Path, app_digest: str, capture_directory: Path | None = None,
              capture_evidence: Path | None = None, *, stable: bool = False,
-             tag: str | None = None, source: str | None = None, db_digest: str | None = None) -> Path:
+             tag: str | None = None, source: str | None = None, db_digest: str | None = None,
+             preparation: dict | None = None, publishing: bool = False) -> Path:
     """Reuse version/image authorities and publish only three bounded lifecycle payloads."""
     if stable and db_digest is not None:
         raise version.ValidationError('--db-digest is an unsupported override in stable mode')
@@ -199,6 +225,11 @@ def assemble(output: Path, app_digest: str, capture_directory: Path | None = Non
     release = image.identity(tag if stable else None, source if stable else None)
     platform_digest = stable_image(release, app_digest) if stable else app_digest
     if stable:
+        if preparation is None:
+            raise version.ValidationError('stable assembly requires application preparation')
+        release.update(preparation)
+        predecessor = release['predecessor']
+        public_bundle.recheck(tag, predecessor, release, vacant=publishing)
         db_digest = stable_database_digest()
     evidence = None
     if capture_directory or capture_evidence:
@@ -225,39 +256,15 @@ def assemble(output: Path, app_digest: str, capture_directory: Path | None = Non
     output.mkdir(parents=True, exist_ok=False)
     bundle = output / (tag if stable else f"candidate-v{release['version']}-{release['sourceRevision']}")
     bundle.mkdir(mode=0o755)
-    with tempfile.TemporaryDirectory(prefix='wayfarer-bundle-publish-') as temporary:
-        temp = Path(temporary)
-        for project, destination in [('WayfarerCtl', 'operator'), ('WayfarerRecovery', 'worker')]:
-            subprocess.run(['dotnet', 'publish', f'tools/{project}', '-c', 'Release', '-r', image.RID,
-                            '--self-contained', 'true', '-o', str(temp / destination)], check=True)
-        subprocess.run(['dotnet', 'build', 'tools/WayfarerRecoverySource', '-c', 'Release'], check=True)
-        for name in PAYLOADS[:6]:
-            target = bundle / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(version.REPO_ROOT / 'deploy/compose' / name, target)
-        shutil.copyfile(version.REPO_ROOT / 'tools/release/INSTALL.md', bundle / 'INSTALL.md')
-        shutil.copyfile(temp / 'operator/wayfarerctl', bundle / 'wayfarerctl')
-        shutil.copyfile(temp / 'worker/wayfarer-recovery', bundle / 'wayfarer-recovery')
-        shutil.copyfile(version.REPO_ROOT / 'tools/WayfarerRecoverySource/bin/Release/net10.0/WayfarerRecoverySource.dll',
-                        bundle / 'WayfarerRecoverySource.dll')
-    if evidence:
-        (bundle / 'capture').mkdir()
-        for name in CAPTURE_PAYLOADS:
-            shutil.copyfile(capture_directory / Path(name).name, bundle / name)
-    for name in payloads:
-        (bundle / name).chmod(mode(name))
+    build_payloads(bundle, payloads, capture_directory)
     application = json.loads(probe(ref, 'dotnet', 'exec', '--runtimeconfig', '/app/Wayfarer.runtimeconfig.json',
         '--depsfile', '/app/Wayfarer.deps.json', '/payload.dll', 'release-contract', mount=bundle / 'WayfarerRecoverySource.dll'))
     worker = json.loads(probe('ghcr.io/stef-k/wayfarer-db@' + db_digest, '/payload', 'runtime-check', mount=bundle / 'wayfarer-recovery'))
     application['WorkerVersion'] = worker['Version']
     operator = json.loads(probe('ghcr.io/stef-k/wayfarer-db@' + db_digest, '/payload', 'release', 'protocol', mount=bundle / 'wayfarerctl'))
     manifest = release_manifest(release, app_digest, application, operator, bundle, payloads, stable, evidence, platform_digest, db_digest=db_digest)
-    if stable:
-        prior = public_bundle.previous(tag)
-        if prior:
-            with tempfile.TemporaryDirectory(prefix='wayfarer-public-source-') as temporary:
-                previous, fingerprint = public_bundle.acquire_source(prior, Path(temporary), bundle / 'wayfarerctl')
-                manifest['Sources'] = [public_bundle.boundary(previous, fingerprint, manifest)]
+    if stable and predecessor:
+        manifest['Sources'] = [public_bundle.native_boundary(predecessor, manifest, bundle / 'wayfarerctl')]
     (bundle / 'release.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
     (bundle / 'release.json').chmod(0o644)
     # Offline inspection uses the same shipped C# validator as import/dispatch.
@@ -279,37 +286,47 @@ def main() -> int:
     parser.add_argument('--stable', action='store_true', help='Exact published stable release authoring')
     parser.add_argument('--tag')
     parser.add_argument('--source')
+    parser.add_argument('--index', type=Path, help='Retained image-index.json for stable authoring')
     parser.add_argument('--publish', action='store_true', help='Create-only assets on the exact existing stable Release')
     args = parser.parse_args()
     try:
+        if args.stable and (not args.tag or not args.source):
+            raise version.ValidationError('stable authoring requires exact tag/source')
         if args.publish and not args.stable:
             raise version.ValidationError('publication requires explicit stable mode')
         if args.publish:
             import os
             if os.environ.get('GITHUB_EVENT_NAME') != 'release' or os.environ.get('GITHUB_REPOSITORY') != public_bundle.REPOSITORY:
                 raise version.ValidationError('publication requires the official release workflow')
-            # Stop BEFORE rebuilding any already-public stable identity, including partial sidecar-only publication.
-            existing = public_bundle.metadata(args.tag)
-            if any(item['name'] in public_bundle.asset_names(args.tag) for item in existing['assets']):
-                raise version.ValidationError('stable asset already exists; inspect retained evidence, do not rebuild')
+        preparation = None
+        if args.stable and args.db_digest is not None:
+            raise version.ValidationError('--db-digest is an unsupported override in stable mode')
+        if args.stable:
+            preparation = image.prepared(args.tag, args.source)
+            release = dict(image=image.IMAGE, tag=args.tag, version=args.tag[1:], sourceRevision=args.source,
+                           **preparation)
+            public_bundle.target_assets(release, vacant=args.publish)
+            image.require_stage(args.index, release, args.app_digest, native=False)
         result = assemble(args.output.resolve(), args.app_digest, args.capture_directory, args.capture_evidence,
-                          stable=args.stable, tag=args.tag, source=args.source, db_digest=args.db_digest)
+                          stable=args.stable, tag=args.tag, source=args.source, db_digest=args.db_digest,
+                          preparation=preparation, publishing=args.publish)
         if args.publish:
             inspected = json.loads(subprocess.run([str(result / 'wayfarerctl'), 'release', 'inspect', str(result)],
                                    check=True, text=True, capture_output=True).stdout)
             archive_path = args.output / public_bundle.asset_name(args.tag)
-            publication = dict(tag=args.tag, source=args.source, bundleFingerprint=inspected['Fingerprint'],
+            publication = dict(**preparation, tag=args.tag, source=args.source, bundleFingerprint=inspected['Fingerprint'],
                 asset=archive_path.name, assetDigest='sha256:' + digest(archive_path), imageDigest=args.app_digest,
                 platform=image.PLATFORM, operatorSha256=digest(result / 'wayfarerctl'),
                 assets={name: 'sha256:' + digest(args.output / name) for name in public_bundle.asset_names(args.tag)},
                 sources=json.loads((result / 'release.json').read_text())['Sources'], status='intended; upload pending')
             image.write_evidence(args.output / 'publication.json', publication)
             version.stable_source(args.tag, args.source)
-            public_bundle.publish(args.output.resolve(), args.tag)
-            image.write_evidence(args.output / 'publication.json', {**publication, 'status': 'uploaded; public acceptance pending'})
+            uploaded = public_bundle.publish(args.output.resolve(), release, publication['assets'])
+            image.write_evidence(args.output / 'publication.json', {**publication, 'uploadedAssets': uploaded,
+                                 'status': 'uploaded; public acceptance pending'})
         print(result)
         return 0
-    except (version.ValidationError, OSError, subprocess.CalledProcessError) as error:
+    except (version.ValidationError, OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f'Bundle assembly failed: {error}', file=sys.stderr)
         return 1
 

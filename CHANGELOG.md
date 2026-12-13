@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Verify one complete public predecessor for both Linux architectures and
+  stop stable application publication on conflicting release metadata,
+  predecessor drift or an occupied tag. Refuse native pushes that reuse
+  preparation from another workflow attempt (#1069).
+
 - Service ASP.NET Core Identity and the Noble runtime at 10.0.16 (#1054).
   Install the replacement release when available. Native installations also
   need a serviced ASP.NET Core 10 host and a restart. Supported Compose

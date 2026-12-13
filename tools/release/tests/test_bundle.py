@@ -177,7 +177,8 @@ def test_stable_assembly_skips_candidate_recipe(database_registry, tmp_path, mon
     monkeypatch.setattr(db_image, 'inspect_payload', lambda *args: pytest.fail('stable must not inspect the candidate recipe'))
     # An existing output proves validation completed without building lifecycle payloads.
     with pytest.raises(FileExistsError):
-        bundle.assemble(tmp_path, supplied, stable=True, tag='v1.9.20', source='a' * 40)
+        bundle.assemble(tmp_path, supplied, stable=True, tag='v1.9.20', source='a' * 40,
+                        preparation=dict(predecessor=None, releaseId=1))
 
 
 def test_archive_is_reproducible_and_checksum_external(tmp_path):
@@ -279,30 +280,45 @@ def test_stable_source_boundary_is_exact_and_incompatibility_blocks():
             public_bundle.boundary(bad, 'e' * 64, target)
 
 
+def distribution(tag):
+    """Model complete public metadata for numeric selection without claiming published bytes."""
+    import public_bundle
+    url = f'{bundle.image.SOURCE}/releases'
+    names = [name for platform in bundle.image.PLATFORMS for name in public_bundle.asset_names(tag, platform)]
+    return dict(tag_name=tag, name=tag, draft=False, prerelease=False, id=1, target_commitish='a' * 40,
+                html_url=f'{url}/tag/{tag}', url='https://api.github.com/repos/stef-k/Wayfarer/releases/1',
+                assets=[dict(name=name, state='uploaded', size=123, digest='sha256:' + 'b' * 64, id=index,
+                             browser_download_url=f'{url}/download/{tag}/{name}')
+                        for index, name in enumerate(names, 1)])
+
+
 def test_prior_discovery_preserves_supported_baseline_and_chooses_highest_source(monkeypatch):
-    """The supported baseline needs no predecessor; later targets bind the highest supported asset."""
+    """A missing or partial stable publication cannot disappear behind platform filtering."""
     import public_bundle
-    releases = [dict(tag_name='v1.9.20', draft=False, prerelease=False,
-                     assets=[dict(name='wayfarer-v1.9.20-linux-amd64.tar.gz')]),
-                dict(tag_name='v1.9.21', draft=False, prerelease=False,
-                     assets=[dict(name='wayfarer-v1.9.21-linux-amd64.tar.gz')])]
+    releases = [dict(tag_name='1.1.0', name='1.1.0', assets=[], draft=False, prerelease=False),
+                dict(tag_name='1.0.2', name='1.0.2', assets=[], draft=False, prerelease=False),
+                distribution('v1.9.20'), dict(distribution('v1.9.99'), draft=True),
+                dict(distribution('v1.9.98'), prerelease=True), dict(tag_name='db-18', assets=[])]
     monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(releases))
+    monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
+    monkeypatch.setattr(public_bundle, 'metadata', distribution)
     assert public_bundle.previous('v1.9.21') is None
-    assert public_bundle.previous('v1.9.22') == 'v1.9.21'
-    releases.append(dict(tag_name='v1.9.22', draft=False, prerelease=False,
-                         assets=[dict(name='wayfarer-v1.9.22-linux-amd64.tar.gz')]))
-    assert public_bundle.previous('v1.9.23') == 'v1.9.22'
-
-
-def test_prior_discovery_refuses_transitional_fallback_or_new_baseline(monkeypatch):
-    """Missing supported assets cannot authorize a v1.9.20 source or an empty post-baseline source set."""
-    import public_bundle
-    releases = [dict(tag_name='v1.9.20', draft=False, prerelease=False,
-                     assets=[dict(name='wayfarer-v1.9.20-linux-amd64.tar.gz')]),
-                dict(tag_name='v1.9.21', draft=False, prerelease=False, assets=[])]
-    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(releases))
-    with pytest.raises(version.ValidationError, match='supported.*v1.9.21'):
+    with pytest.raises(version.ValidationError, match='no supported'):
         public_bundle.previous('v1.9.22')
+    for prior, target in [('v1.9.21', 'v1.9.22'), ('v1.9.22', 'v2.0.0'),
+                          ('v2.0.0', 'v2.0.1'), ('v2.0.1', 'v2.1.0'), ('v2.0.10', 'v2.1.0')]:
+        releases.append(distribution(prior))
+        assert public_bundle.previous(target)['tag'] == prior
+    partial = distribution('v1.9.23')
+    releases.append(partial)
+    partial['assets'] = partial['assets'][:1]
+    for platform in bundle.image.PLATFORMS:
+        monkeypatch.setattr(bundle.image, 'PLATFORM', platform)
+        with pytest.raises(version.ValidationError, match='incomplete v1.9.23'):
+            public_bundle.previous('v2.0.0')
+    partial['assets'] *= 2
+    with pytest.raises(version.ValidationError, match='found 2'):
+        public_bundle.previous('v2.0.0')
 
 
 def test_publication_does_not_clobber_or_rebuild_occupied_identity(monkeypatch, tmp_path):
@@ -310,19 +326,73 @@ def test_publication_does_not_clobber_or_rebuild_occupied_identity(monkeypatch, 
     import pytest
     import public_bundle
     import version
-    releases = dict(assets=[])
+    releases = distribution('v1.9.20')
+    decision = dict(tag='v1.9.20', sourceRevision='a' * 40, releaseId=1, predecessor=None, nativeAttempt='100/1')
+    monkeypatch.setenv('APPLICATION_PREPARATION', json.dumps(decision))
     monkeypatch.setattr(public_bundle, 'metadata', lambda tag: releases)
     monkeypatch.setattr(public_bundle.subprocess, 'run', lambda *args, **kwargs: pytest.fail('must not upload'))
     for name in public_bundle.asset_names('v1.9.20'):
         releases['assets'] = [dict(name=name)]
         with pytest.raises(version.ValidationError, match='occupied'):
-            public_bundle.publish(tmp_path, 'v1.9.20')
+            public_bundle.publish(tmp_path, decision, {})
         monkeypatch.setenv('GITHUB_EVENT_NAME', 'release')
         monkeypatch.setenv('GITHUB_REPOSITORY', public_bundle.REPOSITORY)
         monkeypatch.setattr(sys, 'argv', ['bundle.py', '--stable', '--publish', '--tag', 'v1.9.20',
                                         '--source', 'a' * 40, '--app-digest', 'sha256:' + 'b' * 64, '--output', str(tmp_path)])
         monkeypatch.setattr(bundle, 'assemble', lambda *args, **kwargs: pytest.fail('must not rebuild'))
         assert bundle.main() == 1
+
+
+@pytest.mark.parametrize('observation', [1, 2, 3])
+def test_contradictory_target_stops_before_dependent_work(monkeypatch, tmp_path, capsys, observation):
+    """Late target drift strands all intended digests, while early drift forbids assembly."""
+    import public_bundle
+    import subprocess
+    tag = 'v2.0.0'
+    target = dict(distribution(tag), assets=[])
+    conflict = dict(name='wayfarer-v1.9.23-linux-amd64.tar.gz')
+    responses = iter([target] * (observation - 1) + [dict(target, assets=[conflict])])
+    monkeypatch.setattr(public_bundle, 'metadata', lambda _: next(responses))
+    # After two valid exact responses, the final listing can still reveal a collision.
+    occupied = dict(target, assets=[dict(name=public_bundle.asset_names(tag)[1])])
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([occupied]))
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'release')
+    monkeypatch.setenv('GITHUB_REPOSITORY', public_bundle.REPOSITORY)
+    monkeypatch.setattr(sys, 'argv', ['bundle.py', '--stable', '--publish', '--tag', tag,
+                        '--source', target['target_commitish'], '--app-digest', 'sha256:' + 'b' * 64,
+                        '--output', str(tmp_path)])
+    monkeypatch.setattr(bundle.image, 'prepared', lambda *args: dict(releaseId=1, predecessor=dict(tag='v1.9.22')))
+    monkeypatch.setattr(bundle.image, 'require_stage', lambda *args, **kwargs: None)
+    monkeypatch.setattr(version, 'stable_source', lambda *args: None)
+
+    def assemble(directory, *args, **kwargs):
+        """Stand in for native authoring with distinct intended bytes."""
+        assert observation >= 2
+        for name in public_bundle.asset_names(tag):
+            (directory / name).write_text(name)
+        (directory / 'wayfarerctl').write_text('operator')
+        (directory / 'release.json').write_text('{"Sources":[]}')
+        return directory
+
+    def inspect(command, **kwargs):
+        """Only local inspection may run. No upload is permitted."""
+        assert command[1:3] == ['release', 'inspect']
+        return subprocess.CompletedProcess(command, 0, '{"Fingerprint":"local"}')
+
+    monkeypatch.setattr(bundle, 'assemble', assemble)
+    monkeypatch.setattr(subprocess, 'run', inspect)
+    assert bundle.main() == 1
+    reason = 'already occupied' if observation == 3 else 'contradictory stable application'
+    assert reason in capsys.readouterr().err
+    receipt = tmp_path / 'publication.json'
+    if observation >= 2:
+        pending = json.loads(receipt.read_text())
+        assert pending['releaseId'] == target['id']
+        assert pending['status'] == 'intended; upload pending'
+        assert pending['assets'] == {name: 'sha256:' + bundle.digest(tmp_path / name)
+                                     for name in public_bundle.asset_names(tag)}
+    else:
+        assert not receipt.exists()
 
 
 def test_stable_authoring_requires_exact_published_application_descriptor(monkeypatch):
@@ -341,26 +411,103 @@ def test_publication_verifies_bootstrap_and_complete_asset_set(monkeypatch, tmp_
     import version
     tag = 'v1.9.20'
     names = public_bundle.asset_names(tag)
-    release = dict(tag_name=tag, name=tag, draft=False, prerelease=False,
-                   html_url=f'{bundle.image.SOURCE}/releases/tag/{tag}',
-                   url='https://api.github.com/repos/stef-k/Wayfarer/releases/1', assets=[])
+    release = distribution(tag)
+    native = {item['name']: item for item in release['assets'] if item['name'] in names}
+    release['assets'] = [item for item in release['assets'] if item['name'] not in names]
+    release['assets'].append(dict(name='notes.txt'))
     assets = []
     for name in names:
         path = tmp_path / name
         path.write_text(name)
-        assets.append(dict(name=name, state='uploaded', size=path.stat().st_size,
+        assets.append(dict(native[name], size=path.stat().st_size,
                            digest='sha256:' + bundle.digest(path)))
     calls = []
     monkeypatch.setattr(public_bundle, 'metadata', lambda _: release)
     def upload(command, **kwargs):
         calls.append(command)
-        release['assets'] = assets
+        release['assets'].extend(assets)
     monkeypatch.setattr(public_bundle.subprocess, 'run', upload)
-    facts = public_bundle.publish(tmp_path, tag)
+    decision = dict(tag=tag, sourceRevision=release['target_commitish'], releaseId=1, predecessor=None)
+    intended = {item['name']: item['digest'] for item in assets}
+    facts = public_bundle.publish(tmp_path, decision, intended)
     assert set(facts) == set(names)
     assert calls == [['gh', 'release', 'upload', tag, '--repo', public_bundle.REPOSITORY,
                       *[str(tmp_path / name) for name in names]]]
     release['assets'] = []
     next(item for item in assets if item['name'] == 'wayfarerctl-linux-amd64.tar.gz')['digest'] = 'sha256:' + 'f' * 64
     with pytest.raises(version.ValidationError, match='digest differs'):
-        public_bundle.publish(tmp_path, tag)
+        public_bundle.publish(tmp_path, decision, intended)
+    release['assets'] = []
+    replacement = dict(release, id=2, url=release['url'][:-1] + '2')
+    responses = iter([release, replacement])
+    monkeypatch.setattr(public_bundle, 'metadata', lambda _: next(responses))
+    with pytest.raises(version.ValidationError, match='release ID'):
+        public_bundle.publish(tmp_path, decision, intended)
+
+
+def test_discovery_refuses_disagreement_and_exhaustion(monkeypatch):
+    """An exact lookup cannot silently replace a listed bootstrap or incomplete history."""
+    import public_bundle
+    listed = distribution('v1.9.22')
+    exact = distribution('v1.9.22')
+    monkeypatch.setattr(public_bundle, 'metadata', lambda tag: exact)
+    monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([listed]))
+    clean = public_bundle.previous('v2.0.0')
+    exact['assets'].append(dict(name='notes.txt'))
+    assert public_bundle.previous('v2.0.0') == clean
+    exact['assets'].append(dict(name='wayfarer-v1.9.23-linux-amd64.tar.gz'))
+    with pytest.raises(version.ValidationError, match='contradictory stable application'):
+        public_bundle.previous('v2.0.0')
+    exact['assets'].pop()
+    listed['assets'][-1]['digest'] = 'sha256:' + 'c' * 64
+    with pytest.raises(version.ValidationError, match='changed between'):
+        public_bundle.previous('v2.0.0')
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([dict(draft=True)] * 100))
+    with pytest.raises(version.ValidationError, match='exhausted'):
+        public_bundle.previous('v2.0.0')
+
+
+@pytest.mark.parametrize('tag', ['1.0.23', 'v1.0.23', 'v1.9.20', 'v2.1.0', 'unrelated'])
+def test_excluded_tags_cannot_hide_supported_publication_on_later_page(monkeypatch, tag):
+    """Either independent signal must prevent fallback, even outside the selection interval."""
+    import public_bundle
+    first = [distribution('v1.9.22')] + [dict(draft=True)] * 99
+    row = dict(tag_name=tag, name=tag, draft=False, prerelease=False, assets=[])
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(
+        first if args[-1].endswith('page=1') else [row]))
+    monkeypatch.setattr(public_bundle, 'metadata', distribution)
+    monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
+    for platform in bundle.image.PLATFORMS:
+        monkeypatch.setattr(bundle.image, 'PLATFORM', platform)
+        row.update(name='v1.9.23', assets=[])
+        with pytest.raises(version.ValidationError, match='stable application'):
+            public_bundle.previous('v2.0.0')
+        row.update(name=tag, assets=[dict(name=public_bundle.asset_name('v1.9.23'))])
+        with pytest.raises(version.ValidationError, match='stable application'):
+            public_bundle.previous('v2.0.0')
+
+
+def test_publication_requires_one_consistent_listed_target(monkeypatch):
+    """Only publication needs a target. Sibling and supplementary additions leave native names free."""
+    import public_bundle
+    tag = 'v2.0.0'
+    publication = dict(tag=tag, releaseId=2, sourceRevision='a' * 40)
+    sibling = next(platform for platform in bundle.image.PLATFORMS if platform != bundle.image.PLATFORM)
+    target = dict(distribution(tag), id=2, url='https://api.github.com/repos/stef-k/Wayfarer/releases/2',
+                  assets=[dict(name='notes.txt'), dict(name=public_bundle.asset_name(tag, sibling))])
+    prior = distribution('v1.9.22')
+    listed = [prior]
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(listed))
+    monkeypatch.setattr(public_bundle, 'metadata', lambda _: prior)
+    monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
+    expected = public_bundle.previous(tag)
+    listed.append(target)
+    assert public_bundle.previous(tag, publication, vacant=True) == expected
+    for observations in ([], [target, target], [dict(target, draft=True)],
+                         [dict(target, target_commitish='f' * 40)],
+                         [dict(target, id=3, url=target['url'][:-1] + '3')],
+                         [dict(target, assets=[dict(name=public_bundle.asset_names(tag)[-1])])]):
+        listed[1:] = observations
+        with pytest.raises(version.ValidationError, match='reconcile'):
+            public_bundle.previous(tag, publication, vacant=True)

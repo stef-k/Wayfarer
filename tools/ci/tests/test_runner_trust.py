@@ -15,7 +15,7 @@ WORKFLOW = ROOT / '.github/workflows/tests.yml'
 TRUST_STEP = 'Correct and verify host trust before setup downloads'
 CONSUMERS = {
     'tests.yml': ['test', 'application-image', 'application-image-arm64', 'cleanup-safety', 'caddy-replacement'],
-    'application-release.yml': ['publish', 'anonymous-pull', 'publish-index',
+    'application-release.yml': ['prepare', 'publish', 'anonymous-pull', 'publish-index',
                                 'deployment-bundle', 'public-compose-acceptance'],
     'database-image.yml': ['publish', 'anonymous-pull', 'publish-index'],
     'public-lifecycle-acceptance.yml': ['public-lifecycle-amd64'],
@@ -176,14 +176,20 @@ class RunnerTrustTests(unittest.TestCase):
             (root / 'publication').mkdir()
             archive = root / 'wayfarerctl-linux-amd64.tar.gz'
             expected = hashlib.sha256(b'intended').hexdigest()
-            (root / 'publication/publication.json').write_text(json.dumps({'assets': {archive.name: 'sha256:' + expected}}))
-            for payload in [b'intended', b'substituted']:
+            event = root / 'event.json'
+            event.write_text(json.dumps(dict(release=dict(id=42, tag_name='v2.0.0'))))
+            for payload, identity in [(b'intended', 42), (b'substituted', 42), (b'intended', 43)]:
+                admitted = payload == b'intended' and identity == 42
+                (root / 'publication/publication.json').write_text(json.dumps(dict(
+                    assets={archive.name: 'sha256:' + expected}, releaseId=identity, tag='v2.0.0',
+                    source='a' * 40, platform='linux/amd64', status='uploaded; public acceptance pending')))
                 archive.write_bytes(payload)
                 result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c',
                     'asset=wayfarerctl-linux-amd64.tar.gz\n' + check + 'echo EXTRACTION_REACHED'],
-                    env=dict(os.environ, RUNNER_TEMP=directory), text=True, capture_output=True)
-                self.assertEqual(result.returncode == 0, payload == b'intended', result.stderr)
-                self.assertEqual('EXTRACTION_REACHED' in result.stdout, payload == b'intended')
+                    env=dict(os.environ, RUNNER_TEMP=directory, GITHUB_EVENT_PATH=str(event), GITHUB_SHA='a' * 40),
+                    text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, admitted, result.stderr)
+                self.assertEqual('EXTRACTION_REACHED' in result.stdout, admitted)
 
     def test_dotnet_consumers_select_stable_major_ten(self):
         """Host setup accepts stable servicing/minors without selecting another major or previews."""
