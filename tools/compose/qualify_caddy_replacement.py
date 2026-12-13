@@ -471,7 +471,8 @@ def qualify(inputs, pair, output):
     receipt = qualify_journey(old, target, output, promotion)
     assert receipt['targetOwner']['Fingerprint'] == boundaries['target']['fingerprint']
     assert receipt['targetOwner']['OperatorSha256'] == boundaries['target']['operatorSha256']
-    receipt.update(platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
+    receipt.update(normal=inputs['normal'], execution=inputs['execution'],
+                   platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
                    qualificationRevision=inputs['qualificationRevision'], scopeSha256=inputs['scopeSha256'],
                    qualification='disposable', predecessor=boundaries['predecessor'], target=boundaries['target'],
                    sourceFingerprint=boundaries['predecessor']['fingerprint'])

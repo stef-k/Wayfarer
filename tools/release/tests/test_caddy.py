@@ -79,7 +79,8 @@ def test_missing_native_qualification_and_mismatched_owner_refuse(tmp_path):
         receipt = json.loads(path.read_text())
         receipt['recoveredOwner'] = receipt['targetOwner']
         path.write_text(json.dumps(receipt))
-    caddy.require_qualification(tmp_path, 'scope', 'head')
+    with pytest.raises(version.ValidationError, match='missing prepared'):
+        caddy.require_qualification(tmp_path, 'scope', 'head')
 
 
 @pytest.mark.parametrize('supported', [False, True])

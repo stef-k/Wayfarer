@@ -1,5 +1,5 @@
 """Build and corroborate the native input pairs for disposable managed ingress qualification."""
-import hashlib
+import os
 import json
 from pathlib import Path
 import shutil
@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / 'tools/release'))
 import caddy
 import image
 import public_bundle
+import native_evidence
 
 
 PREDECESSOR = 'bf6ad80c66bc035383c66f5d49bea6e2bedca909'
@@ -46,10 +47,10 @@ print(image.inspect_image(release, reference)['RepoDigests'][0].split('@')[1])
 
 def bundle_facts(bundle, inspector=None):
     """Bind the observed native fingerprint and exact executable bytes to their manifest source."""
-    manifest = json.loads((bundle / 'release.json').read_text())
-    inspected = json.loads(run(str(inspector or bundle / 'wayfarerctl'), 'release', 'inspect', str(bundle)).stdout)
-    return dict(version=manifest['Version'], revision=manifest['SourceRevision'], platform=manifest['Platform'],
-                fingerprint=inspected['Fingerprint'], operatorSha256=hashlib.sha256((bundle / 'wayfarerctl').read_bytes()).hexdigest())
+    executable = bundle / 'wayfarerctl'
+    inspected = json.loads(run(str(inspector or executable), 'release', 'inspect', str(bundle)).stdout)
+    protocol = None if inspector else json.loads(run(str(executable), 'release', 'protocol').stdout)
+    return native_evidence.observe(bundle, inspected, protocol)
 
 
 def bind_candidate(source, target, revision, output):
@@ -102,13 +103,18 @@ def prepare(output):
 
     version = caddy.version.read_version_state().version
     target = build_candidate(head, version, db_digest, output / 'target')
+    normal = bundle_facts(target)
     old_facts = bundle_facts(old, target / 'wayfarerctl')
     assert old_facts['fingerprint'] == fingerprint
     shutil.copyfile(old / 'release.json', output / 'caddy-predecessor-manifest.json')
     bridge = output / 'caddy-bridge'
     shutil.copytree(target, bridge)
     bridge_facts = bind_candidate(old, bridge, head, output / 'caddy-bridge-manifest.json')
-    evidence = dict(qualificationRevision=head, scopeSha256=caddy.scope_hash(), platform=image.PLATFORM,
+    execution = {key: os.environ.get(key) for key in (
+        'GITHUB_REPOSITORY', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_EVENT_NAME',
+        'GITHUB_WORKFLOW_SHA', 'GITHUB_WORKFLOW_REF', 'RUNNER_ARCH', 'GITHUB_JOB')}
+    execution.update(source=head, tree=run('git', 'rev-parse', 'HEAD^{tree}').stdout.strip())
+    evidence = dict(qualificationRevision=head, normal=normal, execution=execution, scopeSha256=caddy.scope_hash(), platform=image.PLATFORM,
                     bridge=dict(oldBundle=str(old), targetBundle=str(bridge), predecessor=old_facts, target=bridge_facts))
     if version == '1.9.24':
         predecessor = build_candidate(PREDECESSOR, '1.9.23', db_digest, output / 'predecessor')

@@ -92,9 +92,10 @@ def scope_hash():
     return digest.hexdigest()
 
 
-def require_qualification(directory, expected_scope, source_revision):
+def require_qualification(directory, expected_scope, source_revision, prior=None, number=None):
     """Both native receipts must come from the same successful source workflow and exact compatibility inputs."""
-    receipts = [json.loads(path.read_text()) for path in directory.rglob('caddy-replacement-*.json')]
+    import native_evidence
+    receipts = [json.loads(path.read_text(), object_pairs_hook=native_evidence.unique) for path in directory.rglob('caddy-replacement-*.json')]
     if len(receipts) != 2 or {item.get('platform') for item in receipts} != set(image.PLATFORMS):
         raise version.ValidationError('Caddy replacement needs native AMD64 and ARM64 qualification receipts')
     for receipt in receipts:
@@ -108,6 +109,10 @@ def require_qualification(directory, expected_scope, source_revision):
                 receipt.get('recoveredOwner') != receipt.get('targetOwner') or not receipt.get('targetOwner') or
                 receipt.get('tlsStateReadable') != ['2.11.4', '2.11.7']):
             raise version.ValidationError('unqualified Caddy replacement receipt authority')
+
+        if not prior or not number:
+            raise version.ValidationError('missing prepared qualification authority')
+        native_evidence.managed(receipt, receipt['platform'], source_revision, number, prior)
 
 
 def qualification():
