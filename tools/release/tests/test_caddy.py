@@ -141,7 +141,10 @@ def test_installed_owner_and_candidate_contract(before, after):
                         InstallationSchemas=[1, 2, 3, 4], UpdateReceiptSchemas=[1, 2, 3], RestoreReceiptSchemas=[1, 2, 3])
         release = dict(version=number, tag='v'+number, sourceRevision=revision)
         db = next(row for row in bundle.accepted_database()['platforms'] if row['platform'] == image.PLATFORM)
-        app = dict(CompiledVersion=number, Migrations=migrations, TerminalMigration=migrations[-1])
+        app = dict(CompiledVersion=number, Migrations=migrations, TerminalMigration=migrations[-1],
+                   QuartzSha256=bundle.digest(version.REPO_ROOT / 'Scripts/tables_postgres.sql'),
+                   DataProtectionName='Wayfarer', Uploads='uploads', Ring='data-protection',
+                   ProtectedCredentialRequirement='ready', WorkerVersion=number+'.0')
         manifest = bundle.release_manifest(release, 'sha256:'+revision[0]*64, app, protocol, None, (), stable, None,
                                            db_digest=db['platformDigest'])
         manifest['Images']['PostgreSqlMajor'] = major
@@ -183,7 +186,7 @@ def test_material_tree_changes(tmp_path, monkeypatch):
     original = (version.REPO_ROOT / props.name).read_text()
     props.write_text(original)
     first = tree()
-    for path in ('docs/Probe.cs', 'docs/Probe.json', 'tools/Directory.Build.props'):
+    for path in ('docs/Probe.cs', 'docs/Probe.json', 'tools/Directory.Build.props', 'tests/Probe.resx'):
         file = tmp_path / path
         file.parent.mkdir(exist_ok=True)
         file.write_text('material')

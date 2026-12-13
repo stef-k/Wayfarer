@@ -9,6 +9,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def material(path):
     """Classify before consulting disk so deletions and both sides of renames participate."""
+    # The Web SDK removes test/tool Compile and Content but still embeds resources.
+    if path.lower().endswith('.resx'):
+        return 'payload'
     if path == 'Version.props':
         return 'identity'
     if path.startswith(('tests/', 'tools/tests/', 'tools/ci/tests/',
@@ -18,7 +21,8 @@ def material(path):
         return None
     if path.startswith('tools/'):
         # Ancestor imports, SDK selection and restore inputs apply to native builds.
-        if path.count('/') == 1 and path.lower().endswith(('.props', '.targets', '.config', '.json', '.rsp')):
+        if path.count('/') == 1 and path.lower().endswith(('.props', '.targets', '.config', '.json', '.rsp',
+                                                            '.editorconfig', '.globalconfig')):
             return 'payload'
         if path.startswith(('tools/WayfarerCtl/', 'tools/WayfarerRecovery/', 'tools/WayfarerRecoverySource/',
                             'tools/image-helper/', 'tools/release/', 'tools/compose/', 'tools/ci/', 'tools/build-')):

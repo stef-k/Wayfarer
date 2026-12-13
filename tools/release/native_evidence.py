@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import re
+import subprocess
 from uuid import UUID
 
 import bundle
@@ -50,6 +51,9 @@ def manifest_of(facts, platform):
     check(manifest['Platform'] == facts['platform'] == platform and manifest['Repository'] == image.SOURCE
           and manifest['SourceRevision'] == facts['revision'] and manifest['Version'] == facts['version'],
           'manifest source')
+    check(manifest['Status'] in ('candidate', 'stable') and re.fullmatch('[a-f0-9]{40}', facts['revision'])
+          and manifest['Tag'] == ('v' + facts['version'] if manifest['Status'] == 'stable' else None),
+          'release identity')
     operator = manifest['Operator']
     check(manifest['Schema'] == manifest['ConfigurationSchema'] == manifest['BundleContract'] == 1
           and manifest.get('LegacyCapture') is None and operator['Contract'] == 1
@@ -58,6 +62,13 @@ def manifest_of(facts, platform):
           and operator['Version'] == manifest['Application']['CompiledVersion'] == facts['version']
           and version.parse_semver(operator['MinimumVersion']) <= version.parse_semver(operator['Version']),
           'release or operator contract')
+    app = manifest['Application']
+    check(app['DataProtectionName'] == 'Wayfarer' and app['ProtectedCredentialRequirement'] == 'ready'
+          and app['Ring'] == 'data-protection' and app['Uploads'] == 'uploads'
+          and re.fullmatch(r'[0-9]+(?:[.][0-9]+){3}', app['WorkerVersion']), 'application recovery contract')
+    if '20261129120000_SegmentProviderDurationBasis' in app['Migrations']:
+        check(version.parse_semver(operator['MinimumVersion']) >= (1, 9, 23)
+              and 3 in operator['UpdateReceiptSchemas'] and 3 in operator['RestoreReceiptSchemas'], 'Segment capability')
     for key in ('UpdateReceiptSchemas', 'RestoreReceiptSchemas'):
         check(operator[key] in ([1], [1, 2], [1, 2, 3]), key)
     check(all(manifest['Images'][key] == value for key, value in bundle.DATABASE_PROFILE.items()), 'database profile')
@@ -75,6 +86,11 @@ def authority(facts, name):
                 OperatorSha256=facts['operatorSha256'])
 
 
+# Pin both sides of the independent Planning regression when release numbering moves on.
+PLANNING_SOURCE = 'bf6ad80c66bc035383c66f5d49bea6e2bedca909'
+PLANNING_TARGET = 'dae2f2811ff3b648a2c2cba91ee4575ae7f2c985'
+
+
 def candidate(facts, platform, revision, number, protocol):
     """Require the actual compiled candidate, including retained recovery capabilities."""
     manifest = manifest_of(facts, platform)
@@ -90,8 +106,25 @@ def candidate(facts, platform, revision, number, protocol):
         check(version.parse_semver(operator['MinimumVersion']) >= (1, 9, 24), 'operator floor')
     for key in ('UpdateReceiptSchemas', 'RestoreReceiptSchemas'):
         check(required.issubset(operator[key]), key)
-    migrations = sorted(path.stem for path in (version.REPO_ROOT / 'Migrations').glob('*.cs')
-                        if path.name[0].isdigit() and not path.name.endswith('.Designer.cs'))
+    return candidate_payload(manifest, facts, platform, revision)
+
+
+def candidate_payload(manifest, facts, platform, revision):
+    """Check compiled resources and templates against the corresponding source."""
+    images = manifest['Images']
+    # A pinned historical build uses its own migration inventory and shipped files.
+    def digest(path):
+        """Compare the same tracked inputs used by the producer."""
+        if revision == PLANNING_TARGET:
+            return hashlib.sha256(subprocess.check_output(['git', 'show', revision + ':' + path], cwd=version.REPO_ROOT)).hexdigest()
+        return bundle.digest(version.REPO_ROOT / path)
+
+    paths = (version.REPO_ROOT / 'Migrations').glob('*.cs')
+    if revision == PLANNING_TARGET:
+        listing = subprocess.check_output(['git', 'ls-tree', '--name-only', revision + ':Migrations'], cwd=version.REPO_ROOT, text=True)
+        paths = (version.REPO_ROOT / name for name in listing.splitlines() if name.endswith('.cs'))
+    migrations = sorted(path.stem for path in paths if path.name[0].isdigit() and not path.name.endswith('.Designer.cs'))
+    check(manifest['Application']['QuartzSha256'] == digest('Scripts/tables_postgres.sql'), 'Quartz resource')
     check(manifest['Application']['Migrations'] == migrations
           and manifest['Application']['TerminalMigration'] == migrations[-1], 'compiled migration inventory')
     db = next(row for row in bundle.accepted_database()['platforms'] if row['platform'] == platform)
@@ -100,7 +133,7 @@ def candidate(facts, platform, revision, number, protocol):
           and re.fullmatch('sha256:[a-f0-9]{64}', images['PlatformDigest']), 'image identity')
     for path in bundle.PAYLOADS[:7]:
         root = 'tools/release' if path == 'INSTALL.md' else 'deploy/compose'
-        check(facts['files'][path] == bundle.digest(version.REPO_ROOT / root / path), path)
+        check(facts['files'][path] == digest(root + '/' + path), path)
     return manifest
 
 
@@ -156,6 +189,8 @@ def configurations(record, source, target):
               and dict(active, Backup=after['Backup']) == after
               and active['Backup']['Generation'] == update['PlanHash']
               and active['Backup']['Payload'] == after['Bundle'] + '/wayfarer-recovery', 'activation configuration')
+        retained = {k: before['Backup'][k] for k in ('Generation', 'Payload', 'PayloadSha256', 'Source')}
+        check(dict(active['Backup'], **retained) == before['Backup'], 'backup policy drift')
         recovery_binding(before, source)
         recovery_binding(active, target)
 
@@ -181,6 +216,8 @@ def operations(record, source, target, boundary, protocol):
               and plan['Fencing'] == 'stop-app-jobs-ingress-scheduler;restart=no'
               and plan['Current']['Installation'] == plan['Target']['Installation'] == restore['SourceInstallation'],
               'update plan')
+        check(re.fullmatch('wayfarer-recovery-v1_' + re.escape(restore['SourceInstallation']) + r'_[0-9]{8}T[0-9]{13}Z_'
+                           + re.escape(update['RecoveryArchive']) + r'[.]tar', update['RecoveryName']), 'held archive name')
         check(update['MigrationPossible'] is True and update['WritesPossible'] is True
               and update['MigrationExit'] == 0 and re.fullmatch('[0-9a-f]{64}', update['RecoverySha256']),
               'exposure and held recovery')

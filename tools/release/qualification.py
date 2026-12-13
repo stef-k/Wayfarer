@@ -78,10 +78,11 @@ def observations(directory, arch, inputs, replacement, planning):
     platform = inputs['platform']
     if planning:
         result = journey('planning', 'planning-promotion', 'planningNormal')
-        prior = dict(tag=None, sourceRevision='bf6ad80c66bc035383c66f5d49bea6e2bedca909',
+        prior = dict(tag=None, sourceRevision=native.PLANNING_SOURCE,
                      fingerprints={platform: result['predecessor']['fingerprint']})
         native.check(result['predecessor']['version'] == '1.9.23', 'Planning predecessor')
-        native.managed(result, platform, result['normal']['revision'], '1.9.24', prior, 3)
+        revision = inputs['qualificationRevision'] if inputs['normal']['version'] == '1.9.24' else native.PLANNING_TARGET
+        native.managed(result, platform, revision, '1.9.24', prior, 3)
     kind = inputs['transition']
     if replacement and kind != 'replacement':
         result = journey('regression', 'replacement-regression', 'normal')
@@ -199,10 +200,12 @@ def require(expected, bound=None):
                               os.getenv('RECOVERY_APPROVAL'))
         else:
             result = evaluate(expected, bound['approval'], bound['run'], bound['recoveryApproval'])
-            native.check(result == bound, 'qualification changed, reconcile retained publication evidence')
+
         for claim, facts in result['recovery'].items():
             if 'blocked' in facts:
                 raise version.ValidationError(claim + ' recovery blocked: ' + facts['blocked'])
+        if bound is not None:
+            native.check(result == bound, 'qualification changed, reconcile retained publication evidence')
         return result
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, zipfile.BadZipFile) as error:
         raise version.ValidationError(f'malformed qualification evidence, reconcile before publication: {error}') from error

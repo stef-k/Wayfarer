@@ -159,9 +159,12 @@ def pair(run, source, tree, workflow, approval):
         artifact = distinct(artifacts, f'qualification-{attempt}-{arch}')
         execution(run, job, artifact, 'Upload native qualification')
         record = download(artifact, 'native.json')
-        if record.get('transition') == 'replacement':
+        if record.get('transition') in ('replacement', 'planning'):
             bridge = distinct(job['steps'], 'Qualify fresh Web lifecycle writes and the published Caddy bridge')
             check(bridge['conclusion'] == 'success', 'managed journey skipped')
+        if run['event'] == 'pull_request' and record['transition'] != 'replacement':
+            regression = distinct(job['steps'], 'Qualify independently required published replacement')
+            check(regression['conclusion'] == 'success', 'replacement regression skipped')
         facts = record['execution']
         event = run['event']
         ref = facts['GITHUB_WORKFLOW_REF']

@@ -348,6 +348,8 @@ def native_boundary(predecessor, target, executable):
             planning and version.parse_semver(operator['MinimumVersion']) < (1, 9, 24) or
             any(not required.issubset(operator[key]) for key in ('UpdateReceiptSchemas', 'RestoreReceiptSchemas'))):
         raise version.ValidationError('unsupported native target operator or recovery protocol')
+    # Stable assembly must also respect the installed executable on ordinary updates.
+    caddy.transition(source, fingerprint, target)
     return boundary(source, fingerprint, target)
 
 

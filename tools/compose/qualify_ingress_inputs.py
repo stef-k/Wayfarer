@@ -18,7 +18,7 @@ import public_bundle
 import native_evidence
 
 
-PREDECESSOR = 'bf6ad80c66bc035383c66f5d49bea6e2bedca909'
+PREDECESSOR = native_evidence.PLANNING_SOURCE
 
 
 def build_candidate(revision, expected_version, db_digest, output):
@@ -153,7 +153,7 @@ def prepare(output, planning=False, replacement=False):
                                       target=bind_candidate(original, disposable, head, output / 'regression-manifest.json'))
     if planning:
         # Keep the actual v1.9.24 tree once main has advanced beyond this fixture.
-        historical = head if version == '1.9.24' else 'dae2f2811ff3b648a2c2cba91ee4575ae7f2c985'
+        historical = head if version == '1.9.24' else native_evidence.PLANNING_TARGET
         if historical != head:
             target = build_candidate(historical, '1.9.24', db_digest, output / 'historical')
         evidence['planningNormal'] = bundle_facts(target)

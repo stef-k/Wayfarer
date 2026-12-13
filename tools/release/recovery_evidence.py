@@ -1,8 +1,8 @@
 """Separate technical recovery decisions for independent external ingress and post-write proof."""
 from datetime import datetime
 from uuid import UUID
-import re
 import json
+import re
 import zipfile
 
 import hosted
@@ -28,7 +28,8 @@ def disposition(proof):
     installation = restore['SourceInstallation']
     operation = proof['interruptedOperation']
     receipt, request = mutation['receipt'], mutation['request']
-    check(isinstance(receipt, dict) and receipt['contract'] == 'trip-lifecycle-receipt-1'
+    check(mutation.get('acknowledged', True) is True and mutation.get('writersFenced', True) is True
+          and mutation.get('riskShownBeforeRestore', True) is True and isinstance(receipt, dict) and receipt['contract'] == 'trip-lifecycle-receipt-1'
           and receipt['kind'] == 'trip-create' and receipt['adapter'] == 'web'
           and receipt['state'] == 'applied' and receipt['result']['outcome'] == 'created'
           and receipt['result']['tripId'] == request['tripId'] and UUID(request['tripId']).int
@@ -39,10 +40,10 @@ def disposition(proof):
     before, affected, preserved, active = (mutation[key] for key in ('archive', 'affected', 'preserved', 'active'))
     empty = dict(tripId=request['tripId'], rows=0, receipt=None)
     written = dict(tripId=request['tripId'], rows=1, receipt=receipt)
-    check(mutation['operation'] == operation and mutation['installation'] == installation
+    check(isinstance(preserved, dict) and mutation['operation'] == operation and mutation['installation'] == installation
           and before == dict(empty, archive=restore['Archive'], sha256=update['RecoverySha256'])
           and affected == dict(written, generation=restore['PreviousGeneration'])
-          and preserved['readback'] == affected and preserved['archive'] != restore['Archive']
+          and preserved['readback'] == affected and preserved['archive'] not in (restore['Archive'], operation)
           and UUID(preserved['archive']).int and re.fullmatch('[a-f0-9]{64}', preserved['sha256'])
           and preserved['sha256'] not in (update['RecoverySha256'], '0'*64), 'preserved affected generation')
     loss = mutation['disposition'] == 'accepted-loss'
@@ -69,7 +70,10 @@ def external(proof, reference):
     installation = restore['SourceInstallation']
     events = proof['cutovers']
     operations = (proof['interruptedOperation'], restore['Operation'], proof['acceptedOperation'])
-    check(proof['ingress'] == 'external' and len(events) == 3, 'external cutovers')
+    check(proof['ingress'] == 'external' and len(events) == 3
+          and proof.get('writersStopped', True) is True and proof.get('httpsBeforeExposure', True) is True
+          and proof.get('legacyWriteStatus', 409) == 409
+          and proof.get('policies', ['planning', 'closed', 'planning']) == ['planning', 'closed', 'planning'], 'external cutovers')
     previous = datetime.fromisoformat(restore['Captured'])
     for event, operation, mode in zip(events, operations, ('planning', 'closed', 'planning')):
         stopped = fenced(event['fence'], installation, operation)
@@ -131,7 +135,7 @@ def independent(kind, reference, context, natives):
     boundary = manifest_of(native['target'], platform)['Sources'][0]
     check(proof['normalFingerprint'] == native['normal']['fingerprint']
           and proof['interruptedOperation'] != native['interruptedOperation']
-          and proof['retainedOwner'] == proof['restart']['operator'] == owner
+          and proof.get('restartVerified', True) is True and proof['retainedOwner'] == proof['restart']['operator'] == owner
           and proof['restart']['configuration'] == json.loads(proof['acceptedReceipt']['NewConfiguration'])
           and proof['restart']['health'] == 'healthy', kind + ' independent execution')
     operations(proof, source, owner, boundary, 2)
@@ -161,12 +165,14 @@ def evaluate(context, natives, identifier):
     except (version.ValidationError, KeyError, ValueError, TypeError) as error:
         return {kind: dict(blocked=f'RECOVERY_APPROVAL unavailable: {error}') for kind in ('external', 'b1')}
     check(body['source'] == context['source'] and body['target'] == context['target'], 'recovery review scope')
-    if 'external' in body and 'b1' in body:
-        check(body['external']['id'] != body['b1']['id'], 'duplicate recovery authority')
+    if isinstance(body.get('external'), dict) and isinstance(body.get('b1'), dict):
+        check(not body['external'].get('id') or body['external']['id'] != body['b1'].get('id'),
+              'duplicate recovery authority')
     results = {}
     for kind in ('external', 'b1'):
         try:
+            check(kind in body and isinstance(body[kind], dict) and body[kind].get('id'), 'missing ' + kind + ' artifact')
             results[kind] = independent(kind, body[kind], context, natives)
-        except (version.ValidationError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
-            results[kind] = dict(blocked=str(error))
+        except (version.ValidationError, ValueError, KeyError, TypeError, IndexError, AttributeError, zipfile.BadZipFile) as error:
+            results[kind] = dict(blocked=f'{error}. Reconcile or refresh the reviewed {kind} recovery artifact.')
     return results

@@ -60,14 +60,15 @@ def test_native_attempt_and_regeneration(monkeypatch):
                          runner_name=arch, labels=[('ubuntu-24.04', 'ubuntu-24.04-arm')[i]], conclusion='success',
                          steps=[dict(name=name, conclusion='success', started_at='2026-12-13T15:37:00Z',
                                      completed_at='2026-12-13T15:37:59Z') for name in
-                                ('Require actual native observations', 'Upload native qualification')]))
+                                ('Require actual native observations', 'Upload native qualification',
+                                 'Qualify fresh Web lifecycle writes and the published Caddy bridge')]))
         execution = dict(GITHUB_REPOSITORY=hosted.REPOSITORY, GITHUB_RUN_ID=str(run['id']), GITHUB_RUN_ATTEMPT='2',
                          GITHUB_JOB='caddy-replacement', GITHUB_EVENT_NAME='pull_request', GITHUB_WORKFLOW_SHA=WORKFLOW,
                          GITHUB_WORKFLOW_REF=hosted.REPOSITORY + '/' + run['path'] + '@refs/pull/42/merge',
                          RUNNER_ARCH=('X64', 'ARM64')[i], source=SOURCE, tree=TREE)
         content = io.BytesIO()
         with zipfile.ZipFile(content, 'w') as archive:
-            archive.writestr('native.json', json.dumps(dict(platform='linux/' + arch, execution=execution)))
+            archive.writestr('native.json', json.dumps(dict(platform='linux/' + arch, execution=execution, transition='replacement')))
         data = content.getvalue()
         responses[f'actions/artifacts/{100+i}/zip'] = data
         artifacts.append(dict(id=100+i, created_at='2026-12-13T15:37:56Z', workflow_run=dict(id=run['id'], head_sha=SOURCE), name='qualification-2-' + arch,
@@ -116,12 +117,29 @@ def test_lost_recovery_stops_production_commands(monkeypatch, tmp_path, command)
     monkeypatch.setenv('APPLICATION_PREPARATION', json.dumps(release))
     monkeypatch.setattr(public_bundle, 'recheck', lambda *args, **kwargs: None)
     monkeypatch.setattr(public_bundle, 'target_assets', lambda *args, **kwargs: None)
-    monkeypatch.setattr(qualification, 'evaluate', lambda *args: bound)
-    qualification.revalidate(release)
-    monkeypatch.setattr(qualification, 'evaluate', lambda *args: dict(bound, recovery=dict(b1=dict(blocked='expired'))))
-    monkeypatch.setattr(image, 'run', lambda *args: pytest.fail('reached registry'))
+    # Reuse the native component and simulate only the missing recovery execution.
+    approval = dict(event='pull_request', workflow=WORKFLOW, source=SOURCE, target='v2.0.0',
+                    external=dict(id=1, run=90, attempt=1), b1=dict(id=2, run=90, attempt=1))
+    monkeypatch.setattr(hosted, 'approved', lambda *args: (approval, None))
+    monkeypatch.setattr(hosted, 'source_approval', lambda *args: TREE)
+    monkeypatch.setattr(hosted, 'run_metadata', lambda *args: {})
+    monkeypatch.setattr(hosted, 'pair', lambda *args: [(dict(platform=p, normal=dict(raw='{"Application":{},"Operator":{}}')), {})
+                                                    for p in image.PLATFORMS])
+    monkeypatch.setattr(qualification, 'corroborate', lambda record, expected: dict(image=record['platform']))
+    monkeypatch.setattr(version, 'check', lambda *args: None)
+    monkeypatch.setattr(version, 'read_version_state', lambda: type('Prepared', (), dict(version='2.0.0')))
+    monkeypatch.setattr(image, 'run', lambda *args: {('git', 'status', '--porcelain', '--untracked-files=all'): '',
+                                                  ('git', 'rev-parse', 'HEAD'): SOURCE,
+                                                  ('git', 'rev-parse', 'HEAD^{tree}'): TREE}[args])
+
+    def unavailable(path):
+        """The approved recovery attempt has expired after preparation."""
+        assert path == 'actions/runs/90/attempts/1'
+        raise version.ValidationError('expired recovery execution')
+
+    monkeypatch.setattr(hosted, 'api', unavailable)
     monkeypatch.setattr(image, 'build', lambda *args: pytest.fail('reached build'))
-    with pytest.raises(version.ValidationError, match='qualification changed'):
+    with pytest.raises(version.ValidationError, match='expired recovery execution'):
         if command == 'native':
             image.publish(release, tmp_path / 'pending')
         elif command == 'index':
@@ -189,3 +207,23 @@ def test_ordinary_inspection_cannot_seal_selected_journeys(tmp_path):
     for replacement, planning, missing in [(True, False, 'regression'), (True, True, 'planning')]:
         with pytest.raises(version.ValidationError, match='missing ' + missing):
             qualification.observations(tmp_path, 'amd64', inputs, replacement, planning)
+
+
+def test_pr_merge_requires_run_specific_revision(monkeypatch):
+    """The P1 merge after run completion cannot impersonate the producing PR workflow."""
+    repository = dict(full_name=hosted.REPOSITORY)
+    run = dict(id=11, run_attempt=1, repository=repository, head_repository=repository, event='pull_request',
+               path='.github/workflows/tests.yml', conclusion='success', head_sha=SOURCE, workflow_id=7,
+               created_at='2026-12-13T10:43:00Z', referenced_workflows=[])
+    commit = dict(sha=WORKFLOW, parents=[{}, dict(sha=SOURCE)],
+                  commit=dict(committer=dict(date='2026-12-13T15:43:56Z')))
+    data = {'actions/runs/11/attempts/1': run, 'actions/workflows/tests.yml': dict(id=7), 'commits/'+WORKFLOW: commit}
+    monkeypatch.setattr(hosted, 'api', data.__getitem__)
+    args = (11, 1, SOURCE, WORKFLOW, 'pull_request')
+    with pytest.raises(version.ValidationError, match='workflow revision'):
+        hosted.run_metadata(*args)
+    run['referenced_workflows'].append(dict(path=hosted.REPOSITORY+'/.github/workflows/managed.yml', sha=WORKFLOW))
+    with pytest.raises(version.ValidationError, match='workflow revision'):
+        hosted.run_metadata(*args)
+    commit['commit']['committer']['date'] = '2026-12-13T10:42:59Z'
+    assert hosted.run_metadata(*args) == run
