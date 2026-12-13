@@ -3,7 +3,8 @@
 ## [Unreleased]
 
 - Verify one complete public predecessor for both Linux architectures and
-  stop stable application publication if its identity changes (#1069).
+  stop stable application publication on conflicting release metadata,
+  predecessor drift or an already occupied application tag (#1069).
 
 - Service ASP.NET Core Identity and the Noble runtime at 10.0.16 (#1054).
   Install the replacement release when available. Native installations also

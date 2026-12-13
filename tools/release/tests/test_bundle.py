@@ -294,7 +294,8 @@ def distribution(tag):
 def test_prior_discovery_preserves_supported_baseline_and_chooses_highest_source(monkeypatch):
     """A missing or partial stable publication cannot disappear behind platform filtering."""
     import public_bundle
-    releases = [dict(tag_name='1.1.0', name='1.1.0', assets=[]),
+    releases = [dict(tag_name='1.1.0', name='1.1.0', assets=[], draft=False, prerelease=False),
+                dict(tag_name='1.0.2', name='1.0.2', assets=[], draft=False, prerelease=False),
                 distribution('v1.9.20'), dict(distribution('v1.9.99'), draft=True),
                 dict(distribution('v1.9.98'), prerelease=True), dict(tag_name='db-18', assets=[])]
     monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(releases))
@@ -392,3 +393,22 @@ def test_discovery_refuses_disagreement_and_exhaustion(monkeypatch):
     monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([dict(draft=True)] * 100))
     with pytest.raises(version.ValidationError, match='exhausted'):
         public_bundle.previous('v2.0.0')
+
+
+def test_bare_history_cannot_hide_supported_publication_on_later_page(monkeypatch):
+    """Either the name or distribution can contradict an otherwise unsupported bare tag."""
+    import public_bundle
+    first = [distribution('v1.9.22')] + [dict(draft=True)] * 99
+    bare = dict(tag_name='1.0.23', name='1.0.23', draft=False, prerelease=False, assets=[])
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(
+        first if args[-1].endswith('page=1') else [bare]))
+    monkeypatch.setattr(public_bundle, 'metadata', distribution)
+    monkeypatch.setattr(version, 'require_remote_tag', lambda *args: None)
+    for platform in bundle.image.PLATFORMS:
+        monkeypatch.setattr(bundle.image, 'PLATFORM', platform)
+        bare.update(name='v1.9.23', assets=[])
+        with pytest.raises(version.ValidationError, match='malformed stable application tag'):
+            public_bundle.previous('v2.0.0')
+        bare.update(name='1.0.23', assets=[dict(name=public_bundle.asset_name('v1.9.23'))])
+        with pytest.raises(version.ValidationError, match='malformed stable application tag'):
+            public_bundle.previous('v2.0.0')

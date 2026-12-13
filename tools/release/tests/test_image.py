@@ -314,3 +314,28 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
     monkeypatch.setattr(public_bundle, "metadata", lambda tag: dict(assets=[]) if tag == release["tag"] else distribution(tag))
     with pytest.raises(version.ValidationError, match="predecessor changed"):
         public_bundle.publish(tmp_path, release["tag"], prior)
+
+
+@pytest.mark.parametrize("suffix,error", [
+    ("", ""), ("-amd64", ""), ("-arm64", ""), ("-arm64", "denied"),
+])
+def test_fresh_preparation_requires_all_application_tags_absent(monkeypatch, tmp_path, suffix, error):
+    """Even a newly validated predecessor cannot authorize a second partial matrix."""
+    import caddy
+    import public_bundle
+    release = dict(tag="v2.0.0", sourceRevision="d" * 40)
+    monkeypatch.setattr(caddy, "preflight", lambda release: {"tag": "v1.9.22"})
+    monkeypatch.setattr(public_bundle, "recheck", lambda *args: None)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+
+    def registry(command, **kwargs):
+        assert command[:3] == ["docker", "manifest", "inspect"]
+        if command[-1] == image.IMAGE + ":v2.0.0" + suffix:
+            return subprocess.CompletedProcess(command, int(bool(error)), stderr=error)
+        return subprocess.CompletedProcess(command, 1, stderr="manifest unknown")
+
+    monkeypatch.setattr(image.subprocess, "run", registry)
+    with pytest.raises(version.ValidationError, match="cannot prove" if error else "already exists"):
+        image.prepare(release, tmp_path / "decision")
+    assert not (tmp_path / "outputs").exists()
+    assert not (tmp_path / "decision").exists()

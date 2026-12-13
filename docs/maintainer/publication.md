@@ -77,14 +77,22 @@ Wayfarer does not publish a mutable application `latest` image tag.
 Create the Release against the full source commit SHA. The release
 `target_commitish`, peeled remote tag and source must agree. The read-only
 `prepare` job runs `image.py prepare` and `caddy.preflight` once before the
-native matrix. Both runners receive the same decision.
+native matrix. Using the hosted Docker client with GHCR `packages: read`,
+preparation must confirm that the common application tag and its `-amd64`
+and `-arm64` tags are all absent before emitting a decision. Direct
+preparation requires the same Docker access. An occupied tag or inconclusive
+lookup stops both writers. Each writer still checks the common tag and its
+own tag immediately before pushing. Its sibling may already have completed
+under the same decision.
 
 The v1.9.21 Compose baseline needs no predecessor. For every later target,
 `public_bundle.previous` scans at most ten 100-release pages. It ignores
 drafts, prereleases, unrelated tags and earlier unsupported history, including
-v1.9.20. It chooses the highest numeric stable application version below the
-target **before** checking assets. An empty or partial higher release blocks
-both architectures, even if an older release is complete. Discovery exhaustion,
+v1.9.20. A bare pre-Compose version cannot hide a supported application
+name or distribution assets. Discovery chooses the highest numeric stable
+application version below the target **before** checking assets. An empty
+or partial higher release blocks both architectures, even if an older release
+is complete. Discovery exhaustion,
 unavailable evidence, contradictory metadata or incompatible history stop
 publication. Never skip to another source.
 
@@ -149,7 +157,9 @@ operation is interrupted, stop and compare the preparation record, native
 publication and qualification records, index evidence and deployment
 `publication.json` with the live tags, registry descriptors and public assets.
 Keep intended archives and sidecars. Account for sibling writes even when a
-job failed. Resolve unavailable evidence before deciding compatibility. For
+job failed. A fresh preparation cannot resume a partial native publication.
+Do not rerun with a new decision to fill the missing platform.
+Resolve unavailable evidence before deciding compatibility. For
 changed authority or occupied identities, reconcile the original bytes and
 obtain a reviewed disposition before proceeding. Never rebuild or overwrite
 an occupied identity.

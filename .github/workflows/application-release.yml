@@ -26,6 +26,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      packages: read
     outputs:
       decision: ${{ steps.prepare.outputs.decision }}
     steps:
@@ -40,13 +41,20 @@ jobs:
           sudo apt-get -o APT::Update::Error-Mode=any update
           sudo apt-get install -y --no-install-recommends ca-certificates
           bash deployment/check-trust.sh
-      - name: Verify the complete predecessor before native publication
+      - name: Authenticate read-only GHCR manifest inspection
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Verify predecessor and unused application tags before native publication
         id: prepare
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           RELEASE_SOURCE: ${{ github.sha }}
         run: python3 tools/release/image.py prepare --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/preparation.json"
+      - name: Logout read-only client
+        if: always()
+        run: docker logout ghcr.io
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: application-preparation

@@ -142,6 +142,14 @@ def prepare(release: dict, output: Path) -> None:
     import public_bundle
     prior = caddy.preflight(release)
     public_bundle.recheck(release["tag"], prior)
+    # Check siblings only here. Either writer may finish first once the matrix starts.
+    index = f"{IMAGE}:{release['tag']}"
+    native = [f"{index}-{platform.split('/')[1]}" for platform in PLATFORMS]
+    for ref in [index, *native]:
+        try:
+            require_absent(ref)
+        except version.ValidationError as error:
+            raise version.ValidationError(f"{ref}: {error}. Reconcile retained publication evidence.") from error
     decision = dict(tag=release["tag"], sourceRevision=release["sourceRevision"], predecessor=prior)
     write_evidence(output, decision)
     if "GITHUB_OUTPUT" in os.environ:
