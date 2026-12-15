@@ -168,7 +168,7 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
                    result=dict(tripId=trip, outcome='created'), completedAtUtc='2026-01-01T10:03:00Z',
                    operationId=request['operationId'], subjectId='subject', requestDigest=request['requestDigest'])
     plan = dict(Archive=str(uuid4()), Captured='2026-01-01T10:00:00+00:00', SourceInstallation=installation,
-                PreviousGeneration=None, CandidateGeneration='c'*32)
+                PreviousGeneration=None, CandidateGeneration='91595faa76c84365b26f9a6e202c98a3')
     container = dict(State=dict(Running=False), HostConfig=dict(RestartPolicy=dict(Name='no')))
     fence = dict(at='2026-01-01T10:05:00Z', operation=operation, installation=installation,
                  containers={'wayfarer': container, 'backup-scheduler': container})
@@ -185,7 +185,8 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
                  acceptedReceipt=dict(RecoveryArchive=retry,
                      RecoveryName=f'wayfarer-recovery-v1_{installation}_20260101T1009300000000Z_{retry}.tar'),
                  interruptedReceipt=dict(RecoverySha256='a'*64, RecoveryArchive=plan['Archive'],
-                     RecoveryName=f"wayfarer-recovery-v1_{installation}_20260101T1000000000000Z_{plan['Archive']}.tar"), mutation=mutation, restart=dict(at='2026-01-01T10:10:00Z'))
+                     RecoveryName=f"wayfarer-recovery-v1_{installation}_20260101T1000000000000Z_{plan['Archive']}.tar"),
+                 mutation=mutation, restart=dict(at='2026-01-01T10:10:00Z'))
     for choice, state in [('reconciled', written), ('accepted-loss', empty)]:
         mutation.update(disposition=choice, active=dict(state, generation=plan['CandidateGeneration']))
         decision = dict(purpose='administrator-loss', installation=installation, operation=operation,
@@ -201,8 +202,12 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
         proof['joinedRestoreReceipt']['CandidateAttempt'] = 1
         with pytest.raises(version.ValidationError, match='active generation'):
             recovery_evidence.disposition(proof)
-        mutation['active']['generation'] = hashlib.sha256(('c'*32 + ':1').encode()).hexdigest()[:32]
+        # RestoreReceipt.EffectivePlan on the original AMD64 plan from 49152590748.
+        mutation['active']['generation'] = 'c172384c7dae2585d8cd081153a30c64'
         recovery_evidence.disposition(proof)
+        proof['joinedRestoreReceipt']['CandidateAttempt'] = 101
+        with pytest.raises(version.ValidationError, match='attempt'):
+            recovery_evidence.disposition(proof)
         proof['joinedRestoreReceipt']['CandidateAttempt'] = 0
         mutation['active']['generation'] = plan['CandidateGeneration']
         mutation['restoreStarted'] = '2026-01-01T10:09:31Z'
