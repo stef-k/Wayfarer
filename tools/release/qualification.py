@@ -13,6 +13,7 @@ import native_evidence as native
 import public_bundle
 import qualification_scope
 import recovery_evidence
+import recovery_materials
 import version
 
 
@@ -106,6 +107,8 @@ def seal(directory, arch, replacement=False, planning=False):
                      tuple(os.environ[key] for key in ('TARGET', 'PREDECESSOR', 'TRANSITION')), 'dispatch expectations')
     corroborate(record, expected)
     public_bundle.recheck(tag, inputs['decision'])
+    if os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch' and inputs['transition'] == 'replacement':
+        record['imageArchiveSha256'] = recovery_materials.retain(directory, record)
     (directory / 'native.json').write_text(json.dumps(record, separators=(',', ':')))
 
 
@@ -149,7 +152,7 @@ def evaluate(expected, approval, explicit=None, recovery=None):
             for record, identity in hosted.pair(run, source, tree, workflow, approval):
                 platform = record['platform']
                 facts[platform] = dict(identity, **corroborate(record, expected))
-                records[platform] = record
+                records[platform] = dict(record, materials=identity.get('materials'))
             native.check(set(records) == set(image.PLATFORMS) and len({f['image'] for f in facts.values()}) == 2,
                          'incomplete native pair')
             left, right = (json.loads(row['normal']['raw']) for row in records.values())
@@ -230,7 +233,7 @@ def revalidate(release):
 def main():
     """Run trusted source admission, native sealing or local non-publishing evaluation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('admit', 'seal', 'verify', 'public', 'behavior'))
+    parser.add_argument('command', choices=('admit', 'seal', 'verify', 'public', 'behavior', 'acquire'))
     parser.add_argument('--path', type=Path)
     parser.add_argument('--arch')
     parser.add_argument('--replacement', action='store_true')
@@ -267,6 +270,9 @@ def main():
                           os.getenv('RECOVERY_APPROVAL'))
         print(json.dumps(result, indent=2))
         public_bundle.recheck(release['tag'], prior)
+        if args.command == 'acquire':
+            recovery_materials.acquire(result, args.path)
+            return
         if any('blocked' in item for item in result['recovery'].values()):
             raise version.ValidationError('independent recovery incomplete, obtain reviewed #1064 evidence')
 

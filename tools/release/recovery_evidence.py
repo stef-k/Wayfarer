@@ -139,6 +139,8 @@ def independent(kind, reference, context, natives):
     check(proof['context'] == context and proof['claim'] == kind and proof['result'] == 'passed', kind)
     platform = proof['platform']
     native = natives[platform]
+    check(native.get('materials') and proof.get('materials') == native['materials'],
+          'missing or changed recovery materials, regenerate via qualification.yml and repeat recovery')
     owner = native['targetOwner']
     source = authority(native['predecessor'], context['predecessor']['tag'])
     boundary = manifest_of(native['target'], platform)['Sources'][0]

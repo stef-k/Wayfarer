@@ -252,3 +252,28 @@ def test_pr_merge_requires_run_specific_revision(monkeypatch):
         hosted.run_metadata(*args)
     commit['commit']['committer']['date'] = '2026-12-13T10:42:59Z'
     assert hosted.run_metadata(*args) == run
+
+
+def test_recovery_material_bytes(tmp_path):
+    """An authentic outer archive cannot excuse a different operator, image or extra runtime files."""
+    import bundle
+    import recovery_materials as materials
+
+    files = {path: path.encode() for path in bundle.PAYLOADS}
+    target = dict(raw='{}', files={path: hashlib.sha256(data).hexdigest() for path, data in files.items()})
+    files.update({'release.json': b'{}', 'image.tar': b'candidate bytes'})
+    archive = tmp_path / 'materials.zip'
+
+    def retrieve(destination, **changes):
+        """Reissue the immutable ZIP identity while retaining the exercised native observations."""
+        with zipfile.ZipFile(archive, 'w') as stream:
+            for path, data in (files | changes).items():
+                stream.writestr(path, data)
+        transfer = dict(size=archive.stat().st_size, digest='sha256:' + bundle.digest(archive),
+                        imageSha256=hashlib.sha256(files['image.tar']).hexdigest())
+        materials.unpack(archive, destination, transfer, target)
+
+    retrieve(tmp_path / 'valid')
+    for path in ('wayfarerctl', 'image.tar', 'deployment.env'):
+        with pytest.raises(version.ValidationError):
+            retrieve(tmp_path / path, **{path: b'substitute'})

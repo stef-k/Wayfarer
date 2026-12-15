@@ -10,6 +10,7 @@ import zipfile
 from receipt_evidence import archives, check, instant as timestamp, unique
 from public_bundle import REPOSITORY
 import version
+import recovery_materials
 
 EVENTS = {'pull_request': 'tests.yml', 'workflow_dispatch': 'qualification.yml'}
 LIMIT = 4 * 1024 * 1024
@@ -182,4 +183,15 @@ def pair(run, source, tree, workflow, approval):
               'actual checkout, runner or mixed attempt')
         if event == 'workflow_dispatch':
             check(ref.endswith('@refs/heads/main') and facts['approval'] == str(approval), 'manual admission')
-        yield record, dict(job=job['id'], artifact=artifact['id'], digest=artifact['digest'], size=artifact['size_in_bytes'])
+        identity = dict(job=job['id'], artifact=artifact['id'], digest=artifact['digest'], size=artifact['size_in_bytes'])
+        if event == 'workflow_dispatch' and record['transition'] == 'replacement':
+            material = distinct(artifacts, f'recovery-materials-{attempt}-{arch}')
+            execution(run, job, material, 'Upload recovery materials')
+            check(material['expired'] is False and 0 < material['size_in_bytes'] <= recovery_materials.LIMIT
+                  and re.fullmatch('sha256:[a-f0-9]{64}', material['digest'])
+                  and re.fullmatch('[a-f0-9]{64}', record['imageArchiveSha256']),
+                  'expired or invalid recovery materials, regenerate both native jobs')
+            identity['materials'] = dict(run=run_id, attempt=attempt, job=job['id'], platform=record['platform'],
+                                         id=number(material['id']), size=material['size_in_bytes'], digest=material['digest'],
+                                         imageSha256=record['imageArchiveSha256'])
+        yield record, identity
