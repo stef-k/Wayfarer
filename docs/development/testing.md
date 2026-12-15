@@ -521,7 +521,12 @@ validation follows helper ownership while application builds retain the toolchai
 Replacement and historical Planning have separate selectors. The refresh output
 identifies [release qualification](../maintainer/qualification.md) work even
 when CI deliberately skips native ingress. Program.cs registers the ingress
-middleware. It and the direct writer guards require both witnesses.
+middleware. It and the shared writer guards require both witnesses.
+The Web replacement exercises TripImportController and TripCompositionController
+legacy routes, TripMetadataReceiptRoutes cookie authority, the Create form
+and the committed Trip and Region. Those direct Web inputs select native
+replacement on both architectures independently of the historical Planning
+PATCH. Refresh alone cannot satisfy that gate.
 The local managed workflow runs the published bridge even for an ordinary
 release predecessor when replacement regression was selected. In that case
 the v1.9.22 regression and the actual installed-owner inspection remain
@@ -532,7 +537,11 @@ A first Segment transition cannot use an inspection-only result.
 The inventory includes tracked paths, modes and blobs. The Web SDK can
 compile C# and publish JSON under docs, and embed resources even under tests
 and tools. Native projects inherit build declarations under tools. Ordinary
-root, deployment and docs Markdown has no shipped consumer. Test-only sources
+root, deployment and docs Markdown has no shipped consumer. Native project
+README files are unshipped SDK None items. The helper Docker allowlist excludes
+its root README and VALIDATION files. Both stay cheap before native selection.
+Keep shipped INSTALL.md, public wwwroot assets and executable changelog
+checks with their actual consumers. Test-only sources
 removed from product compilation do not affect managed behavior. Only the
 literal version number is masked for reuse. Other Version.props edits affect
 the imported build and select broad validation.

@@ -118,7 +118,10 @@ migration prefix for each native fingerprint.
 Before preparation, follow [Release qualification evidence](qualification.md)
 for independent approval, retrieval and non-publishing regeneration. The exact
 v1.9.22 Caddy bridge requires one coherent native attempt plus separate external
-and post-write recovery records. Keep historical promotion distinct. The
+and post-write recovery records. Bind both records to the exercised
+[manual transfer](qualification.md#transfer-the-exercised-replacement).
+Check both material artifacts remain available before every dependent action.
+Keep historical promotion distinct. The
 prepared `qualificationEvidence` binds source, material scope, workflow, attempt,
 artifact identities, measured normal and disposable operators and recovery
 references. Revalidate those records before native publication, anonymous

@@ -103,8 +103,8 @@ Each native job uploads one `native.json` in
 `qualification-ATTEMPT-amd64` or `qualification-ATTEMPT-arm64`. Keep both
 and the owner records through publication and reconciliation. Retention follows
 repository Actions settings. Check expiry before scheduling. Downloads are by
-immutable ID with size, SHA-256 and exact ZIP inventory checks. Each archive
-and member is limited to 4 MiB. Job and artifact listings must fit 100 entries.
+immutable ID with size, SHA-256 and exact ZIP inventory checks. Each JSON archive
+and member is limited to 4 MiB. The binary handoff below has a separate bound. Job and artifact listings must fit 100 entries.
 Both native executions must start and finish inside that attempt. Artifact
 creation must fall inside the successful upload step. Diagnostics cannot
 replace either success artifact.
@@ -119,6 +119,69 @@ replace either success artifact.
 Tests run 49099736643 retained AMD64 16671380339, ARM64 diagnostics 16669919142
 and retried ARM64 16682068881. P1 acceptance stands. The pair spans attempts.
 Run 49095777104 shows a complete historical structure at its own revision only.
+
+## Transfer the exercised replacement
+
+Use the approved full manual run above for a replacement requiring external
+or post-write evidence. The ordinary PR pair remains eligible for its measured
+scope after review. It omits the large binary transfer to keep PR costs down.
+A rebuilt image or executable at the same commit can have different bytes.
+
+Each manual replacement job saves the single local
+`ghcr.io/stef-k/wayfarer:candidate-caddy-SOURCE` image and the exact
+`caddy-bridge` release.json and ten deployment payloads after qualification.
+This includes the substituted operator and both recovery binaries. Keep
+the normal candidate observation separate. No registry push, Release asset,
+Docker data root, archive of live state, credential, TLS key or volume belongs
+in this transfer. Use only disposable fixtures and treat Actions artifacts as
+readable by repository readers.
+
+The job uploads `recovery-materials-ATTEMPT-ARCH` with seven days requested
+retention. Check actual availability and expiry for both platforms. Allow up
+to 4 GiB per native transfer, including ZIP overhead, and space for both the
+ZIP and extracted bytes plus Docker storage on the consuming runner.
+The producer records the image tar SHA-256 in native.json. Actions supplies
+the immutable ZIP ID, size, digest and creation time inside that job's upload
+step. Keep both transfers available through publication.
+
+On a new native Ubuntu 24.04 runner with a disposable Docker 29 engine and
+containerd image store, use the same clean approved source. Grant read access
+to Actions, issues and contents. Supply GitHub CLI authentication, Python 3.12,
+Git and util-linux `prlimit`. Set the approved comment ID and full run/attempt
+from above. Leave `RECOVERY_APPROVAL` unset while collecting the first evidence.
+
+~~~sh
+export QUALIFICATION_APPROVAL QUALIFICATION_RUN="$RUN/$ATTEMPT"
+handoff="$RUNNER_TEMP/wayfarer-recovery-input"
+python3 -B tools/release/qualification.py acquire --path "$handoff"
+"$handoff/candidate/wayfarerctl" release inspect "$handoff/candidate"
+cat "$handoff/materials.json"
+~~~
+
+The path must be new. Acquisition checks the pair and predecessor even when
+the separate recovery claims are still pending. It downloads the native
+platform ZIP by ID, checks its digest, exact inventory, modes reconstructed
+from the release contract, every payload hash and the image archive hash.
+It loads the image and verifies the local digest, labels, architecture and
+compiled version. It runs the transferred operator's inspect and protocol
+commands before exposing the output directory. Success here only establishes
+inputs for recovery.
+
+For each independent installation obtain the public source bundle from the
+verified predecessor decision. Pull the accepted DB and applicable proxy by
+their recorded digests. Use the loaded application by its exact platform digest,
+`$handoff/candidate` as the target bundle and its operator for the replacement,
+joined restore and forward retry. Copy the complete contents of materials.json
+into the recovery record's `materials` object. Use the same qualification run
+for both claims. Keep the fixture and Docker engine isolated and discard them
+after preserving the required observations.
+
+On download or load failure stop and reconcile access, bytes and local Docker
+support. If material is missing or expired, obtain authorization for a new
+complete manual pair and repeat affected independent observations with that
+pair. Renew the reviewed references. An older recovery record cannot move to
+a different artifact. After any partial publication follow the occupied-identity
+procedure in [Publication](publication.md) before resuming.
 
 ## Independent recovery inputs
 
@@ -154,9 +217,7 @@ Record the numerical job ID from the attempt's jobs listing. The same
 listing, size, digest, interval and retrieval limits apply as for native
 qualification. A new job ID on a retry cannot move old observations into it.
 
-Use the actual reviewed native artifacts and operator. Arrange access to
-the exercised bytes during the demonstration. Rebuilding at the same SHA
-does not guarantee matching image and executable identities. Retain the
+Acquire the exercised bytes as described above before capture. Retain the
 held and preserved archives with the custodian, outside the public JSON.
 Exclude credentials, keys, proof tokens and personal data. Use disposable
 fixture identities and UTC timestamps ending in `Z` for the event log.
@@ -169,7 +230,22 @@ Retain `targetOwner`, `recoveredOwner`, `retainedOwner`, `interruptedOperation`,
 and `acceptedReceipt` from the independent installation. Preserve native
 property order and configuration strings. The consumer verifies plan hashes,
 installation and archive UUIDs, both payload hashes, the restored generation
-and retry configuration. Record `restart` with `at`, `operator`, the reloaded
+and retry configuration. Preserve the exact seven fractional UTC digits of
+each recovery filename and the product's DateTimeOffset serialization in
+`Captured`. The two copies of the interrupted operation differ only in restore
+resolution. The joined capture precedes restoration and the retry archive
+precedes forward exposure and restart inside the verified execution interval.
+
+The offline checks join ReleaseBundle.Target to the manifest and active
+backup source, including worker, status and schema-3 Quartz authority.
+UpdateReceipt intent and UpdatePreparation inspection must agree with the
+migration and history observations. The live managed producer compares the
+persisted PEM leaf to the served DER certificate, then verifies unchanged
+account, stores and certificates at interruption, recovery and acceptance.
+The consumer checks the inventories and service mounts against installation
+and operation identities. It never needs private key bytes.
+
+Record `restart` with `at`, `operator`, the reloaded
 `configuration` object and `health` equal to `healthy`.
 
 For each `fence`, supply installation and operation UUIDs, `at` and
@@ -195,6 +271,8 @@ review comment. For each cutover record the following sequence.
    In closed mode also record `protected` for the same refusal on
    `/api/trip-lifecycle/web/trip-create/operations`.
 4. Record `writerStarted` only after verifying the marker and refusals.
+   The restored closed writer must precede the forward archive and the
+   accepted forward writer must follow it.
 
 ### Acknowledged post-write recovery
 
@@ -219,8 +297,12 @@ the framed request digest and checks the resulting Trip and operation.
   `later writes including unobserved changes may be lost`. Record the comment
   ID in `decision`. Verify it before destructive restore. Keep writers fenced
   if unresolved. Never infer consent from later success.
-- Record `restoreStarted`, then `activeAt` and the actual `active` readback
-  with CandidateGeneration in `generation`. A `reconciled` disposition
+- Record `restoreStarted` before the retry capture, then `activeAt` and the
+  actual `active` readback with the effective storage generation in `generation`.
+  Preserve the original plan hash. Attempt zero uses CandidateGeneration.
+  Attempts 1–100 use the first 32 lowercase hex digits of SHA-256 over the
+  UTF-8 original generation, a colon and the decimal CandidateAttempt.
+  A `reconciled` disposition
   requires the acknowledged write and receipt. An `accepted-loss` choice
   requires the observed absence. Neither authorizes automatic merging.
 
