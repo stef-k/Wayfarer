@@ -1,6 +1,7 @@
 """Offline joins for canonical WayfarerCtl and WayfarerRecovery receipt representations."""
 from datetime import datetime
 import hashlib
+import json
 import re
 from uuid import UUID
 
@@ -59,3 +60,31 @@ def effective_generation(joined):
     if not attempt:
         return original
     return hashlib.sha256(f'{original}:{attempt}'.encode()).hexdigest()[:32]
+
+
+def reconciliation(update, app):
+    """Corroborate UpdateReceipt intent and UpdatePreparation.InspectAsync after private activation."""
+    plan = update['Plan']
+    prefix = plan['Current']['Project'] + '-update-'
+    operation = UUID(plan['Operation']).hex
+    check(plan['Postflight'] == 'exact-EF-Quartz-DB-DP-Identity-credentials-Uploads;private-before-ingress'
+          and update['MigrationContainer'] == prefix + 'migrate-' + operation
+          and re.fullmatch('[a-f0-9]{64}', update['MigrationContainerId']), 'migration intent')
+    check(isinstance(update['HistoryReconciliation'], str) and isinstance(update['Reconciliation'], str),
+          'missing update reconciliation')
+    history = json.loads(update['HistoryReconciliation'], object_pairs_hook=unique)
+    rows = history['Generations']
+    check(history['Ready'] is True and sorted(row['Kind'] for row in rows) == ['text', 'time']
+          and all(row['Ready'] is True for row in rows), 'history reconciliation')
+    if update['HistoryContainer'] is None:
+        check(update['HistoryAttempts'] == 0 and update['HistoryContainerId'] is update['HistoryExit'] is None,
+              'unexpected history helper')
+    else:
+        check(update['HistoryAttempts'] >= 0 and update['HistoryContainer'] == prefix + 'history-' + operation,
+              'history helper intent')
+    facts = json.loads(update['Reconciliation'], object_pairs_hook=unique)
+    check(facts['Schema'] == 2 and facts['ApplicationVersion'] == app['CompiledVersion']
+          and facts['ExpectedMigrations'] == app['Migrations'] and facts['ApplicationName'] == app['DataProtectionName']
+          and facts['QuartzCompatibilityContract'] == app['QuartzCompatibilityContract']
+          and facts['Uploads'] == app['Uploads'] and facts['Ring'] == app['Ring']
+          and facts['ProtectedCredentials'] in ('none present', 'readable'), 'activation reconciliation')

@@ -6,7 +6,9 @@ No browser matrix, migration fault matrix, publication or production host is use
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
+import ssl
 import os
 from pathlib import Path
 import shlex
@@ -274,6 +276,14 @@ esac
         assert failed.returncode != 0
         return tls, proxy, floor
 
+    def verify_persisted_leaf(self, before):
+        """Compare the first persisted PEM certificate with the independently served DER leaf."""
+        path = next(name for name in before['certificate'] if name.endswith('.crt'))
+        chain = self.host('docker', 'exec', self.project + '-caddy-1', 'cat', path).stdout
+        assert hashlib.sha256(chain.encode()).hexdigest() == before['certificate'][path]
+        leaf = ssl.PEM_cert_to_DER_cert(chain.split('-----END CERTIFICATE-----')[0] + '-----END CERTIFICATE-----')
+        assert hashlib.sha256(leaf).hexdigest() == before['leaf']['fingerprint']
+
     def proxy_facts(self):
         """Retain actual native payload, configuration and mounts without exposing TLS keys or credentials."""
         proxy = json.loads(self.host('docker', 'inspect', self.project + '-caddy-1').stdout)[0]
@@ -352,6 +362,7 @@ esac
         self.ctl('backup', 'configure', '--destination', str(self.directory / 'destination'),
                  '--payload', str(self.old / 'wayfarer-recovery'), '--retention', '4')
         before = self.ingress.tls_facts()
+        self.verify_persisted_leaf(before)
         source_proxy = self.proxy_facts()
         registration = json.loads(self.host('docker', 'exec', self.project + '-caddy-1', 'cat',
             next(path for path in before['account'] if path.endswith('.json'))).stdout)

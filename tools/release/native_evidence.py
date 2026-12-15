@@ -9,8 +9,9 @@ from uuid import UUID
 import bundle
 import image
 import public_bundle
+import proxy_evidence
 import version
-from receipt_evidence import archives, check, effective_generation, unique
+from receipt_evidence import archives, check, effective_generation, reconciliation, unique
 
 
 def observe(directory, inspect, protocol):
@@ -52,6 +53,8 @@ def manifest_of(facts, platform):
           'release or operator contract')
     app = manifest['Application']
     check(app['DataProtectionName'] == 'Wayfarer' and app['ProtectedCredentialRequirement'] == 'ready'
+          and app['SupportedLegacySourceSchemas'] in ([], [2])
+          and re.fullmatch('[A-Za-z0-9.-]{1,128}', app['QuartzCompatibilityContract'])
           and app['Ring'] == 'data-protection' and app['Uploads'] == 'uploads'
           and re.fullmatch(r'[0-9]+(?:[.][0-9]+){3}', app['WorkerVersion']), 'application recovery contract')
     if '20261129120000_SegmentProviderDurationBasis' in app['Migrations']:
@@ -141,13 +144,20 @@ def recovery_binding(config, manifest):
     layout = hashlib.sha256(b''.join(bytes.fromhex(files[name]) for name in bundle.PAYLOADS[:4])).hexdigest()
     payload = hashlib.sha256(b''.join(bytes.fromhex(files[name]) for name in bundle.PAYLOADS[-2:])).hexdigest()
     backup = config['Backup']
-    source = backup['Source']
-    check(backup['Enabled'] is True and backup['PayloadSha256'] == source['PayloadFingerprint'] == payload
-          and source['BundleFingerprint'] == layout and source['ExpectedMigrations'] == manifest['Application']['Migrations']
-          and source['SourceRevision'] == manifest['SourceRevision'] and source['ApplicationVersion'] == manifest['Version']
-          and source['Project'] == config['Project'] and source['Platform'] == manifest['Platform']
-          and source['ApplicationImage'] == image.IMAGE + '@' + config['AppDigest']
-          and source['DatabaseImage'] == image.IMAGE + '-db@' + config['DbDigest'], 'recovery payload or layout')
+    app = manifest['Application']
+    snapshot = backup['Source']['QuartzSnapshotFingerprint']
+    # ReleaseBundle.Target(currentCapture: true) plus the observed per-installation snapshot.
+    expected = dict(Kind='compose', ApplicationName=app['DataProtectionName'], ApplicationVersion=app['CompiledVersion'],
+                    SourceRevision=manifest['SourceRevision'], Platform=manifest['Platform'], Project=config['Project'],
+                    ReleaseStatus='released' if manifest['Status'] == 'stable' else 'candidate',
+                    ApplicationImage=image.IMAGE + '@' + config['AppDigest'],
+                    DatabaseImage=image.IMAGE + '-db@' + config['DbDigest'],
+                    BundleFingerprint=layout, PayloadFingerprint=payload, StableIdentity='ready',
+                    ExpectedMigrations=app['Migrations'], WorkerVersion=app['WorkerVersion'], ConfigurationSchema=3,
+                    QuartzCompatibilityContract=app['QuartzCompatibilityContract'], QuartzSnapshotFingerprint=snapshot,
+                    SupportedLegacySourceSchemas=app['SupportedLegacySourceSchemas'])
+    check(backup['Enabled'] is True and backup['PayloadSha256'] == payload and backup['Source'] == expected
+          and re.fullmatch('[a-f0-9]{32}', snapshot), 'recovery payload or source contract')
 
 
 def configurations(record, source, target):
@@ -163,6 +173,10 @@ def configurations(record, source, target):
           and restore['PreviousGeneration'] == current.get('StorageGeneration') and not restore['NewInstall']
           and joined['WritesPossible'] is True and joined['OldConfiguration'] == first['NewConfiguration']
           == record['restoredReceipt']['NewConfiguration'], 'restore payload or installation')
+    check(joined['SecretsFingerprint'] == restore['LocalSecretsFingerprint'] == first['Plan']['SecretsFingerprint']
+          == record['acceptedReceipt']['Plan']['SecretsFingerprint']
+          and re.fullmatch('[a-f0-9]{64}', joined['SecretsFingerprint'])
+          and joined['ProtectedCredentialStatus'] in ('none present', 'readable'), 'restore credentials')
     recovered = json.loads(joined['NewConfiguration'], object_pairs_hook=unique)
     generation = effective_generation(joined)
     volumes = [f"{current['Project']}_{role}_{generation}" for role in ('db-data', 'app-data', 'app-cache')]
@@ -181,6 +195,7 @@ def configurations(record, source, target):
               and active['Backup']['Payload'] == after['Bundle'] + '/wayfarer-recovery', 'activation configuration')
         retained = {k: before['Backup'][k] for k in ('Generation', 'Payload', 'PayloadSha256', 'Source')}
         check(dict(active['Backup'], **retained) == before['Backup'], 'backup policy drift')
+        reconciliation(update, target['Application'])
         recovery_binding(before, source)
         recovery_binding(active, target)
 
@@ -241,7 +256,8 @@ def installations(record, source, target, mode):
                   and plan['MigrationDelta'] == migrations[len(source['Application']['Migrations']):]
                   and plan['Target']['IngressOperator'] == record['targetOwner'], 'migration or retained owner')
         for installation, manifest in sides:
-            check(installation['Mode'] == mode and installation['Platform'] == manifest['Platform']
+            check(installation['Schema'] == 4 and installation['Bundle'] == plan['Root'] + '/releases/' + installation['Release']['Name']
+                  and installation['Mode'] == mode and installation['Platform'] == manifest['Platform']
                   and installation['AppDigest'] == manifest['Images']['PlatformDigest']
                   and installation['DbDigest'] == manifest['Images']['DatabaseDigest'], 'installed payload')
     check(record['acceptedReceipt']['Plan']['Current']['IngressOperator'] == record['targetOwner'],
@@ -323,13 +339,7 @@ def retained_floor(files, owner):
 
 def lifecycle(record, source, target):
     """Require managed TLS, retained writer restrictions and real fresh and upgraded writes."""
-    for proxy, manifest in ((record['sourceProxy'], source), (record['recoveredProxy'], source),
-                            (record['targetProxy'], target), (record['acceptedProxy'], target),
-                            (record['fresh']['proxy'], target)):
-        expected_version = 'v2.11.4 ' if manifest is source else 'v2.11.7 '
-        check(proxy['version'].startswith(expected_version) and proxy['reference'] == 'caddy@' + manifest['Images']['CaddyDigest']
-              and proxy['platform'] == manifest['Platform'] and proxy['mounts'], 'proxy')
-    check(all(record['tls'][key] for key in ('account', 'certificate', 'volumes', 'leaf')), 'TLS')
+    proxy_evidence.replacement(record, source, target)
     deletion = record['delayedDelete']
     check(deletion['status'] == 409 and deletion['refusal']['code'] == 'trip-write-upgrade-required'
           and deletion['tripRowsBefore'] == deletion['tripRowsAfter'] == 1 and deletion['sourceControlDeleted'],
