@@ -157,7 +157,8 @@ def recovery_binding(config, manifest):
                     QuartzCompatibilityContract=app['QuartzCompatibilityContract'], QuartzSnapshotFingerprint=snapshot,
                     SupportedLegacySourceSchemas=app['SupportedLegacySourceSchemas'])
     check(backup['Enabled'] is True and backup['PayloadSha256'] == payload and backup['Source'] == expected
-          and re.fullmatch('[a-f0-9]{32}', snapshot), 'recovery payload or source contract')
+          and backup['Uploads'] == app['Uploads'] and backup['Ring'] == app['Ring']
+          and re.fullmatch('[a-f0-9]{64}', backup['Generation']) and re.fullmatch('[a-f0-9]{32}', snapshot), 'recovery payload or source contract')
 
 
 def configurations(record, source, target):
@@ -171,6 +172,9 @@ def configurations(record, source, target):
           and restore['BundleFingerprint'] == current['Backup']['Source']['BundleFingerprint']
           and restore['CapturePayloadFingerprint'] == restore['RestorePayloadFingerprint'] == payload
           and restore['PreviousGeneration'] == current.get('StorageGeneration') and not restore['NewInstall']
+          and restore['WithoutEmergencyBackup'] is True and joined['EmergencyArchive'] is None
+          and joined['RestartPolicies'] == first['RestartPolicies']
+          and joined['Containers'][:len(first['Containers'])] == first['Containers']
           and joined['WritesPossible'] is True and joined['OldConfiguration'] == first['NewConfiguration']
           == record['restoredReceipt']['NewConfiguration'], 'restore payload or installation')
     check(joined['SecretsFingerprint'] == restore['LocalSecretsFingerprint'] == first['Plan']['SecretsFingerprint']
@@ -180,7 +184,10 @@ def configurations(record, source, target):
     recovered = json.loads(joined['NewConfiguration'], object_pairs_hook=unique)
     generation = effective_generation(joined)
     volumes = [f"{current['Project']}_{role}_{generation}" for role in ('db-data', 'app-data', 'app-cache')]
+    prefix = f"{current['Project']}-restore-{generation}-"
     check(joined['Volumes'][-3:] == volumes and generation != restore['PreviousGeneration']
+          and all(prefix + role in joined['Containers'] for role in ('db', 'initialize', 'files', 'sql', 'inspect'))
+          and joined['NewConfiguration'] == record['acceptedReceipt']['Plan']['OldConfiguration']
           and recovered == dict(current, StorageGeneration=generation, IngressOperator=record['targetOwner'])
           == record['acceptedReceipt']['Plan']['Current'], 'restored generation or retained configuration')
     for update in (first, record['acceptedReceipt']):

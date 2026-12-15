@@ -193,5 +193,5 @@ def pair(run, source, tree, workflow, approval):
                   'expired or invalid recovery materials, regenerate both native jobs')
             identity['materials'] = dict(run=run_id, attempt=attempt, job=job['id'], platform=record['platform'],
                                          id=number(material['id']), size=material['size_in_bytes'], digest=material['digest'],
-                                         imageSha256=record['imageArchiveSha256'])
+                                         createdAt=material['created_at'], imageSha256=record['imageArchiveSha256'])
         yield record, identity

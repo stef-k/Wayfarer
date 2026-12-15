@@ -150,7 +150,8 @@ def independent(kind, reference, context, natives):
           and proof['restart']['configuration'] == json.loads(proof['acceptedReceipt']['NewConfiguration'])
           and proof['restart']['health'] == 'healthy', kind + ' independent execution')
     operations(proof, source, owner, boundary, 2)
-    _, retry = archives(proof)
+    first, retry = archives(proof)
+    check(instant(native['materials']['createdAt']) <= first, 'recovery predates material handoff')
     check(retry < instant(proof['restart']['at']), 'forward archive after restart')
     check(proof['ingress'] in ('managed', 'external'), 'ingress mode')
     installations(proof, manifest_of(native['predecessor'], platform), manifest_of(native['target'], platform),

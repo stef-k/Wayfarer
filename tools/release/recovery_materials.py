@@ -8,6 +8,7 @@ import zipfile
 
 import bundle
 import image
+import version
 from receipt_evidence import check
 
 # Bounds apply before upload, download and extraction on disposable native runners.
@@ -78,9 +79,12 @@ def acquire(result, destination):
         root = Path(temp)
         path = root / 'materials.zip'
         locator = f"repos/{hosted.REPOSITORY}/actions/artifacts/{hosted.number(transfer['id'])}/zip"
-        with path.open('xb') as output:
-            subprocess.run(['prlimit', f'--fsize={LIMIT}', 'gh', 'api', locator],
-                           stdout=output, check=True, timeout=600)
+        try:
+            with path.open('xb') as output:
+                subprocess.run(['prlimit', f'--fsize={LIMIT}', 'gh', 'api', locator],
+                               stdout=output, check=True, timeout=600)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise version.ValidationError('recovery download unavailable, check Actions access and retention') from error
         unpack(path, root, transfer, target)
         subprocess.run(['docker', 'image', 'load', '--input', root / 'image.tar'], check=True, timeout=600)
         reference = image.IMAGE + '@' + facts['image']
