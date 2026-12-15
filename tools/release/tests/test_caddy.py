@@ -144,6 +144,7 @@ def test_installed_owner_and_candidate_contract(before, after):
         app = dict(CompiledVersion=number, Migrations=migrations, TerminalMigration=migrations[-1],
                    QuartzSha256=bundle.digest(version.REPO_ROOT / 'Scripts/tables_postgres.sql'),
                    DataProtectionName='Wayfarer', Uploads='uploads', Ring='data-protection',
+                   QuartzCompatibilityContract='wayfarer-quartz-postgres-v1', SupportedLegacySourceSchemas=[2],
                    ProtectedCredentialRequirement='ready', WorkerVersion=number+'.0')
         manifest = bundle.release_manifest(release, 'sha256:'+revision[0]*64, app, protocol, None, (), stable, None,
                                            db_digest=db['platformDigest'])
