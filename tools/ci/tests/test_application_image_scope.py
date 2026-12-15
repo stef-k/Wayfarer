@@ -48,6 +48,19 @@ class ApplicationImageScopeTests(unittest.TestCase):
         self.assertTrue(scope.classify(['tools/compose/qualify_web_lifecycle.py'])['replacement'])
         self.assertTrue(all(scope.classify(['.github/workflows/tests.yml']).values()))
 
+    def test_writer_routes_and_unshipped_tool_prose(self):
+        """Web-only replacement must survive a combined rename while prose alone stays cheap."""
+        prose = ['tools/WayfarerRecovery/README.md', 'tools/image-helper/README.md', 'tools/image-helper/VALIDATION.md']
+        self.assertFalse(any(scope.classify(prose).values()))
+        for path in ('Areas/User/Controllers/TripImportController.cs', 'Areas/Api/Controllers/TripCompositionController.cs',
+                     'Areas/Api/Controllers/TripMetadataReceiptRoutes.cs', 'Areas/User/Views/Trip/Create.cshtml',
+                     'Services/TripShellCreation.cs'):
+            selected = scope.classify([path, *prose])
+            self.assertEqual({key for key, reasons in selected.items() if reasons}, {'dotnet', 'replacement', 'refresh'})
+        self.assertTrue(scope.classify(['tools/release/INSTALL.md'])['operator'])
+        self.assertTrue(scope.classify(['wwwroot/lib/jquery-validation/LICENSE.md'])['refresh'])
+        self.assertTrue(scope.classify(['CHANGELOG.md'])['release_tooling'])
+
     def test_release_helper_only(self):
         """The #725 parser correction has no image, runtime or native ownership."""
         self.assert_domains([

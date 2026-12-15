@@ -19,6 +19,11 @@ def material(path):
         return None
     if path.endswith('.md') and ('/' not in path or path.startswith(('docs/', 'deployment/'))):
         return None
+    # Project-root prose is an unshipped SDK None item. Docker allowlists only
+    # helper build inputs here. Keep nested helper sources and shipped INSTALL.md.
+    if path.endswith('.md') and path.rpartition('/')[0] in (
+            'tools/WayfarerCtl', 'tools/WayfarerRecovery', 'tools/WayfarerRecoverySource', 'tools/image-helper'):
+        return None
     if path.startswith('tools/'):
         # Ancestor imports, SDK selection and restore inputs apply to native builds.
         if path.count('/') == 1 and path.lower().endswith(('.props', '.targets', '.config', '.json', '.rsp',

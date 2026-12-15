@@ -89,9 +89,11 @@ def test_material_and_exact_claims():
     """Numbering and merge revisions cannot inherit an exact executable claim."""
     import qualification_scope as inputs
     for path in ('.dockerignore', 'package-lock.json', 'Dockerfile', 'wwwroot/js/site.js',
-                 'tools/image-helper/Cargo.lock', 'deploy/compose/Caddyfile', 'Resources/WebLocales.json'):
+                 'tools/image-helper/Cargo.lock', 'tools/release/INSTALL.md',
+                 'wwwroot/lib/jquery-validation/LICENSE.md', 'deploy/compose/Caddyfile', 'Resources/WebLocales.json'):
         assert inputs.material(path) == 'payload'
-    for path in ('tests/packages.lock.json', 'tools/release/tests/test_image.py', 'docs/testing.md'):
+    for path in ('tests/packages.lock.json', 'tools/release/tests/test_image.py', 'docs/testing.md',
+                 'tools/WayfarerRecovery/README.md', 'tools/image-helper/README.md', 'tools/image-helper/VALIDATION.md'):
         assert inputs.material(path) is None
     facts = dict(inputs.scope(), source='reviewed')
     assert inputs.applicability(facts, dict(facts, source='merged')) == 'behavior-only'

@@ -171,14 +171,22 @@ OWNERS = {
 DOMAINS = tuple(OWNERS)
 SELECTORS = DOMAINS + ('replacement', 'planning', 'helper', 'refresh')
 # The separate native pair builds its own substrate. Generic diagnostics do not own ingress.
-INGRESS = (
+# Only the published replacement journey exercises these Web POSTs, the
+# antiforgery form, cookie authority and protected Trip/Region commit.
+WEB_WRITERS = (
+    'Areas/User/Controllers/TripImportController.cs', 'Areas/Api/Controllers/TripCompositionController.cs',
+    'Areas/Api/Controllers/TripMetadataReceiptRoutes.cs', 'Areas/User/Views/Trip/Create.cshtml',
+    'Services/TripShellCreation.cs', 'Services/LocationDeletionFence.cs', 'Services/TripMetadataMutationService.cs',
+)
+INGRESS = WEB_WRITERS + (
     'Program.cs', 'Areas/Api/Controllers/TripEditorController*', 'Areas/Api/Controllers/TripPlanningController*',
     'Areas/Api/Controllers/RequireTripStructureDispatchAttribute.cs', 'Areas/Api/Controllers/RejectLegacyWebLifecycleAttribute.cs',
     'deploy/compose/compose.yaml', 'deploy/compose/external.yaml', 'deploy/compose/caddy/*',
     'Util/QuartzSnapshot.cs', 'tools/WayfarerCtl/*', 'tools/WayfarerRecovery*/*', 'tools/compose/qualify_ingress_inputs.py',
     'tools/compose/qualify_web_lifecycle.py', 'tools/compose/qualify_caddy_replacement.py',
     'tools/compose/qualify_update.py', 'tools/compose/qualify_ctl.py', 'tools/compose/qualify.py',
-    'tools/release/native_evidence.py', 'tools/release/hosted*.py', 'tools/release/qualification*.py',
+    'tools/release/native_evidence.py', 'tools/release/receipt_evidence.py',
+    'tools/release/proxy_evidence.py', 'tools/release/recovery_materials.py', 'tools/release/hosted*.py', 'tools/release/qualification*.py',
     'tools/release/caddy*', 'tools/release/bundle.py', 'tools/release/public_bundle.py',
     'Services/*TripDispatch*', 'Services/TripMetadataReceipts/*', 'Areas/Api/Controllers/TripLifecycle*',
     'tools/release/recovery_evidence.py', 'tools/release/image.py', 'tools/release/database-release.json',
@@ -201,21 +209,23 @@ def classify(paths):
             for domain in SELECTORS:
                 reasons[domain].add(f'gate self-test: {path!r}')
             continue
-        if material(path):
-            reasons['refresh'].add(f'{material(path)}: {path!r}')
+        claim = material(path)
+        # Exclude non-contributing prose before deriving native or helper steps.
+        if path.endswith('.md') and not claim and path != 'CHANGELOG.md':
+            continue
+        if claim:
+            reasons['refresh'].add(f'{claim}: {path!r}')
         if matches(path, INGRESS) and not matches(path, (
                 'tools/WayfarerCtl/Diagnostics.cs', 'tools/WayfarerCtl/Help.cs', 'tools/WayfarerCtl/Uninstall*.cs')):
             reasons['replacement'].add(f'ingress: {path!r}')
-            if not matches(path, ('tools/release/caddy*', 'tools/compose/qualify_web_lifecycle.py')):
+            if not matches(path, WEB_WRITERS + ('tools/release/caddy*', 'tools/compose/qualify_web_lifecycle.py',
+                                                 'tools/release/proxy_evidence.py', 'tools/release/recovery_materials.py')):
                 reasons['planning'].add(f'promotion: {path!r}')
         if matches(path, IMAGE_HELPER_OWNERS) or path in ('Wayfarer.csproj', 'global.json'):
             reasons['helper'].add(f'native helper: {path!r}')
         if matches(path, ('tools/compose/qualify_sse.py', 'tools/compose/sse-probe/*',
                           'tools/compose/qualify_restore_daemon.py')):
             print(f'Standalone witness {path!r} pending separate disposable execution, outside PR substrate')
-        # Only these Markdown files are executable release inputs/payloads.
-        if path.endswith('.md') and not material(path) and path not in ('CHANGELOG.md', 'tools/release/INSTALL.md'):
-            continue
         if matches(path, CLEANUP_OWNERS):
             reasons['cleanup_safety'].add(f'owner: {path!r}')
             continue
