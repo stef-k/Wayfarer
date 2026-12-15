@@ -7,7 +7,7 @@ import re
 import subprocess
 import zipfile
 
-from native_evidence import check, unique
+from receipt_evidence import archives, check, instant as timestamp, unique
 from public_bundle import REPOSITORY
 import version
 
@@ -160,6 +160,9 @@ def pair(run, source, tree, workflow, approval):
         execution(run, job, artifact, 'Upload native qualification')
         record = download(artifact, 'native.json')
         if record.get('transition') in ('replacement', 'planning'):
+            first, retry = archives(record)
+            check(timestamp(job['started_at']) <= first < retry <= timestamp(artifact['created_at']),
+                  'native recovery outside execution')
             bridge = distinct(job['steps'], 'Qualify fresh Web lifecycle writes and the published Caddy bridge')
             check(bridge['conclusion'] == 'success', 'managed journey skipped')
         if run['event'] == 'pull_request' and record['transition'] != 'replacement':

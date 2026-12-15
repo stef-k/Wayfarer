@@ -10,19 +10,7 @@ import bundle
 import image
 import public_bundle
 import version
-
-
-def check(condition, claim):
-    """Report the first broken evidence join."""
-    if not condition:
-        raise version.ValidationError('contradictory qualification evidence: ' + claim)
-
-
-def unique(items):
-    """Reject duplicate authorities before JSON decoding can discard them."""
-    result = dict(items)
-    check(len(result) == len(items), 'duplicate JSON key')
-    return result
+from receipt_evidence import archives, check, effective_generation, unique
 
 
 def observe(directory, inspect, protocol):
@@ -176,8 +164,10 @@ def configurations(record, source, target):
           and joined['WritesPossible'] is True and joined['OldConfiguration'] == first['NewConfiguration']
           == record['restoredReceipt']['NewConfiguration'], 'restore payload or installation')
     recovered = json.loads(joined['NewConfiguration'], object_pairs_hook=unique)
-    check(re.fullmatch('[a-f0-9]{32}', restore['CandidateGeneration'])
-          and recovered == dict(current, StorageGeneration=restore['CandidateGeneration'], IngressOperator=record['targetOwner'])
+    generation = effective_generation(joined)
+    volumes = [f"{current['Project']}_{role}_{generation}" for role in ('db-data', 'app-data', 'app-cache')]
+    check(joined['Volumes'][-3:] == volumes and generation != restore['PreviousGeneration']
+          and recovered == dict(current, StorageGeneration=generation, IngressOperator=record['targetOwner'])
           == record['acceptedReceipt']['Plan']['Current'], 'restored generation or retained configuration')
     for update in (first, record['acceptedReceipt']):
         plan = update['Plan']
@@ -216,12 +206,11 @@ def operations(record, source, target, boundary, protocol):
               and plan['Fencing'] == 'stop-app-jobs-ingress-scheduler;restart=no'
               and plan['Current']['Installation'] == plan['Target']['Installation'] == restore['SourceInstallation'],
               'update plan')
-        check(re.fullmatch('wayfarer-recovery-v1_' + re.escape(restore['SourceInstallation']) + r'_[0-9]{8}T[0-9]{13}Z_'
-                           + re.escape(update['RecoveryArchive']) + r'[.]tar', update['RecoveryName']), 'held archive name')
         check(update['MigrationPossible'] is True and update['WritesPossible'] is True
               and update['MigrationExit'] == 0 and re.fullmatch('[0-9a-f]{64}', update['RecoverySha256']),
               'exposure and held recovery')
-    check(interrupted['Plan'] == restored['Plan'] and interrupted['PlanHash'] == restored['PlanHash']
+    archives(record)
+    check(restored == dict(interrupted, RestoreOperation=restore['Operation'], RestoreAccepted=True, Resolved=True)
           and interrupted['Phase'] == restored['Phase'] == 8 and interrupted['Resolved'] is False
           and restored['RestoreAccepted'] is True and restored['Resolved'] is True
           and accepted['Phase'] == 9 and accepted['Resolved'] is True and not accepted['RestoreAccepted'],
@@ -233,9 +222,9 @@ def operations(record, source, target, boundary, protocol):
     check(restore['Archive'] == interrupted['RecoveryArchive'] == restored['RecoveryArchive']
           and restore['ArchiveSha256'] == interrupted['RecoverySha256'] == restored['RecoverySha256'],
           'held archive')
-    ids = [record['interruptedOperation'], record['acceptedOperation'], restore['Operation'],
+    ids = [restore['SourceInstallation'], record['interruptedOperation'], record['acceptedOperation'], restore['Operation'],
            restore['Archive'], accepted['RecoveryArchive']]
-    check(all(UUID(value).int for value in ids) and len({UUID(value) for value in ids}) == len(ids), 'operation reuse')
+    check(all(UUID(value).int and str(UUID(value)) == value for value in ids) and len({UUID(value) for value in ids}) == len(ids), 'operation reuse')
 
 
 def installations(record, source, target, mode):

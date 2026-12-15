@@ -1,5 +1,5 @@
 """Separate technical recovery decisions for independent external ingress and post-write proof."""
-from datetime import datetime
+from receipt_evidence import archives, effective_generation, instant
 from uuid import UUID
 import json
 import re
@@ -17,7 +17,7 @@ def fenced(event, installation, operation):
     for container in event['containers'].values():
         check(container['State']['Running'] is False and container['HostConfig']['RestartPolicy']['Name'] == 'no',
               'writer still restartable')
-    return hosted.instant(event['at'])
+    return instant(event['at'])
 
 
 def disposition(proof):
@@ -50,18 +50,20 @@ def disposition(proof):
           and preserved['sha256'] not in (update['RecoverySha256'], '0'*64), 'preserved affected generation')
     loss = mutation['disposition'] == 'accepted-loss'
     check((loss or mutation['disposition'] == 'reconciled')
-          and active == dict(empty if loss else written, generation=restore['CandidateGeneration']),
+          and active == dict(empty if loss else written, generation=effective_generation(proof['joinedRestoreReceipt'])),
           'active generation contradicts administrator disposition')
     decision, when = hosted.approved(mutation['decision'], 'administrator-loss')
     check(decision == dict(purpose='administrator-loss', installation=installation, operation=operation,
                            archive=before, preserved=preserved, disposition=mutation['disposition'],
                            risk='later writes including unobserved changes may be lost'),
           'informed administrator decision')
-    check(datetime.fromisoformat(restore['Captured']) < hosted.instant(mutation['migrationStarted'])
-          < hosted.instant(mutation['writesPossible']) <= hosted.instant(receipt['completedAtUtc'])
-          <= hosted.instant(mutation['acknowledgedAt']) < fenced(mutation['fence'], installation, operation)
-          <= hosted.instant(mutation['preservedAt']) < hosted.instant(when) < hosted.instant(mutation['restoreStarted'])
-          < hosted.instant(mutation['activeAt']) <= hosted.instant(proof['restart']['at']),
+    first, retry = archives(proof)
+    check(instant(mutation['restoreStarted']) < retry, 'restore must precede forward capture')
+    check(first < instant(mutation['migrationStarted'])
+          < instant(mutation['writesPossible']) <= instant(receipt['completedAtUtc'])
+          <= instant(mutation['acknowledgedAt']) < fenced(mutation['fence'], installation, operation)
+          <= instant(mutation['preservedAt']) < instant(when) < instant(mutation['restoreStarted'])
+          < instant(mutation['activeAt']) <= instant(proof['restart']['at']),
           'administrator authorization must follow preservation and precede restore')
 
 
@@ -76,13 +78,13 @@ def external(proof, reference):
           and proof.get('writersStopped', True) is True and proof.get('httpsBeforeExposure', True) is True
           and proof.get('legacyWriteStatus', 409) == 409
           and proof.get('policies', ['planning', 'closed', 'planning']) == ['planning', 'closed', 'planning'], 'external cutovers')
-    previous = datetime.fromisoformat(restore['Captured'])
+    previous, retry = archives(proof)
     for event, operation, mode in zip(events, operations, ('planning', 'closed', 'planning')):
         stopped = fenced(event['fence'], installation, operation)
         policy = event['policy']
         probe = event['https']
-        check(previous < stopped <= hosted.instant(policy['at']) < hosted.instant(probe['at'])
-              < hosted.instant(event['writerStarted']) <= hosted.instant(proof['restart']['at']), 'external ordering')
+        check(previous < stopped <= instant(policy['at']) < instant(probe['at'])
+              < instant(event['writerStarted']) <= instant(proof['restart']['at']), 'external ordering')
         check(policy['administrator'] == reference['administrator'] and policy['administrator']
               and policy['operation'] == operation and policy['installation'] == installation
               and policy['mode'] == mode and policy['sha256'] == reference['policies'][mode]
@@ -91,11 +93,15 @@ def external(proof, reference):
               and probe['status'] == 200 and probe['tlsVerifyResult'] == 0
               and probe['body'] == 'wayfarer-trip-dispatch-5-' + mode, 'administrator policy or HTTPS marker')
         refusals(probe['refusedPaths'])
+        # The restored writer runs before the next quiesced backup. The retry
+        # fence may already be in place at capture, but exposure must follow it.
+        if operation == proof['acceptedOperation']:
+            check(previous < retry < instant(event['writerStarted']), 'retry outside restored/forward exposure')
         if mode == 'closed':
             check(probe['protected'] == dict(path='/api/trip-lifecycle/web/trip-create/operations', status=409,
                                              body=dict(status=409, code='trip-write-upgrade-required')),
                   'restored writer exposed')
-        previous = hosted.instant(event['writerStarted'])
+        previous = instant(event['writerStarted'])
     check(reference['policies']['planning'] != reference['policies']['closed'], 'external policy unchanged')
 
 
@@ -119,10 +125,11 @@ def retrieve(kind, reference, source):
           kind + ' reviewed execution')
     hosted.execution(run, job, artifact, 'Upload ' + kind + ' recovery')
     proof = hosted.download(artifact, kind + '.json')
+    first, _ = archives(proof)
     check(proof['execution'] == dict(run=run_id, attempt=attempt, workflow=workflow, source=source, job=job['id'])
           and ('ubuntu-24.04' if proof['platform'] == 'linux/amd64' else 'ubuntu-24.04-arm') in job['labels']
-          and hosted.instant(job['started_at']) <= datetime.fromisoformat(proof['joinedRestoreReceipt']['Plan']['Captured'])
-          < hosted.instant(proof['restart']['at']) <= hosted.instant(artifact['created_at']), kind + ' execution interval')
+          and instant(job['started_at']) <= first
+          < instant(proof['restart']['at']) <= instant(artifact['created_at']), kind + ' execution interval')
     return proof
 
 
@@ -141,6 +148,8 @@ def independent(kind, reference, context, natives):
           and proof['restart']['configuration'] == json.loads(proof['acceptedReceipt']['NewConfiguration'])
           and proof['restart']['health'] == 'healthy', kind + ' independent execution')
     operations(proof, source, owner, boundary, 2)
+    _, retry = archives(proof)
+    check(retry < instant(proof['restart']['at']), 'forward archive after restart')
     check(proof['ingress'] in ('managed', 'external'), 'ingress mode')
     installations(proof, manifest_of(native['predecessor'], platform), manifest_of(native['target'], platform),
                   proof['ingress'])
