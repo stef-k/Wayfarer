@@ -1,5 +1,6 @@
 """Separate technical recovery decisions for independent external ingress and post-write proof."""
-from receipt_evidence import archives, effective_generation, instant
+from datetime import timedelta
+from receipt_evidence import bounded, archives, effective_generation, instant
 from uuid import UUID
 import json
 import re
@@ -7,7 +8,7 @@ import zipfile
 
 import hosted
 import version
-from native_evidence import check, operations, authority, manifest_of, installations, refusals, create_permit_input, CONTRACT
+from native_evidence import check, operations, authority, manifest_of, installations, refusals, create_permit_input, frame_digest, CONTRACT
 
 
 def fenced(event, installation, operation):
@@ -72,6 +73,63 @@ def readbacks(proof, empty, written, source_empty, retry):
                and instant(mutation['restoreStarted']) < when < active), 'authorized reconciliation')
 
 
+def shell_digests(name):
+    """TripMetadataResultDigests for the Id and Name form with all optional inputs omitted."""
+    return dict(name=frame_digest(['trip-metadata-result-1', 'name', 's', name]),
+                notes=frame_digest(['trip-metadata-result-1', 'notes', 'n', '']),
+                isPublic=frame_digest(['trip-metadata-result-2', 'isPublic', 'b', '0']),
+                center=frame_digest(['trip-metadata-result-2', 'center', 'p', 'n', '', 'n', '']),
+                zoom=frame_digest(['trip-metadata-result-2', 'zoom', 'n', '']),
+                coverImage=frame_digest(['trip-metadata-result-2', 'coverImage', 'n', '']))
+
+
+def persisted_time(value):
+    """Both the ledger and the projected Trip round-trip through PostgreSQL microseconds."""
+    whole, nanos = instant(value)
+    check(nanos % 1000 == 0, 'persisted create precision')
+    return whole.replace(microsecond=nanos // 1000)
+
+
+def acknowledged_create(mutation):
+    """Verify the original Web create before trusting any copies of its ledger entry."""
+    receipt, request = mutation['receipt'], mutation['request']
+    name = request['name']
+    fields = dict(receiptContract=CONTRACT, Id=request['tripId'], Name=name)
+    permit = create_permit_input(request['subjectId'], fields)
+    check(isinstance(receipt, dict) and name.strip() and len(name.encode('utf-16-le')) <= 400
+          and request['subjectId'].strip() and request['requestDigest'] == permit['requestDigest']
+          and all(receipt[key] == value for key, value in permit.items())
+          and receipt['kind'] == 'trip-create' and receipt['adapter'] == 'web'
+          and receipt['state'] == receipt['historicalOutcome'] == 'applied' and receipt['futureEffects'] is False
+          and receipt['subjectId'] == request['subjectId'] and receipt['operationId'] == request['operationId']
+          and mutation['writeStatus'] == 200, 'acknowledged mutation receipt')
+    check(set(receipt) == set(permit) | {'subjectId', 'adapter', 'kind', 'operationId', 'executeBeforeUtc',
+          'state', 'historicalOutcome', 'futureEffects', 'completedAtUtc', 'receiptRetainUntilUtc', 'result'},
+          'create envelope')
+    result = receipt['result']
+    check(set(result) == {'format', 'tripId', 'outcome', 'fallbackRegionId', 'fallbackRegionOrder', 'isPublic',
+          'shareProgressEnabled', 'continuation', 'fieldDigests', 'updatedAtUtc'}, 'create result fields')
+    for identifier in (request['tripId'], request['operationId'], result['fallbackRegionId']):
+        parsed = UUID(identifier)
+        check(parsed.int and str(parsed) == identifier, 'create identity')
+    check(bounded(result['format'], 1, 1) and bounded(result['fallbackRegionOrder'], 0, 0)
+          and result['outcome'] == 'created' and result['tripId'] == request['tripId']
+          and result['continuation'] == 'index' and result['isPublic'] is False
+          and result['shareProgressEnabled'] is False and result['fieldDigests'] == shell_digests(name),
+          'created Trip projection')
+    deadline = persisted_time(receipt['executeBeforeUtc'])
+    completed = persisted_time(receipt['completedAtUtc'])
+    retained = persisted_time(receipt['receiptRetainUntilUtc'])
+    check(timedelta(0) < deadline - completed <= timedelta(minutes=15)
+          and retained - deadline == timedelta(days=30), 'create permit or retention')
+    # The app stamps the persisted shell and PostgreSQL samples completion independently.
+    # Bound both by the observed write interval without ordering their clocks against each other.
+    persisted_time(result['updatedAtUtc'])
+    start, end = instant(mutation['writesPossible']), instant(mutation['acknowledgedAt'])
+    check(start <= instant(result['updatedAtUtc']) <= end and start <= instant(receipt['completedAtUtc']) <= end,
+          'create outside acknowledged write interval')
+
+
 def disposition(proof):
     """Correlate a protected Trip create with retained readbacks across the destructive cutoff."""
     mutation = proof['mutation']
@@ -80,17 +138,9 @@ def disposition(proof):
     installation = restore['SourceInstallation']
     operation = proof['interruptedOperation']
     receipt, request = mutation['receipt'], mutation['request']
-    fields = dict(receiptContract=CONTRACT, Id=request['tripId'], Name=request['name'])
-    permit = create_permit_input(request['subjectId'], fields)
     check(mutation.get('acknowledged', True) is True and mutation.get('writersFenced', True) is True
-          and mutation.get('riskShownBeforeRestore', True) is True and isinstance(receipt, dict) and all(receipt[key] == value for key, value in permit.items())
-          and receipt['kind'] == 'trip-create' and receipt['adapter'] == 'web'
-          and receipt['state'] == 'applied' and receipt['result']['outcome'] == 'created'
-          and receipt['result']['tripId'] == request['tripId'] and UUID(request['tripId']).int
-          and receipt['subjectId'] == request['subjectId'] and receipt['operationId'] == request['operationId']
-          and UUID(request['operationId']).int and receipt['futureEffects'] is False
-          and receipt['requestDigest'] == request['requestDigest'] and mutation['writeStatus'] == 200,
-          'acknowledged mutation receipt')
+          and mutation.get('riskShownBeforeRestore', True) is True, 'mutation safeguards')
+    acknowledged_create(mutation)
     before, affected, preserved = (mutation[key] for key in ('archive', 'affected', 'preserved'))
     empty = dict(tripId=request['tripId'], rows=0, receipt=None)
     migrations = restore['Target']['Backup']['Source']['ExpectedMigrations']
@@ -108,8 +158,7 @@ def disposition(proof):
     first, retry = archives(proof)
     readbacks(proof, empty, written, source_empty, retry)
     check(first < instant(mutation['migrationStarted'])
-          < instant(mutation['writesPossible']) <= instant(receipt['completedAtUtc'])
-          <= instant(mutation['acknowledgedAt']) < fenced(mutation['fence'], installation, operation)
+          < instant(mutation['writesPossible']) <= instant(mutation['acknowledgedAt']) < fenced(mutation['fence'], installation, operation)
           <= instant(mutation['preservedAt']) < verified < instant(when) < instant(mutation['restoreStarted'])
           < instant(mutation['activeAt']) <= instant(proof['restart']['at']),
           'administrator authorization must follow preservation and precede restore')

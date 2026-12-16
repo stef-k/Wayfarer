@@ -323,12 +323,17 @@ def create_permit_input(subject, fields):
         frames.extend((field, int(field in fields).to_bytes(4, 'big')))
         if field in fields:
             frames.append(fields[field])
+    return dict(contract=CONTRACT, scope=[], requestDigest=frame_digest(frames))
+
+
+def frame_digest(frames):
+    """Apply the shared Trip metadata length framing to request or result values."""
     digest = hashlib.sha256()
     for frame in frames:
         data = frame.encode() if isinstance(frame, str) else frame
         digest.update(len(data).to_bytes(4, 'big'))
         digest.update(data)
-    return dict(contract=CONTRACT, scope=[], requestDigest='sha256:' + digest.hexdigest())
+    return 'sha256:' + digest.hexdigest()
 
 
 def refusal_routes(trip):

@@ -165,7 +165,12 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
     request = dict(tripId=trip, operationId=str(uuid4()), subjectId='subject', name=fields['Name'],
                    requestDigest=permit['requestDigest'])
     receipt = dict(contract='trip-lifecycle-receipt-1', scope=[], futureEffects=False, adapter='web', kind='trip-create', state='applied',
-                   result=dict(tripId=trip, outcome='created'), completedAtUtc='2026-01-01T10:03:00Z',
+                   historicalOutcome='applied', completedAtUtc='2026-01-01T10:03:00Z',
+                   executeBeforeUtc='2026-01-01T10:17:30Z', receiptRetainUntilUtc='2026-01-31T10:17:30Z',
+                   result=dict(format=1, tripId=trip, outcome='created', fallbackRegionId=str(uuid4()),
+                               fallbackRegionOrder=0, continuation='index', isPublic=False, shareProgressEnabled=False,
+                               updatedAtUtc='2026-01-01T10:03:00.000001Z',
+                               fieldDigests=recovery_evidence.shell_digests(request['name'])),
                    operationId=request['operationId'], subjectId='subject', requestDigest=request['requestDigest'])
     plan = dict(Operation=str(uuid4()), Target=dict(Backup=dict(Source=dict(ExpectedMigrations=[]))),
                 Archive=str(uuid4()), Captured='2026-01-01T10:00:00+00:00', SourceInstallation=installation,
@@ -181,6 +186,10 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
                     migrationStarted='2026-01-01T10:01:00Z', writesPossible='2026-01-01T10:02:00Z',
                     acknowledgedAt='2026-01-01T10:04:00Z', preservedAt='2026-01-01T10:06:00Z',
                     restoreStarted='2026-01-01T10:08:00Z', activeAt='2026-01-01T10:09:00Z', decision=4)
+    for change in (dict(historicalOutcome='unapplied'), dict(completedAtUtc=receipt['executeBeforeUtc']),
+                   dict(result=dict(receipt['result'], updatedAtUtc='2026-01-01T10:12:00Z'))):
+        with pytest.raises(version.ValidationError):
+            recovery_evidence.acknowledged_create(dict(mutation, receipt=dict(receipt, **change)))
     retry = str(uuid4())
     proof = dict(interruptedOperation=operation, acceptedOperation=str(uuid4()), joinedRestoreReceipt=dict(Plan=plan, CandidateAttempt=0),
                  acceptedReceipt=dict(RecoveryArchive=retry, RecoverySha256='c'*64,
