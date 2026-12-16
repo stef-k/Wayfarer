@@ -42,6 +42,9 @@ class ApplicationImageScopeTests(unittest.TestCase):
             decision = scope.classify([path])
             self.assertTrue(decision['refresh'])
             self.assertFalse(decision['replacement'] or decision['planning'] or decision['update'])
+        for path in ('docs/Probe.cs', 'docs/Probe.json', 'tools/Directory.Build.props', 'tests/Probe.resx',
+                     '.dockerignore', 'tools/image-helper/Cargo.lock', 'deploy/compose/Caddyfile'):
+            self.assertTrue(scope.classify([path])['refresh'], path)
         self.assert_domains(['tests/packages.lock.json'], {'dotnet'})
         self.assert_domains(['Resources/WebLocales.json'], {'dotnet'})
         for name in ('localization/messages.js', 'util/notes-images.js', 'util/group-web-messages.js'):

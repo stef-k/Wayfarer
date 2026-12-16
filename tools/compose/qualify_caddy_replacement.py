@@ -485,7 +485,6 @@ def qualify(inputs, pair, output):
     receipt.update(normal=inputs['planningNormal' if pair == 'planning' else 'normal'], decision=inputs['decision'],
                    transition='planning' if promotion else inputs['transition'], execution=inputs['execution'],
                    platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
-                   qualificationRevision=inputs['qualificationRevision'], scopeSha256=inputs['scopeSha256'],
                    qualification='disposable', predecessor=boundaries['predecessor'], target=boundaries['target'],
                    sourceFingerprint=boundaries['predecessor']['fingerprint'])
     if not promotion:

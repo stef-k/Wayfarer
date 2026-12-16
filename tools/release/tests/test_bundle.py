@@ -1,6 +1,4 @@
 """Deterministic distribution bytes and external checksum boundary."""
-import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import sys

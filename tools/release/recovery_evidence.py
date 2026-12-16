@@ -138,8 +138,8 @@ def disposition(proof):
     installation = restore['SourceInstallation']
     operation = proof['interruptedOperation']
     receipt, request = mutation['receipt'], mutation['request']
-    check(mutation.get('acknowledged', True) is True and mutation.get('writersFenced', True) is True
-          and mutation.get('riskShownBeforeRestore', True) is True, 'mutation safeguards')
+    check(not {'acknowledged', 'writersFenced', 'riskShownBeforeRestore'}.intersection(mutation),
+          'superseded mutation summaries, retain the observed safeguards')
     acknowledged_create(mutation)
     before, affected, preserved = (mutation[key] for key in ('archive', 'affected', 'preserved'))
     empty = dict(tripId=request['tripId'], rows=0, receipt=None)
@@ -172,9 +172,8 @@ def external(proof, reference):
     events = proof['cutovers']
     operations = (proof['interruptedOperation'], restore['Operation'], proof['acceptedOperation'])
     check(proof['ingress'] == 'external' and len(events) == 3
-          and proof.get('writersStopped', True) is True and proof.get('httpsBeforeExposure', True) is True
-          and proof.get('legacyWriteStatus', 409) == 409
-          and proof.get('policies', ['planning', 'closed', 'planning']) == ['planning', 'closed', 'planning'], 'external cutovers')
+          and not {'writersStopped', 'httpsBeforeExposure', 'legacyWriteStatus', 'policies'}.intersection(proof),
+          'external cutovers require individual observations without superseded summaries')
     previous, retry = archives(proof)
     for event, operation, mode in zip(events, operations, ('planning', 'closed', 'planning')):
         stopped = fenced(event['fence'], installation, operation)
@@ -249,7 +248,7 @@ def independent(kind, reference, context, natives):
     source = authority(native['predecessor'], context['predecessor']['tag'])
     boundary = manifest_of(native['target'], platform)['Sources'][0]
     check(proof['normalFingerprint'] == native['normal']['fingerprint']
-          and proof.get('restartVerified', True) is True and proof['retainedOwner'] == proof['restart']['operator'] == owner
+          and 'restartVerified' not in proof and proof['retainedOwner'] == proof['restart']['operator'] == owner
           and proof['restart']['configuration'] == json.loads(proof['acceptedReceipt']['NewConfiguration'])
           and proof['restart']['health'] == 'healthy', kind + ' independent execution')
     operations(proof, source, owner, boundary, 2)

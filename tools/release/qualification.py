@@ -14,7 +14,6 @@ import image
 import native_evidence as native
 import proxy_evidence
 import public_bundle
-import qualification_scope
 import recovery_evidence
 import recovery_materials
 import version
@@ -33,7 +32,7 @@ def corroborate(record, expected):
     prior = expected['predecessor']
     normal = record['normal']
     old = record['predecessor']
-    native.check(record['qualificationRevision'] == source and record['scopeSha256'] == caddy.scope_hash()
+    native.check(record['execution']['source'] == source
                  and record['decision'] == prior and record['transition'] == expected['transition'],
                  'stale qualification, target or predecessor')
     manifest = native.manifest_of(old, platform)
@@ -109,13 +108,13 @@ def observations(directory, arch, inputs, replacement, planning):
         prior = dict(tag=None, sourceRevision=native.PLANNING_SOURCE,
                      fingerprints={platform: result['predecessor']['fingerprint']})
         native.check(result['predecessor']['version'] == '1.9.23', 'Planning predecessor')
-        revision = inputs['qualificationRevision'] if inputs['normal']['version'] == '1.9.24' else native.PLANNING_TARGET
+        revision = inputs['execution']['source'] if inputs['normal']['version'] == '1.9.24' else native.PLANNING_TARGET
         native.managed(result, platform, revision, '1.9.24', prior, 3)
     kind = inputs['transition']
     if replacement and kind != 'replacement':
         result = journey('regression', 'replacement-regression', 'normal')
         prior = dict(tag='v1.9.22', sourceRevision=caddy.POLICY['sourceRevision'], fingerprints=caddy.POLICY['sources'])
-        native.managed(result, platform, inputs['qualificationRevision'], inputs['normal']['version'], prior)
+        native.managed(result, platform, inputs['execution']['source'], inputs['normal']['version'], prior)
     if kind in ('replacement', 'planning'):
         return journey('bridge', 'caddy-replacement', 'normal')
     native.check(kind == 'ordinary', 'missing substantive transition execution')
@@ -128,6 +127,7 @@ def seal(directory, arch, replacement=False, planning=False):
     record = observations(directory, arch, inputs, replacement, planning)
     tag = 'v' + version.read_version_state().version
     expected = context(image.run('git', 'rev-parse', 'HEAD'), tag, inputs['decision'], inputs['transition'])
+    native.check(record['execution']['tree'] == image.run('git', 'rev-parse', 'HEAD^{tree}'), 'native checkout tree')
     native.check(image.PLATFORM == 'linux/' + arch == record['platform'], 'native architecture')
     if os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch':
         native.check((tag, inputs['decision']['tag'], inputs['transition']) ==
@@ -171,37 +171,8 @@ def evaluate(expected, approval, explicit, recovery=None):
     native.check(left['Application'] == right['Application'] and left['Operator'] == right['Operator'],
                  'contradictory candidate contracts across platforms')
     return dict(context=expected, tree=tree, event=run['event'], workflow=workflow, approval=approval,
-                run=explicit, material=qualification_scope.scope(), native=facts,
+                run=explicit, native=facts,
                 recoveryApproval=recovery or None, recovery=recovery_evidence.evaluate(expected, records, recovery))
-
-
-def behavior(approval, explicit):
-    """Revalidate the original behavior without promoting it to an exact candidate claim."""
-    reviewed, _ = hosted.approved(approval, 'qualification')
-    source, workflow = reviewed['source'], reviewed['workflow']
-    native.check(all(isinstance(sha, str) and re.fullmatch('[a-f0-9]{40}', sha)
-                     for sha in (source, workflow)), 'producer identity')
-    tag = 'v' + version.read_version_state().version
-    prior, _ = public_bundle.resolve(tag)
-    actual = image.run('git', 'rev-parse', 'HEAD')
-    observed = dict(qualification_scope.scope(source), source=source)
-    prepared = dict(qualification_scope.scope(), source=actual)
-    status = qualification_scope.applicability(observed, prepared)
-    native.check(image.run('git', 'rev-parse', '--verify', source + '^{commit}') == source, 'producer commit')
-    native.check(status != 'refresh-required' and reviewed['transition'] == 'replacement'
-                 and reviewed['target'] == tag, 'refresh required for the selected transition')
-    run = hosted.run_metadata(*locator(explicit))
-    native.check(run['head_sha'] == workflow, 'reviewed controller revision')
-    tree = hosted.source_approval(approval, source, workflow, tag, prior['tag'], 'replacement', run['created_at'])
-    native.check(tree == image.run('git', 'rev-parse', source + '^{tree}'), 'original producer tree')
-    expected = context(source, tag, prior, 'replacement')
-    results = {}
-    for record, identity in hosted.pair(run, source, tree, workflow, approval):
-        facts = corroborate(record, expected)
-        results[record['platform']] = dict(identity, interrupted=facts['interrupted'], accepted=facts['accepted'])
-    native.check(set(results) == set(image.PLATFORMS), 'behavioral pair')
-    return dict(scope='behavior-only', original=expected, evaluated=actual, run=explicit, approval=approval,
-                observations=results, pending='verify exact candidate and independent recovery separately')
 
 
 def require(expected, bound=None):
@@ -268,7 +239,6 @@ def inspect(arch):
     (record, identity), = hosted.pair(run, env['SOURCE'], env['TREE'], workflow,
                                       env['QUALIFICATION_APPROVAL'], inspecting=arch)
     native.check(record['transition'] == env['TRANSITION'] and record['decision']['tag'] == env['PREDECESSOR']
-                 and record['qualificationRevision'] == env['SOURCE']
                  and 'v' + record['normal']['version'] == env['TARGET'], 'approved observation scope')
     native.manifest_of(record['normal'], record['platform'])
     if record['transition'] in ('replacement', 'planning'):
@@ -281,7 +251,7 @@ def inspect(arch):
 def main():
     """Run trusted source admission, native sealing or local non-publishing evaluation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('inspect-recovery', 'inspect', 'admit', 'seal', 'verify', 'public', 'behavior', 'acquire'))
+    parser.add_argument('command', choices=('inspect-recovery', 'inspect', 'admit', 'seal', 'verify', 'public', 'acquire'))
     parser.add_argument('--path', type=Path)
     parser.add_argument('--arch')
     parser.add_argument('--replacement', action='store_true')
@@ -304,9 +274,6 @@ def main():
                                       run['created_at'])
         with open(env['GITHUB_OUTPUT'], 'a') as output:
             print('tree=' + tree, file=output)
-    elif args.command == 'behavior':
-        native.check(not image.run('git', 'status', '--porcelain'), 'dirty candidate')
-        print(json.dumps(behavior(os.environ['QUALIFICATION_APPROVAL'], os.environ['QUALIFICATION_RUN']), indent=2))
     elif args.command == 'public':
         public_bundle.verify_public(args.path)
     else:

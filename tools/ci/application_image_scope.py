@@ -6,15 +6,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'release'))
-from qualification_scope import build_declaration, material
 
 
 # The gate must prove itself, including publication/runner wiring and local actions.
 GATE_OWNERS = ('.github/workflows/*', '.github/actions/*', 'tools/ci/application_image_scope.py',
-               'tools/release/qualification_scope.py', 'deployment/check-trust.sh', 'tools/ci/bootstrap-pip.sh')
+               'deployment/check-trust.sh', 'tools/ci/bootstrap-pip.sh')
 # Dedicated safety tests are also client files, but require only the cleanup matrix.
 # Legacy PowerShell patterns retain deletion ownership in migration diffs; no scripts are invoked.
 CLEANUP_OWNERS = (
@@ -219,6 +215,45 @@ INGRESS = WEB_WRITERS + (
 def matches(path, patterns):
     """Match repository-relative paths without consulting their current existence."""
     return any(fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def material(path):
+    """Classify before consulting disk so deletions and both sides of renames participate."""
+    # The Web SDK removes test/tool Compile and Content but still embeds resources.
+    if path.lower().endswith('.resx'):
+        return 'payload'
+    if path == 'Version.props':
+        return 'identity'
+    if path.startswith(('tests/', 'tools/tests/', 'tools/ci/tests/',
+                        'tools/compose/tests/', 'tools/release/tests/')):
+        return None
+    if path.endswith('.md') and ('/' not in path or path.startswith(('docs/', 'deployment/'))):
+        return None
+    # Project-root prose is an unshipped SDK None item. Docker allowlists only
+    # helper build inputs here. Keep nested helper sources and shipped INSTALL.md.
+    if path.endswith('.md') and path.rpartition('/')[0] in (
+            'tools/WayfarerCtl', 'tools/WayfarerRecovery', 'tools/WayfarerRecoverySource', 'tools/image-helper'):
+        return None
+    if path.startswith('tools/'):
+        # Ancestor imports, SDK selection and restore inputs apply to native builds.
+        if path.count('/') == 1 and path.lower().endswith(('.props', '.targets', '.config', '.json', '.rsp',
+                                                            '.editorconfig', '.globalconfig')):
+            return 'payload'
+        if path.startswith(('tools/WayfarerCtl/', 'tools/WayfarerRecovery/', 'tools/WayfarerRecoverySource/',
+                            'tools/image-helper/', 'tools/release/', 'tools/compose/', 'tools/ci/', 'tools/build-')):
+            return 'producer' if path.startswith(('tools/compose/', 'tools/ci/')) else 'payload'
+        return None
+    if path.startswith(('.github/workflows/', '.github/actions/', 'deployment/')):
+        return 'producer'
+    return 'payload'
+
+
+def build_declaration(revision):
+    """Mask only the literal version value. Preserve all imported behavior and file mode."""
+    raw = subprocess.check_output(['git', 'show', revision + ':Version.props'])
+    pattern = rb'(<WayfarerVersion>)[0-9]+[.][0-9]+[.][0-9]+(</WayfarerVersion>)'
+    masked, count = re.subn(pattern, rb'\1#\2', raw)
+    return masked if count == 1 else raw
 
 
 def classify(paths):

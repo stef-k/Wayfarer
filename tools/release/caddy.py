@@ -79,13 +79,6 @@ def inspect_source(tag, platform, archive):
     return manifest, fingerprint.hexdigest(), archive
 
 
-def scope_hash(revision='HEAD'):
-    """Retain the behavioral scope independently of exact version and source identity."""
-    import qualification_scope
-    inputs = qualification_scope.scope(revision)
-    return hashlib.sha256((inputs['payload'] + inputs['producer']).encode()).hexdigest()
-
-
 def selection(source, fingerprint, target):
     """Mirror UpdateOptions selection only after enforcing the shared release boundary."""
     import public_bundle

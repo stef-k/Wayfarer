@@ -140,7 +140,7 @@ def prepare(output, planning=False, replacement=False):
         'GITHUB_REPOSITORY', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_EVENT_NAME',
         'GITHUB_WORKFLOW_SHA', 'GITHUB_WORKFLOW_REF', 'RUNNER_ARCH', 'GITHUB_JOB')}
     execution.update(approval=os.getenv('QUALIFICATION_APPROVAL'), source=head, tree=run('git', 'rev-parse', 'HEAD^{tree}').stdout.strip())
-    evidence = dict(qualificationRevision=head, decision=decision, transition=kind, normal=normal, execution=execution, scopeSha256=caddy.scope_hash(), platform=image.PLATFORM,
+    evidence = dict(decision=decision, transition=kind, normal=normal, execution=execution, platform=image.PLATFORM,
                     bridge=dict(oldBundle=str(old), targetBundle=str(bridge), predecessor=old_facts, target=bridge_facts))
     if replacement and kind != 'replacement':
         # The PR owns a real regression even after the release predecessor moves on.
@@ -172,8 +172,8 @@ def prepare(output, planning=False, replacement=False):
 def exact_pair(inputs, pair):
     """Check both native bundles and their exact release identities again before installation."""
     head = run('git', 'rev-parse', 'HEAD').stdout.strip()
-    assert (inputs['qualificationRevision'], inputs['scopeSha256'], inputs['platform']) == (
-        head, caddy.scope_hash(), image.PLATFORM)
+    assert inputs['execution']['source'] == head and inputs['platform'] == image.PLATFORM
+    assert inputs['execution']['tree'] == run('git', 'rev-parse', 'HEAD^{tree}').stdout.strip()
     evidence = inputs[pair]
     old, target = Path(evidence['oldBundle']), Path(evidence['targetBundle'])
     predecessor = bundle_facts(old, target / 'wayfarerctl')
