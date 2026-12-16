@@ -1,4 +1,5 @@
 """Authenticated lifecycle requests through the managed Caddy listener."""
+from datetime import datetime, timezone
 import json
 import re
 import tempfile
@@ -37,6 +38,11 @@ def trip_count(journey, trip):
     return int(sql(journey, f"""SELECT count(*) FROM "Trips" WHERE "Id" = '{trip}'"""))
 
 
+def observed_at():
+    """Record the driver clock separately from service and database timestamps."""
+    return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
 def protected_create(journey, cookie, token):
     """Discard the write body, recover the correlated receipt and check its committed Trip and Region."""
     trip = str(uuid4())
@@ -49,8 +55,10 @@ def protected_create(journey, cookie, token):
     assert all(permit[key] == value for key, value in request.items())
     assert (permit['subjectId'], permit['adapter'], permit['kind']) == (subject, 'web', 'trip-create')
     proof = ('-H', 'X-Wayfarer-Trip-Attempt: ' + permit['proof'])
+    started = observed_at()
     status = journey.curl(CREATE + '/write', *auth, *proof, '--data-binary', urlencode(fields),
                           '-o', '/dev/null', '-w', '%{http_code}')
+    acknowledged = observed_at()
     assert status == '200'
     recovered = json.loads(journey.curl(CREATE + '/operations/' + permit['operationId'], '-b', cookie, *proof))
     assert all(recovered[key] == value for key, value in permit.items() if key != 'proof')
@@ -59,8 +67,9 @@ def protected_create(journey, cookie, token):
         'applied', False, 'created', trip)
     assert trip_count(journey, trip) == 1
     region = sql(journey, f"""SELECT "Id" FROM "Regions" WHERE "TripId" = '{trip}' AND "Name" = 'Unassigned Places'""")
-    assert region and '\n' not in region
-    return dict(writeStatus=int(status), writeBodyDiscarded=True, receipt=recovered, tripRows=1, regionId=region)
+    assert region and region == result['fallbackRegionId'] and '\n' not in region
+    return dict(writeStatus=int(status), writeBodyDiscarded=True, receipt=recovered, tripRows=1, regionId=region,
+                startedAt=started, acknowledgedAt=acknowledged)
 
 
 def request_status(journey, path, *args):

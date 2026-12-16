@@ -174,7 +174,7 @@ public sealed class ManagedHistoryUpgradePostgresTests(PostgresMigrationTestFixt
                     ["wayfarer.update-project"] = receipt.Plan.Current.Project,
                     ["wayfarer.history-update"] = receipt.Plan.Operation.ToString("D") } },
             HostConfig = new { ReadonlyRootfs = true, Privileged = false, RestartPolicy = new { Name = "no" },
-                NetworkMode = receipt.Plan.Current.Project + "_backend" }, State = new { Running = running, ExitCode = exitCode },
+                NetworkMode = receipt.Plan.Current.Project + "_backend" }, State = new { Running = running, Status = running ? "running" : "exited", ExitCode = exitCode },
             Mounts = new[] {
                 new { Type = "volume", Name = ActiveStorage.Volume(receipt.Plan.Current, "app-data"), Destination = "/var/lib/wayfarer", Source = "", RW = false },
                 new { Type = "bind", Name = "", Destination = "/run/secrets/app-password", Source = Path.Combine(receipt.Plan.Root, "secrets/app-password"), RW = false } } });

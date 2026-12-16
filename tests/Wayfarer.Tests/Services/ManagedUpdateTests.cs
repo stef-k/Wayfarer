@@ -21,6 +21,17 @@ public sealed class ManagedUpdateTests
         Assert.Equal(ready, UpdateHistoryPreparation.Ready(evidence));
     }
 
+    /// <summary>Interrupted creation is resumable but never proof of a successful preparation.</summary>
+    [Theory]
+    [InlineData("created", 0, null)]
+    [InlineData("exited", 17, 17)]
+    [InlineData("exited", 0, 0)]
+    public void PreparationCompletionRequiresExit(string status, int code, int? expected)
+    {
+        var state = JsonSerializer.SerializeToElement(new { Status = status, ExitCode = code });
+        Assert.Equal(expected, UpdateHistoryPreparation.PreparationExit(state));
+    }
+
     /// <summary>Preparation resume and recovery both reject running, replaced or foreign target helpers.</summary>
     [Theory]
     [InlineData(true, false, false)]

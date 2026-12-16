@@ -215,12 +215,17 @@ def retrieve(kind, reference, source):
           and run['head_sha'] == source and run['path'] == workflow and run['event'] == 'workflow_dispatch'
           and run['workflow_id'] == hosted.api('actions/workflows/' + workflow.split('/')[-1])['id'],
           kind + ' recovery workflow')
-    job = hosted.distinct(hosted.listing(path + '/jobs', 'jobs'), 'Recovery ' + kind)
+    jobs = hosted.listing(path + '/jobs', 'jobs')
+    job = hosted.distinct(jobs, 'Recovery ' + kind)
     artifact = hosted.distinct(hosted.listing(root + '/artifacts', 'artifacts'), f'recovery-{attempt}-{kind}')
     check(job['id'] == reference['job'] and artifact['id'] == reference['id']
           and artifact['digest'] == reference['digest'] and artifact['size_in_bytes'] == reference['size'],
           kind + ' reviewed execution')
     hosted.execution(run, job, artifact, 'Upload ' + kind + ' recovery')
+    earlier = set()
+    if attempt > 1:
+        earlier = {row['id'] for row in hosted.listing(f'{root}/attempts/{attempt-1}/jobs', 'jobs')}
+    hosted.inspection(jobs, earlier, run, 'recovery ' + kind, artifact)
     proof = hosted.download(artifact, kind + '.json')
     first, _ = archives(proof)
     check(proof['execution'] == dict(run=run_id, attempt=attempt, workflow=workflow, source=source, job=job['id'])

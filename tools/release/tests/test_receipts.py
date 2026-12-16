@@ -64,7 +64,8 @@ def test_explicit_resume_and_preparation():
                          dict(resume, migrationId=None, migrationExit=None))
     update.update(HistoryContainer='wayfarer-update-history-' + suffix, HistoryContainerId='c'*64, HistoryExit=0)
     resume['history'] = dict(id='c'*64, status='created')
-    evidence.maintenance(update, resume)
+    with pytest.raises(version.ValidationError, match='observation'):
+        evidence.maintenance(dict(update, HistoryAttempts=1), resume)
     resume['history']['status'] = 'exited'
     with pytest.raises(version.ValidationError, match='observation'):
         evidence.maintenance(update, resume)

@@ -205,7 +205,7 @@ INGRESS = WEB_WRITERS + (
     'Util/QuartzSnapshot.cs', 'tools/WayfarerCtl/*', 'tools/WayfarerRecovery*/*', 'tools/compose/qualify_ingress_inputs.py',
     'tools/compose/qualify_web_lifecycle.py', 'tools/compose/qualify_caddy_replacement.py',
     'tools/compose/qualify_update.py', 'tools/compose/qualify_ctl.py', 'tools/compose/qualify.py',
-    'tools/release/native_evidence.py', 'tools/release/receipt_evidence.py',
+    'tools/release/native_evidence.py', 'tools/release/receipt_evidence.py', 'tools/release/inspection/*',
     'tools/release/proxy_evidence.py', 'tools/release/recovery_materials.py', 'tools/release/hosted*.py', 'tools/release/qualification*.py',
     'tools/release/caddy*', 'tools/release/bundle.py', 'tools/release/public_bundle.py',
     'Services/*TripDispatch*', 'Services/TripMetadataReceipts/*', 'Areas/Api/Controllers/TripLifecycle*',

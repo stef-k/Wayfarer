@@ -54,6 +54,24 @@ def test_independent_approval(authority):
         hosted.source_approval(*args)
 
 
+def managed_observations():
+    """Fresh setup precedes recovery. Upgraded create follows the accepted restart."""
+    region = '4788a099-2873-4753-98be-41d2864b42c6'
+
+    def write(minute):
+        """Keep both database samples within the request interval."""
+        prefix = f'2026-12-13T15:{minute}:'
+        result = dict(fallbackRegionId=region, updatedAtUtc=prefix + '02.123456Z')
+        return dict(startedAt=prefix + '01Z', acknowledgedAt=prefix + '03Z', regionId=region,
+                    receipt=dict(result=result, completedAtUtc=prefix + '02Z'))
+
+    return dict(sourceProxy=dict(startedAt='2026-12-13T15:14:00Z'),
+                acceptedProxy=dict(startedAt='2026-12-13T15:31:00.123456789Z', restart=dict(Name='unless-stopped')),
+                tls=dict(observedAt='2026-12-13T15:14:10Z', leaf=dict(notBefore='Dec 13 15:10:00 2026 GMT',
+                                                                   notAfter='Dec 14 15:10:00 2026 GMT')),
+                fresh=dict(proxy=dict(startedAt='2026-12-13T15:13:10Z'), create=write(14)), create=write(32))
+
+
 @pytest.fixture
 def dispatch(authority):
     """Model the inherited AMD64 job and ARM retry of 49099736643, then regenerate both."""
@@ -72,6 +90,7 @@ def dispatch(authority):
                                  'Verify the approved checkout before running repository code',
                                  'Prepare exact disposable release pairs',
                                  'Qualify fresh Web lifecycle writes and the published Caddy bridge')]))
+        jobs[-1]['steps'][-1].update(started_at='2026-12-13T15:13:02Z', completed_at='2026-12-13T15:36:59Z')
         execution = dict(GITHUB_REPOSITORY=hosted.REPOSITORY, GITHUB_RUN_ID=str(run['id']), GITHUB_RUN_ATTEMPT='2',
                          GITHUB_JOB='caddy-replacement', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_WORKFLOW_SHA=WORKFLOW,
                          GITHUB_WORKFLOW_REF=hosted.REPOSITORY + '/' + run['path'] + '@refs/heads/main', approval='45',
@@ -82,10 +101,10 @@ def dispatch(authority):
             plan = dict(SourceInstallation=installation, Captured='2026-12-13T15:15:00.0000001+00:00')
             name = f'wayfarer-recovery-v1_{installation}_20261213T1515000000001Z_{installation}.tar'
             held = dict(RecoveryArchive=installation, RecoveryName=name)
-            retry = dict(held, RecoveryName=name.replace('151500', '153000'))
+            retry = dict(held, ServiceRestartPolicies=dict(caddy='unless-stopped'), RecoveryName=name.replace('151500', '153000'))
             archive.writestr('native.json', json.dumps(dict(platform='linux/' + arch, execution=execution,
                 normal=dict(raw='{"Application":{},"Operator":{}}'),
-                imageArchiveSha256='f'*64, transition='replacement', joinedRestoreReceipt=dict(Plan=plan), interruptedReceipt=held, acceptedReceipt=retry)))
+                imageArchiveSha256='f'*64, transition='replacement', joinedRestoreReceipt=dict(Plan=plan), interruptedReceipt=held, acceptedReceipt=retry, **managed_observations())))
         data = content.getvalue()
         responses[f'actions/artifacts/{100+i}/zip'] = data
         artifacts.append(dict(id=100+i, created_at='2026-12-13T15:37:56Z', workflow_run=dict(id=run['id'], head_sha=WORKFLOW), name='qualification-2-' + arch,
@@ -97,7 +116,7 @@ def dispatch(authority):
                          started_at='2026-12-13T15:38:00Z', completed_at='2026-12-13T15:38:10Z',
                          steps=[dict(name=name, conclusion='success', started_at='2026-12-13T15:38:01Z',
                                      completed_at='2026-12-13T15:38:09Z') for name in
-                                ('Verify controller checkout', 'Observe isolated native execution', 'Inspect immutable native observations')]))
+                                ('Verify controller checkout', 'Observe isolated native execution', 'Inspect immutable receipts')]))
     previous = [dict(id=1)]
     responses[prefix + '/attempts/1/jobs?per_page=100'] = dict(total_count=1, jobs=previous)
     responses[prefix + '/attempts/2/jobs?per_page=100'] = dict(total_count=len(jobs), jobs=jobs)
@@ -191,6 +210,35 @@ def prepared_release(monkeypatch, authority, dispatch):
     release['predecessor'] = prior
     monkeypatch.setenv('APPLICATION_PREPARATION', json.dumps(release))
     return release
+
+
+@pytest.mark.parametrize('path,value', [
+    ('fresh.create.regionId', TREE[:32]),
+    ('create.regionId', TREE[:32]),
+    ('create.receipt.completedAtUtc', '2026-12-13T15:14:00Z'),
+    ('acceptedProxy.startedAt', '2030-12-13T15:31:00Z'),
+    ('acceptedReceipt.ServiceRestartPolicies.caddy', 'no'),
+    ('tls.leaf.notAfter', 'Dec 13 15:11:00 2026 GMT'),
+])
+def test_contradiction_stops_pull(prepared_release, authority, dispatch, path, value, tmp_path, monkeypatch):
+    """Reissue a correctly hashed ZIP with one contradictory observation before a dependent pull."""
+    key = 'actions/artifacts/100/zip'
+    with zipfile.ZipFile(io.BytesIO(authority[key])) as archive:
+        record = json.loads(archive.read('native.json'))
+    parent = record
+    *keys, field = path.split('.')
+    for item in keys:
+        parent = parent[item]
+    parent[field] = value
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w') as archive:
+        archive.writestr('native.json', json.dumps(record))
+    authority[key] = stream.getvalue()
+    dispatch[3][0].update(size_in_bytes=len(authority[key]), digest='sha256:' + hashlib.sha256(authority[key]).hexdigest())
+    original = image.run
+    monkeypatch.setattr(image, 'run', lambda *args: pytest.fail('reached Docker') if args[0] == 'docker' else original(*args))
+    with pytest.raises(version.ValidationError, match='Region|exposure|lifetime|restart|certificate|outside execution'):
+        image.anonymous(prepared_release, 'sha256:' + '0'*64, tmp_path / 'pending')
 
 
 def test_bound_dispatch(monkeypatch, prepared_release, tmp_path):

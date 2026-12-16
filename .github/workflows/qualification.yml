@@ -196,7 +196,7 @@ jobs:
         with:
           dotnet-version: '10.x'
           dotnet-quality: 'ga'
-      - name: Inspect immutable native observations
+      - name: Inspect immutable receipts
         env:
           TREE: ${{ needs.admission.outputs.tree }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

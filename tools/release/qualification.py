@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 import zipfile
 
@@ -64,6 +65,14 @@ def corroborate(record, expected):
     return facts
 
 
+def inspect_receipts(record):
+    """Use the native product types without executing uploaded files or loading installation paths."""
+    result = subprocess.run(['dotnet', 'run', '--project', str(Path(__file__).with_name('inspection'))],
+                            input=json.dumps(record), text=True, env={k: v for k, v in os.environ.items()
+                                                                    if k not in ('GH_TOKEN', 'GITHUB_TOKEN')})
+    native.check(result.returncode == 0, 'typed receipt inspection')
+
+
 def observations(directory, arch, inputs, replacement, planning):
     """Enforce each independently selected journey before producing a successful artifact."""
     def journey(pair, stem, normal):
@@ -74,6 +83,8 @@ def observations(directory, arch, inputs, replacement, planning):
         native.check(result['result'] == 'passed' and result['normal'] == inputs[normal]
                      and result['execution'] == inputs['execution'] and result['platform'] == inputs['platform']
                      and all(result[k] == inputs[pair][k] for k in ('predecessor', 'target')), pair + ' inputs')
+        inspect_receipts(result)
+        native.proxy_evidence.outcomes(result)
         return result
 
     platform = inputs['platform']
@@ -212,6 +223,21 @@ def revalidate(release):
     require(expected, bound)
 
 
+def inspect_recovery(kind):
+    """The separate recovery controller reads back the immutable upload before owner review."""
+    env = os.environ
+    native.check(image.run('git', 'rev-parse', 'HEAD') == env['GITHUB_WORKFLOW_SHA'] == env['GITHUB_SHA'],
+                 'recovery controller checkout')
+    run = hosted.number(env['GITHUB_RUN_ID'])
+    attempt = hosted.number(env['GITHUB_RUN_ATTEMPT'])
+    rows = hosted.listing(f'actions/runs/{run}/artifacts', 'artifacts')
+    artifact = hosted.distinct(rows, f'recovery-{attempt}-{kind}')
+    proof = hosted.download(artifact, kind + '.json')
+    native.check(proof['platform'] == image.PLATFORM and proof['claim'] == kind, 'recovery platform or claim')
+    inspect_receipts(proof)
+    print(artifact['id'], artifact['digest'])
+
+
 def inspect(arch):
     """Read candidate uploads as data on a clean controller host with no candidate execution."""
     env = os.environ
@@ -233,19 +259,23 @@ def inspect(arch):
         native.manifest_of(record[role], record['platform'])
     if record['transition'] in ('replacement', 'planning'):
         native.manifest_of(record['target'], record['platform'])
+        inspect_receipts(record)
     print(json.dumps(identity))
 
 
 def main():
     """Run trusted source admission, native sealing or local non-publishing evaluation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('inspect', 'admit', 'seal', 'verify', 'public', 'behavior', 'acquire'))
+    parser.add_argument('command', choices=('inspect-recovery', 'inspect', 'admit', 'seal', 'verify', 'public', 'behavior', 'acquire'))
     parser.add_argument('--path', type=Path)
     parser.add_argument('--arch')
     parser.add_argument('--replacement', action='store_true')
     parser.add_argument('--planning', action='store_true')
+    parser.add_argument('--kind', choices=('external', 'b1'))
     args = parser.parse_args()
-    if args.command == 'inspect':
+    if args.command == 'inspect-recovery':
+        inspect_recovery(args.kind)
+    elif args.command == 'inspect':
         inspect(args.arch)
     elif args.command == 'seal':
         seal(args.path, args.arch, args.replacement, args.planning)

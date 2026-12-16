@@ -1,4 +1,5 @@
 """Corroborate managed Caddy service, durable mounts and fixture TLS observations."""
+from datetime import timezone
 import re
 import ssl
 from uuid import UUID
@@ -52,6 +53,41 @@ def tls_state(record, stores, host):
           and re.fullmatch('[A-Fa-f0-9]+', leaf['serial'])
           and ssl.cert_time_to_seconds(leaf['notBefore']) < ssl.cert_time_to_seconds(leaf['notAfter']),
           'served certificate')
+
+
+def outcomes(record, start=None, end=None):
+    """Compare database, proxy and handshake observations inside their own journey intervals."""
+    first, retry = archives(record)
+    accepted = record['acceptedProxy']
+    exposed = instant(accepted['startedAt'])
+    observed = instant(record['tls']['observedAt'])
+    check(instant(record['sourceProxy']['startedAt']) <= observed <= first < retry <= exposed,
+          'TLS or proxy outside service lifetime')
+    leaf = record['tls']['leaf']
+    when = observed[0].replace(tzinfo=timezone.utc).timestamp()
+    check(ssl.cert_time_to_seconds(leaf['notBefore']) <= when < ssl.cert_time_to_seconds(leaf['notAfter']),
+          'certificate invalid at handshake')
+    policy = accepted['restart']
+    intended = record['acceptedReceipt']['ServiceRestartPolicies']['caddy']
+    actual = policy['Name']
+    if actual == 'on-failure':
+        actual += ':' + str(policy['MaximumRetryCount'])
+    check(actual == intended, 'accepted proxy restart policy')
+    if start is not None:
+        check(start <= instant(record['sourceProxy']['startedAt']) <= exposed <= end, 'proxy outside execution')
+    if record.get('transition') == 'planning':
+        return
+    for journey, proxy in ((record, accepted), (record['fresh'], record['fresh']['proxy'])):
+        write = journey['create']
+        receipt = write['receipt']
+        region = UUID(write['regionId'])
+        check(region.int and region == UUID(receipt['result']['fallbackRegionId']), 'persisted Region')
+        before, after = instant(write['startedAt']), instant(write['acknowledgedAt'])
+        service_start = instant(proxy['startedAt'])
+        check(service_start <= before <= instant(receipt['completedAtUtc']) <= after
+              and before <= instant(receipt['result']['updatedAtUtc']) <= after, 'create outside exposure')
+        if start is not None:
+            check(start <= service_start and after <= end, 'write outside execution')
 
 
 def replacement(record, source, target):

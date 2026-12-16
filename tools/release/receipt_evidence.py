@@ -134,8 +134,7 @@ def maintenance(update, resume):
           'history helper identity or exit')
     # Docker reports exit zero even for a created container. The counter precedes start.
     state = resume and resume.get('history')
-    check(state and state['id'] == helper and (state['status'] == 'created'
-          or state['status'] == 'exited' and attempts > 0), 'history helper observation')
+    check(state and state['id'] == helper and state['status'] == 'exited' and attempts > 0, 'history helper observation')
 
 
 def reconciliation(update, app, resume=None, revision=None):

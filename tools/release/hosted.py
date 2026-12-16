@@ -11,6 +11,7 @@ from receipt_evidence import archives, check, instant as timestamp, unique
 from public_bundle import REPOSITORY
 import version
 import recovery_materials
+import proxy_evidence
 
 WORKFLOW = 'qualification.yml'
 LIMIT = 4 * 1024 * 1024
@@ -128,22 +129,26 @@ def execution(run, job, artifact, upload):
           <= instant(step['completed_at']) <= end, 'inherited execution or artifact outside upload interval')
 
 
-def inspection(jobs, earlier, run, arch, artifact):
+def inspection(jobs, earlier, run, label, artifact):
     """The reviewed controller must inspect this attempt after the candidate upload."""
-    job = distinct(jobs, 'Inspect ' + arch)
+    job = distinct(jobs, 'Inspect ' + label)
     check(job['id'] not in earlier and job['run_id'] == run['id'] and job['run_attempt'] == run['run_attempt']
           and job['conclusion'] == 'success' and job['runner_id'] and job['runner_name']
           and instant(run['run_started_at']) <= instant(job['started_at']) < instant(job['completed_at'])
           <= instant(run['updated_at']), 'controller inspection attempt')
-    for name in ('Verify controller checkout', 'Inspect immutable native observations'):
+    for name in ('Verify controller checkout', 'Inspect immutable receipts'):
         step = distinct(job['steps'], name)
         check(step['conclusion'] == 'success' and instant(artifact['created_at']) <= instant(step['started_at'])
               <= instant(step['completed_at']) <= instant(job['completed_at']), name)
+    return job['id']
+
+
+def require_live(job):
+    """Do not promote candidate-host assertions to independent observations."""
     # A clean reader can reject contradictions, but cannot witness a privileged
     # candidate host. Keep release admission closed until the live boundary exists.
     live = distinct(job['steps'], 'Observe isolated native execution')
     check(live['conclusion'] == 'success', 'independent live observation missing')
-    return job['id']
 
 
 def pair(run, source, tree, workflow, approval, inspecting=None):
@@ -174,6 +179,7 @@ def pair(run, source, tree, workflow, approval, inspecting=None):
                   'native recovery outside execution')
             bridge = distinct(job['steps'], 'Qualify fresh Web lifecycle writes and the published Caddy bridge')
             check(bridge['conclusion'] == 'success', 'managed journey skipped')
+            proxy_evidence.outcomes(record, timestamp(bridge['started_at']), timestamp(artifact['created_at']))
         facts = record['execution']
         check(facts['GITHUB_WORKFLOW_REF'] == f"{REPOSITORY}/{run['path']}@refs/heads/main"
               and facts['GITHUB_REPOSITORY'] == REPOSITORY and facts['approval'] == str(approval)
@@ -195,4 +201,5 @@ def pair(run, source, tree, workflow, approval, inspecting=None):
                                          createdAt=material['created_at'], imageSha256=record['imageArchiveSha256'])
         if not inspecting:
             identity['inspection'] = inspection(jobs, earlier, run, arch, artifact)
+            require_live(distinct(jobs, 'Inspect ' + arch))
         yield record, identity
