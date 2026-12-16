@@ -322,7 +322,7 @@ def test_lost_recovery_stops_production_commands(monkeypatch, tmp_path, command,
     monkeypatch.setattr(image, 'build', lambda *args: pytest.fail('reached build'))
     with pytest.raises(version.ValidationError, match='actions/runs/90/attempts/1'):
         if command == 'native':
-            image.publish(release, tmp_path / 'pending')
+            image.publish(release, tmp_path / 'pending', tmp_path)
         elif command == 'index':
             image.publish_index(release, tmp_path, tmp_path / 'pending')
         elif command == 'anonymous':

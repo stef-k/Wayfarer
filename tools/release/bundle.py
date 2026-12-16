@@ -53,6 +53,23 @@ def probe(ref: str, entry: str, *args: str, mount: Path | None = None) -> str:
     return image.run(*command, '--entrypoint=' + entry, ref, *args)
 
 
+def runtime_inputs(ref: str) -> str:
+    """Compare actual runtime packages and resolved .NET dependencies across separate native builds."""
+    packages = probe(ref, 'dpkg-query', '-W')
+    dependencies = probe(ref, 'cat', '/app/Wayfarer.deps.json')
+    return hashlib.sha256((packages + '\n' + dependencies).encode()).hexdigest()
+
+
+def payload_inputs() -> str:
+    """Bind the host SDK and resolved NuGet library identities without checkout paths."""
+    inputs = [image.run('dotnet', '--version')]
+    for project in ('WayfarerCtl', 'WayfarerRecovery', 'WayfarerRecoverySource'):
+        assets = version.REPO_ROOT / 'tools' / project / 'obj/project.assets.json'
+        libraries = json.loads(assets.read_text())['libraries']
+        inputs.append({name: row.get('sha512') for name, row in libraries.items()})
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
 def archive(bundle: Path, output: Path) -> Path:
     """Reproducible USTAR/gzip bytes; checksum lives beside the archive, never inside it."""
     manifest = json.loads((bundle / 'release.json').read_text())
@@ -270,6 +287,10 @@ def assemble(output: Path, app_digest: str, capture_directory: Path | None = Non
     operator = json.loads(probe('ghcr.io/stef-k/wayfarer-db@' + db_digest, '/payload', 'release', 'protocol', mount=bundle / 'wayfarerctl'))
     manifest = release_manifest(release, app_digest, application, operator, bundle, payloads, stable, evidence, platform_digest, db_digest=db_digest)
     if stable and predecessor:
+        expected = release['qualificationEvidence']['native'][image.PLATFORM]
+        if (payload_inputs() != expected['payloadInputs'] or operator != expected['protocol']
+                or application != expected['application']):
+            raise version.ValidationError('resolved payload inputs or compiled identity changed; requalify')
         manifest['Sources'] = [public_bundle.native_boundary(predecessor, manifest, bundle / 'wayfarerctl')]
     (bundle / 'release.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
     (bundle / 'release.json').chmod(0o644)
@@ -277,6 +298,9 @@ def assemble(output: Path, app_digest: str, capture_directory: Path | None = Non
     subprocess.run([str(bundle / 'wayfarerctl'), 'release', 'inspect', str(bundle)], check=True)
     if evidence:
         subprocess.run([str(bundle / 'wayfarerctl'), 'release', 'corroborate', str(bundle), str(capture_evidence)], check=True)
+    if not stable and not evidence:
+        image.write_evidence(output / 'build-inputs.json', dict(runtimeInputs=runtime_inputs(ref),
+                                                               payloadInputs=payload_inputs()))
     archive(bundle, output)
     return bundle
 

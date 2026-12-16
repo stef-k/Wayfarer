@@ -56,7 +56,7 @@ def test_compatibility_failure_precedes_every_publication_write(monkeypatch, tmp
     monkeypatch.setattr(image, 'build', lambda *args: pytest.fail('build before compatibility'))
     with pytest.raises(version.ValidationError, match=failure):
         if command == 'publish':
-            image.publish(dict(tag='v9999.0.0'), tmp_path / 'receipt')
+            image.publish(dict(tag='v9999.0.0'), tmp_path / 'receipt', tmp_path)
         else:
             image.publish_index(dict(tag='v9999.0.0'), tmp_path, tmp_path / 'receipt')
 
@@ -82,7 +82,7 @@ def test_real_preflight_refuses_unsupported_or_unqualified_bridge_before_writes(
     monkeypatch.setattr(image, 'build', lambda *args: pytest.fail('preflight reached image build'))
     monkeypatch.setattr(image, 'run', lambda *args: pytest.fail('preflight reached publication'))
     with pytest.raises(version.ValidationError, match='unqualified transition' if supported else 'unsupported Caddy replacement'):
-        image.publish(dict(tag='v9999.0.0', version='9999.0.0'), tmp_path / 'receipt')
+        image.publish(dict(tag='v9999.0.0', version='9999.0.0'), tmp_path / 'receipt', tmp_path)
 
 
 def test_material_and_exact_claims():
@@ -159,6 +159,7 @@ def test_installed_owner_and_candidate_contract(before, after):
         inspected = dict(Fingerprint=digest.hexdigest(), Integrity='validated', Status=manifest['Status'],
                          Release=manifest['Tag'] or f'candidate-v{number}-{revision}', Images='not-qualified')
         return dict(version=number, revision=revision, raw=raw, files=files, platform=image.PLATFORM, protocol=protocol,
+                    runtimeInputs='a'*64, payloadInputs='b'*64,
                     fingerprint=digest.hexdigest(), inspected=inspected, operatorSha256=files['wayfarerctl'])
 
     old = observed(before, True)

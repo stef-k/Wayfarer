@@ -61,14 +61,14 @@ jobs:
         run: docker logout ghcr.io
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: application-preparation
+          name: application-preparation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/preparation.json
           if-no-files-found: error
 
   # image.py binds both native writes to the run ID and attempt emitted by prepare.
   # A selective rerun may retain that output. Only digest qualification can reuse
   # it without fresh native admission or the downstream evidence joins.
-  publish:
+  build:
     needs: prepare
     env:
       APPLICATION_PREPARATION: ${{ needs.prepare.outputs.decision }}
@@ -86,9 +86,7 @@ jobs:
       actions: read
       issues: read
       contents: read
-      packages: write
-    outputs:
-      digest: ${{ steps.publish.outputs.digest }}
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,17 +101,72 @@ jobs:
           bash deployment/check-trust.sh
       - name: Validate accepted DB publication evidence before any application publication
         run: python3 -B -c 'import sys; sys.path.insert(0,"tools/release"); import bundle; print(bundle.stable_database_digest())'
-      - name: Authenticate only the publishing client
+      - name: Authenticate read-only vacancy checks
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Require same-attempt preparation, build, qualify and publish once
-        id: publish
+      - name: Build, smoke test and retain this native image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           RELEASE_SOURCE: ${{ github.sha }}
-        run: python3 tools/release/image.py publish --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/image-publication.json"
+        run: python3 tools/release/image.py stage --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/tested"
+      - name: Logout read-only client
+        if: always()
+        run: docker logout ghcr.io
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-image-${{ github.run_attempt }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/tested/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    env:
+      APPLICATION_PREPARATION: ${{ needs.prepare.outputs.decision }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      issues: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Signed APT authority corrects host roots before workflow-controlled acquisition.
+      - name: Correct and verify host trust before setup downloads
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends ca-certificates
+          bash deployment/check-trust.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-image-${{ github.run_attempt }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/tested
+      - name: Authenticate only the publishing client
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish only the tested image from this attempt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_SOURCE: ${{ github.sha }}
+        run: python3 tools/release/image.py publish --inputs "$RUNNER_TEMP/tested" --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/image-publication.json"
       - name: Logout publishing client
         if: always()
         run: docker logout ghcr.io

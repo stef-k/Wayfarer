@@ -46,6 +46,10 @@ def corroborate(record, expected):
                  'normal candidate boundary')
     facts = dict(normal=native.authority(normal, f'candidate-v{number}-{source}'), protocol=actual['Operator'],
                  image=actual['Images']['PlatformDigest'], selected=protocol)
+    native.check(all(re.fullmatch('[a-f0-9]{64}', normal[key]) for key in ('runtimeInputs', 'payloadInputs')),
+                 'resolved native build inputs')
+    facts.update(application=actual['Application'], runtimeInputs=normal['runtimeInputs'],
+                 payloadInputs=normal['payloadInputs'])
     if protocol == 1:
         native.check(old['protocol'] == manifest['Operator'], 'installed operator protocol')
         facts.update(owner=native.authority(old, prior['tag']))

@@ -120,6 +120,8 @@ def prepare(output, planning=False, replacement=False):
 
     target = build_candidate(head, version, db_digest, output / 'target')
     normal = bundle_facts(target)
+    # Only the current normal candidate supplies stable rebuild inputs, never a historical fixture.
+    normal.update(json.loads((target.parent / 'build-inputs.json').read_text()))
     old_facts = bundle_facts(old, target / 'wayfarerctl')
     assert old_facts['fingerprint'] == fingerprint
     shutil.copyfile(old / 'release.json', output / 'caddy-predecessor-manifest.json')
