@@ -108,15 +108,15 @@ def bootstrap_archive(bundle: Path, output: Path) -> Path:
     return target
 
 
-def stable_image(release: dict, digest: str) -> str:
+def stable_image(release: dict, digest: str, db_digest: str) -> str:
     """Bind the stable tag's registry descriptor, immutable manifest and tested config to the exact published digest."""
     ref = f"{image.IMAGE}:{release['tag']}"
     descriptor = image.run('docker', 'buildx', 'imagetools', 'inspect', ref)
     if re.findall(r'^Digest:\s+(sha256:[a-f0-9]{64})$', descriptor, re.MULTILINE) != [digest]:
         raise version.ValidationError('published stable application tag does not match the exact supplied digest')
     selected = image.selected_digest(f'{image.IMAGE}@{digest}')
-    actual = image.inspect_image(release, f'{image.IMAGE}@{selected}')
-    image.manifest_matches(f'{image.IMAGE}@{selected}', selected, image.config_digest(actual))
+    for reference in (f'{image.IMAGE}@{selected}', 'ghcr.io/stef-k/wayfarer-db@' + db_digest, 'caddy@' + CADDY):
+        image.run('docker', 'pull', '--platform', image.PLATFORM, reference)
     return selected
 
 
@@ -229,7 +229,7 @@ def build_payloads(bundle, payloads, capture_directory):
 def assemble(output: Path, app_digest: str, capture_directory: Path | None = None,
              capture_evidence: Path | None = None, *, stable: bool = False,
              tag: str | None = None, source: str | None = None, db_digest: str | None = None,
-             preparation: dict | None = None, publishing: bool = False) -> Path:
+             preparation: dict | None = None) -> Path:
     """Reuse version/image authorities and publish only three bounded lifecycle payloads."""
     if stable and db_digest is not None:
         raise version.ValidationError('--db-digest is an unsupported override in stable mode')
@@ -244,16 +244,15 @@ def assemble(output: Path, app_digest: str, capture_directory: Path | None = Non
     if not stable and (tag or source):
         raise version.ValidationError('tag/source require explicit --stable')
     release = image.identity(tag if stable else None, source if stable else None)
-    platform_digest = stable_image(release, app_digest) if stable else app_digest
+    platform_digest = app_digest
     if stable:
         if preparation is None:
             raise version.ValidationError('stable assembly requires application preparation')
         release.update(preparation)
         predecessor = release['predecessor']
-        public_bundle.recheck(tag, predecessor, release, vacant=publishing)
-        import qualification
-        qualification.revalidate(release)
+        public_bundle.admit(release, vacant=True)
         db_digest = stable_database_digest()
+        platform_digest = stable_image(release, app_digest, db_digest)
     evidence = None
     if capture_directory or capture_evidence:
         if not (capture_directory and capture_evidence) or capture_evidence.stat().st_size > 131072:
@@ -267,7 +266,9 @@ def assemble(output: Path, app_digest: str, capture_directory: Path | None = Non
     actual = image.inspect_image(release, ref)
     if ref not in actual.get('RepoDigests', []):
         raise version.ValidationError('digest is not present in local repository identity')
-    if not stable:
+    if stable:
+        image.manifest_matches(ref, platform_digest, image.config_digest(actual))
+    else:
         # Candidates qualify the current recipe; stable DB bytes were independently published/qualified.
         import db_image
         database = json.loads(image.run('docker', 'image', 'inspect', 'ghcr.io/stef-k/wayfarer-db@' + db_digest))[0]
@@ -295,14 +296,45 @@ def assemble(output: Path, app_digest: str, capture_directory: Path | None = Non
     (bundle / 'release.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
     (bundle / 'release.json').chmod(0o644)
     # Offline inspection uses the same shipped C# validator as import/dispatch.
-    subprocess.run([str(bundle / 'wayfarerctl'), 'release', 'inspect', str(bundle)], check=True)
+    inspected = json.loads(image.run(str(bundle / 'wayfarerctl'), 'release', 'inspect', str(bundle)))
     if evidence:
         subprocess.run([str(bundle / 'wayfarerctl'), 'release', 'corroborate', str(bundle), str(capture_evidence)], check=True)
     if not stable and not evidence:
         image.write_evidence(output / 'build-inputs.json', dict(runtimeInputs=runtime_inputs(ref),
                                                                payloadInputs=payload_inputs()))
     archive(bundle, output)
+    if stable:
+        retain_pending(output, manifest, inspected, preparation)
     return bundle
+
+
+def retain_pending(directory, manifest, inspected, preparation):
+    """Preserve measured intent before the assembly runner relinquishes the bytes."""
+    tag = manifest['Tag']
+    names = public_bundle.asset_names(tag)
+    assets = {name: 'sha256:' + digest(directory / name) for name in names}
+    publication = dict(**preparation, tag=tag, source=manifest['SourceRevision'],
+                       bundleFingerprint=inspected['Fingerprint'], asset=names[0], assetDigest=assets[names[0]],
+                       imageDigest=manifest['Images']['ApplicationDigest'], platform=image.PLATFORM,
+                       operatorSha256=digest(directory / tag / 'wayfarerctl'), assets=assets,
+                       sources=manifest['Sources'], status='intended; upload pending')
+    image.write_evidence(directory / 'publication.json', publication)
+
+
+def upload(directory, release, app_digest):
+    """Only the asset writer may complete a retained assembly, without executing transferred files."""
+    if not image.publication_attempt('upload'):
+        raise version.ValidationError('publication requires the official release workflow')
+    path = directory / 'publication.json'
+    pending = json.loads(path.read_text())
+    tag, source = release['tag'], release['sourceRevision']
+    expected = dict(image.prepared(tag, source), tag=tag, source=source, imageDigest=app_digest,
+                    platform=image.PLATFORM, status='intended; upload pending')
+    if any(pending.get(key) != value for key, value in expected.items()) or 'uploadedAssets' in pending:
+        raise version.ValidationError('different or incomplete pending assembly; stop and reconcile')
+    version.stable_source(tag, source)
+    uploaded = public_bundle.publish(directory, release, pending['assets'])
+    image.write_evidence(path, dict(pending, uploadedAssets=uploaded, status='uploaded; public acceptance pending'))
 
 
 def main() -> int:
@@ -324,10 +356,6 @@ def main() -> int:
             raise version.ValidationError('stable authoring requires exact tag/source')
         if args.publish and not args.stable:
             raise version.ValidationError('publication requires explicit stable mode')
-        if args.publish:
-            import os
-            if os.environ.get('GITHUB_EVENT_NAME') != 'release' or os.environ.get('GITHUB_REPOSITORY') != public_bundle.REPOSITORY:
-                raise version.ValidationError('publication requires the official release workflow')
         preparation = None
         if args.stable and args.db_digest is not None:
             raise version.ValidationError('--db-digest is an unsupported override in stable mode')
@@ -335,28 +363,16 @@ def main() -> int:
             preparation = image.prepared(args.tag, args.source)
             release = dict(image=image.IMAGE, tag=args.tag, version=args.tag[1:], sourceRevision=args.source,
                            **preparation)
-            public_bundle.target_assets(release, vacant=args.publish)
             image.require_stage(args.index, release, args.app_digest, native=False)
+            if args.publish:
+                upload(args.output.resolve(), release, args.app_digest)
+                return 0
         result = assemble(args.output.resolve(), args.app_digest, args.capture_directory, args.capture_evidence,
                           stable=args.stable, tag=args.tag, source=args.source, db_digest=args.db_digest,
-                          preparation=preparation, publishing=args.publish)
-        if args.publish:
-            inspected = json.loads(subprocess.run([str(result / 'wayfarerctl'), 'release', 'inspect', str(result)],
-                                   check=True, text=True, capture_output=True).stdout)
-            archive_path = args.output / public_bundle.asset_name(args.tag)
-            publication = dict(**preparation, tag=args.tag, source=args.source, bundleFingerprint=inspected['Fingerprint'],
-                asset=archive_path.name, assetDigest='sha256:' + digest(archive_path), imageDigest=args.app_digest,
-                platform=image.PLATFORM, operatorSha256=digest(result / 'wayfarerctl'),
-                assets={name: 'sha256:' + digest(args.output / name) for name in public_bundle.asset_names(args.tag)},
-                sources=json.loads((result / 'release.json').read_text())['Sources'], status='intended; upload pending')
-            image.write_evidence(args.output / 'publication.json', publication)
-            version.stable_source(args.tag, args.source)
-            uploaded = public_bundle.publish(args.output.resolve(), release, publication['assets'])
-            image.write_evidence(args.output / 'publication.json', {**publication, 'uploadedAssets': uploaded,
-                                 'status': 'uploaded; public acceptance pending'})
+                          preparation=preparation)
         print(result)
         return 0
-    except (version.ValidationError, OSError, subprocess.CalledProcessError, ValueError) as error:
+    except (version.ValidationError, OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
         print(f'Bundle assembly failed: {error}', file=sys.stderr)
         return 1
 

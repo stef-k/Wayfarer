@@ -308,10 +308,7 @@ def main():
         native.check(not image.run('git', 'status', '--porcelain'), 'dirty candidate')
         print(json.dumps(behavior(os.environ['QUALIFICATION_APPROVAL'], os.environ['QUALIFICATION_RUN']), indent=2))
     elif args.command == 'public':
-        receipt = json.loads(args.path.read_text(), object_pairs_hook=native.unique)
-        decision = image.prepared(receipt['tag'], receipt['source'])
-        native.check(all(receipt.get(k) == v for k, v in decision.items()), 'public preparation')
-        public_bundle.admit(dict(decision, tag=receipt['tag'], sourceRevision=receipt['source']))
+        public_bundle.verify_public(args.path)
     else:
         release = image.identity(None, None)
         if args.command == 'acquire':

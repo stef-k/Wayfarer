@@ -322,10 +322,30 @@ def recheck(tag, expected, publication=None, *, vacant=False):
 
 def admit(publication, *, vacant=False):
     """Check exact and listed targets together with the prepared predecessor before a write."""
-    target_assets(publication, vacant=vacant)
+    observed = target_assets(publication, vacant=vacant)
     recheck(publication['tag'], publication['predecessor'], publication, vacant=vacant)
     import qualification
     qualification.revalidate(publication)
+    return observed
+
+
+def verify_public(directory):
+    """Match both completed receipts to live asset identities before checkout-free acquisition."""
+    import os
+    from receipt_evidence import unique
+    release = image.identity(os.environ['RELEASE_TAG'], os.environ['GITHUB_SHA'])
+    tag, source = release['tag'], release['sourceRevision']
+    decision = image.prepared(tag, source)
+    observed = admit(dict(release, **decision))
+    for platform in image.PLATFORMS:
+        path = directory / ('deployment-publication-evidence-' + platform.split('/')[1]) / 'publication.json'
+        receipt = json.loads(path.read_text(), object_pairs_hook=unique)
+        facts = _asset_facts(observed, tag, asset_names(tag, platform))
+        expected = dict(decision, tag=tag, source=source, platform=platform, uploadedAssets=facts,
+                        status='uploaded; public acceptance pending',
+                        assets={name: row['digest'] for name, row in facts.items()})
+        if any(receipt.get(key) != value for key, value in expected.items()):
+            raise version.ValidationError('public deployment differs from completed publication; reconcile')
 
 
 def acquire_source(tag: str, directory: Path, operator: Path) -> tuple[dict, str]:

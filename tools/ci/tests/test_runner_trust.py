@@ -18,7 +18,7 @@ CONSUMERS = {
     'tests.yml': ['test', 'application-image', 'application-image-arm64', 'cleanup-safety'],
     'managed.yml': ['caddy-replacement'],
     'application-release.yml': ['prepare', 'build', 'publish', 'anonymous-pull', 'publish-index',
-                                'deployment-bundle', 'verify-deployment', 'public-compose-acceptance'],
+                                'deployment-bundle', 'upload', 'verify-deployment', 'public-compose-acceptance'],
     'database-image.yml': ['publish', 'anonymous-pull', 'publish-index'],
     'public-lifecycle-acceptance.yml': ['public-lifecycle-amd64'],
     'public-operator-acceptance.yml': ['public-operator-amd64'],
@@ -213,7 +213,7 @@ class RunnerTrustTests(unittest.TestCase):
                     source='a' * 40, platform='linux/amd64', status='uploaded; public acceptance pending')))
                 archive.write_bytes(payload)
                 result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c',
-                    'asset=wayfarerctl-linux-amd64.tar.gz\n' + check + 'echo EXTRACTION_REACHED'],
+                    'curl() { return 0; }\nasset=wayfarerctl-linux-amd64.tar.gz\n' + check + 'echo EXTRACTION_REACHED'],
                     env=dict(os.environ, RUNNER_TEMP=directory, GITHUB_EVENT_PATH=str(event), GITHUB_SHA='a' * 40),
                     text=True, capture_output=True)
                 self.assertEqual(result.returncode == 0, admitted, result.stderr)
