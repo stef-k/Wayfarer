@@ -11,7 +11,7 @@ import image
 import public_bundle
 import proxy_evidence
 import version
-from receipt_evidence import archives, check, effective_generation, reconciliation, unique
+from receipt_evidence import archives, capacity, check, deployment, effective_generation, environment, reconciliation, unique
 
 
 def observe(directory, inspect, protocol):
@@ -171,7 +171,8 @@ def configurations(record, source, target):
     check(restore['Target'] == current and restore['Root'] == first['Plan']['Root']
           and restore['BundleFingerprint'] == current['Backup']['Source']['BundleFingerprint']
           and restore['CapturePayloadFingerprint'] == restore['RestorePayloadFingerprint'] == payload
-          and restore['PreviousGeneration'] == current.get('StorageGeneration') and not restore['NewInstall']
+          and restore['PreviousGeneration'] == current.get('StorageGeneration') and restore['NewInstall'] is False
+          and restore['ForeignAcknowledged'] is True
           and restore['WithoutEmergencyBackup'] is True and joined['EmergencyArchive'] is None
           and joined['RestartPolicies'] == first['RestartPolicies']
           and joined['Containers'][:len(first['Containers'])] == first['Containers']
@@ -182,6 +183,8 @@ def configurations(record, source, target):
           and re.fullmatch('[a-f0-9]{64}', joined['SecretsFingerprint'])
           and joined['ProtectedCredentialStatus'] in ('none present', 'readable'), 'restore credentials')
     recovered = json.loads(joined['NewConfiguration'], object_pairs_hook=unique)
+    deployment(recovered)
+    deployment(restore['Target'])
     generation = effective_generation(joined)
     volumes = [f"{current['Project']}_{role}_{generation}" for role in ('db-data', 'app-data', 'app-cache')]
     prefix = f"{current['Project']}-restore-{generation}-"
@@ -194,9 +197,13 @@ def configurations(record, source, target):
         plan = update['Plan']
         before, after = plan['Current'], plan['Target']
         active = json.loads(update['NewConfiguration'], object_pairs_hook=unique)
+        for config in (before, after, active):
+            deployment(config)
+        capacity(plan['Capacity'])
+        check(plan['OldEnvironment'] == environment(before, plan['Root']), 'retained deployment environment')
         check(plan['Root'] == restore['Root'] and json.loads(plan['OldConfiguration'], object_pairs_hook=unique) == before
               and after == dict(before, Bundle=after['Bundle'], AppDigest=after['AppDigest'],
-                                Release=after['Release'], IngressOperator=record['targetOwner'])
+                                Release=after['Release'], Platform=target['Platform'], IngressOperator=record['targetOwner'])
               and dict(active, Backup=after['Backup']) == after
               and active['Backup']['Generation'] == update['PlanHash']
               and active['Backup']['Payload'] == after['Bundle'] + '/wayfarer-recovery', 'activation configuration')
@@ -264,7 +271,7 @@ def installations(record, source, target, mode):
                   and plan['Target']['IngressOperator'] == record['targetOwner'], 'migration or retained owner')
         for installation, manifest in sides:
             check(installation['Schema'] == 4 and installation['Bundle'] == plan['Root'] + '/releases/' + installation['Release']['Name']
-                  and installation['Mode'] == mode and installation['Platform'] == manifest['Platform']
+                  and installation['Mode'] == mode and ('linux/amd64' if installation.get('Platform') is None else installation['Platform']) == manifest['Platform']
                   and installation['AppDigest'] == manifest['Images']['PlatformDigest']
                   and installation['DbDigest'] == manifest['Images']['DatabaseDigest'], 'installed payload')
     check(record['acceptedReceipt']['Plan']['Current']['IngressOperator'] == record['targetOwner'],
