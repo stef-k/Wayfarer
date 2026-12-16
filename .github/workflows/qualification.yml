@@ -161,3 +161,43 @@ jobs:
             ${{ runner.temp }}/caddy-inputs/inputs.json
             ${{ runner.temp }}/caddy-inputs/*-manifest.json
           if-no-files-found: warn
+
+  inspect:
+    # Separate hosted runner. Never check out or execute the candidate here.
+    needs: [admission, caddy-replacement]
+    name: Inspect ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Verify controller checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+      - name: Correct and verify host trust before setup downloads
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends ca-certificates
+          bash deployment/check-trust.sh
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.x'
+          dotnet-quality: 'ga'
+      - name: Inspect immutable native observations
+        env:
+          TREE: ${{ needs.admission.outputs.tree }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B tools/release/qualification.py inspect --arch "${{ matrix.arch }}"

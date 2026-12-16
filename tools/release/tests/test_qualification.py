@@ -92,9 +92,15 @@ def dispatch(authority):
                               digest='sha256:' + hashlib.sha256(data).hexdigest(), expired=False, size_in_bytes=len(data)))
     materials = [dict(row, id=200+i, name=row['name'].replace('qualification', 'recovery-materials'))
                  for i, row in enumerate(artifacts)]
+    for i, arch in enumerate(('amd64', 'arm64')):
+        jobs.append(dict(jobs[i], name='Inspect ' + arch, id=20+i, runner_id=601+i,
+                         started_at='2026-12-13T15:38:00Z', completed_at='2026-12-13T15:38:10Z',
+                         steps=[dict(name=name, conclusion='success', started_at='2026-12-13T15:38:01Z',
+                                     completed_at='2026-12-13T15:38:09Z') for name in
+                                ('Verify controller checkout', 'Observe isolated native execution', 'Inspect immutable native observations')]))
     previous = [dict(id=1)]
     responses[prefix + '/attempts/1/jobs?per_page=100'] = dict(total_count=1, jobs=previous)
-    responses[prefix + '/attempts/2/jobs?per_page=100'] = dict(total_count=2, jobs=jobs)
+    responses[prefix + '/attempts/2/jobs?per_page=100'] = dict(total_count=len(jobs), jobs=jobs)
     listing = dict(total_count=4, artifacts=artifacts + materials)
     responses[prefix + '/artifacts?per_page=100'] = listing
     repository = dict(full_name=hosted.REPOSITORY)
@@ -146,6 +152,14 @@ def test_native_attempt_and_regeneration(dispatch):
     with pytest.raises(version.ValidationError, match='checkout.*skipped'):
         read()
     checkout['conclusion'] = 'success'
+    jobs[-1]['steps'][-1]['conclusion'] = 'skipped'
+    with pytest.raises(version.ValidationError, match='Inspect immutable'):
+        read()
+    jobs[-1]['steps'][-1]['conclusion'] = 'success'
+    live = jobs[-1]['steps'].pop(1)
+    with pytest.raises(version.ValidationError, match='Observe isolated'):
+        read()
+    jobs[-1]['steps'].insert(1, live)
     assert [row['platform'] for row, _ in read()] == list(image.PLATFORMS)
 
 

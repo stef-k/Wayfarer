@@ -128,7 +128,25 @@ def execution(run, job, artifact, upload):
           <= instant(step['completed_at']) <= end, 'inherited execution or artifact outside upload interval')
 
 
-def pair(run, source, tree, workflow, approval):
+def inspection(jobs, earlier, run, arch, artifact):
+    """The reviewed controller must inspect this attempt after the candidate upload."""
+    job = distinct(jobs, 'Inspect ' + arch)
+    check(job['id'] not in earlier and job['run_id'] == run['id'] and job['run_attempt'] == run['run_attempt']
+          and job['conclusion'] == 'success' and job['runner_id'] and job['runner_name']
+          and instant(run['run_started_at']) <= instant(job['started_at']) < instant(job['completed_at'])
+          <= instant(run['updated_at']), 'controller inspection attempt')
+    for name in ('Verify controller checkout', 'Inspect immutable native observations'):
+        step = distinct(job['steps'], name)
+        check(step['conclusion'] == 'success' and instant(artifact['created_at']) <= instant(step['started_at'])
+              <= instant(step['completed_at']) <= instant(job['completed_at']), name)
+    # A clean reader can reject contradictions, but cannot witness a privileged
+    # candidate host. Keep release admission closed until the live boundary exists.
+    live = distinct(job['steps'], 'Observe isolated native execution')
+    check(live['conclusion'] == 'success', 'independent live observation missing')
+    return job['id']
+
+
+def pair(run, source, tree, workflow, approval, inspecting=None):
     """Join both successful executing jobs, attempt-specific uploads and measured runtime identity."""
     run_id, attempt = run['id'], run['run_attempt']
     root = f'actions/runs/{run_id}'
@@ -138,6 +156,8 @@ def pair(run, source, tree, workflow, approval):
         earlier = {job['id'] for job in listing(f'{root}/attempts/{attempt-1}/jobs', 'jobs')}
     artifacts = listing(root + '/artifacts', 'artifacts')
     for arch, runner in (('amd64', 'X64'), ('arm64', 'ARM64')):
+        if inspecting and arch != inspecting:
+            continue
         job = distinct(jobs, 'Managed ' + arch)
         check(job['id'] not in earlier, 'inherited native job')
         for step in ('Verify the approved checkout before running repository code',
@@ -173,4 +193,6 @@ def pair(run, source, tree, workflow, approval):
             identity['materials'] = dict(run=run_id, attempt=attempt, job=job['id'], platform=record['platform'],
                                          id=number(material['id']), size=material['size_in_bytes'], digest=material['digest'],
                                          createdAt=material['created_at'], imageSha256=record['imageArchiveSha256'])
+        if not inspecting:
+            identity['inspection'] = inspection(jobs, earlier, run, arch, artifact)
         yield record, identity

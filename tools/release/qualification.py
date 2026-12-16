@@ -212,16 +212,42 @@ def revalidate(release):
     require(expected, bound)
 
 
+def inspect(arch):
+    """Read candidate uploads as data on a clean controller host with no candidate execution."""
+    env = os.environ
+    workflow = env['GITHUB_WORKFLOW_SHA']
+    native.check(image.run('git', 'rev-parse', 'HEAD') == workflow == env['GITHUB_SHA']
+                 and image.PLATFORM == 'linux/' + arch, 'controller checkout or platform')
+    run = hosted.api(f"actions/runs/{hosted.number(env['GITHUB_RUN_ID'])}/attempts/{hosted.number(env['GITHUB_RUN_ATTEMPT'])}")
+    native.check(run['head_sha'] == workflow and run['path'] == '.github/workflows/qualification.yml'
+                 and run['event'] == 'workflow_dispatch', 'controller execution')
+    # In-progress run updated_at can predate completed dependencies.
+    from datetime import datetime, timezone
+    run['updated_at'] = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+    (record, identity), = hosted.pair(run, env['SOURCE'], env['TREE'], workflow,
+                                      env['QUALIFICATION_APPROVAL'], inspecting=arch)
+    native.check(record['transition'] == env['TRANSITION'] and record['decision']['tag'] == env['PREDECESSOR']
+                 and record['qualificationRevision'] == env['SOURCE']
+                 and 'v' + record['normal']['version'] == env['TARGET'], 'approved observation scope')
+    for role in ('normal', 'predecessor'):
+        native.manifest_of(record[role], record['platform'])
+    if record['transition'] in ('replacement', 'planning'):
+        native.manifest_of(record['target'], record['platform'])
+    print(json.dumps(identity))
+
+
 def main():
     """Run trusted source admission, native sealing or local non-publishing evaluation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('admit', 'seal', 'verify', 'public', 'behavior', 'acquire'))
+    parser.add_argument('command', choices=('inspect', 'admit', 'seal', 'verify', 'public', 'behavior', 'acquire'))
     parser.add_argument('--path', type=Path)
     parser.add_argument('--arch')
     parser.add_argument('--replacement', action='store_true')
     parser.add_argument('--planning', action='store_true')
     args = parser.parse_args()
-    if args.command == 'seal':
+    if args.command == 'inspect':
+        inspect(args.arch)
+    elif args.command == 'seal':
         seal(args.path, args.arch, args.replacement, args.planning)
     elif args.command == 'admit':
         env = os.environ
