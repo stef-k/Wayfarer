@@ -248,6 +248,40 @@ and operation identities. It never needs private key bytes.
 Record `restart` with `at`, `operator`, the reloaded
 `configuration` object and `health` equal to `healthy`.
 
+### Retained plan and maintenance evidence
+
+Keep each update's own root, current configuration and complete
+`OldEnvironment`, including the platform line when configured and final LF.
+Retain enabled backup policy, literal paths, schedule and storage identities.
+A schema-four installation can start with no storage generation. Record the
+effective restored generation on retry. For database bytes D and application
+bytes A the plan needs 4D + 3A + 2 GiB and another GiB free on each of root,
+backup destination and Docker storage. Retain the joined restore's explicit
+archive acknowledgment and emergency waiver with no emergency archive.
+
+Keep both application inspections in each receipt. Initial migration needs
+exit zero. For an interrupted or unsuccessful migration or any preparation
+helper, also supply `resumes` keyed by update UUID in the producer record.
+Capture the actual `command` array `["update","--resume","UUID"]`, retained
+`planHash` and starting `phase` 3, then the reconciled `migrationId` and
+`migrationExit` (including null for missing observations). Do not relaunch
+migration. With a preparation helper, include `history` with its inspected
+`id` and Docker `status`. A stopped `created` helper can have zero exit and
+even a recorded start attempt without ever executing. An `exited` helper
+requires a positive attempt count and final exit zero. Without a helper
+retain the product's null fields and zero attempts.
+
+Keep both time and text rows of `HistoryReconciliation` with profile,
+versions, qualification, counts, pending work and indexes. Unresolved time
+rows can be current. Offline checks read the selected target's C# semantic
+and environment literals. Revisit that extraction when changing their
+representation. Authenticated application inspection establishes stored
+writer version, stored target and preparation flags, actual rows and indexes.
+Product and producer inspections remain responsible for live space, device,
+inode, path ownership, service state, helper configuration and physical bytes.
+
+### Writer fencing
+
 For each `fence`, supply installation and operation UUIDs, `at` and
 `containers` keyed by `wayfarer` and `backup-scheduler`. Retain only the
 inspect fields `State.Running` and `HostConfig.RestartPolicy.Name`.
@@ -282,29 +316,47 @@ requestDigest), status 200 in `writeStatus` and the actual applied `receipt`.
 Use the same form fields as the managed create. The consumer recomputes
 the framed request digest and checks the resulting Trip and operation.
 
-- Record `migrationStarted` separately from `writesPossible`, then the
-  receipt completion, `acknowledgedAt`, `fence` and `preservedAt`.
-- Read back the same tripId, rows and receipt in each state. In `archive`
-  record zero rows, null receipt, held archive UUID in `archive` and sha256.
-  In `affected` record one row, the full receipt and `generation` from
-  PreviousGeneration, including null for the original generation.
-  In `preserved` supply the separately held archive UUID, sha256 and
-  `readback` of the affected state from those preserved bytes.
-- Stop for the administrator after preservation. Explain uncertainty and
-  possible loss. The owner records the informed choice in an unedited
-  #1070 comment with purpose `administrator-loss`, installation, operation,
-  the full archive and preserved objects, disposition and the literal risk
-  `later writes including unobserved changes may be lost`. Record the comment
-  ID in `decision`. Verify it before destructive restore. Keep writers fenced
-  if unresolved. Never infer consent from later success.
-- Record `restoreStarted` before the retry capture, then `activeAt` and the
-  actual `active` readback with the effective storage generation in `generation`.
-  Preserve the original plan hash. Attempt zero uses CandidateGeneration.
-  Attempts 1–100 use the first 32 lowercase hex digits of SHA-256 over the
-  UTF-8 original generation, a colon and the decimal CandidateAttempt.
-  A `reconciled` disposition
-  requires the acknowledged write and receipt. An `accepted-loss` choice
-  requires the observed absence. Neither authorizes automatic merging.
+1. Record `migrationStarted` separately from `writesPossible`, then receipt
+   completion, `acknowledgedAt` and `fence`. In `archive` record tripId, zero
+   rows, receipt, held UUID in `archive` and sha256. Use `receipt: null` for a
+   verified missing receipt and `receipt: "schema-unavailable"` only on a
+   source without the ledger. v1.9.22 supports Trip queries but lacks that
+   ledger. A failed query never establishes absence. In `affected` record
+   tripId, one row, full receipt and `generation` from PreviousGeneration.
+2. Keep writers fenced. Independently preserve the complete affected
+   generation under controlled custody at `preservedAt`. Do not invoke
+   ordinary backup under unresolved ownership. Use distinct canonical UUIDs
+   and measured nonzero SHA-256 values for held, preserved and forward bytes.
+   Outside `mutation`, record `custody.custodian` and `custody.capture` with
+   installation, interrupted operation, generation, at, archive and sha256.
+   Reopen the held preservation copy in isolation, remeasure and query it.
+   Record `custody.verification` with archive, sha256, later at and readback
+   matching affected. Put archive, sha256 and readback in `mutation.preserved`.
+3. Explain uncertainty and possible loss. After verification the owner records
+   the informed choice in an unedited #1070 comment with purpose
+   `administrator-loss`, installation, operation, full archive and preserved
+   objects, disposition and literal risk
+   `later writes including unobserved changes may be lost`. Record the comment
+   ID in `decision`. Verify before `restoreStarted`. Keep writers fenced if
+   unresolved. A copied declaration cannot replace producer verification.
+4. After joined restoration and strictly before forward capture, record
+   `activeAt` and query `active`. After successful forward activation and
+   healthy restart, independently query `final` at `finalAt` before upload.
+   Both readbacks contain tripId, rows, receipt and the same scope fields
+   `installation`, `restore` and `forward` operation UUIDs, `mutation` request
+   operation UUID and `generation` matching active storage. Keep the original
+   plan hash. Attempt zero uses CandidateGeneration. Attempts 1–100 use the
+   first 32 lowercase hex digits of SHA-256 over the UTF-8 original generation,
+   a colon and decimal CandidateAttempt.
+5. For `accepted-loss`, verify zero Trip rows at both stages and a missing
+   receipt wherever supported, including the final target. For `reconciled`,
+   record the authorized manual `intervention` with the same scope fields,
+   decision ID, preserved sha256, at and result (tripId, one row and full
+   receipt). On a capable source reconcile before the first readback or
+   retain intermediate absence. For v1.9.22 retain intermediate absence and
+   the unavailable ledger observation. Perform deferred reconciliation after
+   forward restart and before final readback. Verify the exact Trip and
+   receipt again. No automatic merge or inference from restart is authorized.
 
 P4 consumes `qualification.evaluate` and the separate recovery results.
 Publication calls `require` and `revalidate` against the bound references.

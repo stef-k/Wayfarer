@@ -541,6 +541,15 @@ Running/foreign/ambiguous helpers block resume and restore. See the
 Restoring a recovery set does not automatically prepare or rewrite its history;
 stale restored rows require a separate authorized forward maintenance operation.
 
+If writers could have run, stop and fence them before destructive recovery.
+Preserve the affected database, key ring and durable files separately from
+the held pre-update archive. Verify that copy and obtain an informed
+administrator decision on reconciliation or possible loss before restoring.
+Keep the state available while the decision is unresolved. Check the restored
+data before retry and again after forward activation. An older schema may
+lack a receipt ledger. Verify the Trip separately and check the receipt on
+the capable target. See the [post-write recovery procedure](../maintainer/qualification.md#acknowledged-post-write-recovery).
+
 ### First Trip dispatch v4 upgrade
 
 Acquire the exact trusted target operator before planning. Use it directly for
