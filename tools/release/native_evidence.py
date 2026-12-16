@@ -11,7 +11,7 @@ import image
 import public_bundle
 import proxy_evidence
 import version
-from receipt_evidence import (archives, capacity, check, deployment, effective_generation, environment,
+from receipt_evidence import (archives, check, effective_generation, readiness,
                               joined_authorization, reconciliation, unique)
 
 
@@ -129,24 +129,6 @@ def candidate_payload(manifest, facts, platform, revision):
     return manifest
 
 
-def plan_identity(receipt):
-    """Match Plan.Hash over the ordered default System.Text.Json representation."""
-    encoded = json.dumps(receipt['Plan'], separators=(',', ':'))
-    # Consume escaped backslashes intact so literal escape text in OldConfiguration
-    # stays untouched. Real Unicode escapes use uppercase UTF-16 code units in .NET.
-    encoded = re.sub(r'\\\\|\\u[0-9a-f]{4}', lambda m: m[0][:2] + m[0][2:].upper(), encoded)
-    encoded = encoded.replace(r'\"', r'\u0022')
-    for char in "&<>'`+":
-        encoded = encoded.replace(char, f'\\u{ord(char):04X}')
-    # RestorePlan.Captured is a typed DateTimeOffset. Its canonical UTC offset
-    # bypasses the string encoder, unlike a plus in a destination or nested JSON.
-    if 'Captured' in receipt['Plan']:
-        captured = receipt['Plan']['Captured']
-        field = '"Captured":' + json.dumps(captured)
-        encoded = encoded.replace(field.replace('+', r'\u002B'), field)
-    check(hashlib.sha256(encoded.encode()).hexdigest() == receipt['PlanHash'], 'operation plan hash')
-
-
 def recovery_binding(config, manifest):
     """Compare the retained backup source and layout with authenticated release files."""
     files = {item['Path']: item['Sha256'] for item in manifest['Files']}
@@ -191,8 +173,6 @@ def configurations(record, source, target):
           and re.fullmatch('[a-f0-9]{64}', joined['SecretsFingerprint'])
           and joined['ProtectedCredentialStatus'] in ('none present', 'readable'), 'restore credentials')
     recovered = json.loads(joined['NewConfiguration'], object_pairs_hook=unique)
-    deployment(recovered)
-    deployment(restore['Target'])
     generation = effective_generation(joined)
     volumes = [f"{current['Project']}_{role}_{generation}" for role in ('db-data', 'app-data', 'app-cache')]
     prefix = f"{current['Project']}-restore-{generation}-"
@@ -204,7 +184,7 @@ def configurations(record, source, target):
     resumes = record.get('resumes', {})
     check(isinstance(resumes, dict) and set(resumes) <= {record['interruptedOperation'], record['acceptedOperation']},
           'unrelated resume')
-    historical = PLANNING_TARGET if target['SourceRevision'] == PLANNING_TARGET else None
+    readiness(record['activeHistory'])
     # Resolved and resume observations repeat these same two operations.
     updates = first, record['acceptedReceipt']
     containers = [update[key] for update in updates for key in ('MigrationContainerId', 'HistoryContainerId')
@@ -214,10 +194,6 @@ def configurations(record, source, target):
         plan = update['Plan']
         before, after = plan['Current'], plan['Target']
         active = json.loads(update['NewConfiguration'], object_pairs_hook=unique)
-        for config in (before, after, active):
-            deployment(config)
-        capacity(plan['Capacity'])
-        check(plan['OldEnvironment'] == environment(before, plan['Root']), 'retained deployment environment')
         check(plan['Root'] == restore['Root'] and json.loads(plan['OldConfiguration'], object_pairs_hook=unique) == before
               and after == dict(before, Bundle=after['Bundle'], AppDigest=after['AppDigest'],
                                 Release=after['Release'], Platform=target['Platform'], IngressOperator=record['targetOwner'])
@@ -226,7 +202,7 @@ def configurations(record, source, target):
               and active['Backup']['Payload'] == after['Bundle'] + '/wayfarer-recovery', 'activation configuration')
         retained = {k: before['Backup'][k] for k in ('Generation', 'Payload', 'PayloadSha256', 'Source')}
         check(dict(active['Backup'], **retained) == before['Backup'], 'backup policy drift')
-        reconciliation(update, target['Application'], resumes.get(plan['Operation']), historical)
+        reconciliation(update, target['Application'], resumes.get(plan['Operation']), record['activeHistory'])
         recovery_binding(before, source)
         recovery_binding(active, target)
 
@@ -238,8 +214,6 @@ def operations(record, source, target, boundary, protocol):
     joined = record['joinedRestoreReceipt']
     accepted = record['acceptedReceipt']
     restore = joined['Plan']
-    for receipt in (interrupted, restored, joined, accepted):
-        plan_identity(receipt)
     check(interrupted['RestoreOperation'] is None and not interrupted['RestoreAccepted']
           and accepted['RestoreOperation'] is None and accepted['RecoverySha256'] != interrupted['RecoverySha256']
           and UUID(restore['SourceInstallation']).int, 'archive or restore state')
@@ -313,14 +287,11 @@ def managed(record, platform, revision, number, predecessor, protocol=2):
     owner = authority(exercised, f'candidate-v{number}-{revision}')
     name = predecessor['tag'] or f"candidate-v{old['version']}-{old['revision']}"
     operations(record, authority(old, name), owner, boundary, protocol)
-    installations(record, source, actual, 'managed')
     retained_floor(record['tripDispatchFloor'], owner)
     if protocol == 3:
         check(record['observedModes'] == ['planning', 'segment-only', 'planning']
               and record['predecessorRefused'] == ['plan', 'dispatch-plan', 'accept', 'resume', 'restore'],
               'Planning journey')
-    else:
-        lifecycle(record, source, actual)
     return owner
 
 

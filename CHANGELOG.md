@@ -12,7 +12,11 @@
   Check archive custody, informed recovery decisions and both restored and
   final readbacks against deployment and history preparation receipts. Reject
   contradictory Trip creation records and reused maintenance containers.
-  Preserve plan hashes for backup paths containing plus signs or Unicode (#1075).
+  Validate plans with native operator types, including backup paths containing
+  plus signs or Unicode. Require preparation helpers to exit successfully
+  before accepting completion (#1075). Check managed Region identity, timing,
+  restart intent and certificate validity (#1076). Release remains blocked
+  pending independent live observation.
 
 - Verify one complete public predecessor for both Linux architectures and
   stop stable application publication on conflicting release metadata,

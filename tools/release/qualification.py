@@ -1,5 +1,6 @@
 """Non-publishing qualification evaluation, shared with application publication and readiness."""
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import caddy
 import hosted
 import image
 import native_evidence as native
+import proxy_evidence
 import public_bundle
 import qualification_scope
 import recovery_evidence
@@ -73,6 +75,16 @@ def inspect_receipts(record):
     native.check(result.returncode == 0, 'typed receipt inspection')
 
 
+def inspect_journey(record):
+    """Run product and service checks at capture and again from the isolated controller checkout."""
+    inspect_receipts(record)
+    source = native.manifest_of(record['predecessor'], record['platform'])
+    target = native.manifest_of(record['target'], record['platform'])
+    native.installations(record, source, target, 'managed')
+    if record['transition'] != 'planning':
+        native.lifecycle(record, source, target)
+
+
 def observations(directory, arch, inputs, replacement, planning):
     """Enforce each independently selected journey before producing a successful artifact."""
     def journey(pair, stem, normal):
@@ -83,8 +95,8 @@ def observations(directory, arch, inputs, replacement, planning):
         native.check(result['result'] == 'passed' and result['normal'] == inputs[normal]
                      and result['execution'] == inputs['execution'] and result['platform'] == inputs['platform']
                      and all(result[k] == inputs[pair][k] for k in ('predecessor', 'target')), pair + ' inputs')
-        inspect_receipts(result)
-        native.proxy_evidence.outcomes(result)
+        inspect_journey(result)
+        proxy_evidence.outcomes(result)
         return result
 
     platform = inputs['platform']
@@ -248,18 +260,17 @@ def inspect(arch):
     native.check(run['head_sha'] == workflow and run['path'] == '.github/workflows/qualification.yml'
                  and run['event'] == 'workflow_dispatch', 'controller execution')
     # In-progress run updated_at can predate completed dependencies.
-    from datetime import datetime, timezone
     run['updated_at'] = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
     (record, identity), = hosted.pair(run, env['SOURCE'], env['TREE'], workflow,
                                       env['QUALIFICATION_APPROVAL'], inspecting=arch)
     native.check(record['transition'] == env['TRANSITION'] and record['decision']['tag'] == env['PREDECESSOR']
                  and record['qualificationRevision'] == env['SOURCE']
                  and 'v' + record['normal']['version'] == env['TARGET'], 'approved observation scope')
-    for role in ('normal', 'predecessor'):
-        native.manifest_of(record[role], record['platform'])
+    native.manifest_of(record['normal'], record['platform'])
     if record['transition'] in ('replacement', 'planning'):
-        native.manifest_of(record['target'], record['platform'])
-        inspect_receipts(record)
+        inspect_journey(record)
+    else:
+        native.manifest_of(record['predecessor'], record['platform'])
     print(json.dumps(identity))
 
 

@@ -178,8 +178,12 @@ def pair(run, source, tree, workflow, approval, inspecting=None):
             check(timestamp(job['started_at']) <= first < retry <= timestamp(artifact['created_at']),
                   'native recovery outside execution')
             bridge = distinct(job['steps'], 'Qualify fresh Web lifecycle writes and the published Caddy bridge')
-            check(bridge['conclusion'] == 'success', 'managed journey skipped')
-            proxy_evidence.outcomes(record, timestamp(bridge['started_at']), timestamp(artifact['created_at']))
+            start, end = timestamp(bridge['started_at']), timestamp(bridge['completed_at'])
+            check(bridge['conclusion'] == 'success' and timestamp(job['started_at']) <= start <= end
+                  <= timestamp(artifact['created_at']), 'managed journey skipped or outside execution')
+            # GitHub reports step completion in whole seconds. Preserve the final fractional second.
+            limit = min((end[0], 999999999), timestamp(artifact['created_at']))
+            proxy_evidence.outcomes(record, start, limit)
         facts = record['execution']
         check(facts['GITHUB_WORKFLOW_REF'] == f"{REPOSITORY}/{run['path']}@refs/heads/main"
               and facts['GITHUB_REPOSITORY'] == REPOSITORY and facts['approval'] == str(approval)

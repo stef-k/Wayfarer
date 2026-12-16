@@ -20,7 +20,7 @@ import time
 
 from qualify_ctl import Journey, QUALIFICATION_PROXY_LABEL, run
 from qualify import Stack, assert_tls_transition
-from qualify_update import trip_dispatch_floor
+from qualify_update import active_history, trip_dispatch_floor
 
 from qualify_ingress_inputs import caddy, exact_pair, image, prepare
 import qualify_web_lifecycle as lifecycle
@@ -419,7 +419,7 @@ esac
                     interruptedOperation=plan['Operation'], acceptedOperation=next_plan['Operation'],
                     localAccount=registration['location'],
                     interruptedReceipt=interrupted, restoredReceipt=restored, joinedRestoreReceipt=joined, acceptedReceipt=accepted,
-                    tls=before, sourceProxy=source_proxy,
+                    activeHistory=active_history(self), tls=before, sourceProxy=source_proxy,
                     targetProxy=target_proxy, recoveredProxy=recovered_proxy, acceptedProxy=accepted_proxy, result='passed')
         if promotion:
             assert self.verify_planning_mode('planning', plan['OperatorOwner']) == floor

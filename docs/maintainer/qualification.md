@@ -11,9 +11,13 @@ on official main can supply release evidence. PR journeys remain mandatory
 when selected by CI and supply regression evidence only. A dispatch cannot
 satisfy the PR gate.
 
-Release remains blocked. Candidate checkout scripts still produce observations.
-Controller approval and hosted step checks do not establish independent
-operational observation (Step 2). Publication preflight binding, separate
+Release remains blocked. The separate native inspection jobs check immutable
+uploads using only the reviewed controller checkout. The candidate still has
+privileged access to its Docker host. No independent live driver is provisioned.
+The consumer therefore refuses the missing `Observe isolated native execution`
+step, including during acquisition. Do not add a placeholder step or infer live
+execution from a successful upload. Establish isolated driver access on both
+architectures and verify the resulting workflow under #1063 R7 first. Publication preflight binding, separate
 human publication authorization and privileged execution separation remain
 Step 3 work. Neither qualification nor recovery review grants loss consent.
 
@@ -82,6 +86,18 @@ contents, issues and Actions. It runs trusted main admission before candidate
 checkout and checks the approved tree before candidate setup. The producer
 resolves the actual predecessor and compares the requested transition. It
 has no package or release write permissions.
+
+Each clean `Inspect ARCH` job verifies the workflow checkout, reads the unique
+attempt artifact with Actions read access and runs the native .NET 10 inspector
+over JSON only. The operator owns deployment, environment, backup policy,
+capacity, original plan hashes and effective staging retry validation. Keep
+the controller compatible with the selected product contracts. Ordinary
+servicing requires fresh evidence without updating Python policy constants.
+An incompatible contract requires review before rerunning. The controller
+checks Region UUIDs, fresh and upgraded write intervals, service restart
+intent, activation times and certificate validity at the observed handshake.
+Retain UTC `tls.observedAt`, `create.startedAt` and `create.acknowledgedAt`
+with the associated observations. Never supply invented historical times.
 
 ~~~sh
 gh workflow run qualification.yml -R stef-k/Wayfarer --ref main \
@@ -217,7 +233,14 @@ commit. The owner must review that exact workflow and its exercised inputs.
 For each `KIND` of `external` or `b1`, use one native job named `Recovery KIND`,
 with the matching Ubuntu 24.04 runner label and successful step
 `Upload KIND recovery`. Retain `recovery-ATTEMPT-KIND` with only `KIND.json`.
-Record the numerical job ID from the attempt's jobs listing. The same
+After upload run a separate clean native job named `Inspect recovery KIND`
+on the same architecture. In `Verify controller checkout` verify clean HEAD
+against the reviewed workflow SHA. In `Inspect immutable receipts`, use
+Actions read access and the .NET 10 SDK to run
+`python3 -B tools/release/qualification.py inspect-recovery --kind "$KIND"`.
+This reads back the attempt ZIP and validates the typed receipts before
+review. Keep all candidate executables off this host.
+Record the numerical recovery producer job ID from the attempt's jobs listing. The same
 listing, size, digest, interval and retrieval limits apply as for native
 qualification. A new job ID on a retry cannot move old observations into it.
 
@@ -231,8 +254,8 @@ verification, `normalFingerprint`, `ingress`, `result` equal to `passed` and
 `execution` with run, attempt, workflow path, source and numeric job.
 Retain `targetOwner`, `recoveredOwner`, `retainedOwner`, `interruptedOperation`,
 `acceptedOperation`, `interruptedReceipt`, `restoredReceipt`, `joinedRestoreReceipt`
-and `acceptedReceipt` from the independent installation. Preserve native
-property order and configuration strings. The consumer verifies plan hashes,
+and `acceptedReceipt` from the independent installation. Preserve original
+configuration strings. The controller verifies plan hashes. Admission checks
 installation and archive UUIDs, both payload hashes, the restored generation
 and retry configuration. Preserve the exact seven fractional UTC digits of
 each recovery filename and the product's DateTimeOffset serialization in
@@ -258,9 +281,7 @@ Keep each update's own root, current configuration and complete
 `OldEnvironment`, including the platform line when configured and final LF.
 Retain enabled backup policy, literal paths, schedule and storage identities.
 A schema-four installation can start with no storage generation. Record the
-effective restored generation on retry. For database bytes D and application
-bytes A the plan needs 4D + 3A + 2 GiB and another GiB free on each of root,
-backup destination and Docker storage. Retain the joined restore's explicit
+effective restored generation on retry. Retain measured capacity from the operator plan. Retain the joined restore's explicit
 archive acknowledgment and emergency waiver with no emergency archive.
 
 Keep both application inspections in each receipt. Initial migration needs
@@ -273,15 +294,16 @@ migration. Each observed container ID must identify just one operation and
 role across interruption and forward retry. Repeat that identity in its
 resume observation and any resolved copy. With a preparation helper, include `history` with its inspected
 `id` and Docker `status`. A stopped `created` helper can have zero exit and
-even a recorded start attempt without ever executing. An `exited` helper
-requires a positive attempt count and final exit zero. Without a helper
+even a recorded start attempt without ever executing. Resume the same bound
+helper and require final `exited` status, a positive attempt count and exit zero. Without a helper
 retain the product's null fields and zero attempts.
 
 Keep both time and text rows of `HistoryReconciliation` with profile,
 versions, qualification, counts, pending work and indexes. Unresolved time
-rows can be current. Offline checks read the selected target's C# semantic
-and environment literals. Revisit that extraction when changing their
-representation. Authenticated application inspection establishes stored
+rows can be current. Capture `activeHistory` after forward activation with
+`dotnet Wayfarer.dll database history-status` inside the active application
+container. Require readiness and match its active versions and environment
+to both inspections. Authenticated application inspection establishes stored
 writer version, stored target and preparation flags, actual rows and indexes.
 Product and producer inspections remain responsible for live space, device,
 inode, path ownership, service state, helper configuration and physical bytes.
