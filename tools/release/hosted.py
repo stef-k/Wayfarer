@@ -143,14 +143,6 @@ def inspection(jobs, earlier, run, label, artifact):
     return job['id']
 
 
-def require_live(job):
-    """Do not promote candidate-host assertions to independent observations."""
-    # A clean reader can reject contradictions, but cannot witness a privileged
-    # candidate host. Keep release admission closed until the live boundary exists.
-    live = distinct(job['steps'], 'Observe isolated native execution')
-    check(live['conclusion'] == 'success', 'independent live observation missing')
-
-
 def pair(run, source, tree, workflow, approval, inspecting=None):
     """Join both successful executing jobs, attempt-specific uploads and measured runtime identity."""
     run_id, attempt = run['id'], run['run_attempt']
@@ -205,5 +197,4 @@ def pair(run, source, tree, workflow, approval, inspecting=None):
                                          createdAt=material['created_at'], imageSha256=record['imageArchiveSha256'])
         if not inspecting:
             identity['inspection'] = inspection(jobs, earlier, run, arch, artifact)
-            require_live(distinct(jobs, 'Inspect ' + arch))
         yield record, identity

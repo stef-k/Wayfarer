@@ -15,8 +15,8 @@
   Validate plans with native operator types, including backup paths containing
   plus signs or Unicode. Require preparation helpers to exit successfully
   before accepting completion (#1075). Check managed Region identity, timing,
-  restart intent and certificate validity (#1076). Release remains blocked
-  pending independent live observation.
+  restart intent and certificate validity (#1076). Require both approved
+  native journeys and clean inspection of their immutable uploads (#1070).
 
 - Verify one complete public predecessor for both Linux architectures and
   stop stable application publication on conflicting release metadata,

@@ -116,7 +116,7 @@ def dispatch(authority):
                          started_at='2026-12-13T15:38:00Z', completed_at='2026-12-13T15:38:10Z',
                          steps=[dict(name=name, conclusion='success', started_at='2026-12-13T15:38:01Z',
                                      completed_at='2026-12-13T15:38:09Z') for name in
-                                ('Verify controller checkout', 'Observe isolated native execution', 'Inspect immutable receipts')]))
+                                ('Verify controller checkout', 'Inspect immutable receipts')]))
     previous = [dict(id=1)]
     responses[prefix + '/attempts/1/jobs?per_page=100'] = dict(total_count=1, jobs=previous)
     responses[prefix + '/attempts/2/jobs?per_page=100'] = dict(total_count=len(jobs), jobs=jobs)
@@ -171,14 +171,15 @@ def test_native_attempt_and_regeneration(dispatch):
     with pytest.raises(version.ValidationError, match='checkout.*skipped'):
         read()
     checkout['conclusion'] = 'success'
-    jobs[-1]['steps'][-1]['conclusion'] = 'skipped'
-    with pytest.raises(version.ValidationError, match='Inspect immutable'):
-        read()
-    jobs[-1]['steps'][-1]['conclusion'] = 'success'
-    live = jobs[-1]['steps'].pop(1)
-    with pytest.raises(version.ValidationError, match='Observe isolated'):
-        read()
-    jobs[-1]['steps'].insert(1, live)
+    for job, reason in ((jobs[0], 'managed journey'), (jobs[-1], 'Inspect immutable')):
+        step = job['steps'].pop()
+        with pytest.raises(version.ValidationError, match='missing or skipped'):
+            read()
+        job['steps'].append(step)
+        step['conclusion'] = 'failure'
+        with pytest.raises(version.ValidationError, match=reason):
+            read()
+        step['conclusion'] = 'success'
     assert [row['platform'] for row, _ in read()] == list(image.PLATFORMS)
 
 

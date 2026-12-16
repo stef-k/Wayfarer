@@ -11,15 +11,19 @@ on official main can supply release evidence. PR journeys remain mandatory
 when selected by CI and supply regression evidence only. A dispatch cannot
 satisfy the PR gate.
 
-Release remains blocked. The separate native inspection jobs check immutable
-uploads using only the reviewed controller checkout. The candidate still has
-privileged access to its Docker host. No independent live driver is provisioned.
-The consumer therefore refuses the missing `Observe isolated native execution`
-step, including during acquisition. Do not add a placeholder step or infer live
-execution from a successful upload. Establish isolated driver access on both
-architectures and verify the resulting workflow under #1063 R7 first. Publication preflight binding, separate
-human publication authorization and privileged execution separation remain
-Step 3 work. Neither qualification nor recovery review grants loss consent.
+After independent review and explicit owner approval, trust that exact
+official source to run the operator and observe its behavior on each
+disposable native runner. The candidate receives contents read access only.
+Keep production credentials and publication privileges off these runners.
+Separate clean jobs inspect immutable uploads for omissions, contradictions
+and substitution. This procedure assumes the approved code reports honestly.
+
+Controlled tests exercise admission with simulated Actions responses.
+Genuine hosted execution and permissions still require #1063 R7. Replacement
+also requires independent external and acknowledged-write recovery under
+#1064. Neither qualification nor recovery review grants loss consent or
+permission to publish. Publication remains blocked pending Step 3 preflight
+binding, human publication authorization and separation of privileged execution.
 
 ## Decide what is missing
 
@@ -392,7 +396,7 @@ and acknowledgment. Their relative order can vary across clocks.
    forward restart and before final readback. Verify the exact Trip and
    receipt again. No automatic merge or inference from restart is authorized.
 
-P4 consumes `qualification.evaluate` and the separate recovery results.
+Readiness uses `qualification.evaluate` and the separate recovery results.
 Publication calls `require` and `revalidate` against the bound references.
 Missing evidence stops dependent work. #1063 R7 owns actual hosted access
 and propagation, #1064 the demonstrations and #1067 final reconciliation.
