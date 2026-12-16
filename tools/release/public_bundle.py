@@ -74,6 +74,12 @@ def target_assets(publication, *, vacant=False):
     return observe_target(publication, metadata(publication['tag']), vacant=vacant)
 
 
+def authorization(evidence):
+    """The published Release notes commit to every field of the reviewed preflight."""
+    data = json.dumps(evidence, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return 'Wayfarer-Preflight: sha256:' + hashlib.sha256(data.encode()).hexdigest()
+
+
 def observe_target(publication, release, *, vacant=False):
     """Apply one target contract to event, exact and listed metadata, allowing sibling uploads."""
     tag = publication['tag']
@@ -85,6 +91,12 @@ def observe_target(publication, release, *, vacant=False):
                 release['url'] != f"https://api.github.com/repos/{REPOSITORY}/releases/{expected}" or
                 release['target_commitish'] != source or not re.fullmatch('[a-f0-9]{40}', source)):
             raise version.ValidationError(f'invalid release ID or source (expected {expected}, {source})')
+        evidence = publication.get('qualificationEvidence')
+        if evidence:
+            markers = [line.strip() for line in (release.get('body') or '').splitlines()
+                       if line.strip().startswith('Wayfarer-Preflight:')]
+            if markers != [authorization(evidence)]:
+                raise version.ValidationError('missing or changed publication authorization, repeat preflight and review')
         if vacant:
             names = asset_names(tag)
             for item in assets:

@@ -168,7 +168,7 @@ def evaluate(expected, approval, explicit, recovery=None):
                  'contradictory candidate contracts across platforms')
     return dict(context=expected, tree=tree, event=run['event'], workflow=workflow, approval=approval,
                 run=explicit, material=qualification_scope.scope(), native=facts,
-                recoveryApproval=recovery, recovery=recovery_evidence.evaluate(expected, records, recovery))
+                recoveryApproval=recovery or None, recovery=recovery_evidence.evaluate(expected, records, recovery))
 
 
 def behavior(approval, explicit):
@@ -310,20 +310,20 @@ def main():
         public_bundle.admit(dict(decision, tag=receipt['tag'], sourceRevision=receipt['source']))
     else:
         release = image.identity(None, None)
-        native.check(not image.run('git', 'status', '--porcelain'), 'dirty candidate')
-        prior, manifests = public_bundle.resolve(release['tag'])
-        kind = caddy.requirements(release['version'], prior, manifests)
-        expected = context(release['sourceRevision'], release['tag'], prior, kind)
-        print(json.dumps(expected, indent=2))
-        result = evaluate(expected, os.getenv('QUALIFICATION_APPROVAL'), os.getenv('QUALIFICATION_RUN'),
-                          os.getenv('RECOVERY_APPROVAL'))
-        print(json.dumps(result, indent=2))
-        public_bundle.recheck(release['tag'], prior)
         if args.command == 'acquire':
+            prior, manifests = public_bundle.resolve(release['tag'])
+            kind = caddy.requirements(release['version'], prior, manifests)
+            expected = context(release['sourceRevision'], release['tag'], prior, kind)
+            result = evaluate(expected, os.getenv('QUALIFICATION_APPROVAL'), os.getenv('QUALIFICATION_RUN'))
+            public_bundle.recheck(release['tag'], prior)
             recovery_materials.acquire(result, args.path)
             return
-        if any('blocked' in item for item in result['recovery'].values()):
-            raise version.ValidationError('independent recovery incomplete, obtain reviewed #1064 evidence')
+        prior = caddy.preflight(release)
+        image.require_vacant(release['tag'])
+        public_bundle.recheck(release['tag'], prior)
+        result = release['qualificationEvidence']
+        print(json.dumps(result, indent=2))
+        print(public_bundle.authorization(result))
 
 
 if __name__ == '__main__':

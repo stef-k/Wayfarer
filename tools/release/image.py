@@ -153,6 +153,18 @@ def publication_attempt(job: str) -> str | None:
     return f"{run_id}/{attempt}"
 
 
+def require_vacant(tag: str) -> None:
+    """Check all three identities before authorizing a new native matrix."""
+    # Check siblings only here. Either writer may finish first once the matrix starts.
+    index = f"{IMAGE}:{tag}"
+    native = [f"{index}-{platform.split('/')[1]}" for platform in PLATFORMS]
+    for ref in [index, *native]:
+        try:
+            require_absent(ref)
+        except version.ValidationError as error:
+            raise version.ValidationError(f"{ref}: {error}. Reconcile retained publication evidence.") from error
+
+
 def prepare(release: dict, output: Path) -> None:
     """Establish one preflight result before either independent native publisher starts."""
     import caddy
@@ -167,20 +179,15 @@ def prepare(release: dict, output: Path) -> None:
         if not isinstance(event, dict):
             raise version.ValidationError("missing published release event; stop and reconcile")
         release = dict(release, releaseId=event.get("id"))
-        public_bundle.observe_target(release, event)
     else:
         release = dict(release, releaseId=observed.get("id"))
     public_bundle.observe_target(release, observed)
     prior = caddy.preflight(release)
+    if attempt:
+        public_bundle.observe_target(release, event)
+    public_bundle.target_assets(release)
     public_bundle.recheck(release["tag"], prior, release)
-    # Check siblings only here. Either writer may finish first once the matrix starts.
-    index = f"{IMAGE}:{release['tag']}"
-    native = [f"{index}-{platform.split('/')[1]}" for platform in PLATFORMS]
-    for ref in [index, *native]:
-        try:
-            require_absent(ref)
-        except version.ValidationError as error:
-            raise version.ValidationError(f"{ref}: {error}. Reconcile retained publication evidence.") from error
+    require_vacant(release["tag"])
     decision = dict(tag=release["tag"], sourceRevision=release["sourceRevision"], predecessor=prior,
                     nativeAttempt=attempt, releaseId=release["releaseId"],
                     qualificationEvidence=release.get("qualificationEvidence"))

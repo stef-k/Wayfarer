@@ -74,14 +74,19 @@ def managed_observations():
 
 @pytest.fixture
 def dispatch(authority):
+    """Serve the reviewed run."""
+    return serve_run(authority, 49099736643, 100)
+
+
+def serve_run(authority, run_id, first):
     """Model the inherited AMD64 job and ARM retry of 49099736643, then regenerate both."""
-    run = dict(id=49099736643, run_attempt=2, run_started_at='2026-12-13T15:12:27Z',
+    run = dict(id=run_id, run_attempt=2, run_started_at='2026-12-13T15:12:27Z',
                updated_at='2026-12-13T15:38:11Z', head_sha=WORKFLOW, event='workflow_dispatch',
                path='.github/workflows/qualification.yml')
-    prefix = 'actions/runs/49099736643'
+    prefix = f'actions/runs/{run_id}'
     jobs, artifacts, responses = [], [], {}
     for i, arch in enumerate(('amd64', 'arm64')):
-        jobs.append(dict(id=10+i, name='Managed ' + arch, run_id=run['id'], run_attempt=2, runner_id=501+i,
+        jobs.append(dict(id=first+10+i, name='Managed ' + arch, run_id=run['id'], run_attempt=2, runner_id=501+i,
                          started_at='2026-12-13T15:13:00Z', completed_at='2026-12-13T15:38:00Z',
                          runner_name=arch, labels=[('ubuntu-24.04', 'ubuntu-24.04-arm')[i]], conclusion='success',
                          steps=[dict(name=name, conclusion='success', started_at='2026-12-13T15:37:00Z',
@@ -106,13 +111,13 @@ def dispatch(authority):
                 normal=dict(raw='{"Application":{},"Operator":{}}'),
                 imageArchiveSha256='f'*64, transition='replacement', joinedRestoreReceipt=dict(Plan=plan), interruptedReceipt=held, acceptedReceipt=retry, **managed_observations())))
         data = content.getvalue()
-        responses[f'actions/artifacts/{100+i}/zip'] = data
-        artifacts.append(dict(id=100+i, created_at='2026-12-13T15:37:56Z', workflow_run=dict(id=run['id'], head_sha=WORKFLOW), name='qualification-2-' + arch,
+        responses[f'actions/artifacts/{first+i}/zip'] = data
+        artifacts.append(dict(id=first+i, created_at='2026-12-13T15:37:56Z', workflow_run=dict(id=run['id'], head_sha=WORKFLOW), name='qualification-2-' + arch,
                               digest='sha256:' + hashlib.sha256(data).hexdigest(), expired=False, size_in_bytes=len(data)))
-    materials = [dict(row, id=200+i, name=row['name'].replace('qualification', 'recovery-materials'))
+    materials = [dict(row, id=first+100+i, name=row['name'].replace('qualification', 'recovery-materials'))
                  for i, row in enumerate(artifacts)]
     for i, arch in enumerate(('amd64', 'arm64')):
-        jobs.append(dict(jobs[i], name='Inspect ' + arch, id=20+i, runner_id=601+i,
+        jobs.append(dict(jobs[i], name='Inspect ' + arch, id=first+20+i, runner_id=601+i,
                          started_at='2026-12-13T15:38:00Z', completed_at='2026-12-13T15:38:10Z',
                          steps=[dict(name=name, conclusion='success', started_at='2026-12-13T15:38:01Z',
                                      completed_at='2026-12-13T15:38:09Z') for name in
@@ -134,7 +139,7 @@ def dispatch(authority):
 def test_native_attempt_and_regeneration(dispatch):
     """Refuse inherited executions and missing, expired or substituted uploads."""
     run, previous, jobs, artifacts, materials, listing = dispatch
-    previous[0]['id'] = 10
+    previous[0]["id"] = jobs[0]["id"]
 
     def read():
         """Exercise actual retrieval and ZIP verification, substituting only GitHub transport."""
@@ -202,6 +207,7 @@ def prepared_release(monkeypatch, authority, dispatch):
     monkeypatch.setattr(version, 'check', lambda *args: None)
     monkeypatch.setattr(version, 'read_version_state', lambda: type('Prepared', (), dict(version='2.0.0')))
     monkeypatch.setattr(image, 'run', lambda *args: {('git', 'status', '--porcelain', '--untracked-files=all'): '',
+                                                  ('git', 'status', '--porcelain'): '',
                                                   ('git', 'rev-parse', 'HEAD'): SOURCE,
                                                   ('git', 'rev-parse', 'HEAD^{tree}'): TREE}[args])
 
@@ -240,6 +246,51 @@ def test_contradiction_stops_pull(prepared_release, authority, dispatch, path, v
     monkeypatch.setattr(image, 'run', lambda *args: pytest.fail('reached Docker') if args[0] == 'docker' else original(*args))
     with pytest.raises(version.ValidationError, match='Region|exposure|lifetime|restart|certificate|outside execution'):
         image.anonymous(prepared_release, 'sha256:' + '0'*64, tmp_path / 'pending')
+
+
+def test_preflight_binds_published_selection(prepared_release, authority, monkeypatch, tmp_path, capsys):
+    """Two complete dispatches for one source cannot exchange publication authority."""
+    from test_bundle import distribution
+    release = prepared_release
+    prior = release['predecessor']
+    serve_run(authority, 49099736644, 500)
+    monkeypatch.setattr(recovery_evidence, 'independent', lambda kind, *args: dict(observed=kind))
+    monkeypatch.setattr(public_bundle, 'resolve', lambda *args: (prior, {}))
+    monkeypatch.setattr(caddy, 'requirements', lambda *args: 'replacement')
+    monkeypatch.setattr(image, 'require_absent', lambda ref: None)
+    monkeypatch.setattr(image, 'identity', lambda *args: dict(tag='v2.0.0', sourceRevision=SOURCE, version='2.0.0'))
+    monkeypatch.setattr(sys, 'argv', ['qualification.py', 'verify'])
+
+    def verify(run):
+        """Use the actual read-only command for both selections."""
+        monkeypatch.setenv('QUALIFICATION_RUN', run)
+        qualification.main()
+        return capsys.readouterr().out.splitlines()[-1]
+
+    second = verify('49099736644/2')
+    first = verify('49099736643/2')
+    assert first.startswith('Wayfarer-Preflight: ') and first != second
+    monkeypatch.setattr(public_bundle, 'target_assets', lambda release: public_bundle.observe_target(release, target))
+    event = tmp_path / 'event'
+    target = dict(distribution(release['tag']), assets=[], body=first)
+    image.write_evidence(event, dict(release=target))
+    monkeypatch.setattr(public_bundle, 'metadata', lambda tag: target)
+    for key, value in dict(GITHUB_JOB='prepare', GITHUB_EVENT_NAME='release', GITHUB_RUN_ID='10',
+                           GITHUB_RUN_ATTEMPT='1', GITHUB_REPOSITORY=hosted.REPOSITORY, GITHUB_EVENT_PATH=str(event),
+                           GITHUB_WORKFLOW_REF=hosted.REPOSITORY + '/.github/workflows/application-release.yml@refs/tags/v2.0.0').items():
+        monkeypatch.setenv(key, value)
+    decision = tmp_path / 'decision'
+    candidate = image.identity(None, None)
+    for body, run in [(first, '49099736644/2'), ('', '49099736643/2'), (second, '49099736643/2'),
+                      (first + '\n' + second, '49099736643/2')]:
+        target['body'] = body
+        monkeypatch.setenv('QUALIFICATION_RUN', run)
+        with pytest.raises(version.ValidationError, match='publication authorization'):
+            image.prepare(candidate, decision)
+        assert not decision.exists()
+    target['body'] = first
+    image.prepare(candidate, decision)
+    assert json.loads(decision.read_text())['qualificationEvidence'] == release['qualificationEvidence']
 
 
 def test_bound_dispatch(monkeypatch, prepared_release, tmp_path):
