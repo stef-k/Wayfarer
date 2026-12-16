@@ -265,7 +265,9 @@ helper, also supply `resumes` keyed by update UUID in the producer record.
 Capture the actual `command` array `["update","--resume","UUID"]`, retained
 `planHash` and starting `phase` 3, then the reconciled `migrationId` and
 `migrationExit` (including null for missing observations). Do not relaunch
-migration. With a preparation helper, include `history` with its inspected
+migration. Each observed container ID must identify just one operation and
+role across interruption and forward retry. Repeat that identity in its
+resume observation and any resolved copy. With a preparation helper, include `history` with its inspected
 `id` and Docker `status`. A stopped `created` helper can have zero exit and
 even a recorded start attempt without ever executing. An `exited` helper
 requires a positive attempt count and final exit zero. Without a helper
@@ -314,7 +316,13 @@ Use a distinct protected Web Trip create. Keep `mutation` with installation,
 interrupted operation, `request` (tripId, subjectId, operationId, name and
 requestDigest), status 200 in `writeStatus` and the actual applied `receipt`.
 Use the same form fields as the managed create. The consumer recomputes
-the framed request digest and checks the resulting Trip and operation.
+the framed request digest and the six persisted field digests for the supplied
+Id and Name with optional fields omitted. Retain the complete applied Web
+envelope, including the applied historical outcome, fallback region and
+private shell defaults. Database completion must fall in the 15-minute permit
+window, strictly before expiry. Retention runs 30 days from expiry. Both
+the persisted Trip timestamp and completion must fall between possible writes
+and acknowledgment. Their relative order can vary across clocks.
 
 1. Record `migrationStarted` separately from `writesPossible`, then receipt
    completion, `acknowledgedAt` and `fence`. In `archive` record tripId, zero

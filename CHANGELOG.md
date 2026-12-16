@@ -10,7 +10,9 @@
   and managed TLS continuity. Transfer the exact exercised image and disposable
   bundle for independent recovery during authorized regeneration (#1070).
   Check archive custody, informed recovery decisions and both restored and
-  final readbacks against deployment and history preparation receipts (#1075).
+  final readbacks against deployment and history preparation receipts. Reject
+  contradictory Trip creation records and reused maintenance containers.
+  Preserve plan hashes for backup paths containing plus signs or Unicode (#1075).
 
 - Verify one complete public predecessor for both Linux architectures and
   stop stable application publication on conflicting release metadata,
