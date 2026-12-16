@@ -197,7 +197,12 @@ def configurations(record, source, target):
     check(isinstance(resumes, dict) and set(resumes) <= {record['interruptedOperation'], record['acceptedOperation']},
           'unrelated resume')
     historical = PLANNING_TARGET if target['SourceRevision'] == PLANNING_TARGET else None
-    for update in (first, record['acceptedReceipt']):
+    # Resolved and resume observations repeat these same two operations.
+    updates = first, record['acceptedReceipt']
+    containers = [update[key] for update in updates for key in ('MigrationContainerId', 'HistoryContainerId')
+                  if update[key] is not None]
+    check(len(containers) == len(set(containers)), 'maintenance container reused across roles or operations')
+    for update in updates:
         plan = update['Plan']
         before, after = plan['Current'], plan['Target']
         active = json.loads(update['NewConfiguration'], object_pairs_hook=unique)

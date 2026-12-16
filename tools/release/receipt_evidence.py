@@ -74,8 +74,8 @@ def history_profile(revision):
 
     derivation = source('LocationHistoryDerivation')
     profile = source('HistoryDerivationEnvironment')
-    versions = dict(re.findall(r'internal const string (Time|Text)Version = "([^"]+)";', derivation))
-    artifacts = dict(re.findall(r'(GeoTimeZone|NodaTime|Tzdb|Parser) == "([^"]+)"', profile))
+    versions = unique(re.findall(r'(?m)^[ \t]*internal const string (Time|Text)Version = "([^"]+)";', derivation))
+    artifacts = unique(re.findall(r'(GeoTimeZone|NodaTime|Tzdb|Parser) == "([^"]+)"', profile))
     runtime = re.search(r'Runtime.Major == (\d+) && Runtime >= new Version\((\d+), (\d+), (\d+)\)', profile)
     sort = re.search(r'SortVersion == (\d+) && SortId == new Guid\("([^"]+)"\) && IcuNormalization', profile)
     check(runtime and sort and set(versions) == {'Time', 'Text'}
