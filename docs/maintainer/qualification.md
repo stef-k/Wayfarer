@@ -6,7 +6,16 @@ title: Release qualification evidence
 
 Use this procedure before [application publication](publication.md). It grants
 no authority to merge, tag, promote the database, publish or migrate a host.
-A successful manual run cannot satisfy the PR gate.
+Only an explicitly selected, previously approved `qualification.yml` dispatch
+on official main can supply release evidence. PR journeys remain mandatory
+when selected by CI and supply regression evidence only. A dispatch cannot
+satisfy the PR gate.
+
+Release remains blocked. Candidate checkout scripts still produce observations.
+Controller approval and hosted step checks do not establish independent
+operational observation (Step 2). Publication preflight binding, separate
+human publication authorization and privileged execution separation remain
+Step 3 work. Neither qualification nor recovery review grants loss consent.
 
 ## Decide what is missing
 
@@ -46,7 +55,7 @@ stand in for a selected replacement or historical promotion.
 
 A numbering change forces exact verification. Even an identical-tree merge has
 a new revision in its manifests. To inspect the narrower behavior of an earlier
-reviewed replacement at the same version, fetch its commit and use
+approved dispatch for a replacement at the same version, fetch its commit and use
 `python3 -B tools/release/qualification.py behavior` with its approval and run
 variables below. This leaves exact candidate and independent recovery pending.
 The P1 merge and reviewed head shared tree
@@ -65,15 +74,7 @@ actual values substituted. Approval covers this qualification alone.
 ~~~
 
 Use the reviewed official main workflow SHA for dispatch. Record the comment
-before starting the run. A new source or workflow needs its own review. For a
-PR use `pull_request`, the exercised head and the actual workflow merge SHA
-from the attempt's Actions metadata. Inspect it with
-`gh api repos/stef-k/Wayfarer/actions/runs/$RUN/attempts/$ATTEMPT --jq .referenced_workflows`.
-Tests calls the local `managed.yml` at the caller commit. Require that unique
-resolved workflow SHA, the matching PR merge parents and chronology, and the
-actual observed checkout. A later merge with the same head parent cannot
-substitute. PR review may follow execution. If GitHub cannot corroborate the
-revision, preserve the narrower observation and regenerate on reviewed main.
+before starting the run. A new source or workflow needs its own review.
 
 Only a maintainer authorized to dispatch Actions should run the next command,
 after setting the full approved SHA and numeric comment ID. The workflow reads
@@ -95,9 +96,12 @@ python3 -B tools/release/qualification.py verify
 For publication, configure repository Actions variables `QUALIFICATION_APPROVAL`,
 `QUALIFICATION_RUN` and, on replacement, `RECOVERY_APPROVAL`. These are locators.
 The consumer rereads owner decisions and official run, job and artifact facts
-with read access to contents, issues and Actions. Without an explicit run,
-discovery considers at most 30 successful runs for the approved event and
-revision. Use an explicit run on exhaustion. The same checks apply.
+with read access to contents, issues and Actions.
+Set `QUALIFICATION_RUN=id/attempt` to the exact dispatch you inspected.
+Missing, malformed or unavailable selections stop verification. No other run
+or retry is selected. Dependent operations recheck the original bound decision.
+For routine updates, prepare and review the revised source and repeat this
+procedure with fresh evidence.
 
 Each native job uploads one `native.json` in
 `qualification-ATTEMPT-amd64` or `qualification-ATTEMPT-arm64`. Keep both
@@ -123,8 +127,8 @@ Run 49095777104 shows a complete historical structure at its own revision only.
 ## Transfer the exercised replacement
 
 Use the approved full manual run above for a replacement requiring external
-or post-write evidence. The ordinary PR pair remains eligible for its measured
-scope after review. It omits the large binary transfer to keep PR costs down.
+or post-write evidence. PR jobs omit the binary transfer and cannot
+authorize recovery material acquisition.
 A rebuilt image or executable at the same commit can have different bytes.
 
 Each manual replacement job saves the single local

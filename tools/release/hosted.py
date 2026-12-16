@@ -12,7 +12,7 @@ from public_bundle import REPOSITORY
 import version
 import recovery_materials
 
-EVENTS = {'pull_request': 'tests.yml', 'workflow_dispatch': 'qualification.yml'}
+WORKFLOW = 'qualification.yml'
 LIMIT = 4 * 1024 * 1024
 
 
@@ -55,19 +55,18 @@ def approved(identifier, purpose):
     return body, comment['created_at']
 
 
-def source_approval(identifier, source, workflow, event, target, predecessor, transition, created=None):
-    """Both event types require review of source, producer tree and actual workflow revision."""
-    check(event in EVENTS and all(re.fullmatch('[a-f0-9]{40}', sha) for sha in (source, workflow)), 'source SHA')
+def source_approval(identifier, source, workflow, target, predecessor, transition, created):
+    """Require prior review of the prepared source and the dispatch controller on main."""
+    check(all(re.fullmatch('[a-f0-9]{40}', sha) for sha in (source, workflow)), 'source SHA')
     body, when = approved(identifier, 'qualification')
     commit = api('commits/' + source)
     tree = commit['commit']['tree']['sha']
-    expected = dict(purpose='qualification', source=source, tree=tree, workflow=workflow, event=event,
+    expected = dict(purpose='qualification', source=source, tree=tree, workflow=workflow, event='workflow_dispatch',
                     target=target, predecessor=predecessor, transition=transition)
     check(re.fullmatch('[a-f0-9]{40}', tree) and commit['sha'] == source and body == expected, 'approval scope or changed producer')
-    if event == 'workflow_dispatch':
-        comparison = api('compare/' + workflow + '...main?per_page=1')
-        check(comparison['status'] in ('ahead', 'identical') and (created is None or when < created),
-              'manual workflow outside reviewed main or approval too late')
+    comparison = api('compare/' + workflow + '...main?per_page=1')
+    check(comparison['status'] in ('ahead', 'identical') and instant(when) < instant(created),
+          'manual workflow outside reviewed main or approval too late')
     return tree
 
 
@@ -97,27 +96,16 @@ def listing(path, key):
     return data[key]
 
 
-def run_metadata(run_id, attempt, source, workflow, event):
+def run_metadata(run_id, attempt):
     """Bind the official event to its exact attempt, workflow and independently approved checkout."""
     path = f'actions/runs/{number(run_id)}/attempts/{number(attempt)}'
     run = api(path)
-    name = '.github/workflows/' + EVENTS[event]
+    name = '.github/workflows/' + WORKFLOW
     check(run['id'] == run_id and run['run_attempt'] == attempt and run['conclusion'] == 'success'
           and run['repository']['full_name'] == run['head_repository']['full_name'] == REPOSITORY
-          and run['path'] == name and run['event'] == event
-          and run['workflow_id'] == api('actions/workflows/' + EVENTS[event])['id'], 'producer workflow or conclusion')
-    if event == 'pull_request':
-        check(run['head_sha'] == source, 'PR source')
-        # A local reusable workflow is resolved by Actions at the caller's exact commit.
-        references = run['referenced_workflows']
-        prefix = REPOSITORY + '/.github/workflows/managed.yml'
-        check(len(references) == 1 and references[0]['sha'] == workflow
-              and references[0]['path'].split('@')[0] == prefix, 'missing or unrelated PR workflow revision')
-        merge = api('commits/' + workflow)
-        check(merge['sha'] == workflow and len(merge['parents']) == 2 and merge['parents'][1]['sha'] == source
-              and instant(merge['commit']['committer']['date']) <= instant(run['created_at']), 'PR workflow revision')
-    else:
-        check(run['head_sha'] == workflow and run['head_branch'] == 'main', 'dispatch workflow')
+          and run['path'] == name and run['event'] == 'workflow_dispatch'
+          and run['workflow_id'] == api('actions/workflows/' + WORKFLOW)['id'], 'producer workflow or conclusion')
+    check(run['head_branch'] == 'main', 'dispatch workflow')
     return run
 
 
@@ -150,11 +138,11 @@ def pair(run, source, tree, workflow, approval):
         earlier = {job['id'] for job in listing(f'{root}/attempts/{attempt-1}/jobs', 'jobs')}
     artifacts = listing(root + '/artifacts', 'artifacts')
     for arch, runner in (('amd64', 'X64'), ('arm64', 'ARM64')):
-        prefix = 'Native / ' if run['event'] == 'pull_request' else ''
-        job = distinct(jobs, prefix + 'Managed ' + arch)
+        job = distinct(jobs, 'Managed ' + arch)
         check(job['id'] not in earlier, 'inherited native job')
-        check(distinct(job['steps'], 'Require actual native observations')['conclusion'] == 'success',
-              'native observations skipped')
+        for step in ('Verify the approved checkout before running repository code',
+                     'Prepare exact disposable release pairs', 'Require actual native observations'):
+            check(distinct(job['steps'], step)['conclusion'] == 'success', step + ' skipped')
         check(('ubuntu-24.04' if arch == 'amd64' else 'ubuntu-24.04-arm') in job['labels'],
               'native runner label')
         artifact = distinct(artifacts, f'qualification-{attempt}-{arch}')
@@ -166,25 +154,16 @@ def pair(run, source, tree, workflow, approval):
                   'native recovery outside execution')
             bridge = distinct(job['steps'], 'Qualify fresh Web lifecycle writes and the published Caddy bridge')
             check(bridge['conclusion'] == 'success', 'managed journey skipped')
-        if run['event'] == 'pull_request' and record['transition'] != 'replacement':
-            regression = distinct(job['steps'], 'Qualify independently required published replacement')
-            check(regression['conclusion'] == 'success', 'replacement regression skipped')
         facts = record['execution']
-        event = run['event']
-        ref = facts['GITHUB_WORKFLOW_REF']
-        if event == 'pull_request':
-            check(re.fullmatch(re.escape(f"{REPOSITORY}/{run['path']}") + r'@refs/pull/[1-9][0-9]*/merge', ref),
-                  'PR workflow ref')
-        check(ref.startswith(f"{REPOSITORY}/{run['path']}@") and facts['GITHUB_REPOSITORY'] == REPOSITORY
-              and facts['GITHUB_EVENT_NAME'] == event and facts['GITHUB_WORKFLOW_SHA'] == workflow
+        check(facts['GITHUB_WORKFLOW_REF'] == f"{REPOSITORY}/{run['path']}@refs/heads/main"
+              and facts['GITHUB_REPOSITORY'] == REPOSITORY and facts['approval'] == str(approval)
+              and facts['GITHUB_EVENT_NAME'] == 'workflow_dispatch' and facts['GITHUB_WORKFLOW_SHA'] == workflow
               and facts['GITHUB_RUN_ID'] == str(run_id) and facts['GITHUB_RUN_ATTEMPT'] == str(attempt)
               and facts['GITHUB_JOB'] == 'caddy-replacement' and facts['RUNNER_ARCH'] == runner
               and facts['source'] == source and facts['tree'] == tree and record['platform'] == 'linux/' + arch,
               'actual checkout, runner or mixed attempt')
-        if event == 'workflow_dispatch':
-            check(ref.endswith('@refs/heads/main') and facts['approval'] == str(approval), 'manual admission')
         identity = dict(job=job['id'], artifact=artifact['id'], digest=artifact['digest'], size=artifact['size_in_bytes'])
-        if event == 'workflow_dispatch' and record['transition'] == 'replacement':
+        if record['transition'] == 'replacement':
             material = distinct(artifacts, f'recovery-materials-{attempt}-{arch}')
             execution(run, job, material, 'Upload recovery materials')
             check(material['expired'] is False and 0 < material['size_in_bytes'] <= recovery_materials.LIMIT

@@ -113,64 +113,45 @@ def seal(directory, arch, replacement=False, planning=False):
 
 
 def locator(value):
-    """Pin one producing attempt without permitting mixed discovery."""
-    run, attempt = value.split('/')
-    return hosted.number(run), hosted.number(attempt)
+    """Reject missing or ambiguous selections before reading hosted evidence."""
+    native.check(isinstance(value, str) and re.fullmatch(r'[1-9][0-9]{0,19}/[1-9][0-9]{0,19}', value),
+                 'supply QUALIFICATION_RUN=id/attempt from an approved qualification.yml dispatch')
+    return tuple(map(int, value.split('/')))
 
 
-def candidates(source, workflow, event, explicit):
-    """An explicit immutable locator bypasses only the search bound."""
-    if explicit:
-        return [locator(explicit)]
-    sha = source if event == 'pull_request' else workflow
-    path = f'actions/workflows/{hosted.EVENTS[event]}/runs?head_sha={sha}&event={event}&status=success&per_page=30'
-    runs = hosted.api(path)
-    if runs['total_count'] > 30:
-        raise version.ValidationError('lookup exhausted, supply QUALIFICATION_RUN=id/attempt or regenerate')
-    return [(item['id'], item['run_attempt']) for item in runs['workflow_runs']]
-
-
-def evaluate(expected, approval, explicit=None, recovery=None):
+def evaluate(expected, approval, explicit, recovery=None):
     """Return original immutable evidence identities, preserving blocked component decisions."""
+    run_id, attempt = locator(explicit)
     source, tag = expected['source'], expected['target']
     prior, kind = expected['predecessor'], expected['transition']
-    reviewed, _ = hosted.approved(approval, 'qualification')
-    workflow, event = reviewed['workflow'], reviewed['event']
-    tree = hosted.source_approval(approval, source, workflow, event, tag, prior['tag'], kind)
+    native.check(approval, 'supply QUALIFICATION_APPROVAL from issue #1070')
+    run = hosted.run_metadata(run_id, attempt)
+    workflow = run['head_sha']
+    tree = hosted.source_approval(approval, source, workflow, tag, prior['tag'], kind, run['created_at'])
     version.check(False, False)
     native.check(not image.run('git', 'status', '--porcelain', '--untracked-files=all')
                  and image.run('git', 'rev-parse', 'HEAD') == source
                  and image.run('git', 'rev-parse', 'HEAD^{tree}') == tree
                  and 'v' + version.read_version_state().version == tag, 'exact prepared checkout')
-    errors = []
-    for run_id, attempt in candidates(source, workflow, event, explicit):
-        try:
-            run = hosted.run_metadata(run_id, attempt, source, workflow, event)
-            if event == 'workflow_dispatch':
-                hosted.source_approval(approval, source, workflow, event, tag, prior['tag'], kind, run['created_at'])
-            records, facts = {}, {}
-            for record, identity in hosted.pair(run, source, tree, workflow, approval):
-                platform = record['platform']
-                facts[platform] = dict(identity, **corroborate(record, expected))
-                records[platform] = dict(record, materials=identity.get('materials'))
-            native.check(set(records) == set(image.PLATFORMS) and len({f['image'] for f in facts.values()}) == 2,
-                         'incomplete native pair')
-            left, right = (json.loads(row['normal']['raw']) for row in records.values())
-            native.check(left['Application'] == right['Application'] and left['Operator'] == right['Operator'],
-                         'contradictory candidate contracts across platforms')
-            return dict(context=expected, tree=tree, event=event, workflow=workflow, approval=approval,
-                        run=f'{run_id}/{attempt}', material=qualification_scope.scope(), native=facts,
-                        recoveryApproval=recovery, recovery=recovery_evidence.evaluate(expected, records, recovery))
-        except (version.ValidationError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
-            errors.append(f'{run_id}/{attempt}: {error}')
-    reason = ', '.join(errors) or 'missing or skipped native execution'
-    raise version.ValidationError(f'{kind}: {reason}. Reconcile or regenerate both native jobs via qualification.yml.')
+    records, facts = {}, {}
+    for record, identity in hosted.pair(run, source, tree, workflow, approval):
+        platform = record['platform']
+        facts[platform] = dict(identity, **corroborate(record, expected))
+        records[platform] = dict(record, materials=identity.get('materials'))
+    native.check(set(records) == set(image.PLATFORMS) and len({f['image'] for f in facts.values()}) == 2,
+                 'incomplete native pair')
+    left, right = (json.loads(row['normal']['raw']) for row in records.values())
+    native.check(left['Application'] == right['Application'] and left['Operator'] == right['Operator'],
+                 'contradictory candidate contracts across platforms')
+    return dict(context=expected, tree=tree, event=run['event'], workflow=workflow, approval=approval,
+                run=explicit, material=qualification_scope.scope(), native=facts,
+                recoveryApproval=recovery, recovery=recovery_evidence.evaluate(expected, records, recovery))
 
 
 def behavior(approval, explicit):
     """Revalidate the original behavior without promoting it to an exact candidate claim."""
     reviewed, _ = hosted.approved(approval, 'qualification')
-    source, workflow, event = (reviewed[key] for key in ('source', 'workflow', 'event'))
+    source, workflow = reviewed['source'], reviewed['workflow']
     native.check(all(isinstance(sha, str) and re.fullmatch('[a-f0-9]{40}', sha)
                      for sha in (source, workflow)), 'producer identity')
     tag = 'v' + version.read_version_state().version
@@ -182,8 +163,9 @@ def behavior(approval, explicit):
     native.check(image.run('git', 'rev-parse', '--verify', source + '^{commit}') == source, 'producer commit')
     native.check(status != 'refresh-required' and reviewed['transition'] == 'replacement'
                  and reviewed['target'] == tag, 'refresh required for the selected transition')
-    run = hosted.run_metadata(*locator(explicit), source, workflow, event)
-    tree = hosted.source_approval(approval, source, workflow, event, tag, prior['tag'], 'replacement', run['created_at'])
+    run = hosted.run_metadata(*locator(explicit))
+    native.check(run['head_sha'] == workflow, 'reviewed controller revision')
+    tree = hosted.source_approval(approval, source, workflow, tag, prior['tag'], 'replacement', run['created_at'])
     native.check(tree == image.run('git', 'rev-parse', source + '^{tree}'), 'original producer tree')
     expected = context(source, tag, prior, 'replacement')
     results = {}
@@ -196,7 +178,7 @@ def behavior(approval, explicit):
 
 
 def require(expected, bound=None):
-    """Never silently rediscover a different run, approval or recovery result on resume."""
+    """Never substitute a different run, approval or recovery result on resume."""
     try:
         if bound is None:
             result = evaluate(expected, os.getenv('QUALIFICATION_APPROVAL'), os.getenv('QUALIFICATION_RUN'),
@@ -247,7 +229,7 @@ def main():
                      and env['GITHUB_SHA'] == image.run('git', 'rev-parse', 'HEAD'), 'trusted workflow checkout')
         run = hosted.api(f"actions/runs/{hosted.number(env['GITHUB_RUN_ID'])}")
         tree = hosted.source_approval(env['QUALIFICATION_APPROVAL'], env['SOURCE'], env['GITHUB_SHA'],
-                                      'workflow_dispatch', env['TARGET'], env['PREDECESSOR'], env['TRANSITION'],
+                                      env['TARGET'], env['PREDECESSOR'], env['TRANSITION'],
                                       run['created_at'])
         with open(env['GITHUB_OUTPUT'], 'a') as output:
             print('tree=' + tree, file=output)
