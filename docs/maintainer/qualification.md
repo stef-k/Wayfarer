@@ -101,7 +101,9 @@ An incompatible contract requires review before rerunning. The controller
 checks Region UUIDs, fresh and upgraded write intervals, service restart
 intent, activation times and certificate validity at the observed handshake.
 Retain UTC `tls.observedAt`, `create.startedAt` and `create.acknowledgedAt`
-with the associated observations. Never supply invented historical times.
+with the associated observations. Keep the queried Trip ID and the issued
+permit’s public correlation fields alongside each recovered receipt. Never
+retain the attempt proof. Regenerate incomplete observations on both runners.
 
 ~~~sh
 gh workflow run qualification.yml -R stef-k/Wayfarer --ref main \

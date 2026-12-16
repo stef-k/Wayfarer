@@ -341,6 +341,24 @@ def retained_floor(files, owner):
           and retained['sha256'] == hashlib.sha256(raw).hexdigest(), 'retained Planning operator')
 
 
+def public_permit(permit):
+    """Only correlation fields may leave the disposable runner. Exclude the attempt proof."""
+    return {key: permit[key] for key in ('contract', 'scope', 'subjectId', 'kind', 'adapter',
+                                         'requestDigest', 'operationId', 'executeBeforeUtc')}
+
+
+def check_create(write):
+    """Match the recovered receipt to the issued permit and the independently queried Trip."""
+    receipt, permit = write['receipt'], write['permit']
+    check(write['writeStatus'] == 200 and write['tripRows'] == 1 and write['writeBodyDiscarded'] is True
+          and receipt['state'] == receipt['historicalOutcome'] == 'applied' and receipt['futureEffects'] is False
+          and receipt['result']['outcome'] == 'created' and receipt['result']['tripId'] == write['tripId']
+          and permit['contract'] == CONTRACT and permit['scope'] == []
+          and permit['kind'] == 'trip-create' and permit['adapter'] == 'web'
+          and permit == public_permit(receipt),
+          'protected lifecycle')
+
+
 def lifecycle(record, source, target):
     """Require managed TLS, retained writer restrictions and real fresh and upgraded writes."""
     proxy_evidence.replacement(record, source, target)
@@ -352,13 +370,5 @@ def lifecycle(record, source, target):
     check(record['create']['receipt']['operationId'] != record['fresh']['create']['receipt']['operationId'],
           'fresh write reused')
     for journey in (record, record['fresh']):
-        write = journey['create']
-        receipt = write['receipt']
-        fields = dict(receiptContract=CONTRACT, Id=receipt['result']['tripId'], Name='Managed protected Create')
-        permit = create_permit_input(receipt['subjectId'], fields)
-        check(write['writeStatus'] == 200 and write['tripRows'] == 1 and write['writeBodyDiscarded']
-              and write['receipt']['state'] == 'applied' and write['receipt']['result']['outcome'] == 'created'
-              and receipt['kind'] == 'trip-create' and receipt['adapter'] == 'web' and receipt['futureEffects'] is False
-              and all(receipt[k] == v for k, v in permit.items()),
-              'protected lifecycle')
+        check_create(journey['create'])
         refusals(journey['refusedPaths'])

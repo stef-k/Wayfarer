@@ -61,15 +61,15 @@ def protected_create(journey, cookie, token):
     acknowledged = observed_at()
     assert status == '200'
     recovered = json.loads(journey.curl(CREATE + '/operations/' + permit['operationId'], '-b', cookie, *proof))
-    assert all(recovered[key] == value for key, value in permit.items() if key != 'proof')
     result = recovered['result']
-    assert (recovered['state'], recovered['futureEffects'], result['outcome'], result['tripId']) == (
-        'applied', False, 'created', trip)
     assert trip_count(journey, trip) == 1
     region = sql(journey, f"""SELECT "Id" FROM "Regions" WHERE "TripId" = '{trip}' AND "Name" = 'Unassigned Places'""")
     assert region and region == result['fallbackRegionId'] and '\n' not in region
-    return dict(writeStatus=int(status), writeBodyDiscarded=True, receipt=recovered, tripRows=1, regionId=region,
-                startedAt=started, acknowledgedAt=acknowledged)
+    write = dict(writeStatus=int(status), writeBodyDiscarded=True, receipt=recovered, tripRows=1, regionId=region,
+                 permit=native_evidence.public_permit(permit), tripId=trip,
+                 startedAt=started, acknowledgedAt=acknowledged)
+    native_evidence.check_create(write)
+    return write
 
 
 def request_status(journey, path, *args):

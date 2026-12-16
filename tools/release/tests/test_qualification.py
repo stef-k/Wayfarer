@@ -280,10 +280,9 @@ def test_lost_recovery_stops_production_commands(monkeypatch, tmp_path, command,
             public_bundle.publish(tmp_path, release, {})
 
 
-def test_acknowledged_mutation_needs_disposition(monkeypatch):
-    """Only a matching receipt, retained readback and prior informed choice authorize restore."""
+def acknowledged_trip(trip):
+    """Build the original protected request and its applied receipt before copying it into custody."""
     from uuid import uuid4
-    operation, installation, trip = (str(uuid4()) for _ in range(3))
     fields = dict(receiptContract=recovery_evidence.CONTRACT, Id=trip, Name='Acknowledged')
     permit = recovery_evidence.create_permit_input('subject', fields)
     request = dict(tripId=trip, operationId=str(uuid4()), subjectId='subject', name=fields['Name'],
@@ -296,6 +295,14 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
                                updatedAtUtc='2026-01-01T10:03:00.000001Z',
                                fieldDigests=recovery_evidence.shell_digests(request['name'])),
                    operationId=request['operationId'], subjectId='subject', requestDigest=request['requestDigest'])
+    return request, receipt
+
+
+def test_acknowledged_mutation_needs_disposition(monkeypatch):
+    """Only a matching receipt, retained readback and prior informed choice authorize restore."""
+    from uuid import uuid4
+    operation, installation, trip = (str(uuid4()) for _ in range(3))
+    request, receipt = acknowledged_trip(trip)
     plan = dict(Operation=str(uuid4()), Target=dict(Backup=dict(Source=dict(ExpectedMigrations=[]))),
                 Archive=str(uuid4()), Captured='2026-01-01T10:00:00+00:00', SourceInstallation=installation,
                 PreviousGeneration=None, CandidateGeneration='91595faa76c84365b26f9a6e202c98a3')
@@ -310,7 +317,9 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
                     migrationStarted='2026-01-01T10:01:00Z', writesPossible='2026-01-01T10:02:00Z',
                     acknowledgedAt='2026-01-01T10:04:00Z', preservedAt='2026-01-01T10:06:00Z',
                     restoreStarted='2026-01-01T10:08:00Z', activeAt='2026-01-01T10:09:00Z', decision=4)
-    for change in (dict(historicalOutcome='unapplied'), dict(completedAtUtc=receipt['executeBeforeUtc']),
+    wrong_name = dict(receipt['result']['fieldDigests'], name='sha256:' + '1'*64)
+    for change in (dict(result=dict(receipt['result'], fieldDigests=wrong_name)),
+                   dict(historicalOutcome='unapplied'), dict(completedAtUtc=receipt['executeBeforeUtc']),
                    dict(result=dict(receipt['result'], updatedAtUtc='2026-01-01T10:12:00Z'))):
         with pytest.raises(version.ValidationError):
             recovery_evidence.acknowledged_create(dict(mutation, receipt=dict(receipt, **change)))
