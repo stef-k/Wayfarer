@@ -130,12 +130,20 @@ def candidate_payload(manifest, facts, platform, revision):
 
 
 def plan_identity(receipt):
-    """Match Plan.Hash over the ordered System.Text.Json bytes emitted by these ASCII fixtures."""
+    """Match Plan.Hash over the ordered default System.Text.Json representation."""
     encoded = json.dumps(receipt['Plan'], separators=(',', ':'))
-    # Default .NET encoding escapes quotes inside OldConfiguration and HTML-sensitive characters.
+    # Consume escaped backslashes intact so literal escape text in OldConfiguration
+    # stays untouched. Real Unicode escapes use uppercase UTF-16 code units in .NET.
+    encoded = re.sub(r'\\\\|\\u[0-9a-f]{4}', lambda m: m[0][:2] + m[0][2:].upper(), encoded)
     encoded = encoded.replace(r'\"', r'\u0022')
-    for char in "&<>'`":
+    for char in "&<>'`+":
         encoded = encoded.replace(char, f'\\u{ord(char):04X}')
+    # RestorePlan.Captured is a typed DateTimeOffset. Its canonical UTC offset
+    # bypasses the string encoder, unlike a plus in a destination or nested JSON.
+    if 'Captured' in receipt['Plan']:
+        captured = receipt['Plan']['Captured']
+        field = '"Captured":' + json.dumps(captured)
+        encoded = encoded.replace(field.replace('+', r'\u002B'), field)
     check(hashlib.sha256(encoded.encode()).hexdigest() == receipt['PlanHash'], 'operation plan hash')
 
 

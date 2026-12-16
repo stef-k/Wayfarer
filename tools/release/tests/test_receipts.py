@@ -103,3 +103,15 @@ def test_joined_archive_authorization():
                    dict(EmergencyArchive='6ba2a751-0140-4dba-859c-142c10ef0f8a')):
         with pytest.raises(version.ValidationError):
             evidence.joined_authorization(dict(joined, **change))
+
+
+def test_plan_string_encoding():
+    """System.Text.Json vector with a nested configuration and non-BMP destination."""
+    from native_evidence import plan_identity
+    plan = dict(Destination='/mnt/é+😀',
+                OldConfiguration=r'{"Destination":"/mnt/\u00E9\u002B\uD83D\uDE00"}')
+    receipt = dict(Plan=plan, PlanHash='52a0e0253e3265c80b894f50efa270882c724de8a965a8c59de01e78d96de560')
+    plan_identity(receipt)
+    plan['Destination'] += 'x'
+    with pytest.raises(version.ValidationError, match='plan hash'):
+        plan_identity(receipt)
