@@ -33,7 +33,9 @@ class ApplicationImageScopeTests(unittest.TestCase):
 
     def test_managed_steps_and_refresh(self):
         """Assert independent execution and publication decisions for representative changes."""
-        for path in ('Program.cs', 'Areas/Api/Controllers/RejectLegacyWebLifecycleAttribute.cs'):
+        for path in ('Program.cs', 'Areas/Api/Controllers/RejectLegacyWebLifecycleAttribute.cs',
+                     'Areas/Api/Controllers/TripLifecycleWebController.cs', 'Services/TripMetadataReceipts/TripMetadataProofs.cs',
+                     'Middleware/TripDispatchIngressMiddleware.cs'):
             decision = scope.classify([path])
             self.assertTrue(decision['replacement'] and decision['planning'])
         for path in ('Dockerfile', 'package-lock.json', 'Version.props'):
@@ -47,6 +49,23 @@ class ApplicationImageScopeTests(unittest.TestCase):
         self.assertFalse(scope.classify(['tools/WayfarerCtl/Diagnostics.cs'])['replacement'])
         self.assertTrue(scope.classify(['tools/compose/qualify_web_lifecycle.py'])['replacement'])
         self.assertTrue(all(scope.classify(['.github/workflows/tests.yml']).values()))
+
+    def test_shared_managed_credentials(self):
+        """Each authentication owner selects both journeys independently of material refresh."""
+        shared = {'dotnet', 'refresh', 'replacement', 'planning'}
+        lifecycle = ('Services/LocationProviders/DataProtectionAuthority.cs', 'CommandLine/LifecycleCli.cs',
+                     'Models/ApplicationUser.cs')
+        login = ('Services/IdentityPasswordPolicy.cs', 'Services/IdentityAttemptAdmission.cs',
+                 'Services/ActiveAccountCookie.cs', 'Areas/Identity/Pages/Account/Login.cshtml',
+                 'Areas/Identity/Pages/Account/Login.cshtml.cs', 'Areas/Admin/Controllers/UsersController.cs',
+                 'Areas/Admin/Views/Users/Index.cshtml', 'Views/Shared/Accounts/_UserList.cshtml')
+        for path in lifecycle + login:
+            with self.subTest(path=path):
+                expected = shared | UPDATE if path in lifecycle else shared
+                self.assertEqual({key for key, reasons in scope.classify([path]).items() if reasons}, expected)
+        for path in ('Areas/Identity/Pages/Account/ForgotPassword.cshtml', 'Areas/Admin/Controllers/JobsController.cs',
+                     'Areas/Admin/Views/Users/ChangePassword.cshtml'):
+            self.assertEqual({key for key, reasons in scope.classify([path]).items() if reasons}, {'dotnet', 'refresh'})
 
     def test_writer_routes_and_unshipped_tool_prose(self):
         """Web-only replacement must survive a combined rename while prose alone stays cheap."""
@@ -375,6 +394,20 @@ class ApplicationImageScopeTests(unittest.TestCase):
                 git('commit', '-qm', 'delete')
                 self.assertEqual(scope.decision(base, git('rev-parse', 'HEAD')),
                                  scope.classify(['Dockerfile']))
+                deleted = git('rev-parse', 'HEAD')
+                cookie = 'Services/ActiveAccountCookie.cs'
+                writer = 'Services/TripShellCreation.cs'
+                (root / 'Services').mkdir()
+                (root / cookie).write_text('cookie')
+                git('add', cookie)
+                git('commit', '-qm', 'add cookie')
+                added = git('rev-parse', 'HEAD')
+                git('mv', cookie, writer)
+                git('commit', '-qm', 'rename to writer')
+                moved = git('rev-parse', 'HEAD')
+                self.assertEqual(scope.decision(deleted, added), scope.classify([cookie]))
+                self.assertEqual(scope.decision(added, moved), scope.classify([cookie, writer]))
+                self.assertEqual(scope.decision(base, added), scope.classify(['Dockerfile', cookie]))
                 git('checkout', '-q', base)
                 (root / 'README.md').write_text('docs only')
                 git('add', '.')
@@ -392,6 +425,7 @@ class CiGateTests(unittest.TestCase):
         step = step.split('\n      - name:', 1)[0]
         bindings = dict(re.findall(r'^          (\w+): \$\{\{ needs\.classify\.outputs\.(run_\w+) }}$', step, re.M))
         self.assertEqual(set(bindings.values()), {f'run_{domain}' for domain in scope.SELECTORS})
+        self.bindings = bindings
         self.selectors = tuple(bindings)
         self.script = textwrap.dedent(step.split('        run: |\n', 1)[1])
         self.env = dict(os.environ, EXPECTED_HEAD='a' * 40, CLASSIFIED_HEAD='a' * 40,
@@ -409,16 +443,21 @@ class CiGateTests(unittest.TestCase):
                 self.assertEqual(gate.returncode, 0, gate.stderr)
 
     def test_selected_caddy_matrix_requires_success(self):
-        """Retaining both native results must never admit failed, cancelled or missing replacement evidence."""
-        for result in ['success', 'failure', 'cancelled', 'skipped', '']:
-            # A direct Web route selects the native pair even without the separate image job.
-            values = {**self.env, 'DOTNET_SELECTED': 'true', 'REPLACEMENT_SELECTED': 'true',
-                      'REFRESH_SELECTED': 'true', 'CADDY_RESULT': result}
-            with self.subTest(result=result):
-                gate = subprocess.run(['bash', '-c', self.script], env=values, capture_output=True, text=True)
-                self.assertEqual(gate.returncode == 0, result == 'success', gate.stderr)
-                if result != 'success':
-                    self.assertIn("Selected evidence 'caddy-replacement'", gate.stderr)
+        """Feed production selections through the workflow bindings and actual aggregate gate."""
+        for path in ('Areas/Api/Controllers/TripMetadataReceiptRoutes.cs', 'Services/ActiveAccountCookie.cs',
+                     'Services/LocationProviders/DataProtectionAuthority.cs'):
+            decision = scope.classify([path])
+            values = {**self.env, **{key: str(bool(decision[name[4:]])).lower()
+                                    for key, name in self.bindings.items()}}
+            if decision['app_image']:
+                values['IMAGE_RESULT'] = 'success'
+            for result in ('success', 'failure', 'cancelled', 'skipped', ''):
+                with self.subTest(path=path, result=result):
+                    gate = subprocess.run(['bash', '-c', self.script], env=dict(values, CADDY_RESULT=result),
+                                          capture_output=True, text=True)
+                    self.assertEqual(gate.returncode == 0, result == 'success', gate.stderr)
+                    if result != 'success':
+                        self.assertIn("Selected evidence 'caddy-replacement'", gate.stderr)
 
     def test_conditional_steps_reach_gate(self):
         """Every material conditional observation in a successful aggregate must reach its gate output."""

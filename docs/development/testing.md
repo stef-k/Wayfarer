@@ -522,16 +522,32 @@ Replacement and historical Planning have separate selectors. The refresh output
 identifies [release qualification](../maintainer/qualification.md) work even
 when CI deliberately skips native ingress. Program.cs registers the ingress
 middleware. It and the shared writer guards require both witnesses.
+
+Both managed journeys sign in before and after the update. They also reuse the
+old cookie to require HTTP 200 from `/Admin/Users`. LifecycleCli and Program
+share the Identity password policy and DataProtectionAuthority. The latter
+registers TripMetadataProofs for TripLifecycleWebController and persists the
+keys that protect the login cookie. Both selectors therefore cover these
+registrations, the user store, Login form and page model, IdentityAttemptAdmission,
+ActiveAccountCookie, MVC admission, UsersController and the server-rendered
+Index, user list and layout. The curl probes skip client scripts, password
+recovery and unrelated Admin pages.
+
 The Web replacement exercises TripImportController and TripCompositionController
 legacy routes, TripMetadataReceiptRoutes cookie authority, the Create form
 and the committed Trip and Region. Those direct Web inputs select native
 replacement on both architectures independently of the historical Planning
-PATCH. Refresh alone cannot satisfy that gate.
+PATCH. The replacement issues a permit, writes the Trip and looks up the
+receipt after discarding the write response. Existing controller, dispatch
+and receipt directories retain their broader coverage. Refresh alone cannot
+satisfy that gate.
+
 The local managed workflow runs the published bridge even for an ordinary
 release predecessor when replacement regression was selected. In that case
 the v1.9.22 regression and the actual installed-owner inspection remain
-separate. Historical Planning uses the pinned v1.9.23 source and v1.9.24
-target. Sealing requires successful steps and actual joined operations.
+separate. Historical Planning starts at pinned v1.9.23. Its v1.9.24 target
+uses HEAD while the fixture version is current, then the pinned historical
+revision once the version advances. Sealing requires successful steps and actual joined operations.
 A first Segment transition cannot use an inspection-only result.
 
 The inventory includes tracked paths, modes and blobs. The Web SDK can
@@ -550,6 +566,9 @@ the imported build and select broad validation.
 |---|---|
 | Documentation, test-only dependency lock | Cheap checks for prose, .NET for the test lock. Neither changes shipped behavior. |
 | Backend, embedded WebLocales | .NET and material refresh. Imported browser scripts also require frontend and Playwright. |
+| Login page or cookie validator | .NET and refresh plus replacement and Planning on AMD64 and ARM64. DataProtectionAuthority also retains the update chain. |
+| Trip shell creation | .NET and refresh plus replacement on both platforms. No historical Planning step. |
+| Forgot Password or Admin Jobs controller | .NET and refresh without the managed pair. |
 | npm lock | Frontend, cleanup safety, application image and ARM64. Refresh replacement before release. |
 | Dockerfile or Docker context policy | Both native images and applicable release refresh. |
 | Release tests | Release tooling without image builds. |

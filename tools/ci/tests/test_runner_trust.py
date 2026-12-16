@@ -43,13 +43,16 @@ class RunnerTrustTests(unittest.TestCase):
         """Run the shipped outcome check and observe exactly which journeys sealing demands."""
         body = job_body((WORKFLOW.parent / 'managed.yml').read_text(), 'caddy-replacement')
         step = step_script(body, 'Require actual native observations')
-        for transition, bridge, regression, promotion, success in [
-                ('ordinary', 'skipped', 'skipped', 'success', False),
-                ('ordinary', 'skipped', 'success', 'success', True),
-                ('replacement', 'skipped', 'skipped', 'success', False),
-                ('replacement', 'success', 'skipped', 'skipped', False),
-                ('replacement', 'success', 'skipped', 'success', True)]:
-            values = {'steps.ingress-inputs.outputs.transition': transition, 'inputs.planning': 'true',
+        for transition, bridge, regression, promotion, planning, success in [
+                ('ordinary', 'skipped', 'skipped', 'success', True, False),
+                ('ordinary', 'skipped', 'success', 'success', True, True),
+                ('replacement', 'skipped', 'skipped', 'success', True, False),
+                ('replacement', 'success', 'skipped', 'skipped', True, False),
+                ('replacement', 'success', 'skipped', 'success', True, True),
+                ('replacement', 'success', 'skipped', 'skipped', False, True),
+                *(('ordinary', 'skipped', 'success', outcome, True, False)
+                  for outcome in ('', 'failure', 'cancelled'))]:
+            values = {'steps.ingress-inputs.outputs.transition': transition, 'inputs.planning': str(planning).lower(),
                       'steps.bridge.outcome': bridge, 'steps.regression.outcome': regression,
                       'steps.promotion.outcome': promotion, 'steps.ingress-inputs.outcome': 'success', 'matrix.arch': 'amd64'}
             script = re.sub(r'\$\{\{ (.*?) \}\}', lambda match: values[match[1]], step)
@@ -57,7 +60,8 @@ class RunnerTrustTests(unittest.TestCase):
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode == 0, success, result.stderr)
             if success:
-                self.assertIn('seal --replacement --planning', result.stdout)
+                self.assertIn('seal --replacement', result.stdout)
+                self.assertEqual('--planning' in result.stdout, planning)
 
 
     def test_host_correction_and_guard_precede_acquisition(self):

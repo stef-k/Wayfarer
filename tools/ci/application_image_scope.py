@@ -172,13 +172,33 @@ DOMAINS = tuple(OWNERS)
 SELECTORS = DOMAINS + ('replacement', 'planning', 'helper', 'refresh')
 # The separate native pair builds its own substrate. Generic diagnostics do not own ingress.
 # Only the published replacement journey exercises these Web POSTs, the
-# antiforgery form, cookie authority and protected Trip/Region commit.
+# antiforgery form, receipt credential and protected Trip/Region commit.
 WEB_WRITERS = (
     'Areas/User/Controllers/TripImportController.cs', 'Areas/Api/Controllers/TripCompositionController.cs',
     'Areas/Api/Controllers/TripMetadataReceiptRoutes.cs', 'Areas/User/Views/Trip/Create.cshtml',
+    'Areas/User/Views/_ViewStart.cshtml', 'Areas/User/Views/_ViewImports.cshtml', 'Views/Shared/_UserNav.cshtml',
+    'Models/Trip.cs', 'Models/Region.cs', 'Util/ImageProxyHelper.cs',
     'Services/TripShellCreation.cs', 'Services/LocationDeletionFence.cs', 'Services/TripMetadataMutationService.cs',
 )
 INGRESS = WEB_WRITERS + (
+    # Both transitions bootstrap Identity, sign in and render Admin Users with the retained cookie.
+    'CommandLine/LifecycleCli.cs', 'Services/LocationProviders/DataProtectionAuthority.cs',
+    'Services/IdentityPasswordPolicy.cs', 'Services/IdentityAttemptAdmission.cs', 'Services/ActiveAccountCookie.cs',
+    'Services/ApiTokenAdmissionFilter.cs', 'Services/IncomingApiTokenResolver.cs',
+    # The scoped Identity store resolves the application's registered context factory.
+    'Models/ApplicationUser.cs', 'Models/ApplicationDbContext.cs', 'Models/ApplicationDbContextSeed.cs',
+    'Services/LocationEnrichment/LocationEnrichmentExecutionAuthority.cs',
+    'Areas/Identity/Pages/Account/Login.cshtml', 'Areas/Identity/Pages/Account/Login.cshtml.cs',
+    'Areas/Identity/Pages/Account/_ViewImports.cshtml', 'Areas/Identity/Pages/_ViewImports.cshtml',
+    'Areas/Identity/Pages/_ViewStart.cshtml', 'Areas/Identity/Pages/_ValidationScriptsPartial.cshtml',
+    'Localization/WebLocalization.cs', 'Localization/IdentityFeedback.cs', 'Localization/IdentityValidationMetadata.cs',
+    'Localization/WebIdentityErrorDescriber.cs', 'Localization/WebMessages.cs', 'Localization/WebLocales.cs',
+    'Controllers/BaseController.cs', 'Areas/Admin/Controllers/UsersController.cs', 'Models/ViewModels/UserViewModel.cs',
+    'Areas/Admin/Views/_ViewStart.cshtml', 'Areas/Admin/Views/_ViewImports.cshtml', 'Areas/Admin/Views/Users/Index.cshtml',
+    'Views/Shared/Accounts/_UserList.cshtml', 'Views/_ViewImports.cshtml', 'Views/Shared/_Layout.cshtml',
+    'Views/Shared/_LoginPartial.cshtml', 'Views/Shared/_AdminNav.cshtml', 'Views/Shared/_LanguageSelector.cshtml',
+    'Views/Shared/_SiteAlert.cshtml', 'Views/Shared/_WebLocale.cshtml',
+    # Preserve the broader dispatch, controller and receipt boundaries below.
     'Program.cs', 'Areas/Api/Controllers/TripEditorController*', 'Areas/Api/Controllers/TripPlanningController*',
     'Areas/Api/Controllers/RequireTripStructureDispatchAttribute.cs', 'Areas/Api/Controllers/RejectLegacyWebLifecycleAttribute.cs',
     'deploy/compose/compose.yaml', 'deploy/compose/external.yaml', 'deploy/compose/caddy/*',
