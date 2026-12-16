@@ -213,3 +213,11 @@ def capacity(facts):
           and all(bounded(facts[key], required + reserve, maximum)
                   for key in ('RootAvailableBytes', 'DestinationAvailableBytes', 'DockerAvailableBytes')),
           'update capacity or operating reserve')
+
+
+def joined_authorization(joined):
+    """Joined recovery explicitly selects the held archive and waives emergency capture."""
+    plan = joined['Plan']
+    check(plan['NewInstall'] is False and plan['ForeignAcknowledged'] is True
+          and plan['WithoutEmergencyBackup'] is True and joined['EmergencyArchive'] is None,
+          'joined restore authorization')

@@ -92,3 +92,14 @@ def test_target_readiness():
     env['IcuNormalization'] = False
     with pytest.raises(version.ValidationError, match='environment'):
         evidence.readiness(dict(Ready=True, Generations=[time, text]), None)
+
+
+def test_joined_archive_authorization():
+    """Neither an implicit selection nor an emergency capture matches this handoff."""
+    plan = dict(NewInstall=False, ForeignAcknowledged=True, WithoutEmergencyBackup=True)
+    joined = dict(Plan=plan, EmergencyArchive=None)
+    evidence.joined_authorization(joined)
+    for change in (dict(Plan=dict(plan, ForeignAcknowledged=False)), dict(Plan=dict(plan, WithoutEmergencyBackup=False)),
+                   dict(EmergencyArchive='6ba2a751-0140-4dba-859c-142c10ef0f8a')):
+        with pytest.raises(version.ValidationError):
+            evidence.joined_authorization(dict(joined, **change))

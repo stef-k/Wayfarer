@@ -20,6 +20,58 @@ def fenced(event, installation, operation):
     return instant(event['at'])
 
 
+def preservation(proof, affected):
+    """Join independently measured custody and verification to three disjoint archive identities."""
+    mutation = proof['mutation']
+    preserved = mutation['preserved']
+    first, retry = proof['interruptedReceipt'], proof['acceptedReceipt']
+    restore = proof['joinedRestoreReceipt']['Plan']
+    ids = [restore['SourceInstallation'], proof['interruptedOperation'], restore['Operation'],
+           proof['acceptedOperation'], mutation['request']['operationId'], restore['Archive'],
+           preserved['archive'], retry['RecoveryArchive']]
+    digests = {first['RecoverySha256'], preserved['sha256'], retry['RecoverySha256']}
+    check(all(UUID(value).int and str(UUID(value)) == value for value in ids) and len(set(ids)) == len(ids)
+          and len(digests) == 3 and all(re.fullmatch('[a-f0-9]{64}', value) and value != '0'*64 for value in digests),
+          'archive role collision or invalid identity')
+    custody = proof['custody']
+    check(custody['capture'] == dict(installation=restore['SourceInstallation'], operation=proof['interruptedOperation'],
+                                     generation=restore['PreviousGeneration'], at=mutation['preservedAt'],
+                                     archive=preserved['archive'], sha256=preserved['sha256'])
+          and isinstance(custody['custodian'], str) and custody['custodian'].strip()
+          and custody['verification'] == dict(archive=preserved['archive'], sha256=preserved['sha256'],
+                                             readback=affected, at=custody['verification']['at'])
+          and preserved['readback'] == affected, 'preserved affected generation')
+    return instant(custody['verification']['at'])
+
+
+def readbacks(proof, empty, written, source_empty, retry):
+    """Distinguish source schema limitations from observed target absence after restart."""
+    mutation = proof['mutation']
+    restore = proof['joinedRestoreReceipt']
+    generation = effective_generation(restore)
+    scope = dict(installation=restore['Plan']['SourceInstallation'], restore=restore['Plan']['Operation'],
+                 forward=proof['acceptedOperation'], mutation=mutation['request']['operationId'], generation=generation)
+    active, restarted = instant(mutation['activeAt']), instant(proof['restart']['at'])
+    final = instant(mutation['finalAt'])
+    check(instant(mutation['restoreStarted']) < active < retry < restarted < final,
+          'restored readback, forward capture or final ordering')
+    loss = mutation['disposition'] == 'accepted-loss'
+    check((loss or mutation['disposition'] == 'reconciled')
+          and mutation['final'] == dict(empty if loss else written, **scope)
+          and proof['restart']['configuration']['StorageGeneration'] == generation, 'final active generation')
+    absent = mutation['active'] == dict(source_empty, **scope)
+    if loss:
+        check(absent and mutation.get('intervention') is None, 'informed loss readback')
+        return
+    intervention = mutation['intervention']
+    when = instant(intervention['at'])
+    check(intervention == dict(scope, at=intervention['at'], decision=mutation['decision'],
+                               sha256=mutation['preserved']['sha256'], result=written)
+          and (absent and restarted < when < final
+               or source_empty == empty and mutation['active'] == dict(written, **scope)
+               and instant(mutation['restoreStarted']) < when < active), 'authorized reconciliation')
+
+
 def disposition(proof):
     """Correlate a protected Trip create with retained readbacks across the destructive cutoff."""
     mutation = proof['mutation']
@@ -39,30 +91,26 @@ def disposition(proof):
           and UUID(request['operationId']).int and receipt['futureEffects'] is False
           and receipt['requestDigest'] == request['requestDigest'] and mutation['writeStatus'] == 200,
           'acknowledged mutation receipt')
-    before, affected, preserved, active = (mutation[key] for key in ('archive', 'affected', 'preserved', 'active'))
+    before, affected, preserved = (mutation[key] for key in ('archive', 'affected', 'preserved'))
     empty = dict(tripId=request['tripId'], rows=0, receipt=None)
+    migrations = restore['Target']['Backup']['Source']['ExpectedMigrations']
+    source_empty = empty if '20261127120000_TripMetadataReceipts' in migrations else dict(empty, receipt='schema-unavailable')
     written = dict(tripId=request['tripId'], rows=1, receipt=receipt)
     check(isinstance(preserved, dict) and mutation['operation'] == operation and mutation['installation'] == installation
-          and before == dict(empty, archive=restore['Archive'], sha256=update['RecoverySha256'])
-          and affected == dict(written, generation=restore['PreviousGeneration'])
-          and preserved['readback'] == affected and preserved['archive'] not in (restore['Archive'], operation)
-          and UUID(preserved['archive']).int and re.fullmatch('[a-f0-9]{64}', preserved['sha256'])
-          and preserved['sha256'] not in (update['RecoverySha256'], '0'*64), 'preserved affected generation')
-    loss = mutation['disposition'] == 'accepted-loss'
-    check((loss or mutation['disposition'] == 'reconciled')
-          and active == dict(empty if loss else written, generation=effective_generation(proof['joinedRestoreReceipt'])),
-          'active generation contradicts administrator disposition')
+          and before == dict(source_empty, archive=restore['Archive'], sha256=update['RecoverySha256'])
+          and affected == dict(written, generation=restore['PreviousGeneration']), 'affected generation')
+    verified = preservation(proof, affected)
     decision, when = hosted.approved(mutation['decision'], 'administrator-loss')
     check(decision == dict(purpose='administrator-loss', installation=installation, operation=operation,
                            archive=before, preserved=preserved, disposition=mutation['disposition'],
                            risk='later writes including unobserved changes may be lost'),
           'informed administrator decision')
     first, retry = archives(proof)
-    check(instant(mutation['restoreStarted']) < retry, 'restore must precede forward capture')
+    readbacks(proof, empty, written, source_empty, retry)
     check(first < instant(mutation['migrationStarted'])
           < instant(mutation['writesPossible']) <= instant(receipt['completedAtUtc'])
           <= instant(mutation['acknowledgedAt']) < fenced(mutation['fence'], installation, operation)
-          <= instant(mutation['preservedAt']) < instant(when) < instant(mutation['restoreStarted'])
+          <= instant(mutation['preservedAt']) < verified < instant(when) < instant(mutation['restoreStarted'])
           < instant(mutation['activeAt']) <= instant(proof['restart']['at']),
           'administrator authorization must follow preservation and precede restore')
 
@@ -130,6 +178,8 @@ def retrieve(kind, reference, source):
           and ('ubuntu-24.04' if proof['platform'] == 'linux/amd64' else 'ubuntu-24.04-arm') in job['labels']
           and instant(job['started_at']) <= first
           < instant(proof['restart']['at']) <= instant(artifact['created_at']), kind + ' execution interval')
+    if kind == 'b1':
+        check(instant(proof['mutation']['finalAt']) <= instant(artifact['created_at']), 'final readback outside execution')
     return proof
 
 

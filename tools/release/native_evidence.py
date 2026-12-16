@@ -11,7 +11,8 @@ import image
 import public_bundle
 import proxy_evidence
 import version
-from receipt_evidence import archives, capacity, check, deployment, effective_generation, environment, reconciliation, unique
+from receipt_evidence import (archives, capacity, check, deployment, effective_generation, environment,
+                              joined_authorization, reconciliation, unique)
 
 
 def observe(directory, inspect, protocol):
@@ -167,13 +168,12 @@ def configurations(record, source, target):
     joined = record['joinedRestoreReceipt']
     restore = joined['Plan']
     current = first['Plan']['Current']
+    joined_authorization(joined)
     payload = current['Backup']['PayloadSha256']
     check(restore['Target'] == current and restore['Root'] == first['Plan']['Root']
           and restore['BundleFingerprint'] == current['Backup']['Source']['BundleFingerprint']
           and restore['CapturePayloadFingerprint'] == restore['RestorePayloadFingerprint'] == payload
-          and restore['PreviousGeneration'] == current.get('StorageGeneration') and restore['NewInstall'] is False
-          and restore['ForeignAcknowledged'] is True
-          and restore['WithoutEmergencyBackup'] is True and joined['EmergencyArchive'] is None
+          and restore['PreviousGeneration'] == current.get('StorageGeneration')
           and joined['RestartPolicies'] == first['RestartPolicies']
           and joined['Containers'][:len(first['Containers'])] == first['Containers']
           and joined['WritesPossible'] is True and joined['OldConfiguration'] == first['NewConfiguration']
