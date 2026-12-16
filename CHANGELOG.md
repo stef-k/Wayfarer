@@ -9,6 +9,8 @@
   operator, writer refusals, recovery archive timing, effective restore generation
   and managed TLS continuity. Transfer the exact exercised image and disposable
   bundle for independent recovery during authorized regeneration (#1070).
+  Check archive custody, informed recovery decisions and both restored and
+  final readbacks against deployment and history preparation receipts (#1075).
 
 - Verify one complete public predecessor for both Linux architectures and
   stop stable application publication on conflicting release metadata,
