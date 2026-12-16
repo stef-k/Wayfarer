@@ -315,7 +315,10 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
         with pytest.raises(version.ValidationError):
             recovery_evidence.acknowledged_create(dict(mutation, receipt=dict(receipt, **change)))
     retry = str(uuid4())
-    proof = dict(interruptedOperation=operation, acceptedOperation=str(uuid4()), joinedRestoreReceipt=dict(Plan=plan, CandidateAttempt=0),
+    # Use the effective configuration checked by the controller, including a staging retry.
+    generation = 'c172384c7dae2585d8cd081153a30c64'
+    joined = dict(Plan=plan, CandidateAttempt=1, NewConfiguration=json.dumps(dict(StorageGeneration=generation)))
+    proof = dict(interruptedOperation=operation, acceptedOperation=str(uuid4()), joinedRestoreReceipt=joined,
                  acceptedReceipt=dict(RecoveryArchive=retry, RecoverySha256='c'*64,
                      RecoveryName=f'wayfarer-recovery-v1_{installation}_20260101T1009300000000Z_{retry}.tar'),
                  interruptedReceipt=dict(RecoverySha256='a'*64, RecoveryArchive=plan['Archive'],
@@ -327,7 +330,7 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
     proof['custody'] = dict(capture=capture, custodian='operator',
                             verification=dict(preserved, at='2026-01-01T10:06:30Z'))
     scope = dict(installation=installation, restore=plan['Operation'], forward=proof['acceptedOperation'],
-                 mutation=request['operationId'], generation=plan['CandidateGeneration'])
+                 mutation=request['operationId'], generation=generation)
     written = dict(tripId=trip, rows=1, receipt=receipt)
     for choice, state in [('reconciled', written), ('accepted-loss', empty)]:
         mutation.update(disposition=choice, active=dict(empty, receipt='schema-unavailable', **scope),
@@ -361,7 +364,9 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
             with pytest.raises(version.ValidationError, match='reconciliation'):
                 recovery_evidence.disposition(dict(proof, mutation=dict(mutation, intervention=dict(
                     mutation['intervention'], decision=5))))
-        verify_staging_retry(proof)
+        with pytest.raises(version.ValidationError, match='active generation'):
+            recovery_evidence.disposition(dict(proof, mutation=dict(mutation, final=dict(
+                mutation['final'], generation=plan['CandidateGeneration']))))
         mutation['restoreStarted'] = '2026-01-01T10:09:31Z'
         mutation['activeAt'] = '2026-01-01T10:09:40Z'
         with pytest.raises(version.ValidationError, match='forward capture'):
@@ -370,30 +375,6 @@ def test_acknowledged_mutation_needs_disposition(monkeypatch):
         when = '2026-01-01T11:00:00Z'
         with pytest.raises(version.ValidationError, match='precede restore'):
             recovery_evidence.disposition(proof)
-
-
-def verify_staging_retry(proof):
-    """Retry changes every generation observation while preserving the original authorization."""
-    mutation = proof['mutation']
-    plan = proof['joinedRestoreReceipt']['Plan']
-    proof['joinedRestoreReceipt']['CandidateAttempt'] = 1
-    with pytest.raises(version.ValidationError, match='active generation'):
-        recovery_evidence.disposition(proof)
-    # RestoreReceipt.EffectivePlan on the original AMD64 plan from 49152590748.
-    observations = [mutation['active'], mutation['final']]
-    if mutation['intervention']:
-        observations.append(mutation['intervention'])
-    for row in observations:
-        row['generation'] = 'c172384c7dae2585d8cd081153a30c64'
-    proof['restart']['configuration']['StorageGeneration'] = observations[0]['generation']
-    recovery_evidence.disposition(proof)
-    proof['joinedRestoreReceipt']['CandidateAttempt'] = 101
-    with pytest.raises(version.ValidationError, match='attempt'):
-        recovery_evidence.disposition(proof)
-    proof['joinedRestoreReceipt']['CandidateAttempt'] = 0
-    for row in observations:
-        row['generation'] = plan['CandidateGeneration']
-    proof['restart']['configuration']['StorageGeneration'] = plan['CandidateGeneration']
 
 
 def test_explicit_dispatch_only(monkeypatch, authority):

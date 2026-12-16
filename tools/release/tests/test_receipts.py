@@ -12,9 +12,8 @@ import version
 def test_explicit_resume_and_preparation():
     """A retained intent may be created but never started, even after persisting an attempt."""
     operation = '6ba2a751-0140-4dba-859c-142c10ef0f8a'
-    suffix = operation.replace('-', '')
-    update = dict(Plan=dict(Current=dict(Project='wayfarer'), Operation=operation), PlanHash='a'*64,
-                  MigrationContainer='wayfarer-update-migrate-' + suffix, MigrationContainerId='b'*64,
+    update = dict(Plan=dict(Operation=operation), PlanHash='a'*64,
+                  MigrationContainerId='b'*64,
                   MigrationExit=0, HistoryAttempts=0, HistoryContainer=None, HistoryContainerId=None, HistoryExit=None)
     evidence.maintenance(update, None)
     update['MigrationExit'] = 130
@@ -25,7 +24,7 @@ def test_explicit_resume_and_preparation():
     evidence.maintenance(update, resume)
     evidence.maintenance(dict(update, MigrationContainerId=None, MigrationExit=None),
                          dict(resume, migrationId=None, migrationExit=None))
-    update.update(HistoryContainer='wayfarer-update-history-' + suffix, HistoryContainerId='c'*64, HistoryExit=0)
+    update.update(HistoryContainer='preparation', HistoryContainerId='c'*64, HistoryExit=0)
     resume['history'] = dict(id='c'*64, status='created')
     with pytest.raises(version.ValidationError, match='observation'):
         evidence.maintenance(dict(update, HistoryAttempts=1), resume)

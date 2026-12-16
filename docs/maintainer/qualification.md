@@ -383,9 +383,9 @@ and acknowledgment. Their relative order can vary across clocks.
    Both readbacks contain tripId, rows, receipt and the same scope fields
    `installation`, `restore` and `forward` operation UUIDs, `mutation` request
    operation UUID and `generation` matching active storage. Keep the original
-   plan hash. Attempt zero uses CandidateGeneration. Attempts 1–100 use the
-   first 32 lowercase hex digits of SHA-256 over the UTF-8 original generation,
-   a colon and decimal CandidateAttempt.
+   plan hash. The typed inspector verifies the retry
+   generation against the original plan and attempt. Compare both readbacks
+   and the restarted configuration with the restored storage generation.
 5. For `accepted-loss`, verify zero Trip rows at both stages and a missing
    receipt wherever supported, including the final target. For `reconciled`,
    record the authorized manual `intervention` with the same scope fields,

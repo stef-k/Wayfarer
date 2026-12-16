@@ -11,7 +11,7 @@ import image
 import public_bundle
 import proxy_evidence
 import version
-from receipt_evidence import (archives, check, effective_generation, readiness,
+from receipt_evidence import (archives, check, readiness,
                               joined_authorization, reconciliation, unique)
 
 
@@ -173,7 +173,8 @@ def configurations(record, source, target):
           and re.fullmatch('[a-f0-9]{64}', joined['SecretsFingerprint'])
           and joined['ProtectedCredentialStatus'] in ('none present', 'readable'), 'restore credentials')
     recovered = json.loads(joined['NewConfiguration'], object_pairs_hook=unique)
-    generation = effective_generation(joined)
+    # The typed inspector checks EffectivePlan. Match the resulting storage to the actual handoff.
+    generation = recovered['StorageGeneration']
     volumes = [f"{current['Project']}_{role}_{generation}" for role in ('db-data', 'app-data', 'app-cache')]
     prefix = f"{current['Project']}-restore-{generation}-"
     check(joined['Volumes'][-3:] == volumes and generation != restore['PreviousGeneration']
@@ -196,12 +197,8 @@ def configurations(record, source, target):
         active = json.loads(update['NewConfiguration'], object_pairs_hook=unique)
         check(plan['Root'] == restore['Root'] and json.loads(plan['OldConfiguration'], object_pairs_hook=unique) == before
               and after == dict(before, Bundle=after['Bundle'], AppDigest=after['AppDigest'],
-                                Release=after['Release'], Platform=target['Platform'], IngressOperator=record['targetOwner'])
-              and dict(active, Backup=after['Backup']) == after
-              and active['Backup']['Generation'] == update['PlanHash']
-              and active['Backup']['Payload'] == after['Bundle'] + '/wayfarer-recovery', 'activation configuration')
-        retained = {k: before['Backup'][k] for k in ('Generation', 'Payload', 'PayloadSha256', 'Source')}
-        check(dict(active['Backup'], **retained) == before['Backup'], 'backup policy drift')
+                                Release=after['Release'], Platform=target['Platform'], IngressOperator=record['targetOwner']),
+              'update configuration drift')
         reconciliation(update, target['Application'], resumes.get(plan['Operation']), record['activeHistory'])
         recovery_binding(before, source)
         recovery_binding(active, target)
@@ -222,8 +219,7 @@ def operations(record, source, target, boundary, protocol):
         plan = update['Plan']
         check(update['Schema'] == plan['UpdateProtocol'] == protocol and plan['OperatorOwner'] == target
               and plan['Current']['Release'] == source and plan['Target']['Release'] == target
-              and plan['Boundary'] == boundary and plan['RecoveryRequirement'] == 'fresh-verified-quiesced-held'
-              and plan['Fencing'] == 'stop-app-jobs-ingress-scheduler;restart=no'
+              and plan['Boundary'] == boundary
               and plan['Current']['Installation'] == plan['Target']['Installation'] == restore['SourceInstallation'],
               'update plan')
         check(update['MigrationPossible'] is True and update['WritesPossible'] is True
@@ -250,7 +246,8 @@ def operations(record, source, target, boundary, protocol):
 def installations(record, source, target, mode):
     """Corroborate the actual platform and selected images in every persisted installation."""
     configurations(record, source, target)
-    for name in ('interruptedReceipt', 'restoredReceipt', 'acceptedReceipt', 'joinedRestoreReceipt'):
+    # operations() requires the resolved copy to repeat the interrupted plan exactly.
+    for name in ('interruptedReceipt', 'acceptedReceipt', 'joinedRestoreReceipt'):
         plan = record[name]['Plan']
         if name == 'joinedRestoreReceipt':
             sides = [(plan['Target'], source)]

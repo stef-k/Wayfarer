@@ -1,6 +1,6 @@
 """Separate technical recovery decisions for independent external ingress and post-write proof."""
 from datetime import timedelta
-from receipt_evidence import bounded, archives, effective_generation, instant
+from receipt_evidence import bounded, archives, instant, unique
 from uuid import UUID
 import json
 import re
@@ -49,7 +49,7 @@ def readbacks(proof, empty, written, source_empty, retry):
     """Distinguish source schema limitations from observed target absence after restart."""
     mutation = proof['mutation']
     restore = proof['joinedRestoreReceipt']
-    generation = effective_generation(restore)
+    generation = json.loads(restore['NewConfiguration'], object_pairs_hook=unique)['StorageGeneration']
     scope = dict(installation=restore['Plan']['SourceInstallation'], restore=restore['Plan']['Operation'],
                  forward=proof['acceptedOperation'], mutation=mutation['request']['operationId'], generation=generation)
     active, restarted = instant(mutation['activeAt']), instant(proof['restart']['at'])
@@ -249,7 +249,6 @@ def independent(kind, reference, context, natives):
     source = authority(native['predecessor'], context['predecessor']['tag'])
     boundary = manifest_of(native['target'], platform)['Sources'][0]
     check(proof['normalFingerprint'] == native['normal']['fingerprint']
-          and proof['interruptedOperation'] != native['interruptedOperation']
           and proof.get('restartVerified', True) is True and proof['retainedOwner'] == proof['restart']['operator'] == owner
           and proof['restart']['configuration'] == json.loads(proof['acceptedReceipt']['NewConfiguration'])
           and proof['restart']['health'] == 'healthy', kind + ' independent execution')

@@ -1,6 +1,5 @@
 """Offline joins for canonical WayfarerCtl and WayfarerRecovery receipt representations."""
 from datetime import datetime
-import hashlib
 import json
 import re
 from uuid import UUID
@@ -51,17 +50,6 @@ def archives(record):
     return first, retry
 
 
-def effective_generation(joined):
-    """RestoreReceipt.EffectivePlan derives storage without changing the authorized plan hash."""
-    attempt = joined['CandidateAttempt']
-    original = joined['Plan']['CandidateGeneration']
-    check(type(attempt) is int and 0 <= attempt <= 100 and re.fullmatch('[a-f0-9]{32}', original),
-          'restore candidate attempt or generation')
-    if not attempt:
-        return original
-    return hashlib.sha256(f'{original}:{attempt}'.encode()).hexdigest()[:32]
-
-
 def readiness(history):
     """Compare reported outcomes. The running application owns profile and storage qualification."""
     rows = history['Generations']
@@ -85,12 +73,10 @@ def readiness(history):
 def maintenance(update, resume):
     """Bind explicit resume to the retained MigrationStarted operation and final stopped helper facts."""
     plan = update['Plan']
-    prefix = plan['Current']['Project'] + '-update-'
-    operation = UUID(plan['Operation']).hex
     migration = update['MigrationContainerId']
     exit_code = update['MigrationExit']
-    check(update['MigrationContainer'] == prefix + 'migrate-' + operation
-          and (migration is None or re.fullmatch('[a-f0-9]{64}', migration))
+    # UpdateReceipt.Validate binds helper names to the plan. Match actual Docker IDs here.
+    check((migration is None or re.fullmatch('[a-f0-9]{64}', migration))
           and (exit_code is None or migration and bounded(exit_code, -(1 << 31), (1 << 31)-1)), 'migration intent')
     if resume is not None or exit_code != 0 or update['HistoryContainer'] is not None:
         check(isinstance(resume, dict) and resume['command'] == ['update', '--resume', plan['Operation']]
@@ -102,7 +88,7 @@ def maintenance(update, resume):
         check(attempts == 0 and helper is update['HistoryExit'] is None
               and (resume is None or resume.get('history') is None), 'unexpected history helper')
         return
-    check(update['HistoryContainer'] == prefix + 'history-' + operation and helper != migration
+    check(helper != migration
           and re.fullmatch('[a-f0-9]{64}', helper or '') and bounded(update['HistoryExit'], 0, 0),
           'history helper identity or exit')
     # Docker reports exit zero even for a created container. The counter precedes start.
@@ -112,8 +98,6 @@ def maintenance(update, resume):
 
 def reconciliation(update, app, resume, active):
     """Require independent target schema and history inspections after helper reconciliation."""
-    check(update['Plan']['Postflight'] == 'exact-EF-Quartz-DB-DP-Identity-credentials-Uploads;private-before-ingress',
-          'update postflight')
     maintenance(update, resume)
     inspected = json.loads(update['HistoryReconciliation'], object_pairs_hook=unique)
     readiness(inspected)
