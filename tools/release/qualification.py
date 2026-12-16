@@ -151,6 +151,8 @@ def evaluate(expected, approval, explicit, recovery=None):
     run_id, attempt = locator(explicit)
     source, tag = expected['source'], expected['target']
     prior, kind = expected['predecessor'], expected['transition']
+    # Only replacement consumes recovery decisions. Empty Actions variables arrive as empty strings.
+    recovery = (recovery or None) if kind == 'replacement' else None
     native.check(approval, 'supply QUALIFICATION_APPROVAL from issue #1070')
     run = hosted.run_metadata(run_id, attempt)
     workflow = run['head_sha']
@@ -167,12 +169,12 @@ def evaluate(expected, approval, explicit, recovery=None):
         records[platform] = dict(record, materials=identity.get('materials'))
     native.check(set(records) == set(image.PLATFORMS) and len({f['image'] for f in facts.values()}) == 2,
                  'incomplete native pair')
-    left, right = (json.loads(row['normal']['raw']) for row in records.values())
-    native.check(left['Application'] == right['Application'] and left['Operator'] == right['Operator'],
+    left, right = facts.values()
+    native.check(left['application'] == right['application'] and left['protocol'] == right['protocol'],
                  'contradictory candidate contracts across platforms')
     return dict(context=expected, tree=tree, event=run['event'], workflow=workflow, approval=approval,
                 run=explicit, native=facts,
-                recoveryApproval=recovery or None, recovery=recovery_evidence.evaluate(expected, records, recovery))
+                recoveryApproval=recovery, recovery=recovery_evidence.evaluate(expected, records, recovery))
 
 
 def require(expected, bound=None):

@@ -108,7 +108,7 @@ def serve_run(authority, run_id, first):
             held = dict(RecoveryArchive=installation, RecoveryName=name)
             retry = dict(held, ServiceRestartPolicies=dict(caddy='unless-stopped'), RecoveryName=name.replace('151500', '153000'))
             archive.writestr('native.json', json.dumps(dict(platform='linux/' + arch, execution=execution,
-                normal=dict(raw='{"Application":{},"Operator":{}}'),
+                normal=dict(version='2.0.0'),
                 imageArchiveSha256='f'*64, transition='replacement', joinedRestoreReceipt=dict(Plan=plan), interruptedReceipt=held, acceptedReceipt=retry, **managed_observations())))
         data = content.getvalue()
         responses[f'actions/artifacts/{first+i}/zip'] = data
@@ -203,11 +203,10 @@ def prepared_release(monkeypatch, authority, dispatch):
     recovery = dict(purpose='recovery', source=SOURCE, target='v2.0.0',
                     external=dict(id=1, run=90, attempt=1), b1=dict(id=2, run=90, attempt=1))
     authority['issues/comments/46'] = dict(authority['issues/comments/45'], id=46, body=json.dumps(recovery))
-    monkeypatch.setattr(qualification, 'corroborate', lambda record, expected: dict(image=record['platform']))
+    monkeypatch.setattr(qualification, 'corroborate', lambda record, expected: dict(image=record['platform'], application={}, protocol={}))
     monkeypatch.setattr(version, 'check', lambda *args: None)
     monkeypatch.setattr(version, 'read_version_state', lambda: type('Prepared', (), dict(version='2.0.0')))
     monkeypatch.setattr(image, 'run', lambda *args: {('git', 'status', '--porcelain', '--untracked-files=all'): '',
-                                                  ('git', 'status', '--porcelain'): '',
                                                   ('git', 'rev-parse', 'HEAD'): SOURCE,
                                                   ('git', 'rev-parse', 'HEAD^{tree}'): TREE}[args])
 
@@ -289,6 +288,10 @@ def test_preflight_binds_published_selection(prepared_release, authority, monkey
             image.prepare(candidate, decision)
         assert not decision.exists()
     target['body'] = first
+    target['assets'] = [dict(name=public_bundle.asset_names(release['tag'], 'linux/arm64')[0])]
+    with pytest.raises(version.ValidationError, match='occupied'):
+        image.prepare(candidate, decision)
+    target['assets'].clear()
     image.prepare(candidate, decision)
     assert json.loads(decision.read_text())['qualificationEvidence'] == release['qualificationEvidence']
 

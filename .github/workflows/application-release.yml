@@ -10,6 +10,8 @@ permissions:
 
 # Setup/download clients select the checked Linux OpenSSL store.
 env:
+  RELEASE_TAG: ${{ github.event.release.tag_name }}
+  RELEASE_SOURCE: ${{ github.sha }}
   NODE_OPTIONS: --use-openssl-ca
   SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
   SSL_CERT_DIR: /etc/ssl/certs
@@ -53,8 +55,6 @@ jobs:
           QUALIFICATION_APPROVAL: ${{ vars.QUALIFICATION_APPROVAL }}
           QUALIFICATION_RUN: ${{ vars.QUALIFICATION_RUN }}
           RECOVERY_APPROVAL: ${{ vars.RECOVERY_APPROVAL }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_SOURCE: ${{ github.sha }}
         run: python3 tools/release/image.py prepare --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/preparation.json"
       - name: Logout read-only client
         if: always()
@@ -108,8 +108,6 @@ jobs:
       - name: Build, smoke test and retain this native image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_SOURCE: ${{ github.sha }}
         run: python3 tools/release/image.py stage --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/tested"
       - name: Logout read-only client
         if: always()
@@ -157,8 +155,6 @@ jobs:
       - name: Publish only the tested image from this attempt
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_SOURCE: ${{ github.sha }}
         run: python3 tools/release/image.py publish --inputs "$RUNNER_TEMP/tested" --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/image-publication.json"
       - name: Logout publishing client
         if: always()
@@ -199,16 +195,10 @@ jobs:
         with:
           name: image-publication-${{ matrix.arch }}
           path: ${{ runner.temp }}/publication
-      - name: Read this platform's retained pushed digest
-        id: publication
-        run: python3 -c 'import json,os; print("digest="+json.load(open(os.environ["RUNNER_TEMP"]+"/publication/image-publication.json"))["platformDigest"])' >> "$GITHUB_OUTPUT"
       - name: Pull and qualify exactly the published digest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_SOURCE: ${{ github.sha }}
-          IMAGE_DIGEST: ${{ steps.publication.outputs.digest }}
-        run: python3 tools/release/image.py qualify --inputs "$RUNNER_TEMP/publication/image-publication.json" --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --digest "$IMAGE_DIGEST" --output "$RUNNER_TEMP/image-evidence-${{ matrix.arch }}.json"
+        run: python3 tools/release/image.py qualify --inputs "$RUNNER_TEMP/publication/image-publication.json" --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --output "$RUNNER_TEMP/image-evidence-${{ matrix.arch }}.json"
       - name: Explain public visibility gate
         if: failure()
         run: echo 'Anonymous qualification failed. If GHCR denied access, the maintainer must set the Wayfarer package visibility to public. Preserve the published digest; rerun only this failed job, never rebuild or overwrite the stable tag.'
@@ -256,8 +246,6 @@ jobs:
         id: index
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_SOURCE: ${{ github.sha }}
         run: python3 tools/release/image.py index --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" --inputs "$RUNNER_TEMP/platforms" --output "$RUNNER_TEMP/image-index.json"
       - name: Logout index publishing client
         if: always()
@@ -303,8 +291,6 @@ jobs:
       - name: Assemble and inspect intended stable assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_SOURCE: ${{ github.sha }}
           IMAGE_DIGEST: ${{ needs.publish-index.outputs.digest }}
           DOCKER_CONFIG: ${{ runner.temp }}/anonymous-docker
         run: |
@@ -357,8 +343,6 @@ jobs:
       - name: Upload only the retained assets after final admission
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_SOURCE: ${{ github.sha }}
           IMAGE_DIGEST: ${{ needs.publish-index.outputs.digest }}
         run: |
           python3 -B tools/release/bundle.py --stable --index "$RUNNER_TEMP/index/image-index.json" --publish --tag "$RELEASE_TAG" --source "$RELEASE_SOURCE" \
@@ -401,7 +385,6 @@ jobs:
       - name: Revalidate retained qualification before public acquisition
         id: verify
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLICATION_PREPARATION: ${{ needs.prepare.outputs.decision }}
         run: |
@@ -457,7 +440,6 @@ jobs:
       - name: Install from the public lean bootstrap, then exercise fresh setup and doctor
         env:
           VERIFIED_ATTEMPT: ${{ needs.verify-deployment.outputs.attempt }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
           test "$VERIFIED_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"

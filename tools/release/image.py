@@ -185,7 +185,10 @@ def prepare(release: dict, output: Path) -> None:
     prior = caddy.preflight(release)
     if attempt:
         public_bundle.observe_target(release, event)
-    public_bundle.target_assets(release)
+    assets = public_bundle.target_assets(release)
+    reserved = {name for platform in PLATFORMS for name in public_bundle.asset_names(release["tag"], platform)}
+    if any(item["name"] in reserved for item in assets):
+        raise version.ValidationError("deployment identity already occupied; stop and reconcile")
     public_bundle.recheck(release["tag"], prior, release)
     require_vacant(release["tag"])
     decision = dict(tag=release["tag"], sourceRevision=release["sourceRevision"], predecessor=prior,
@@ -217,18 +220,22 @@ def prepared(tag: str, source: str, *, native_job: str | None = None) -> dict:
     raise version.ValidationError("application preparation belongs to a different tag or source")
 
 
-def require_stage(path: Path, release: dict, digest: str, native: bool) -> None:
+def require_stage(path: Path, release: dict, digest: str | None, native: bool) -> str:
     """Join the previous job's actual image identity and predecessor with the preparation output."""
     if not path or not path.is_file():
         raise version.ValidationError("prior application publication evidence required")
     fact = json.loads(path.read_text())
+    if native and digest is None:
+        digest = fact.get("platformDigest")
     keys = ("image", "tag", "sourceRevision", "version", "predecessor", "releaseId", "nativeAttempt")
     if (fact.get("qualificationEvidence") != release.get("qualificationEvidence")
             or type(fact.get("releaseId")) is not int or any(key not in fact or fact[key] != release[key] for key in keys)
-            or fact.get("manifestDigest") != digest
-            or native and (fact.get("platform") != PLATFORM or fact.get("platformDigest") != digest)
+            or not DIGEST.fullmatch(digest or "") or fact.get("manifestDigest") != digest
+            or native and (fact.get("platform") != PLATFORM or fact.get("platformDigest") != digest
+                           or fact.get("qualification") != "pushed; anonymous qualification pending")
             or not native and fact.get("qualification") != "two qualified native manifests bound to immutable index"):
         raise version.ValidationError("published image or predecessor changed; reconcile retained stage evidence")
+    return digest
 
 
 def _index_inputs(release: dict, directory: Path) -> list:
@@ -440,7 +447,8 @@ def main() -> int:
         if args.command == "prepare":
             prepare(release, args.output)
         elif args.command == "index":
-            if args.inputs is None: raise version.ValidationError("qualified native --inputs required")
+            if args.inputs is None or not publication_attempt("publish-index"):
+                raise version.ValidationError("qualified native --inputs and official index job required")
             publish_index(release, args.inputs, args.output)
         elif args.command == "stage":
             stage(release, args.output)
@@ -449,10 +457,8 @@ def main() -> int:
                 raise version.ValidationError("tested native --inputs required")
             publish(release, args.output, args.inputs)
         elif args.command == "qualify":
-            import public_bundle
-            public_bundle.target_assets(release)
-            require_stage(args.inputs, release, args.digest, native=True)
-            anonymous(release, args.digest or "", args.output)
+            digest = require_stage(args.inputs, release, args.digest, native=True)
+            anonymous(release, digest, args.output)
         else:
             inspected = qualify(release, build(release))
             write_evidence(args.output, evidence(release, inspected, None, "local dry-run only"))
