@@ -121,6 +121,9 @@ def bounded(value, low, high):
 def joined_authorization(joined):
     """Joined recovery explicitly selects the held archive and waives emergency capture."""
     plan = joined['Plan']
+    # A derived retry ID cannot establish the shape of the originally authorized generation.
+    check(re.fullmatch('[a-f0-9]{32}', plan['CandidateGeneration']) and type(joined.get('CandidateAttempt')) is int,
+          'original restore generation or missing attempt')
     check(plan['NewInstall'] is False and plan['ForeignAcknowledged'] is True
           and plan['WithoutEmergencyBackup'] is True and joined['EmergencyArchive'] is None,
           'joined restore authorization')

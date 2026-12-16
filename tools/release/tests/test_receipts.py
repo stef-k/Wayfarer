@@ -57,10 +57,11 @@ def test_target_readiness():
 
 def test_joined_archive_authorization():
     """Neither an implicit selection nor an emergency capture matches this handoff."""
-    plan = dict(NewInstall=False, ForeignAcknowledged=True, WithoutEmergencyBackup=True)
-    joined = dict(Plan=plan, EmergencyArchive=None)
+    plan = dict(NewInstall=False, ForeignAcknowledged=True, WithoutEmergencyBackup=True, CandidateGeneration='a'*32)
+    joined = dict(Plan=plan, EmergencyArchive=None, CandidateAttempt=1)
     evidence.joined_authorization(joined)
     for change in (dict(Plan=dict(plan, ForeignAcknowledged=False)), dict(Plan=dict(plan, WithoutEmergencyBackup=False)),
+                   dict(Plan=dict(plan, CandidateGeneration='invalid')), dict(CandidateAttempt=None),
                    dict(EmergencyArchive='6ba2a751-0140-4dba-859c-142c10ef0f8a')):
         with pytest.raises(version.ValidationError):
             evidence.joined_authorization(dict(joined, **change))
