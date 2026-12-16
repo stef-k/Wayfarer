@@ -36,8 +36,9 @@ Use this path when the accepted production database baseline is unchanged.
    [release helper](#release-helper).
 2. Obtain the repository-required exact-head CI, independent review and maintainer
    acceptance for the release source.
-3. Create the intended stable tag/Release from that accepted source.
-4. Follow [application publication](publication.md). The release workflow verifies
+3. Follow the [application release procedure](publication.md#application-release-procedure)
+   for candidate qualification, applicable independent recovery and read-only preflight.
+4. Publish the exact reviewed decision with the stable Release. The release workflow verifies
    accepted database evidence, publishes and anonymously qualifies native application
    images, binds their index, publishes stable bundles/bootstrap assets and performs
    public installation acceptance.

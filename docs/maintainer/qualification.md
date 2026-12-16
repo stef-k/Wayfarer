@@ -22,8 +22,8 @@ Controlled tests exercise admission with simulated Actions responses.
 Genuine hosted execution and permissions still require #1063 R7. Replacement
 also requires independent external and acknowledged-write recovery under
 #1064. Neither qualification nor recovery review grants loss consent or
-permission to publish. Publication remains blocked pending Step 3 preflight
-binding, human publication authorization and separation of privileged execution.
+permission to publish. Return to the [application release procedure](publication.md#application-release-procedure)
+for preflight and the separate human publication decision.
 
 ## Decide what is missing
 
@@ -48,7 +48,6 @@ unsupported. Keep the #758 repair limited to the public v1.9.21 baseline.
 | Claim | What establishes it |
 |---|---|
 | Preliminary compatibility | P1 discovery and structural checks. No executable has run. |
-| Reusable behavior | Reviewed original run, unchanged material inputs, applicable transition and corroborated operations. Keep its actual SHA. |
 | Normal compiled candidate | Both native builds, image and application identity, original manifest, measured files, inspect and protocol before constructing Sources. |
 | Disposable execution | Separate UPDATE_QUALIFICATION operator, measured substitution and exact boundary, observed ingress and recovery. |
 | Stable publication | Published digests, anonymous pulls, verified index, newly measured stable bundles and immutable assets. |
@@ -61,13 +60,10 @@ candidate remains separate from the disposable operator and modified manifest.
 Ordinary inspection includes the installed executable's protocol. It cannot
 stand in for a selected replacement or historical promotion.
 
-A numbering change forces exact verification. Even an identical-tree merge has
-a new revision in its manifests. To inspect the narrower behavior of an earlier
-approved dispatch for a replacement at the same version, fetch its commit and use
-`python3 -B tools/release/qualification.py behavior` with its approval and run
-variables below. This leaves exact candidate and independent recovery pending.
-The P1 merge and reviewed head shared tree
-`e925ddf3bf430a3a6e7c635f160b16c0b58377b3` but lack P2 observations.
+A numbering change or identical-tree merge needs a new exact qualification.
+Retain older results only for the revision and behavior they actually tested.
+The approved Git tree covers the full tracked inventory. The normal candidate
+also records native runtime and payload input hashes for the stable rebuild.
 
 ## Approval and regeneration
 
@@ -112,18 +108,14 @@ gh workflow run qualification.yml -R stef-k/Wayfarer --ref main \
 gh run list -R stef-k/Wayfarer --workflow qualification.yml --limit 10
 gh run view -R stef-k/Wayfarer "$RUN" --attempt "$ATTEMPT"
 export QUALIFICATION_APPROVAL QUALIFICATION_RUN="$RUN/$ATTEMPT"
-python3 -B tools/release/qualification.py verify
 ~~~
 
-For publication, configure repository Actions variables `QUALIFICATION_APPROVAL`,
-`QUALIFICATION_RUN` and, on replacement, `RECOVERY_APPROVAL`. These are locators.
-The consumer rereads owner decisions and official run, job and artifact facts
-with read access to contents, issues and Actions.
-Set `QUALIFICATION_RUN=id/attempt` to the exact dispatch you inspected.
-Missing, malformed or unavailable selections stop verification. No other run
-or retry is selected. Dependent operations recheck the original bound decision.
-For routine updates, prepare and review the revised source and repeat this
-procedure with fresh evidence.
+Keep these locators for independent recovery and the
+[publication preflight](publication.md#application-release-procedure).
+Set repository Actions variables to the same values through repository
+settings or `gh variable set NAME --body "$VALUE" -R stef-k/Wayfarer`.
+Include `RECOVERY_APPROVAL` for replacement after the owner reviews both
+claims. No run or retry is selected automatically.
 
 Each native job uploads one `native.json` in
 `qualification-ATTEMPT-amd64` or `qualification-ATTEMPT-arm64`. Keep both
@@ -141,10 +133,6 @@ replace either success artifact.
 | Access denied, service outage or incomplete listing | Restore read access or service availability. Retry verification. Start a fresh run for an oversized run inventory. |
 | Wrong source, digest, manifest, owner, transition or receipts | Stop and reconcile the producer or compatibility decision. Review changed inputs before regenerating. |
 | Lost evidence after preparation | Stop. Preserve pending receipts, intended bytes and occupied identities. Reconcile manually before any further operation. |
-
-Tests run 49099736643 retained AMD64 16671380339, ARM64 diagnostics 16669919142
-and retried ARM64 16682068881. P1 acceptance stands. The pair spans attempts.
-Run 49095777104 shows a complete historical structure at its own revision only.
 
 ## Transfer the exercised replacement
 
@@ -398,7 +386,8 @@ and acknowledgment. Their relative order can vary across clocks.
    forward restart and before final readback. Verify the exact Trip and
    receipt again. No automatic merge or inference from restart is authorized.
 
-Readiness uses `qualification.evaluate` and the separate recovery results.
+Use direct observations without obsolete mutation, restart or cutover summary flags.
+Preflight uses the separate recovery results.
 Publication calls `require` and `revalidate` against the bound references.
 Missing evidence stops dependent work. #1063 R7 owns actual hosted access
 and propagation, #1064 the demonstrations and #1067 final reconciliation.

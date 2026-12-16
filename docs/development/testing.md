@@ -550,7 +550,7 @@ uses HEAD while the fixture version is current, then the pinned historical
 revision once the version advances. Sealing requires successful steps and actual joined operations.
 A first Segment transition cannot use an inspection-only result.
 
-The inventory includes tracked paths, modes and blobs. The Web SDK can
+The exact Git tree binds tracked paths, modes and blobs for release qualification. The Web SDK can
 compile C# and publish JSON under docs, and embed resources even under tests
 and tools. Native projects inherit build declarations under tools. Ordinary
 root, deployment and docs Markdown has no shipped consumer. Native project
@@ -559,7 +559,7 @@ its root README and VALIDATION files. Both stay cheap before native selection.
 Keep shipped INSTALL.md, public wwwroot assets and executable changelog
 checks with their actual consumers. Test-only sources
 removed from product compilation do not affect managed behavior. Only the
-literal version number is masked for reuse. Other Version.props edits affect
+literal version number is masked when classifying build declaration changes. Other Version.props edits affect
 the imported build and select broad validation.
 
 | Representative change | PR evidence and deferred work |

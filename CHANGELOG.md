@@ -16,7 +16,10 @@
   plus signs or Unicode. Require preparation helpers to exit successfully
   before accepting completion (#1075). Check managed Region identity, timing,
   restart intent and certificate validity (#1076). Require both approved
-  native journeys and clean inspection of their immutable uploads (#1070).
+  native journeys and clean inspection of their immutable uploads. Bind the
+  published Release to the reviewed preflight. Separate native testing and
+  bundle assembly from write credentials and check the transferred bytes
+  before publication and public installation (#1070).
 
 - Verify one complete public predecessor for both Linux architectures and
   stop stable application publication on conflicting release metadata,

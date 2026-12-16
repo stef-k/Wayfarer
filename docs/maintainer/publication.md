@@ -13,23 +13,80 @@ owned by [Production Compose](production-compose.md). Stable bundle publication 
 that accepted PostgreSQL 18.6 + PostGIS 3.6.4 authority rather than a generic database
 tag or development-server identity.
 
+## Application release procedure
+
+Use one clean checkout of the prepared source, Git, Python 3.12, authenticated
+`gh` and Docker with GHCR read access. Retain the output outside the checkout.
+The published event is already public. Complete steps 1–4 before creating it.
+
+1. **Review the candidate.** Follow [Versioning](versioning.md), run
+   `python3 -B tools/release/version.py check` and verify the compiled version.
+   Require selected PR evidence, ci-gate, independent technical review and
+   maintainer acceptance. Reconcile diagnostics. Confirm the prepared commit,
+   tree, release notes, accepted database evidence and resolved predecessor
+   using [the inspection commands](qualification.md#decide-what-is-missing).
+   For compatible servicing update the owning pins and locks, review the
+   actual diff and regenerate evidence. No release script or format edit is
+   needed for a routine patch.
+2. **Authorize qualification.** The owner records the exact source, tree,
+   reviewed main workflow revision, target, predecessor and transition on
+   #1070. Follow [approval and dispatch](qualification.md#approval-and-regeneration).
+   Select one successful full attempt with both native jobs and both clean
+   inspections. PR and historical observations cannot substitute.
+3. **Check recovery.** For the v1.9.22 replacement use the
+   [exercised materials](qualification.md#transfer-the-exercised-replacement)
+   and [separate reviewed records](qualification.md#independent-recovery-inputs)
+   for external cutover and acknowledged writes. #1064 owns those genuine
+   demonstrations. Loss consent requires its own informed decision. Export
+   `RECOVERY_APPROVAL` only for replacement.
+4. **Review the read-only preflight.** Export the selected comment ID
+   `QUALIFICATION_APPROVAL` and `QUALIFICATION_RUN=ID/ATTEMPT`. Use the same
+   values for the corresponding repository Actions variables. The following
+   check needs contents, issues, Actions and package read access. It refuses
+   missing evidence or unproved tag vacancy. Inspect the complete output for
+   #1067, including the resolved predecessor, route, run, approvals, immutable
+   artifacts and measured native inputs. Require exit zero and one final
+   `Wayfarer-Preflight: sha256:…` line. Save it with the decision.
+
+   ~~~sh
+   python3 -B tools/release/qualification.py verify
+   ~~~
+
+5. **Authorize publication.** With explicit publication authority, put that
+   exact line by itself in the reviewed Release notes. Publish once using
+   the full approved SHA, stable tag and identical title. For example, with
+   `TAG`, `SOURCE` and the external notes file `NOTES` set, use
+   `gh release create "$TAG" -R stef-k/Wayfarer --target "$SOURCE" --title "$TAG" --notes-file "$NOTES"`.
+   This human action requires contents write. The workflow never creates
+   or retargets a tag or Release. Preparation compares the original event
+   and live notes with the recomputed decision. Repository variables only
+   locate the initial records. Each dependent operation reads the bound
+   records again and checks the live authorization. A changed selection
+   requires new preflight and human publication authorization. Editing
+   notes cannot repair an earlier event.
+6. **Verify distribution.** Inspect the matching `application-release.yml`
+   run with `gh run view "$PUBLICATION_RUN" -R stef-k/Wayfarer --attempt "$ATTEMPT"`.
+   Require both anonymous pulls, index, both asset sets, pre-acquisition
+   verification, fresh public setup, fingerprint, doctor and stop on both
+   architectures. Check `python3 -B tools/release/version.py check --require-tag --require-github-release`.
+   Keep the [applicable lifecycle witness](#post-publication-continuous-lifecycle)
+   separate. Preserve evidence before expiry.
+7. **Stop on uncertainty.** Before publication, restore read access or
+   regenerate an authorized full pair and affected recovery evidence.
+   After the public event use [reconciliation](#publication-continuity-and-reconciliation).
+   Missing pending evidence or ambiguous remote state never permits a retry.
+
 ## Authorization and release identity
 
-`.github/workflows/application-release.yml` is the stable application publication
-authority. It runs only for a published, non-draft, non-prerelease GitHub Release in
-the Wayfarer repository.
+The only application publisher is `application-release.yml` on a published
+stable Release in the official repository. Configuring Actions variables
+requires repository variable management access. Dispatch requires Actions
+write. The approved candidate receives contents read. Clean inspection and
+release admission use read access to contents, issues and Actions as needed.
+Preparation and native build add package read. Only `publish` and
+`publish-index` have package write. Only `upload` has contents write.
+The checkout-free installer has no GitHub token permissions.
 
-Before a registry write, release tooling requires the stable `vX.Y.Z` tag, checked
-out source, `Version.props`, compiled application version and published GitHub
-Release identity to agree. Application publication also validates the committed
-accepted database evidence before building or pushing.
-
-The workflow checks out the exact release source. It does not create or retarget Git
-tags or GitHub Releases.
-
-Publication permissions are narrow: image/index writers receive package write access;
-the release-asset step receives contents write access; qualification jobs remain
-read-only where possible.
 
 ## Acquisition prerequisites
 
@@ -55,8 +112,11 @@ accepted database authority and create-only publication retain their existing ga
 ## Stable image identity and create-only publication
 
 The stable application image is a multi-platform GHCR release with native AMD64 and
-ARM64 manifests. Native publication first builds and qualifies each architecture,
-then a separate index step binds the exact qualified native digests.
+ARM64 manifests. The read-only native matrix builds and smoke tests each architecture.
+It compares the resolved runtime packages and application dependency graph
+with the normal candidate. The same-attempt writer verifies the saved archive
+hash and loaded config against the tested record. It never runs the image.
+The index step binds the exact anonymously qualified native digests.
 
 The registry digest is distribution identity. OCI source/revision/version labels aid
 inspection but do not replace the digest.
@@ -115,22 +175,9 @@ from its own deployment. Both deployments must agree on release source and
 application index. Preflight checks database, proxy, templates and ordered
 migration prefix for each native fingerprint.
 
-Before preparation, follow [Release qualification evidence](qualification.md)
-for independent approval, retrieval and non-publishing regeneration. The exact
-v1.9.22 Caddy bridge requires one coherent native attempt plus separate external
-and post-write recovery records. Bind both records to the exercised
-[manual transfer](qualification.md#transfer-the-exercised-replacement).
-Check both material artifacts remain available before every dependent action.
-Keep historical promotion distinct. The
-prepared `qualificationEvidence` binds source, material scope, workflow, attempt,
-artifact identities, measured normal and disposable operators and recovery
-references. Revalidate those records before native publication, anonymous
-verification, index creation, stable assembly, deployment upload and the
-separate pre-acquisition check. The public installation runner stays checkout-free.
-
 ### Publication continuity and reconciliation
 
-The retained `application-preparation/preparation.json` binds the target
+The retained `application-preparation-ATTEMPT/preparation.json` binds the target
 `releaseId`, exact tag and source revision to `predecessor` (release ID, tag, source revision, asset IDs, sizes,
 digests and fingerprints keyed by platform). The workflow passes the same JSON
 as `APPLICATION_PREPARATION`. Its `nativeAttempt` identifies the preparing
@@ -140,21 +187,12 @@ and registry availability but emits no native write authority. Never copy
 runner variables or hand-author a decision. A selective read-only `qualify`
 retry may reuse preparation and the matching pushed digest record. Index
 and stable bundle commands still require the trusted decision, matching
-upstream records and current authority. For read-only predecessor inspection
-before preparing a version, run from the repository root
-
-~~~sh
-PYTHONPATH=tools/release python3 -B -c 'import json, public_bundle, sys; print(json.dumps(public_bundle.resolve(sys.argv[1])[0], indent=2))' v2.0.0
-~~~
-
-This inspects public history only. An unpublished target is valid for this
-command. P2 consumes the portable predecessor decision and the two verified
-manifests returned by `resolve`. It can recheck that decision without a release
-event, target ID or native write authority. Qualification callers should retain the
-decision with their own evidence and call `public_bundle.recheck(target_tag,
-decision)` before reuse. Rechecking compares the current selection, release,
-tag and immutable asset metadata. A matching digest binds the previously
-verified bytes. Counters and download times carry no compatibility authority.
+upstream records and current authority. Keep the event, reviewed preflight, decision,
+tested images, native publications and anonymous checks, index, intended
+archives, completed receipts and public installation results together.
+Recovery transfers and tested image artifacts request seven days. Other
+artifacts follow repository retention. Check actual expiry. Archived copies
+support investigation only. Admission still needs the live immutable uploads.
 
 Native publication evidence carries that decision through anonymous qualification
 (`qualify --inputs image-publication.json`). The index requires both qualified
@@ -185,8 +223,11 @@ The uploader compares local files to the pending hashes before upload,
 then verifies the same Release ID, canonical download URLs and all four
 uploaded sizes and hashes. Only the completed receipt adds `uploadedAssets`
 with the actual unique asset IDs, sizes and digests.
-Public setup checks the completed native receipt against the release event
-and source before using its bootstrap digest. Do not reuse older publication
+The verification job matches both completed receipts to live asset IDs,
+sizes and digests before public acquisition. If public setup alone fails,
+repeat verification with its dependent setup jobs in the same attempt.
+Setup checks the event, source and bootstrap digest before execution,
+then checks the acquired and installed fingerprints. Do not reuse older publication
 records missing the target ID or preparing attempt.
 
 GitHub and GHCR cannot commit atomically. If a check fails or an
@@ -217,6 +258,13 @@ qualification path; do not rerun a successful create-only publisher.
 ## Stable bundle and bootstrap publication
 
 Only after application-image qualification does stable bundle publication proceed.
+
+The read-only assembly job checks the normal candidate's SDK, resolved
+payload packages, compiled application contract and operator protocol.
+It measures actual stable bytes separately. Changed inputs require fresh
+qualification. A separate stable build cannot establish byte equality with
+the disposable candidate. The writer consumes only the retained pending
+record and its four files. It never builds or runs a transferred executable.
 
 Stable assembly:
 
@@ -272,6 +320,11 @@ read-only with respect to release identities. It exercises a genuine supported s
 predecessor at or above the v1.9.21 floor to a later supported stable target using
 released operators, bundles and images, including the required recovery/restore
 boundary.
+
+The existing AMD64 witness starts specifically at v1.9.21. For an authorized
+compatible target use `gh workflow run public-lifecycle-acceptance.yml -R stef-k/Wayfarer --ref main -f target="$TAG"`.
+Check the actual source boundary first. This cannot prove a different
+predecessor such as the v1.9.22 replacement.
 
 This witness proves the public lifecycle seam it actually exercises. It does not turn
 candidate/PR qualification, an unsupported predecessor, or local fixture TLS into
