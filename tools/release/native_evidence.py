@@ -193,6 +193,10 @@ def configurations(record, source, target):
           and joined['NewConfiguration'] == record['acceptedReceipt']['Plan']['OldConfiguration']
           and recovered == dict(current, StorageGeneration=generation, IngressOperator=record['targetOwner'])
           == record['acceptedReceipt']['Plan']['Current'], 'restored generation or retained configuration')
+    resumes = record.get('resumes', {})
+    check(isinstance(resumes, dict) and set(resumes) <= {record['interruptedOperation'], record['acceptedOperation']},
+          'unrelated resume')
+    historical = PLANNING_TARGET if target['SourceRevision'] == PLANNING_TARGET else None
     for update in (first, record['acceptedReceipt']):
         plan = update['Plan']
         before, after = plan['Current'], plan['Target']
@@ -209,7 +213,7 @@ def configurations(record, source, target):
               and active['Backup']['Payload'] == after['Bundle'] + '/wayfarer-recovery', 'activation configuration')
         retained = {k: before['Backup'][k] for k in ('Generation', 'Payload', 'PayloadSha256', 'Source')}
         check(dict(active['Backup'], **retained) == before['Backup'], 'backup policy drift')
-        reconciliation(update, target['Application'])
+        reconciliation(update, target['Application'], resumes.get(plan['Operation']), historical)
         recovery_binding(before, source)
         recovery_binding(active, target)
 
@@ -236,7 +240,7 @@ def operations(record, source, target, boundary, protocol):
               and plan['Current']['Installation'] == plan['Target']['Installation'] == restore['SourceInstallation'],
               'update plan')
         check(update['MigrationPossible'] is True and update['WritesPossible'] is True
-              and update['MigrationExit'] == 0 and re.fullmatch('[0-9a-f]{64}', update['RecoverySha256']),
+              and update['RecoverySha256'] != '0'*64 and re.fullmatch('[0-9a-f]{64}', update['RecoverySha256']),
               'exposure and held recovery')
     archives(record)
     check(restored == dict(interrupted, RestoreOperation=restore['Operation'], RestoreAccepted=True, Resolved=True)

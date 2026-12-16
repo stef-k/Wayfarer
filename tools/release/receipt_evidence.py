@@ -3,6 +3,7 @@ from datetime import datetime
 import hashlib
 import json
 import re
+import subprocess
 from uuid import UUID
 
 import version
@@ -62,26 +63,87 @@ def effective_generation(joined):
     return hashlib.sha256(f'{original}:{attempt}'.encode()).hexdigest()[:32]
 
 
-def reconciliation(update, app):
-    """Corroborate UpdateReceipt intent and UpdatePreparation.InspectAsync after private activation."""
+def history_profile(revision):
+    """Read the selected application's semantic IDs and reviewed environment literals."""
+    def source(name):
+        """Historical Planning qualification can target a different tree from the checkout."""
+        path = f'Util/{name}.cs'
+        if revision:
+            return subprocess.check_output(['git', 'show', revision + ':' + path], cwd=version.REPO_ROOT, text=True)
+        return (version.REPO_ROOT / path).read_text()
+
+    derivation = source('LocationHistoryDerivation')
+    profile = source('HistoryDerivationEnvironment')
+    versions = dict(re.findall(r'internal const string (Time|Text)Version = "([^"]+)";', derivation))
+    artifacts = dict(re.findall(r'(GeoTimeZone|NodaTime|Tzdb|Parser) == "([^"]+)"', profile))
+    runtime = re.search(r'Runtime.Major == (\d+) && Runtime >= new Version\((\d+), (\d+), (\d+)\)', profile)
+    sort = re.search(r'SortVersion == (\d+) && SortId == new Guid\("([^"]+)"\) && IcuNormalization', profile)
+    check(runtime and sort and set(versions) == {'Time', 'Text'}
+          and set(artifacts) == {'GeoTimeZone', 'NodaTime', 'Tzdb', 'Parser'}, 'unknown target history profile')
+    artifacts.update(SortVersion=int(sort[1]), SortId=sort[2])
+    return versions, artifacts, tuple(map(int, runtime.groups()))
+
+
+def readiness(history, revision):
+    """Check LocationHistoryPreparation's exported diagnostics, including qualified unresolved time rows."""
+    rows = history['Generations']
+    check(history['Ready'] is True and sorted(row['Kind'] for row in rows) == ['text', 'time'],
+          'history generations')
+    versions, artifacts, (major, *minimum) = history_profile(revision)
+    for row in rows:
+        env = row['Environment']
+        check(env == rows[0]['Environment'] and all(env[key] == value for key, value in artifacts.items())
+              and env['IcuNormalization'] is env['TimeQualified'] is env['TextQualified'] is True
+              and re.fullmatch(r'[0-9]+(?:\.[0-9]+){2,3}', env['Runtime']), 'history environment')
+        runtime = list(map(int, env['Runtime'].split('.')))
+        check(runtime[0] == major and runtime >= minimum and all(n <= 2147483647 for n in runtime),
+              'history runtime')
+        check(row['Ready'] is row['Qualified'] is row['IndexesReady'] is True
+              and row['QualificationFailure'] is row['LastFailure'] is None
+              and row['TargetVersion'] == row['ActiveVersion'] == versions[row['Kind'].title()],
+              'history readiness')
+        check(all(bounded(row[k], 0, (1 << 63)-1) for k in
+                  ('Total', 'Pending', 'Resolved', 'Unresolved', 'Examined', 'Prepared'))
+              and row['Pending'] == 0 and row['Resolved'] + row['Unresolved'] == row['Total']
+              and row['Total'] == rows[0]['Total'] and row['Prepared'] == row['Examined']
+              and (row['Kind'] == 'time' or not row['Unresolved']), 'history counts')
+
+
+def maintenance(update, resume):
+    """Bind explicit resume to the retained MigrationStarted operation and final stopped helper facts."""
     plan = update['Plan']
     prefix = plan['Current']['Project'] + '-update-'
     operation = UUID(plan['Operation']).hex
-    check(plan['Postflight'] == 'exact-EF-Quartz-DB-DP-Identity-credentials-Uploads;private-before-ingress'
-          and update['MigrationContainer'] == prefix + 'migrate-' + operation
-          and re.fullmatch('[a-f0-9]{64}', update['MigrationContainerId']), 'migration intent')
-    check(isinstance(update['HistoryReconciliation'], str) and isinstance(update['Reconciliation'], str),
-          'missing update reconciliation')
-    history = json.loads(update['HistoryReconciliation'], object_pairs_hook=unique)
-    rows = history['Generations']
-    check(history['Ready'] is True and sorted(row['Kind'] for row in rows) == ['text', 'time']
-          and all(row['Ready'] is True for row in rows), 'history reconciliation')
+    migration = update['MigrationContainerId']
+    exit_code = update['MigrationExit']
+    check(update['MigrationContainer'] == prefix + 'migrate-' + operation
+          and (migration is None or re.fullmatch('[a-f0-9]{64}', migration))
+          and (exit_code is None or migration and bounded(exit_code, -(1 << 31), (1 << 31)-1)), 'migration intent')
+    if resume is not None or exit_code != 0 or update['HistoryContainer'] is not None:
+        check(isinstance(resume, dict) and resume['command'] == ['update', '--resume', plan['Operation']]
+              and resume['planHash'] == update['PlanHash'] and resume['phase'] == 3
+              and resume['migrationId'] == migration and resume['migrationExit'] == exit_code, 'migration resume')
+    attempts, helper = update['HistoryAttempts'], update['HistoryContainerId']
+    check(bounded(attempts, 0, 2147483647), 'history attempts')
     if update['HistoryContainer'] is None:
-        check(update['HistoryAttempts'] == 0 and update['HistoryContainerId'] is update['HistoryExit'] is None,
-              'unexpected history helper')
-    else:
-        check(update['HistoryAttempts'] >= 0 and update['HistoryContainer'] == prefix + 'history-' + operation,
-              'history helper intent')
+        check(attempts == 0 and helper is update['HistoryExit'] is None
+              and (resume is None or resume.get('history') is None), 'unexpected history helper')
+        return
+    check(update['HistoryContainer'] == prefix + 'history-' + operation and helper != migration
+          and re.fullmatch('[a-f0-9]{64}', helper or '') and bounded(update['HistoryExit'], 0, 0),
+          'history helper identity or exit')
+    # Docker reports exit zero even for a created container. The counter precedes start.
+    state = resume and resume.get('history')
+    check(state and state['id'] == helper and (state['status'] == 'created'
+          or state['status'] == 'exited' and attempts > 0), 'history helper observation')
+
+
+def reconciliation(update, app, resume=None, revision=None):
+    """Require independent target schema and history inspections after helper reconciliation."""
+    check(update['Plan']['Postflight'] == 'exact-EF-Quartz-DB-DP-Identity-credentials-Uploads;private-before-ingress',
+          'update postflight')
+    maintenance(update, resume)
+    readiness(json.loads(update['HistoryReconciliation'], object_pairs_hook=unique), revision)
     facts = json.loads(update['Reconciliation'], object_pairs_hook=unique)
     check(facts['Schema'] == 2 and facts['ApplicationVersion'] == app['CompiledVersion']
           and facts['ExpectedMigrations'] == app['Migrations'] and facts['ApplicationName'] == app['DataProtectionName']
