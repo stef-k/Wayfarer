@@ -6,7 +6,9 @@ No browser matrix, migration fault matrix, publication or production host is use
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
+import ssl
 import os
 from pathlib import Path
 import shlex
@@ -18,7 +20,7 @@ import time
 
 from qualify_ctl import Journey, QUALIFICATION_PROXY_LABEL, run
 from qualify import Stack, assert_tls_transition
-from qualify_update import trip_dispatch_floor
+from qualify_update import active_history, trip_dispatch_floor
 
 from qualify_ingress_inputs import caddy, exact_pair, image, prepare
 import qualify_web_lifecycle as lifecycle
@@ -274,6 +276,14 @@ esac
         assert failed.returncode != 0
         return tls, proxy, floor
 
+    def verify_persisted_leaf(self, before):
+        """Compare the first persisted PEM certificate with the independently served DER leaf."""
+        path = next(name for name in before['certificate'] if name.endswith('.crt'))
+        chain = self.host('docker', 'exec', self.project + '-caddy-1', 'cat', path).stdout
+        assert hashlib.sha256(chain.encode()).hexdigest() == before['certificate'][path]
+        leaf = ssl.PEM_cert_to_DER_cert(chain.split('-----END CERTIFICATE-----')[0] + '-----END CERTIFICATE-----')
+        assert hashlib.sha256(leaf).hexdigest() == before['leaf']['fingerprint']
+
     def proxy_facts(self):
         """Retain actual native payload, configuration and mounts without exposing TLS keys or credentials."""
         proxy = json.loads(self.host('docker', 'inspect', self.project + '-caddy-1').stdout)[0]
@@ -352,6 +362,7 @@ esac
         self.ctl('backup', 'configure', '--destination', str(self.directory / 'destination'),
                  '--payload', str(self.old / 'wayfarer-recovery'), '--retention', '4')
         before = self.ingress.tls_facts()
+        self.verify_persisted_leaf(before)
         source_proxy = self.proxy_facts()
         registration = json.loads(self.host('docker', 'exec', self.project + '-caddy-1', 'cat',
             next(path for path in before['account'] if path.endswith('.json'))).stdout)
@@ -408,7 +419,7 @@ esac
                     interruptedOperation=plan['Operation'], acceptedOperation=next_plan['Operation'],
                     localAccount=registration['location'],
                     interruptedReceipt=interrupted, restoredReceipt=restored, joinedRestoreReceipt=joined, acceptedReceipt=accepted,
-                    tls=before, sourceProxy=source_proxy,
+                    activeHistory=active_history(self), tls=before, sourceProxy=source_proxy,
                     targetProxy=target_proxy, recoveredProxy=recovered_proxy, acceptedProxy=accepted_proxy, result='passed')
         if promotion:
             assert self.verify_planning_mode('planning', plan['OperatorOwner']) == floor
@@ -463,7 +474,7 @@ def qualify_journey(old, target, output, promotion=False, fresh=False):
 def qualify(inputs, pair, output):
     """Bind fresh and bridge observations to the exact native candidate and predecessor identities."""
     old, target, boundaries = exact_pair(inputs, pair)
-    promotion = pair == 'planning'
+    promotion = pair == 'planning' or (pair == 'bridge' and inputs['transition'] == 'planning')
     if not promotion:
         fresh_output = output.with_stem('lifecycle-fresh')
         fresh = qualify_journey(target, target, fresh_output, fresh=True)
@@ -471,8 +482,9 @@ def qualify(inputs, pair, output):
     receipt = qualify_journey(old, target, output, promotion)
     assert receipt['targetOwner']['Fingerprint'] == boundaries['target']['fingerprint']
     assert receipt['targetOwner']['OperatorSha256'] == boundaries['target']['operatorSha256']
-    receipt.update(platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
-                   qualificationRevision=inputs['qualificationRevision'], scopeSha256=inputs['scopeSha256'],
+    receipt.update(normal=inputs['planningNormal' if pair == 'planning' else 'normal'], decision=inputs['decision'],
+                   transition='planning' if promotion else inputs['transition'], execution=inputs['execution'],
+                   platform=image.PLATFORM, sourceRevision=boundaries['target']['revision'],
                    qualification='disposable', predecessor=boundaries['predecessor'], target=boundaries['target'],
                    sourceFingerprint=boundaries['predecessor']['fingerprint'])
     if not promotion:
@@ -484,11 +496,13 @@ def qualify(inputs, pair, output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('prepare', 'qualify'))
+    parser.add_argument('--replacement', action='store_true')
+    parser.add_argument('--planning', action='store_true')
     parser.add_argument('--inputs', type=Path)
-    parser.add_argument('--pair', choices=('bridge', 'planning'), default='bridge')
+    parser.add_argument('--pair', choices=('bridge', 'planning', 'regression'), default='bridge')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.command == 'prepare':
-        prepare(args.output.resolve())
+        prepare(args.output.resolve(), args.planning, args.replacement)
     else:
         qualify(json.loads(args.inputs.read_text()), args.pair, args.output.resolve())

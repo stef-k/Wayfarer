@@ -514,6 +514,75 @@ python3 -B tools/ci/application_image_scope.py --base <full-base-sha> --head <fu
 
 Ordinary Markdown documentation has no product evidence owner (except executable release inputs such as the changelog/release installer documentation), so a documentation-only PR should take the cheap CI path. If a docs-only diff unexpectedly selects product .NET/frontend/browser/image/Compose qualification, diagnose the changed path/classifier result instead of accepting unrelated expensive work.
 
+The gate checks conditional outcomes and execution prerequisites independently.
+Playwright requires .NET. Update requires recovery, operator, DB Compose and
+application image in sequence. ARM64 requires a native image. Standalone Rust
+validation follows helper ownership while application builds retain the toolchain.
+Replacement and historical Planning have separate selectors. The refresh output
+identifies [release qualification](../maintainer/qualification.md) work even
+when CI deliberately skips native ingress. Program.cs registers the ingress
+middleware. It and the shared writer guards require both witnesses.
+
+Both managed journeys sign in before and after the update. They also reuse the
+old cookie to require HTTP 200 from `/Admin/Users`. LifecycleCli and Program
+share the Identity password policy and DataProtectionAuthority. The latter
+registers TripMetadataProofs for TripLifecycleWebController and persists the
+keys that protect the login cookie. Both selectors therefore cover these
+registrations, the user store, Login form and page model, IdentityAttemptAdmission,
+ActiveAccountCookie, MVC admission, UsersController and the server-rendered
+Index, user list and layout. The curl probes skip client scripts, password
+recovery and unrelated Admin pages.
+
+The Web replacement exercises TripImportController and TripCompositionController
+legacy routes, TripMetadataReceiptRoutes cookie authority, the Create form
+and the committed Trip and Region. Those direct Web inputs select native
+replacement on both architectures independently of the historical Planning
+PATCH. The replacement issues a permit, writes the Trip and looks up the
+receipt after discarding the write response. Existing controller, dispatch
+and receipt directories retain their broader coverage. Refresh alone cannot
+satisfy that gate.
+
+The local managed workflow runs the published bridge even for an ordinary
+release predecessor when replacement regression was selected. In that case
+the v1.9.22 regression and the actual installed-owner inspection remain
+separate. Historical Planning starts at pinned v1.9.23. Its v1.9.24 target
+uses HEAD while the fixture version is current, then the pinned historical
+revision once the version advances. Sealing requires successful steps and actual joined operations.
+A first Segment transition cannot use an inspection-only result.
+
+The exact Git tree binds tracked paths, modes and blobs for release qualification. The Web SDK can
+compile C# and publish JSON under docs, and embed resources even under tests
+and tools. Native projects inherit build declarations under tools. Ordinary
+root, deployment and docs Markdown has no shipped consumer. Native project
+README files are unshipped SDK None items. The helper Docker allowlist excludes
+its root README and VALIDATION files. Both stay cheap before native selection.
+Keep shipped INSTALL.md, public wwwroot assets and executable changelog
+checks with their actual consumers. Test-only sources
+removed from product compilation do not affect managed behavior. Only the
+literal version number is masked when classifying build declaration changes. Other Version.props edits affect
+the imported build and select broad validation.
+
+| Representative change | PR evidence and deferred work |
+|---|---|
+| Documentation, test-only dependency lock | Cheap checks for prose, .NET for the test lock. Neither changes shipped behavior. |
+| Backend, embedded WebLocales | .NET and material refresh. Imported browser scripts also require frontend and Playwright. |
+| Login page or cookie validator | .NET and refresh plus replacement and Planning on AMD64 and ARM64. DataProtectionAuthority also retains the update chain. |
+| Trip shell creation | .NET and refresh plus replacement on both platforms. No historical Planning step. |
+| Forgot Password or Admin Jobs controller | .NET and refresh without the managed pair. |
+| npm lock | Frontend, cleanup safety, application image and ARM64. Refresh replacement before release. |
+| Dockerfile or Docker context policy | Both native images and applicable release refresh. |
+| Release tests | Release tooling without image builds. |
+| Operator diagnostics | Operator with DB and image prerequisites. No automatic ingress pair. |
+| Uninstall owner | Complete joined recovery and update journey. |
+| Workflow or gate | All eleven domains and both native ingress campaigns. |
+
+The ordinary Compose and restore lanes do not prove the standalone
+`qualify_sse.py` reconnect or privileged `qualify_restore_daemon.py` restart
+witnesses. Retain separate disposable-host results when those claims change.
+Historical elapsed costs were 1m30s for frontend plus tooling (47693765258),
+19m19s for ordinary application work (48098562141) and 48m21s for broad P1
+(49095777104). These are examples, not budgets.
+
 ## Code Guard
 
 The repository currently pins Agent Code Guard 0.5.1. Install that published version in an isolated environment such as pipx:

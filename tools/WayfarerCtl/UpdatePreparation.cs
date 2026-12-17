@@ -176,7 +176,7 @@ public sealed class UpdatePreparation(IProcessRunner runner)
         var observed = output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Select(item => checked(long.Parse(item, System.Globalization.CultureInfo.InvariantCulture) * 1024)).ToArray();
         if (observed.Length != 2 || observed.Any(item => item < 0)) throw new IOException("Unknown storage capacity.");
-        var required = checked(size * 4 + observed[1] * 3 + RestoreCapacity.Reserve * 2);
+        var required = UpdateCapacity.Required(size, observed[1]);
         RestoreCapacity.Require(root, required);
         RestoreCapacity.Require(config.Backup!.Destination, required);
         RestoreCapacity.Check(observed[0], required);

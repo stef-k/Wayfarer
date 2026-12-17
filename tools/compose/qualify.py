@@ -1,5 +1,6 @@
 """Disposable integration of the real Compose substrate; requires Docker, Python3 and curl."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import platform
@@ -263,6 +264,7 @@ class Stack:
         context = ssl.create_default_context(cafile=str(self.directory / 'ca.crt'))
         with socket.create_connection(('127.0.0.1', int(self.port)), timeout=10) as connection:
             with context.wrap_socket(connection, server_hostname='wayfarer.example.org') as secure:
+                observed = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
                 certificate_info = secure.getpeercert()
                 assert ('DNS', 'wayfarer.example.org') in certificate_info['subjectAltName']
                 leaf = {'fingerprint': hashlib.sha256(secure.getpeercert(binary_form=True)).hexdigest(),
@@ -271,7 +273,7 @@ class Stack:
                         'notAfter': certificate_info['notAfter']}
         for path, expected in [('/health/live', 'live'), ('/health/ready', 'ready')]:
             assert self.curl(path).stdout == expected
-        return {'account': account, 'certificate': certificate, 'volumes': volumes, 'leaf': leaf}
+        return {'account': account, 'certificate': certificate, 'volumes': volumes, 'leaf': leaf, 'observedAt': observed}
 
     def check_in(self, token, step):
         """Send a representative bearer check-in via protected stdin and verify its persisted owner."""

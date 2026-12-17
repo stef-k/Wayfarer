@@ -12,7 +12,7 @@ internal sealed class UpdateHistoryPreparation(IProcessRunner runner, ITerminal?
         receipt = await ReconcileAsync(root, receipt, token);
         var preparation = new UpdatePreparation(runner);
         var evidence = await preparation.InspectHistoryAsync(root, receipt.Plan.Target, receipt.Plan.Operation, token);
-        if (Ready(evidence) && (receipt.HistoryContainer is null || receipt.HistoryExit == 0))
+        if (Ready(evidence) && (receipt.HistoryContainer is null || receipt.HistoryAttempts > 0 && receipt.HistoryExit == 0))
             return receipt with { HistoryReconciliation = evidence };
         ShowReadiness(evidence);
         if (!allowResume)
@@ -72,10 +72,18 @@ internal sealed class UpdateHistoryPreparation(IProcessRunner runner, ITerminal?
         var helper = document.RootElement[0];
         UpdateRuntime.VerifyMaintenanceHelper(root, receipt, helper, history: true);
         receipt = receipt with { HistoryContainerId = helper.GetProperty("Id").GetString(),
-            HistoryExit = helper.GetProperty("State").GetProperty("ExitCode").GetInt32() };
+            HistoryExit = PreparationExit(helper.GetProperty("State")) };
         receipt.Save(root);
         return receipt;
     }
+
+    /// <summary>Docker initializes ExitCode to zero before start. Only an exited helper has a result.</summary>
+    internal static int? PreparationExit(JsonElement state) => state.GetProperty("Status").GetString() switch
+    {
+        "created" => null,
+        "exited" => state.GetProperty("ExitCode").GetInt32(),
+        _ => throw new IOException("Unknown preparation helper state; reconcile before resume.")
+    };
 
     /// <summary>Application-owned status must affirm both distinct generations; no schema or helper acknowledgement substitutes.</summary>
     internal static bool Ready(string evidence)

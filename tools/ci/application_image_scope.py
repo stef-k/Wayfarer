@@ -9,7 +9,8 @@ import subprocess
 
 
 # The gate must prove itself, including publication/runner wiring and local actions.
-GATE_OWNERS = ('.github/workflows/*', '.github/actions/*', 'tools/ci/application_image_scope.py')
+GATE_OWNERS = ('.github/workflows/*', '.github/actions/*', 'tools/ci/application_image_scope.py',
+               'deployment/check-trust.sh', 'tools/ci/bootstrap-pip.sh')
 # Dedicated safety tests are also client files, but require only the cleanup matrix.
 # Legacy PowerShell patterns retain deletion ownership in migration diffs; no scripts are invoked.
 CLEANUP_OWNERS = (
@@ -86,7 +87,7 @@ NATIVE_OWNERS = IMAGE_HELPER_OWNERS + BROWSER_LAUNCH + (
 # Plain path patterns map current product contracts; '*' includes nested paths.
 OWNERS = {
     'dotnet': IMAGE_HELPER_OWNERS + (
-        '*.cs', '*.cshtml', '*.razor', '*.csproj', '*.props', '*.targets', '*.pubxml',
+        'docs/*.json', 'docs/*.config', 'Resources/WebLocales.json', 'tools/release/caddy-replacement.json', '*.cs', '*.cshtml', '*.razor', '*.csproj', '*.props', '*.targets', '*.pubxml',
         '*.sln', '*.slnx', '*.resx', '*.sql', '*packages.lock.json',
         '*nuget.config', '*NuGet.Config', '*NuGet.config', '*global.json',
         '.config/dotnet-tools.json', 'appsettings*.json',
@@ -100,7 +101,8 @@ OWNERS = {
         'Views/Shared/_Layout.cshtml*', 'Views/Shared/_EmbedLayout.cshtml*',
         'Views/_ViewImports.cshtml', 'Views/_ViewStart.cshtml',
         'Views/Trip/Viewer.cshtml', 'Views/Trip/Print.cshtml', 'Views/Trip/Partials/*',
-        'wwwroot/js/embeddedMap.js', 'wwwroot/js/Trip/tripPopupBuilder.js',
+        'wwwroot/js/localization/messages.js', 'wwwroot/js/util/notes-images.js',
+        'wwwroot/js/util/group-web-messages.js', 'wwwroot/js/embeddedMap.js', 'wwwroot/js/Trip/tripPopupBuilder.js',
         'wwwroot/js/util/feature-metadata.js', 'wwwroot/js/Areas/User/Groups/Index.js',
         'wwwroot/lib/leaflet/*',
         'tests/Wayfarer.Tests/Services/BrowserCaptureBoundaryTests.cs',
@@ -126,7 +128,8 @@ OWNERS = {
         'tools/playwright_metadata.py', 'tools/tests/test_playwright_metadata.py',
     ),
     'release_tooling': (
-        'tools/release/*.py', 'tools/release/tests/*', 'tools/release/database-release.json',
+        'tools/release/caddy-replacement.json', 'tools/release/INSTALL.md', 'tools/release/*.py', 'tools/release/tests/*', 'tools/release/database-release.json',
+        'deploy/compose/compose.yaml', 'deploy/compose/external.yaml', 'deploy/compose/caddy/*',
         'tools/WayfarerCtl/ReleaseManifest.cs', 'Version.props', 'CHANGELOG.md',
     ),
     'app_image': IMAGE_HELPER_OWNERS + BROWSER_LAUNCH + (
@@ -144,7 +147,7 @@ OWNERS = {
                    'tools/compose/managed_ingress.mjs',
                    'tools/compose/qualify_sse.py', 'tools/compose/sse-probe/*'),
     'operator': ('tools/WayfarerCtl/*', 'tools/compose/qualify_caddy_replacement.py',
-                 'tools/compose/qualify_ingress_inputs.py',
+                 'tools/compose/qualify_ingress_inputs.py', 'tools/compose/qualify_web_lifecycle.py',
                  'tools/release/caddy.py', 'tools/release/caddy-replacement.json', 'tools/release/bundle.py',
                  'tools/release/public_bundle.py', 'tools/release/INSTALL.md'),
     'recovery': (
@@ -162,6 +165,51 @@ OWNERS = {
     'arm64': NATIVE_OWNERS + SHARED_BUILD,
 }
 DOMAINS = tuple(OWNERS)
+SELECTORS = DOMAINS + ('replacement', 'planning', 'helper', 'refresh')
+# The separate native pair builds its own substrate. Generic diagnostics do not own ingress.
+# Only the published replacement journey exercises these Web POSTs, the
+# antiforgery form, receipt credential and protected Trip/Region commit.
+WEB_WRITERS = (
+    'Areas/User/Controllers/TripImportController.cs', 'Areas/Api/Controllers/TripCompositionController.cs',
+    'Areas/Api/Controllers/TripMetadataReceiptRoutes.cs', 'Areas/User/Views/Trip/Create.cshtml',
+    'Areas/User/Views/_ViewStart.cshtml', 'Areas/User/Views/_ViewImports.cshtml', 'Views/Shared/_UserNav.cshtml',
+    'Models/Trip.cs', 'Models/Region.cs', 'Util/ImageProxyHelper.cs',
+    'Services/TripShellCreation.cs', 'Services/LocationDeletionFence.cs', 'Services/TripMetadataMutationService.cs',
+)
+INGRESS = WEB_WRITERS + (
+    # Both transitions bootstrap Identity, sign in and render Admin Users with the retained cookie.
+    'CommandLine/LifecycleCli.cs', 'Services/LocationProviders/DataProtectionAuthority.cs',
+    'Services/IdentityPasswordPolicy.cs', 'Services/IdentityAttemptAdmission.cs', 'Services/ActiveAccountCookie.cs',
+    'Services/ApiTokenAdmissionFilter.cs', 'Services/IncomingApiTokenResolver.cs',
+    # The scoped Identity store resolves the application's registered context factory.
+    'Models/ApplicationUser.cs', 'Models/ApplicationDbContext.cs', 'Models/ApplicationDbContextSeed.cs',
+    'Services/LocationEnrichment/LocationEnrichmentExecutionAuthority.cs',
+    'Areas/Identity/Pages/Account/Login.cshtml', 'Areas/Identity/Pages/Account/Login.cshtml.cs',
+    'Areas/Identity/Pages/Account/_ViewImports.cshtml', 'Areas/Identity/Pages/_ViewImports.cshtml',
+    'Areas/Identity/Pages/_ViewStart.cshtml', 'Areas/Identity/Pages/_ValidationScriptsPartial.cshtml',
+    'Localization/WebLocalization.cs', 'Localization/IdentityFeedback.cs', 'Localization/IdentityValidationMetadata.cs',
+    'Localization/WebIdentityErrorDescriber.cs', 'Localization/WebMessages.cs', 'Localization/WebLocales.cs',
+    'Controllers/BaseController.cs', 'Areas/Admin/Controllers/UsersController.cs', 'Models/ViewModels/UserViewModel.cs',
+    'Areas/Admin/Views/_ViewStart.cshtml', 'Areas/Admin/Views/_ViewImports.cshtml', 'Areas/Admin/Views/Users/Index.cshtml',
+    'Views/Shared/Accounts/_UserList.cshtml', 'Views/_ViewImports.cshtml', 'Views/Shared/_Layout.cshtml',
+    'Views/Shared/_LoginPartial.cshtml', 'Views/Shared/_AdminNav.cshtml', 'Views/Shared/_LanguageSelector.cshtml',
+    'Views/Shared/_SiteAlert.cshtml', 'Views/Shared/_WebLocale.cshtml',
+    # Preserve the broader dispatch, controller and receipt boundaries below.
+    'Program.cs', 'Areas/Api/Controllers/TripEditorController*', 'Areas/Api/Controllers/TripPlanningController*',
+    'Areas/Api/Controllers/RequireTripStructureDispatchAttribute.cs', 'Areas/Api/Controllers/RejectLegacyWebLifecycleAttribute.cs',
+    'deploy/compose/compose.yaml', 'deploy/compose/external.yaml', 'deploy/compose/caddy/*',
+    'Util/QuartzSnapshot.cs', 'tools/WayfarerCtl/*', 'tools/WayfarerRecovery*/*', 'tools/compose/qualify_ingress_inputs.py',
+    'tools/compose/qualify_web_lifecycle.py', 'tools/compose/qualify_caddy_replacement.py',
+    'tools/compose/qualify_update.py', 'tools/compose/qualify_ctl.py', 'tools/compose/qualify.py',
+    'tools/release/native_evidence.py', 'tools/release/receipt_evidence.py', 'tools/release/inspection/*',
+    'tools/release/proxy_evidence.py', 'tools/release/recovery_materials.py', 'tools/release/hosted*.py', 'tools/release/qualification*.py',
+    'tools/release/caddy*', 'tools/release/bundle.py', 'tools/release/public_bundle.py',
+    'Services/*TripDispatch*', 'Services/TripMetadataReceipts/*', 'Areas/Api/Controllers/TripLifecycle*',
+    'tools/release/recovery_evidence.py', 'tools/release/image.py', 'tools/release/database-release.json',
+    'tools/compose/qualify_recovery.py', 'tools/compose/qualify_restore_lifecycle.py',
+    'tools/compose/qualify_restore_cancellation.py', 'Middleware/*Dispatch*', 'Areas/User/Controllers/TripController*',
+    'Migrations/*SegmentProviderDurationBasis*', 'Services/TrustedProxyConfiguration.cs',
+)
 
 
 def matches(path, patterns):
@@ -169,21 +217,76 @@ def matches(path, patterns):
     return any(fnmatchcase(path, pattern) for pattern in patterns)
 
 
+def material(path):
+    """Classify before consulting disk so deletions and both sides of renames participate."""
+    # The Web SDK removes test/tool Compile and Content but still embeds resources.
+    if path.lower().endswith('.resx'):
+        return 'payload'
+    if path == 'Version.props':
+        return 'identity'
+    if path.startswith(('tests/', 'tools/tests/', 'tools/ci/tests/',
+                        'tools/compose/tests/', 'tools/release/tests/')):
+        return None
+    if path.endswith('.md') and ('/' not in path or path.startswith(('docs/', 'deployment/'))):
+        return None
+    # Project-root prose is an unshipped SDK None item. Docker allowlists only
+    # helper build inputs here. Keep nested helper sources and shipped INSTALL.md.
+    if path.endswith('.md') and path.rpartition('/')[0] in (
+            'tools/WayfarerCtl', 'tools/WayfarerRecovery', 'tools/WayfarerRecoverySource', 'tools/image-helper'):
+        return None
+    if path.startswith('tools/'):
+        # Ancestor imports, SDK selection and restore inputs apply to native builds.
+        if path.count('/') == 1 and path.lower().endswith(('.props', '.targets', '.config', '.json', '.rsp',
+                                                            '.editorconfig', '.globalconfig')):
+            return 'payload'
+        if path.startswith(('tools/WayfarerCtl/', 'tools/WayfarerRecovery/', 'tools/WayfarerRecoverySource/',
+                            'tools/image-helper/', 'tools/release/', 'tools/compose/', 'tools/ci/', 'tools/build-')):
+            return 'producer' if path.startswith(('tools/compose/', 'tools/ci/')) else 'payload'
+        return None
+    if path.startswith(('.github/workflows/', '.github/actions/', 'deployment/')):
+        return 'producer'
+    return 'payload'
+
+
+def build_declaration(revision):
+    """Mask only the literal version value. Preserve all imported behavior and file mode."""
+    raw = subprocess.check_output(['git', 'show', revision + ':Version.props'])
+    pattern = rb'(<WayfarerVersion>)[0-9]+[.][0-9]+[.][0-9]+(</WayfarerVersion>)'
+    masked, count = re.subn(pattern, rb'\1#\2', raw)
+    return masked if count == 1 else raw
+
+
 def classify(paths):
     """Union exact path owners, then add only the existing execution prerequisites."""
-    reasons = {domain: set() for domain in DOMAINS}
+    reasons = {domain: set() for domain in SELECTORS}
     for path in sorted(set(paths)):
         if matches(path, GATE_OWNERS):
-            for domain in DOMAINS:
+            for domain in SELECTORS:
                 reasons[domain].add(f'gate self-test: {path!r}')
             continue
-        # Only these Markdown files are executable release inputs/payloads.
-        if path.endswith('.md') and path not in ('CHANGELOG.md', 'tools/release/INSTALL.md'):
+        claim = material(path)
+        # Exclude non-contributing prose before deriving native or helper steps.
+        if path.endswith('.md') and not claim and path != 'CHANGELOG.md':
             continue
+        if claim:
+            reasons['refresh'].add(f'{claim}: {path!r}')
+        if matches(path, INGRESS) and not matches(path, (
+                'tools/WayfarerCtl/Diagnostics.cs', 'tools/WayfarerCtl/Help.cs', 'tools/WayfarerCtl/Uninstall*.cs')):
+            reasons['replacement'].add(f'ingress: {path!r}')
+            if not matches(path, WEB_WRITERS + ('tools/release/caddy*', 'tools/compose/qualify_web_lifecycle.py',
+                                                 'tools/release/proxy_evidence.py', 'tools/release/recovery_materials.py')):
+                reasons['planning'].add(f'promotion: {path!r}')
+        if matches(path, IMAGE_HELPER_OWNERS) or path in ('Wayfarer.csproj', 'global.json'):
+            reasons['helper'].add(f'native helper: {path!r}')
+        if matches(path, ('tools/compose/qualify_sse.py', 'tools/compose/sse-probe/*',
+                          'tools/compose/qualify_restore_daemon.py')):
+            print(f'Standalone witness {path!r} pending separate disposable execution, outside PR substrate')
         if matches(path, CLEANUP_OWNERS):
             reasons['cleanup_safety'].add(f'owner: {path!r}')
             continue
         for domain, patterns in OWNERS.items():
+            if path.startswith('tests/') and matches(path, SHARED_BUILD) and domain != 'dotnet':
+                continue
             if matches(path, patterns):
                 reasons[domain].add(f'owner: {path!r}')
     # Ordered explicitly: no generic dependency framework or reverse inference.
@@ -192,7 +295,7 @@ def classify(paths):
     # Until CI has a separately proven immutable-substrate reuse contract, removing
     # operator -> db_compose -> app_image would under-classify operator evidence.
     for consumer, prerequisite in (
-        ('playwright', 'dotnet'), ('update', 'recovery'), ('recovery', 'operator'),
+        ('helper', 'dotnet'), ('arm64', 'app_image'), ('playwright', 'dotnet'), ('update', 'recovery'), ('recovery', 'operator'),
         ('operator', 'db_compose'), ('db_compose', 'app_image'),
     ):
         if reasons[consumer]:
@@ -222,10 +325,15 @@ def changed_paths(base, head):
 def decision(base, head):
     """Fail broad when exact diff evidence is invalid or unavailable."""
     try:
-        return classify(changed_paths(base, head))
+        paths = changed_paths(base, head)
+        if 'Version.props' in paths:
+            ancestor = subprocess.check_output(['git', 'merge-base', base, head], text=True).strip()
+            if build_declaration(ancestor) != build_declaration(head):
+                return {domain: ['changed imported Version.props behavior'] for domain in SELECTORS}
+        return classify(paths)
     except (ValueError, OSError, subprocess.CalledProcessError):
         return {domain: ['diff unavailable or invalid; broad qualification required']
-                for domain in DOMAINS}
+                for domain in SELECTORS}
 
 
 def main():
@@ -235,11 +343,13 @@ def main():
     parser.add_argument('--head', required=True)
     args = parser.parse_args()
     reasons = decision(args.base, args.head)
-    outputs = [f'run_{domain}={str(bool(reasons[domain])).lower()}' for domain in DOMAINS]
+    if reasons['refresh']:
+        print('Re-evaluate material scope and refresh applicable managed replacement and exact candidate evidence before publication.')
+    outputs = [f'run_{domain}={str(bool(reasons[domain])).lower()}' for domain in SELECTORS]
     if os.environ.get('GITHUB_OUTPUT'):
         with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
             stream.write('\n'.join(outputs) + '\n')
-    for domain, output in zip(DOMAINS, outputs):
+    for domain, output in zip(SELECTORS, outputs):
         print(output)
         if reasons[domain]:
             print(f'RUN {domain}: ' + '; '.join(reasons[domain]))

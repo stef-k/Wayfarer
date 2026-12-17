@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+- Select managed ingress checks separately from ordinary operator CI. Require
+  reviewed native qualification and independent recovery evidence throughout
+  application publication. Maintainers can regenerate evidence without publishing
+  or editing unrelated source. Verify the actual producer attempt, selected
+  operator, writer refusals, recovery archive timing, effective restore generation
+  and managed TLS continuity. Transfer the exact exercised image and disposable
+  bundle for independent recovery during authorized regeneration (#1070).
+  Check archive custody, informed recovery decisions and both restored and
+  final readbacks against deployment and history preparation receipts. Reject
+  contradictory Trip creation records and reused maintenance containers.
+  Validate plans with native operator types, including backup paths containing
+  plus signs or Unicode. Require preparation helpers to exit successfully
+  before accepting completion (#1075). Check managed Region identity, timing,
+  restart intent and certificate validity (#1076). Require both approved
+  native journeys and clean inspection of their immutable uploads. Bind the
+  published Release to the reviewed preflight. Separate native testing and
+  bundle assembly from write credentials and check the transferred bytes
+  before publication and public installation (#1070).
+
 - Verify one complete public predecessor for both Linux architectures and
   stop stable application publication on conflicting release metadata,
   predecessor drift or an occupied tag. Refuse native pushes that reuse

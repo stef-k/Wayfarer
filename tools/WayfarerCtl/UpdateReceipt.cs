@@ -27,7 +27,24 @@ public sealed record UpdatePlan(Guid Operation, string Root, Deployment Current,
 
 /// <summary>Bounded observed capacity evidence, including retained-data overhead and operating reserve.</summary>
 public sealed record UpdateCapacity(long RequiredBytes, long RootAvailableBytes, long DestinationAvailableBytes,
-    long DockerAvailableBytes, long DatabaseBytes, long ApplicationBytes);
+    long DockerAvailableBytes, long DatabaseBytes, long ApplicationBytes)
+{
+    /// <summary>Compute the plan and inspection budget from the same measured sizes.</summary>
+    public static long Required(long database, long application)
+    {
+        if (database <= 0 || application < 0) throw new IOException("Unknown update sizes.");
+        return checked(database * 4 + application * 3 + RestoreCapacity.Reserve * 2);
+    }
+
+    /// <summary>Check all recorded filesystems without accessing paths from an untrusted plan.</summary>
+    public void Validate()
+    {
+        if (RequiredBytes != Required(DatabaseBytes, ApplicationBytes)) throw new IOException("Invalid update budget.");
+        RestoreCapacity.Check(RootAvailableBytes, RequiredBytes);
+        RestoreCapacity.Check(DestinationAvailableBytes, RequiredBytes);
+        RestoreCapacity.Check(DockerAvailableBytes, RequiredBytes);
+    }
+}
 
 /// <summary>Protected forward intent retains resource, recovery and activation evidence until explicit acceptance.</summary>
 public sealed record UpdateReceipt

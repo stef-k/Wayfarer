@@ -1,32 +1,16 @@
 """Authenticated lifecycle requests through the managed Caddy listener."""
-import hashlib
+from datetime import datetime, timezone
 import json
 import re
 import tempfile
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from qualify_ingress_inputs import native_evidence
 
-CONTRACT = 'trip-lifecycle-receipt-1'
+CONTRACT = native_evidence.CONTRACT
 CREATE = '/api/trip-lifecycle/web/trip-create'
 REFUSAL = dict(status=409, code='trip-write-upgrade-required')
-
-
-def create_permit_input(subject, fields):
-    """Hash the published form fields as ordered length-prefixed frames."""
-    registry = ('receiptContract', 'Id', 'Name', 'Notes', 'IsPublic', 'ShareProgressEnabled',
-                'CenterLat', 'CenterLon', 'Zoom', 'CoverImageUrl', 'submitAction')
-    frames = [CONTRACT, 'trip-create', 'web', subject, 'form', bytes(4)]
-    for field in registry:
-        frames.extend((field, int(field in fields).to_bytes(4, 'big')))
-        if field in fields:
-            frames.append(fields[field])
-    digest = hashlib.sha256()
-    for frame in frames:
-        data = frame.encode() if isinstance(frame, str) else frame
-        digest.update(len(data).to_bytes(4, 'big'))
-        digest.update(data)
-    return dict(contract=CONTRACT, scope=[], requestDigest='sha256:' + digest.hexdigest())
 
 
 def sql(journey, query):
@@ -54,30 +38,38 @@ def trip_count(journey, trip):
     return int(sql(journey, f"""SELECT count(*) FROM "Trips" WHERE "Id" = '{trip}'"""))
 
 
+def observed_at():
+    """Record the driver clock separately from service and database timestamps."""
+    return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
 def protected_create(journey, cookie, token):
     """Discard the write body, recover the correlated receipt and check its committed Trip and Region."""
     trip = str(uuid4())
     subject = sql(journey, """SELECT "Id" FROM "AspNetUsers" WHERE "NormalizedUserName" = 'ADMIN'""")
     fields = dict(receiptContract=CONTRACT, Id=trip, Name='Managed protected Create')
-    request = create_permit_input(subject, fields)
+    request = native_evidence.create_permit_input(subject, fields)
     auth = ('-b', cookie, '-H', 'RequestVerificationToken: ' + token)
     permit = json.loads(journey.curl(CREATE + '/operations', *auth, '-H', 'Content-Type: application/json',
                                      '--data-binary', json.dumps(request)))
     assert all(permit[key] == value for key, value in request.items())
     assert (permit['subjectId'], permit['adapter'], permit['kind']) == (subject, 'web', 'trip-create')
     proof = ('-H', 'X-Wayfarer-Trip-Attempt: ' + permit['proof'])
+    started = observed_at()
     status = journey.curl(CREATE + '/write', *auth, *proof, '--data-binary', urlencode(fields),
                           '-o', '/dev/null', '-w', '%{http_code}')
+    acknowledged = observed_at()
     assert status == '200'
     recovered = json.loads(journey.curl(CREATE + '/operations/' + permit['operationId'], '-b', cookie, *proof))
-    assert all(recovered[key] == value for key, value in permit.items() if key != 'proof')
     result = recovered['result']
-    assert (recovered['state'], recovered['futureEffects'], result['outcome'], result['tripId']) == (
-        'applied', False, 'created', trip)
     assert trip_count(journey, trip) == 1
     region = sql(journey, f"""SELECT "Id" FROM "Regions" WHERE "TripId" = '{trip}' AND "Name" = 'Unassigned Places'""")
-    assert region and '\n' not in region
-    return dict(writeStatus=int(status), writeBodyDiscarded=True, receipt=recovered, tripRows=1, regionId=region)
+    assert region and region == result['fallbackRegionId'] and '\n' not in region
+    write = dict(writeStatus=int(status), writeBodyDiscarded=True, receipt=recovered, tripRows=1, regionId=region,
+                 permit=native_evidence.public_permit(permit), tripId=trip,
+                 startedAt=started, acknowledgedAt=acknowledged)
+    native_evidence.check_create(write)
+    return write
 
 
 def request_status(journey, path, *args):
@@ -89,16 +81,15 @@ def request_status(journey, path, *args):
 def proxy_refusals(journey, fallback=False):
     """Check all superseded cookie route shapes and one protected POST in the restored mode."""
     trip = str(uuid4())
-    routes = ['/uSeR/tRiP/cReAtE/', f'/USER/TRIP/DELETE/{trip}/', '/User/Trip/Clone',
-              '/user/trip/IMPORT/', '/User/Trip/ToggleShareProgress', '/API/TRIP-COMPOSITIONS/versions/',
-              '/api/TRIP-COMPOSITIONS/', f'/api/trip-compositions/{trip.replace("-", "")}/ACTIONS/',
-              f'/api/trip-compositions/{trip}/finish/', '/api/trip-compositions/COPY/']
+    routes = native_evidence.refusal_routes(trip)
+    observations = []
     if fallback:
         routes.append(CREATE + '/operations')
     for path in routes:
         status, body = request_status(journey, path, '-X', 'POST', '-H', 'X-Wayfarer-Verified-Trip-Ingress: 6')
         assert status == 409 and json.loads(body) == REFUSAL, (path, status)
-    return routes
+        observations.append(dict(path=path, status=status, body=json.loads(body)))
+    return observations
 
 
 def delayed_delete(journey, cookie):

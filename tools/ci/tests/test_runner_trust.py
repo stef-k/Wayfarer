@@ -14,9 +14,11 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / '.github/workflows/tests.yml'
 TRUST_STEP = 'Correct and verify host trust before setup downloads'
 CONSUMERS = {
-    'tests.yml': ['test', 'application-image', 'application-image-arm64', 'cleanup-safety', 'caddy-replacement'],
-    'application-release.yml': ['prepare', 'publish', 'anonymous-pull', 'publish-index',
-                                'deployment-bundle', 'public-compose-acceptance'],
+    'qualification.yml': ['admission', 'caddy-replacement'],
+    'tests.yml': ['test', 'application-image', 'application-image-arm64', 'cleanup-safety'],
+    'managed.yml': ['caddy-replacement'],
+    'application-release.yml': ['prepare', 'build', 'publish', 'anonymous-pull', 'publish-index',
+                                'deployment-bundle', 'upload', 'verify-deployment', 'public-compose-acceptance'],
     'database-image.yml': ['publish', 'anonymous-pull', 'publish-index'],
     'public-lifecycle-acceptance.yml': ['public-lifecycle-amd64'],
     'public-operator-acceptance.yml': ['public-operator-amd64'],
@@ -37,6 +39,30 @@ def step_script(body, name):
 
 class RunnerTrustTests(unittest.TestCase):
     """Every selected Linux acquisition shares signed APT and the effective-root guard."""
+    def test_selected_journeys_must_reach_native_sealing(self):
+        """Run the shipped outcome check and observe exactly which journeys sealing demands."""
+        body = job_body((WORKFLOW.parent / 'managed.yml').read_text(), 'caddy-replacement')
+        step = step_script(body, 'Require actual native observations')
+        for transition, bridge, regression, promotion, planning, success in [
+                ('ordinary', 'skipped', 'skipped', 'success', True, False),
+                ('ordinary', 'skipped', 'success', 'success', True, True),
+                ('replacement', 'skipped', 'skipped', 'success', True, False),
+                ('replacement', 'success', 'skipped', 'skipped', True, False),
+                ('replacement', 'success', 'skipped', 'success', True, True),
+                ('replacement', 'success', 'skipped', 'skipped', False, True),
+                *(('ordinary', 'skipped', 'success', outcome, True, False)
+                  for outcome in ('', 'failure', 'cancelled'))]:
+            values = {'steps.ingress-inputs.outputs.transition': transition, 'inputs.planning': str(planning).lower(),
+                      'steps.bridge.outcome': bridge, 'steps.regression.outcome': regression,
+                      'steps.promotion.outcome': promotion, 'steps.ingress-inputs.outcome': 'success', 'matrix.arch': 'amd64'}
+            script = re.sub(r'\$\{\{ (.*?) \}\}', lambda match: values[match[1]], step)
+            result = subprocess.run(['bash', '-ec', 'python3() { echo "$@"; }\n' + script],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, success, result.stderr)
+            if success:
+                self.assertIn('seal --replacement', result.stdout)
+                self.assertEqual('--planning' in result.stdout, planning)
+
 
     def test_host_correction_and_guard_precede_acquisition(self):
         """Only checkout/source identity may precede correction; setup/API work follows it."""
@@ -119,6 +145,8 @@ class RunnerTrustTests(unittest.TestCase):
         """An explicit rustls selection follows host/version/configuration checks on all users."""
         workflow = WORKFLOW.read_text()
         for job in ['test', 'application-image', 'application-image-arm64', 'caddy-replacement']:
+            if job == 'caddy-replacement':
+                workflow = (WORKFLOW.parent / 'managed.yml').read_text()
             body = job_body(workflow, job)
             self.assertIn('bash deployment/check-trust.sh --rustup\n          RUSTUP_USE_RUSTLS=1 rustup toolchain install 1.90.0', body)
 
@@ -185,7 +213,7 @@ class RunnerTrustTests(unittest.TestCase):
                     source='a' * 40, platform='linux/amd64', status='uploaded; public acceptance pending')))
                 archive.write_bytes(payload)
                 result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c',
-                    'asset=wayfarerctl-linux-amd64.tar.gz\n' + check + 'echo EXTRACTION_REACHED'],
+                    'curl() { return 0; }\nasset=wayfarerctl-linux-amd64.tar.gz\n' + check + 'echo EXTRACTION_REACHED'],
                     env=dict(os.environ, RUNNER_TEMP=directory, GITHUB_EVENT_PATH=str(event), GITHUB_SHA='a' * 40),
                     text=True, capture_output=True)
                 self.assertEqual(result.returncode == 0, admitted, result.stderr)

@@ -1,0 +1,203 @@
+name: Native qualification
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Full approved commit
+        required: true
+      target:
+        description: Prepared vX.Y.Z
+        required: true
+      predecessor:
+        description: Expected public predecessor tag
+        required: true
+      transition:
+        description: Expected transition
+        required: true
+      approval:
+        description: Independent owner approval comment ID on issue 1070
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  issues: read
+env:
+  NODE_OPTIONS: --use-openssl-ca
+  SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+  SSL_CERT_DIR: /etc/ssl/certs
+  SOURCE: ${{ inputs.source }}
+  TARGET: ${{ inputs.target }}
+  PREDECESSOR: ${{ inputs.predecessor }}
+  TRANSITION: ${{ inputs.transition }}
+  QUALIFICATION_APPROVAL: ${{ inputs.approval }}
+jobs:
+  admission:
+    if: github.repository == 'stef-k/Wayfarer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      tree: ${{ steps.review.outputs.tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Correct and verify host trust before setup downloads
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends ca-certificates
+          bash deployment/check-trust.sh
+      - name: Require independent approval from the reviewed main workflow
+        id: review
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B tools/release/qualification.py admit
+
+  caddy-replacement:
+    name: Managed ${{ matrix.arch }}
+    needs: admission
+    strategy:
+      # Retain both independent native results; both architectures must execute in this attempt.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      NODE_OPTIONS: --use-openssl-ca
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      SSL_CERT_DIR: /etc/ssl/certs
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the approved checkout before running repository code
+        env:
+          TREE: ${{ needs.admission.outputs.tree }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test -z "$(git status --porcelain)"
+          python3 -I - <<'PYTHON'
+          import os, xml.etree.ElementTree as ET
+          values = ET.parse('Version.props').findall('.//WayfarerVersion')
+          if len(values) != 1 or 'v' + values[0].text != os.environ['TARGET']:
+              raise SystemExit('Target must be prepared before qualification')
+          PYTHON
+      - name: Correct and verify host trust before setup downloads
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends ca-certificates
+          bash deployment/check-trust.sh
+      - uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+        with:
+          version: v29.1.3
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.x'
+          dotnet-quality: 'ga'
+      - name: Prepare the established native helper toolchain
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends build-essential cmake nasm pkg-config
+          bash deployment/check-trust.sh --rustup
+          RUSTUP_USE_RUSTLS=1 rustup toolchain install 1.90.0 --profile minimal
+      - name: Prepare exact disposable release pairs
+        id: ingress-inputs
+        run: |
+          python3 -B tools/compose/qualify_caddy_replacement.py prepare --output "$RUNNER_TEMP/caddy-inputs"
+          python3 -c 'import json,sys; print("transition=" + json.load(open(sys.argv[1]))["transition"])' \
+            "$RUNNER_TEMP/caddy-inputs/inputs.json" >> "$GITHUB_OUTPUT"
+      - name: Qualify fresh Web lifecycle writes and the published Caddy bridge
+        id: bridge
+        if: steps.ingress-inputs.outputs.transition == 'replacement' || steps.ingress-inputs.outputs.transition == 'planning'
+        run: |
+          python3 -B tools/compose/qualify_caddy_replacement.py qualify --inputs "$RUNNER_TEMP/caddy-inputs/inputs.json" \
+            --output "$RUNNER_TEMP/caddy-replacement-${{ matrix.arch }}.json"
+      - name: Require actual native observations
+        run: |
+          test "${{ steps.ingress-inputs.outcome }}" = success
+          case "${{ steps.ingress-inputs.outputs.transition }}" in
+            replacement|planning) test "${{ steps.bridge.outcome }}" = success ;;
+            ordinary) ;;
+            *) exit 1 ;;
+          esac
+          python3 -B tools/release/qualification.py seal --path "$RUNNER_TEMP" --arch "${{ matrix.arch }}"
+      - name: Upload recovery materials
+        if: steps.ingress-inputs.outputs.transition == 'replacement'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recovery-materials-${{ github.run_attempt }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/recovery-materials/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload native qualification
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-${{ github.run_attempt }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/native.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: diagnostics-${{ github.run_attempt }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/caddy-replacement-${{ matrix.arch }}.json
+            ${{ runner.temp }}/caddy-replacement-${{ matrix.arch }}-operations
+            ${{ runner.temp }}/lifecycle-fresh.json
+            ${{ runner.temp }}/lifecycle-fresh-operations
+            ${{ runner.temp }}/planning-promotion-${{ matrix.arch }}.json
+            ${{ runner.temp }}/planning-promotion-${{ matrix.arch }}-operations
+            ${{ runner.temp }}/caddy-inputs/inputs.json
+            ${{ runner.temp }}/caddy-inputs/*-manifest.json
+          if-no-files-found: warn
+
+  inspect:
+    # Separate hosted runner. Never check out or execute the candidate here.
+    needs: [admission, caddy-replacement]
+    name: Inspect ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Verify controller checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+      - name: Correct and verify host trust before setup downloads
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends ca-certificates
+          bash deployment/check-trust.sh
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.x'
+          dotnet-quality: 'ga'
+      - name: Inspect immutable receipts
+        env:
+          TREE: ${{ needs.admission.outputs.tree }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B tools/release/qualification.py inspect --arch "${{ matrix.arch }}"

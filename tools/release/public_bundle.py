@@ -74,6 +74,12 @@ def target_assets(publication, *, vacant=False):
     return observe_target(publication, metadata(publication['tag']), vacant=vacant)
 
 
+def authorization(evidence):
+    """The published Release notes commit to every field of the reviewed preflight."""
+    data = json.dumps(evidence, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return 'Wayfarer-Preflight: sha256:' + hashlib.sha256(data.encode()).hexdigest()
+
+
 def observe_target(publication, release, *, vacant=False):
     """Apply one target contract to event, exact and listed metadata, allowing sibling uploads."""
     tag = publication['tag']
@@ -85,6 +91,12 @@ def observe_target(publication, release, *, vacant=False):
                 release['url'] != f"https://api.github.com/repos/{REPOSITORY}/releases/{expected}" or
                 release['target_commitish'] != source or not re.fullmatch('[a-f0-9]{40}', source)):
             raise version.ValidationError(f'invalid release ID or source (expected {expected}, {source})')
+        evidence = publication.get('qualificationEvidence')
+        if evidence:
+            markers = [line.strip() for line in (release.get('body') or '').splitlines()
+                       if line.strip().startswith('Wayfarer-Preflight:')]
+            if markers != [authorization(evidence)]:
+                raise version.ValidationError('missing or changed publication authorization, repeat preflight and review')
         if vacant:
             names = asset_names(tag)
             for item in assets:
@@ -310,8 +322,30 @@ def recheck(tag, expected, publication=None, *, vacant=False):
 
 def admit(publication, *, vacant=False):
     """Check exact and listed targets together with the prepared predecessor before a write."""
-    target_assets(publication, vacant=vacant)
+    observed = target_assets(publication, vacant=vacant)
     recheck(publication['tag'], publication['predecessor'], publication, vacant=vacant)
+    import qualification
+    qualification.revalidate(publication)
+    return observed
+
+
+def verify_public(directory):
+    """Match both completed receipts to live asset identities before checkout-free acquisition."""
+    import os
+    from receipt_evidence import unique
+    release = image.identity(os.environ['RELEASE_TAG'], os.environ['GITHUB_SHA'])
+    tag, source = release['tag'], release['sourceRevision']
+    decision = image.prepared(tag, source)
+    observed = admit(dict(release, **decision))
+    for platform in image.PLATFORMS:
+        path = directory / ('deployment-publication-evidence-' + platform.split('/')[1]) / 'publication.json'
+        receipt = json.loads(path.read_text(), object_pairs_hook=unique)
+        facts = _asset_facts(observed, tag, asset_names(tag, platform))
+        expected = dict(decision, tag=tag, source=source, platform=platform, uploadedAssets=facts,
+                        status='uploaded; public acceptance pending',
+                        assets={name: row['digest'] for name, row in facts.items()})
+        if any(receipt.get(key) != value for key, value in expected.items()):
+            raise version.ValidationError('public deployment differs from completed publication; reconcile')
 
 
 def acquire_source(tag: str, directory: Path, operator: Path) -> tuple[dict, str]:
@@ -346,6 +380,8 @@ def native_boundary(predecessor, target, executable):
             planning and version.parse_semver(operator['MinimumVersion']) < (1, 9, 24) or
             any(not required.issubset(operator[key]) for key in ('UpdateReceiptSchemas', 'RestoreReceiptSchemas'))):
         raise version.ValidationError('unsupported native target operator or recovery protocol')
+    # Stable assembly must also respect the installed executable on ordinary updates.
+    caddy.transition(source, fingerprint, target)
     return boundary(source, fingerprint, target)
 
 

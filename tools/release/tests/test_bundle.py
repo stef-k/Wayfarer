@@ -1,6 +1,4 @@
 """Deterministic distribution bytes and external checksum boundary."""
-import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -169,11 +167,13 @@ def test_stable_assembly_skips_candidate_recipe(database_registry, tmp_path, mon
     """Stable assembly validates accepted evidence then reaches output creation without inspecting the candidate recipe."""
     import db_image
     inspect_registry = bundle.image.run
-    monkeypatch.setattr(bundle.image, 'run', lambda *args: '' if args[0] == 'git' else inspect_registry(*args))
     supplied = 'sha256:' + 'c' * 64
+    monkeypatch.setattr(bundle.public_bundle, 'metadata', lambda tag: dict(distribution(tag), assets=[]))
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: '' if args[0] == 'git' else inspect_registry(*args))
     monkeypatch.setattr(bundle, 'stable_image', lambda *args: supplied)
-    monkeypatch.setattr(bundle.image, 'identity', lambda *args: {})
-    monkeypatch.setattr(bundle.image, 'inspect_image', lambda *args: {'RepoDigests': [bundle.image.IMAGE + '@' + supplied]})
+    monkeypatch.setattr(bundle.image, 'identity', lambda tag, source: dict(tag=tag, sourceRevision=source))
+    monkeypatch.setattr(bundle.image, 'inspect_image', lambda *args: {'Id': supplied, 'RepoDigests': [bundle.image.IMAGE + '@' + supplied]})
+    monkeypatch.setattr(bundle.image, 'manifest_matches', lambda *args: None)
     monkeypatch.setattr(db_image, 'inspect_payload', lambda *args: pytest.fail('stable must not inspect the candidate recipe'))
     # An existing output proves validation completed without building lifecycle payloads.
     with pytest.raises(FileExistsError):
@@ -335,64 +335,45 @@ def test_publication_does_not_clobber_or_rebuild_occupied_identity(monkeypatch, 
         releases['assets'] = [dict(name=name)]
         with pytest.raises(version.ValidationError, match='occupied'):
             public_bundle.publish(tmp_path, decision, {})
-        monkeypatch.setenv('GITHUB_EVENT_NAME', 'release')
-        monkeypatch.setenv('GITHUB_REPOSITORY', public_bundle.REPOSITORY)
-        monkeypatch.setattr(sys, 'argv', ['bundle.py', '--stable', '--publish', '--tag', 'v1.9.20',
-                                        '--source', 'a' * 40, '--app-digest', 'sha256:' + 'b' * 64, '--output', str(tmp_path)])
-        monkeypatch.setattr(bundle, 'assemble', lambda *args, **kwargs: pytest.fail('must not rebuild'))
-        assert bundle.main() == 1
+        monkeypatch.setattr(bundle.image, 'identity', lambda *args: dict(tag=decision['tag'], sourceRevision='a'*40))
+        monkeypatch.setattr(bundle.image, 'run', lambda *args: '')
+        with pytest.raises(version.ValidationError, match='occupied'):
+            bundle.assemble(tmp_path, 'sha256:' + 'b'*64, stable=True, tag=decision['tag'],
+                            source='a'*40, preparation=dict(releaseId=1, predecessor=None))
 
 
-@pytest.mark.parametrize('observation', [1, 2, 3])
-def test_contradictory_target_stops_before_dependent_work(monkeypatch, tmp_path, capsys, observation):
-    """Late target drift strands all intended digests, while early drift forbids assembly."""
+@pytest.mark.parametrize('observation', ['assembly', 'upload', 'listing'])
+def test_contradictory_target_stops_before_dependent_work(monkeypatch, tmp_path, observation):
+    """Late target drift strands intended bytes, while early drift forbids assembly."""
     import public_bundle
-    import subprocess
     tag = 'v2.0.0'
     target = dict(distribution(tag), assets=[])
-    conflict = dict(name='wayfarer-v1.9.23-linux-amd64.tar.gz')
-    responses = iter([target] * (observation - 1) + [dict(target, assets=[conflict])])
-    monkeypatch.setattr(public_bundle, 'metadata', lambda _: next(responses))
-    # After two valid exact responses, the final listing can still reveal a collision.
+    digest = 'sha256:' + 'b'*64
+    preparation = dict(releaseId=1, predecessor=dict(tag='v1.9.22'))
+    release = dict(tag=tag, sourceRevision=target['target_commitish'])
+    if observation != 'listing':
+        target['assets'].append(dict(name='wayfarer-v1.9.23-linux-amd64.tar.gz'))
+    monkeypatch.setattr(public_bundle, 'metadata', lambda _: target)
     occupied = dict(target, assets=[dict(name=public_bundle.asset_names(tag)[1])])
-    monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps([occupied]))
-    monkeypatch.setenv('GITHUB_EVENT_NAME', 'release')
-    monkeypatch.setenv('GITHUB_REPOSITORY', public_bundle.REPOSITORY)
-    monkeypatch.setattr(sys, 'argv', ['bundle.py', '--stable', '--publish', '--tag', tag,
-                        '--source', target['target_commitish'], '--app-digest', 'sha256:' + 'b' * 64,
-                        '--output', str(tmp_path)])
-    monkeypatch.setattr(bundle.image, 'prepared', lambda *args: dict(releaseId=1, predecessor=dict(tag='v1.9.22')))
-    monkeypatch.setattr(bundle.image, 'require_stage', lambda *args, **kwargs: None)
+    monkeypatch.setattr(bundle.image, 'run', lambda *args: '' if args[0] == 'git' else json.dumps([occupied]))
+    monkeypatch.setattr(bundle.image, 'identity', lambda *args: release)
+    monkeypatch.setattr(bundle.image, 'publication_attempt', lambda job: '100/1')
+    monkeypatch.setattr(bundle.image, 'prepared', lambda *args: preparation)
     monkeypatch.setattr(version, 'stable_source', lambda *args: None)
-
-    def assemble(directory, *args, **kwargs):
-        """Stand in for native authoring with distinct intended bytes."""
-        assert observation >= 2
-        for name in public_bundle.asset_names(tag):
-            (directory / name).write_text(name)
-        (directory / 'wayfarerctl').write_text('operator')
-        (directory / 'release.json').write_text('{"Sources":[]}')
-        return directory
-
-    def inspect(command, **kwargs):
-        """Only local inspection may run. No upload is permitted."""
-        assert command[1:3] == ['release', 'inspect']
-        return subprocess.CompletedProcess(command, 0, '{"Fingerprint":"local"}')
-
-    monkeypatch.setattr(bundle, 'assemble', assemble)
-    monkeypatch.setattr(subprocess, 'run', inspect)
-    assert bundle.main() == 1
-    reason = 'already occupied' if observation == 3 else 'contradictory stable application'
-    assert reason in capsys.readouterr().err
+    monkeypatch.setattr(bundle.subprocess, 'run', lambda *args, **kwargs: pytest.fail('must not upload or build'))
+    reason = 'already occupied' if observation == 'listing' else 'contradictory stable application'
     receipt = tmp_path / 'publication.json'
-    if observation >= 2:
-        pending = json.loads(receipt.read_text())
-        assert pending['releaseId'] == target['id']
-        assert pending['status'] == 'intended; upload pending'
-        assert pending['assets'] == {name: 'sha256:' + bundle.digest(tmp_path / name)
-                                     for name in public_bundle.asset_names(tag)}
-    else:
+    if observation == 'assembly':
+        with pytest.raises(version.ValidationError, match=reason):
+            bundle.assemble(tmp_path, digest, stable=True, tag=tag, source=target['target_commitish'], preparation=preparation)
         assert not receipt.exists()
+        return
+    pending = dict(preparation, tag=tag, source=target['target_commitish'], imageDigest=digest,
+                   platform=bundle.image.PLATFORM, status='intended; upload pending', assets={})
+    bundle.image.write_evidence(receipt, pending)
+    with pytest.raises(version.ValidationError, match=reason):
+        bundle.upload(tmp_path, dict(release, **preparation), digest)
+    assert json.loads(receipt.read_text()) == pending
 
 
 def test_stable_authoring_requires_exact_published_application_descriptor(monkeypatch):
@@ -401,7 +382,7 @@ def test_stable_authoring_requires_exact_published_application_descriptor(monkey
     import version
     monkeypatch.setattr(bundle.image, 'run', lambda *args: json.dumps(dict(Descriptor=dict(digest='sha256:' + 'a' * 64))))
     with pytest.raises(version.ValidationError, match='exact supplied digest'):
-        bundle.stable_image(dict(tag='v1.9.20'), 'sha256:' + 'b' * 64)
+        bundle.stable_image(dict(tag='v1.9.20'), 'sha256:' + 'b' * 64, 'sha256:' + 'c' * 64)
 
 
 def test_publication_verifies_bootstrap_and_complete_asset_set(monkeypatch, tmp_path):

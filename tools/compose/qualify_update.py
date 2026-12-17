@@ -14,6 +14,13 @@ FLOOR_MARKER = 'trip-dispatch-minimum'
 PLANNING_OWNER = 'trip-dispatch-planning-owner.json'
 
 
+def active_history(journey):
+    """Ask the activated application to inspect its actual stored generations and runtime."""
+    history = json.loads(journey.compose('exec', '-T', 'wayfarer', 'dotnet', 'Wayfarer.dll', 'database', 'history-status'))
+    assert history['Ready'] and all(generation['Ready'] for generation in history['Generations'])
+    return history
+
+
 def qualify_update(journey):
     """Candidate-only operator build, exact source boundary, lost acknowledgement, private failure and restore handoff."""
     journey.ctl('backup', '--quiesced')
@@ -77,8 +84,7 @@ esac
     journey.ctl('restore', '--accept-plan', digest, '--trust-controlled-backup')
     journey.probe_command('verify')
     assert configuration(journey)['Release'] == target['Release']
-    history = json.loads(journey.compose('exec', '-T', 'wayfarer', 'dotnet', 'Wayfarer.dll', 'database', 'history-status'))
-    assert history['Ready'] and all(generation['Ready'] for generation in history['Generations'])
+    active_history(journey)
     assert journey.compose('exec', '-T', 'wayfarer', 'cat',
         '/var/lib/wayfarer/uploads/imports/recovery-qualification').strip() == 'durable'
     print('PASS same-generation forward activation, secure data continuity, target backup binding and post-update managed restore', flush=True)

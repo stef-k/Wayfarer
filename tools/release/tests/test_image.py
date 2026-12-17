@@ -136,6 +136,8 @@ def test_anonymous_qualification_uses_only_exact_digest(monkeypatch, tmp_path):
     monkeypatch.setattr(image, "manifest_matches", lambda ref, dg, config: observed.append((ref, dg)))
     monkeypatch.setattr(image, "evidence", lambda *args: {"qualification": args[-1]})
     monkeypatch.setenv("DOCKER_CONFIG", "/unused/publisher-config")
+    # This test isolates registry credentials from remote preparation reads.
+    monkeypatch.setattr("public_bundle.admit", lambda release: None)
     image.anonymous({}, digest, tmp_path / "evidence.json")
     assert observed[0] == ("docker", "pull", "--platform", "linux/amd64", expected)
     assert observed[1] == (expected, digest)
@@ -186,7 +188,7 @@ def test_existing_tag_blocks_before_build(monkeypatch, tmp_path):
         pytest.fail("existing stable image was rebuilt")
     monkeypatch.setattr(image, "build", forbidden)
     with pytest.raises(version.ValidationError, match="already exists"):
-        image.publish({"tag": "v1.4.0"}, tmp_path / "evidence.json")
+        image.publish({"tag": "v1.4.0"}, tmp_path / "evidence.json", tmp_path)
 
 
 @pytest.mark.parametrize("architecture,compiled", [
@@ -335,6 +337,8 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
     release.update(releaseId=42, nativeAttempt="100/1")
     target = dict(distribution(release["tag"]), id=42, assets=[], target_commitish=release["sourceRevision"],
                   url="https://api.github.com/repos/stef-k/Wayfarer/releases/42")
+    # Keep P1 race probes independent of hosted evidence retrieval.
+    monkeypatch.setattr("qualification.revalidate", lambda release: None)
     history = [distribution("v1.9.22"), target]
     exact = distribution("v1.9.22")
 
@@ -362,15 +366,16 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
     monkeypatch.setenv("APPLICATION_PREPARATION", json.dumps(dict(release, nativeAttempt="100/1")))
     monkeypatch.setattr(image, "require_absent", lambda ref: None)
 
-    def build(release):
+    def load(release, ref, inputs):
         """Simulate a higher release or an exact-only conflict after preparation."""
         if drift == "higher":
             history.append(distribution("v1.9.23"))
         elif drift == "contradictory":
             exact["assets"].append(dict(name=public_bundle.asset_name("v1.9.23")))
 
-    monkeypatch.setattr(image, "build", build)
-    monkeypatch.setattr(image, "qualify", lambda *args: {"Id": "sha256:" + "d" * 64})
+        return {"Id": "sha256:" + "d" * 64}
+
+    monkeypatch.setattr(image, "load_tested", load)
     output = tmp_path / "intended.json"
     reason = "changed from v1.9.22 to v1.9.23" if drift == "higher" else "contradictory stable application"
     if drift in ("prerelease", "index"):
@@ -387,7 +392,7 @@ def test_publication_stops_on_predecessor_drift_after_native_build(monkeypatch, 
         assert json.loads(output.read_text())["qualification"] == "index pending"
         return
     with pytest.raises(version.ValidationError, match=reason):
-        image.publish(release, output)
+        image.publish(release, output, tmp_path)
     assert json.loads(output.read_text())["predecessor"] == prior
     monkeypatch.setattr(public_bundle.subprocess, "run", lambda *args, **kwargs: pytest.fail("uploaded"))
     with pytest.raises(version.ValidationError, match=reason):
@@ -444,15 +449,25 @@ def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, 
     """Once one tag exists, retained outputs permit digest checks but cannot restart a writer."""
     import caddy
     release = dict(tag="v2.0.0", version="2.0.0", sourceRevision="d" * 40, image=image.IMAGE)
+    # Keep P1 race probes independent of hosted evidence retrieval.
+    monkeypatch.setattr("qualification.revalidate", lambda release: None)
     prior = dict(tag="v1.9.22")
     digest = "sha256:" + "a" * 64
     pushed = []
 
     def registry(command, **kwargs):
+        if command[:3] == ["docker", "image", "save"]:
+            command[4].write_bytes(b"tested")
+            return
+        if command[:3] == ["docker", "image", "load"]:
+            assert command[4].read_bytes() == b"tested"
+            return
         assert command[:3] == ["docker", "manifest", "inspect"]
         return subprocess.CompletedProcess(command, int(command[-1] not in pushed), stderr="manifest unknown")
 
     def docker(*args):
+        if args[1] == "image":
+            return json.dumps([dict(Id=digest)])
         if args[1] == "push":
             pushed.append(args[-1])
             return f"native: digest: {digest} size: 12"
@@ -462,10 +477,15 @@ def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(image.subprocess, "run", registry)
     monkeypatch.setattr(image, "run", docker)
-    monkeypatch.setattr(image, "build", lambda release: None)
+    monkeypatch.setattr(image, "build", lambda release: image.IMAGE + ":" + release["tag"])
     monkeypatch.setattr(image, "qualify", lambda *args: {"Id": digest})
+    monkeypatch.setattr("bundle.runtime_inputs", lambda ref: digest)
     monkeypatch.setattr(version, "stable_source", lambda *args: None)
     monkeypatch.setattr(caddy, "preflight", lambda release: prior)
+    release["qualificationEvidence"] = dict(native={arch: dict(runtimeInputs=digest) for arch in order})
+    import public_bundle
+    preparing_attempt["body"] = public_bundle.authorization(release["qualificationEvidence"])
+    image.write_evidence(tmp_path / "event", {"release": preparing_attempt})
     image.prepare(release, tmp_path / "decision")
     monkeypatch.setenv("APPLICATION_PREPARATION", (tmp_path / "decision").read_text())
     monkeypatch.setenv("GITHUB_JOB", "publish")
@@ -473,12 +493,20 @@ def test_only_preparing_attempt_can_finish_native_matrix(monkeypatch, tmp_path, 
     for platform in order:
         monkeypatch.setattr(image, "PLATFORM", platform)
         release["platform"] = platform
+        inputs = tmp_path / platform.split("/")[1]
+        monkeypatch.setenv("GITHUB_JOB", "build")
+        image.stage(release, inputs)
+        monkeypatch.setenv("GITHUB_JOB", "publish")
+        (inputs / "image.tar").write_bytes(b"substitute")
+        with pytest.raises(version.ValidationError, match="tested image"):
+            image.publish(release, tmp_path / "retry", inputs)
+        (inputs / "image.tar").write_bytes(b"tested")
         if pushed:
             for key, value in [("GITHUB_RUN_ATTEMPT", "2"), ("GITHUB_RUN_ID", "101"), ("GITHUB_ACTIONS", "false")]:
                 with monkeypatch.context() as retry:
                     retry.setenv(key, value)
                     assert image.prepared(release["tag"], release["sourceRevision"])["predecessor"] == prior
                     with pytest.raises(version.ValidationError, match="reconcile"):
-                        image.publish(release, tmp_path / "retry")
-        image.publish(release, tmp_path / "receipt")
+                        image.publish(release, tmp_path / "retry", tmp_path)
+        image.publish(release, tmp_path / "receipt", inputs)
     assert pushed == [image.IMAGE + ":v2.0.0-" + platform.split("/")[1] for platform in order]
