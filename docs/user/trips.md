@@ -191,6 +191,11 @@ occurrence in its Trip in a new tab. Allow pop-ups for Wayfarer if needed.
 results stay in the original tab. If a match changed or disappeared,
 reload the list with **Retry**. Only the owner can use either schedule.
 
+![Two Trips on the same day](../images/my-schedule-day.png)
+
+[Choose several Trips](../images/my-schedule-filters.png) ·
+[Day on a phone in dark mode](../images/my-schedule-phone.png)
+
 ## Check plan when it helps
 
 Choose **Check plan** in the Web editor to review every current saved entry in
