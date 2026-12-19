@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using NetTopologySuite.Geometries;
 using Wayfarer.Models;
@@ -8,12 +9,39 @@ namespace Wayfarer.Services;
 /// <summary>Shared direct graph construction; the caller owns authority and the outer transaction.</summary>
 public sealed partial class TripCloneCoordinator
 {
+    /// <summary>Reserve the suffix without splitting or partially trimming an original grapheme.</summary>
+    internal static string CopyName(string name)
+    {
+        const string suffix = " (Copy)";
+        var budget = 200 - suffix.Length;
+        if (name.Length <= budget) return name + suffix;
+
+        var end = 0;
+        var elements = StringInfo.GetTextElementEnumerator(name);
+        while (elements.MoveNext())
+        {
+            var next = elements.ElementIndex + elements.GetTextElement().Length;
+            if (next > budget) break;
+            if (!char.IsWhiteSpace(name[next - 1])) end = next;
+        }
+        return (end == 0 ? "Trip" : name[..end]) + suffix;
+    }
+
+    /// <summary>Only public acquisition deduplicates the complete grant sequence before checking capacity.</summary>
+    internal static IReadOnlyList<TripCredit>? PublicCredits(Trip source)
+    {
+        var grant = new TripCredit(source.User?.DisplayName ?? "", source.Name, source.ContributionPolicy
+            ?? throw new InvalidOperationException("Clone requires a reuse grant."));
+        var credits = source.Credits.Append(grant).Distinct().ToArray();
+        return TripCreditCodec.CanWrite(credits) ? credits : null;
+    }
+
     /// <summary>Builds the complete detached clone and requires every semantic Place identity to map once.</summary>
     internal async Task<Trip> ConstructCloneAsync(
         Trip source,
         string destinationUserId,
         CancellationToken cancellationToken, bool keepPlanning = false,
-        ICollection<TripCompositionMapping>? identities = null)
+        ICollection<TripCompositionMapping>? identities = null, IReadOnlyList<TripCredit>? publicCredits = null)
     {
         if (source.Regions.Count(r => r.Name == "Unassigned Places") > 1)
             throw new InvalidOperationException("Duplicate Unassigned Places Regions require reconciliation.");
@@ -23,9 +51,9 @@ public sealed partial class TripCloneCoordinator
         {
             Id = Guid.NewGuid(),
             UserId = destinationUserId,
-            Name = $"{source.Name} (Copy)",
+            Name = publicCredits == null ? $"{source.Name} (Copy)" : CopyName(source.Name),
             Notes = source.Notes,
-            Credits = own ? TripCreditCodec.Read(TripCreditCodec.Write(source.Credits)) : TripCreditCodec.Inherited(source),
+            Credits = publicCredits ?? (own ? TripCreditCodec.Read(TripCreditCodec.Write(source.Credits)) : TripCreditCodec.Inherited(source)),
             IsPublic = false,
             ShareProgressEnabled = false,
             CenterLat = source.CenterLat,

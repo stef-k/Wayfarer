@@ -30,7 +30,9 @@ public enum TripCloneStatus
     /// <summary>The complete private clone committed successfully.</summary>
     Succeeded,
     /// <summary>A confirmed transaction conflict left the source snapshot unusable and the destination unchanged.</summary>
-    Contention
+    Contention,
+    /// <summary>The required source terms cannot be carried intact.</summary>
+    AttributionInvalid
 }
 
 /// <summary>Loads, validates, constructs, reconciles, and atomically persists complete Trip clones.</summary>
@@ -62,6 +64,7 @@ public sealed partial class TripCloneCoordinator(ApplicationDbContext dbContext)
         if (clone.Status != TripCloneStatus.Succeeded)
             throw clone.Status switch
             {
+                TripCloneStatus.AttributionInvalid => new TripMetadataMutationRejected(400, "clone-attribution-invalid", "The copy cannot include all required credits."),
                 TripCloneStatus.AlreadyOwned => new TripMetadataMutationRejected(400, "clone-already-owned", "You already own the source Trip."),
                 TripCloneStatus.Unauthorized => new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid."),
                 TripCloneStatus.Contention => new TripMetadataMutationRejected(409, "mutation-contention", "The source changed while cloning."),
@@ -129,8 +132,10 @@ public sealed partial class TripCloneCoordinator(ApplicationDbContext dbContext)
             if (source.Regions.Count(region => region.Name == "Unassigned Places") > 1)
                 throw new InvalidOperationException("Duplicate Unassigned Places Regions require reconciliation.");
 
+            var credits = PublicCredits(source);
+            if (credits == null) return new(TripCloneStatus.AttributionInvalid);
             var mappings = project == null ? null : new List<TripCompositionMapping>();
-            var clone = await ConstructCloneAsync(source, destinationUserId, cancellationToken, identities: mappings);
+            var clone = await ConstructCloneAsync(source, destinationUserId, cancellationToken, identities: mappings, publicCredits: credits);
             var mediaOmitted = TripCopyMedia.OmitUnqualified(clone);
             TripRichNotes.NormalizeDestination(clone);
             await PersistConstructedAsync(clone, cancellationToken);

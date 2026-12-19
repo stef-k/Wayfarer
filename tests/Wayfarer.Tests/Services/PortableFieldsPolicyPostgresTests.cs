@@ -274,7 +274,8 @@ public sealed class PortableFieldsPolicyPostgresTests(PostgresImportTestFixture 
         return trip;
     }
 
-    private static TripExportService Exporter(ApplicationDbContext db, string? owner = null) => new(db, null!,
+    /// <summary>Creates the production exporter with the requested caller identity.</summary>
+    internal static TripExportService Exporter(ApplicationDbContext db, string? owner = null) => new(db, null!,
         new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(owner == null ? new ClaimsIdentity()
             : new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, owner)], "test")) } }, null!, null!,
         NullLogger<TripExportService>.Instance, Mock.Of<IConfiguration>(), null!, Mock.Of<IImageProxyService>());

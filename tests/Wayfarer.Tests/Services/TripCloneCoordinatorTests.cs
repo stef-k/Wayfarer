@@ -16,6 +16,44 @@ namespace Wayfarer.Tests.Services;
 /// <summary>Proves the shared clone coordinator's canonical mapping and failure boundaries.</summary>
 public sealed class TripCloneCoordinatorTests : TestBase
 {
+    /// <summary>Truncation and whitespace removal both respect original text-element boundaries.</summary>
+    [Fact]
+    public void CopyNamesPreserveWholeElements()
+    {
+        var prefix = new string('a', 191);
+        Assert.Equal("Paris (Copy)", TripCloneCoordinator.CopyName("Paris"));
+        Assert.Equal(prefix + "   (Copy)", TripCloneCoordinator.CopyName(prefix + "  "));
+        Assert.Equal(prefix + " (Copy)", TripCloneCoordinator.CopyName(prefix + "\u0600 xyz"));
+        Assert.Equal(prefix + " (Copy)", TripCloneCoordinator.CopyName(prefix + "a\u0301\u0301"));
+        Assert.Equal(prefix + " (Copy)", TripCloneCoordinator.CopyName(prefix + "👩‍🚀"));
+        Assert.Equal("Trip (Copy)", TripCloneCoordinator.CopyName("a" + new string('\u0301', 199)));
+        Assert.Equal("Trip (Copy)", TripCloneCoordinator.CopyName(new string(' ', 193) + "xyz"));
+    }
+
+    /// <summary>Only exact grants coalesce. Invalid source fields cannot be shortened or omitted.</summary>
+    [Theory]
+    [InlineData("CC-BY-4.0")]
+    [InlineData("CC0-1.0")]
+    public void PublicCreditsPreserveTerms(string policy)
+    {
+        var user = TestDataFixtures.CreateUser(id: "author");
+        user.DisplayName = "Alice";
+        var source = TestDataFixtures.CreateTrip(user, new string('a', 200), isPublic: true);
+        source.ContributionPolicy = policy;
+        var grant = new TripCredit("Alice", source.Name, policy);
+        var terms = grant with { Notices = "keep", Modifications = "edited", SourceUrl = "https://example.org" };
+        source.Credits = [terms, grant with { Notices = "" }, grant with { Contributor = "alice" }, terms];
+        var expected = source.Credits.Take(3).Append(grant).ToArray();
+        Assert.Equal(expected, TripCloneCoordinator.PublicCredits(source));
+        source.Credits = [grant, terms, grant];
+        Assert.Equal(new[] { grant, terms }, TripCloneCoordinator.PublicCredits(source));
+        user.DisplayName = "bad\u0001";
+        Assert.Null(TripCloneCoordinator.PublicCredits(source));
+        user.DisplayName = "Alice";
+        source.Name = "bad\u0001";
+        Assert.Null(TripCloneCoordinator.PublicCredits(source));
+    }
+
     /// <summary>Copies only coherent persisted enrichment tuples without changing source Places.</summary>
     [Fact]
     public async Task CloneAsync_NormalizesEveryPersistedPlaceEnrichmentTuple()

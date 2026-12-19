@@ -12,7 +12,7 @@ public sealed class TripCreditsConfiguration : IEntityTypeConfiguration<Trip>
     public void Configure(EntityTypeBuilder<Trip> builder)
     {
         builder.Property(t => t.Credits).HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb")
-            .HasConversion(value => TripCreditCodec.Write(value), json => TripCreditCodec.Read(json))
+            .HasConversion(value => TripCreditCodec.Write(value), json => TripCreditCodec.ReadStored(json))
             .Metadata.SetValueComparer(new ValueComparer<IReadOnlyList<TripCredit>>(
                 (a, b) => TripCreditCodec.Write(a!) == TripCreditCodec.Write(b!),
                 value => TripCreditCodec.Write(value).GetHashCode(),
