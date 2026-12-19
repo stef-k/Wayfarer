@@ -9,7 +9,7 @@ using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Infrastructure;
 using Wayfarer.Models;
 using Wayfarer.Services;
-using Wayfarer.Util;
+
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -136,9 +136,13 @@ public sealed partial class PlanningPostgresTests
         using var reader = app.GetTestClient();
         var route = $"/api/trips/{trip.Id}/editor/guide";
         var url = $"/Public/Trips/{trip.Id}/schedule";
-        UserConnectionTokenHttpTests.Cookie(client, app.Services, (await fixture.CreateUserAsync()).Id);
+        var foreign = (await fixture.CreateUserAsync()).Id;
+        UserConnectionTokenHttpTests.Cookie(client, app.Services, foreign);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(route)).StatusCode);
+        var denied = await TripMetadataReceiptHttp.DispatchWebStructureAsync(client, foreign, trip.Id,
+            new("trip", trip.Id), "guide-save", HttpMethod.Patch, route, new { mode = "hidden" });
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
         client.DefaultRequestHeaders.Remove("Cookie");
         UserConnectionTokenHttpTests.Cookie(client, app.Services, trip.UserId);
         client.DefaultRequestHeaders.Remove("RequestVerificationToken");
@@ -163,6 +167,7 @@ public sealed partial class PlanningPostgresTests
         await Publish();
         var rows = await reader.GetFromJsonAsync<JsonElement[]>(url);
         Assert.Equal(5, rows!.Length);
+        await CheckGuideCopiesAsync(trip, foreign);
         Assert.Equal(4, rows[0].GetProperty("through").GetInt32());
         await db.Areas.Where(a => a.Id == area.Id).ExecuteUpdateAsync(set => set.SetProperty(a => a.Name, "Renamed area"));
         Assert.Contains("Renamed area", await reader.GetStringAsync(url));
@@ -180,5 +185,27 @@ public sealed partial class PlanningPostgresTests
         await using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(TripWayfarerKmlExporter.BuildKml(trip)));
         await importer.ImportWithReviewAsync(file, trip.UserId, TripImportMode.Upsert);
         Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
+    }
+
+    /// <summary>Exercise each constructor with real approved state on its source before any public toggle.</summary>
+    private async Task CheckGuideCopiesAsync(Trip source, string foreign)
+    {
+        await using var verify = fixture.CreateContext();
+        async Task Hidden(Guid id)
+        {
+            fixture.RegisterTrip(id);
+            Assert.True(await verify.Database.SqlQuery<bool>($"""
+                SELECT guide IS NULL AS "Value" FROM public."Trips" WHERE "Id" = {id}
+                """).SingleAsync());
+        }
+        await using var clone = fixture.CreateContext();
+        var copy = await new TripCloneCoordinator(clone).CloneAsync(source.Id, foreign);
+        await Hidden(Assert.IsType<Guid>(copy.ClonedTripId));
+        foreach (var second in new Guid?[] { null, source.Id })
+        {
+            await using var db = fixture.CreateContext();
+            var result = await new TripCompositionService(db).CreateAsync(source.UserId, source.Id, second, null, null);
+            await Hidden(result.TripId);
+        }
     }
 }
