@@ -458,14 +458,20 @@ A null JSONB guide means Hidden, including on upgrade. Each selected item
 binds a typed public target and private occurrence key to civil bounds,
 meaning, uncertainty and consented clocks. No excluded rows, labels, Notes,
 media inventory or object names are persisted. Downgrade loses consent.
-Apply migrations before starting the new writer.
+Apply both guide migrations before starting the new writer, including
+`20261219130000_GuideAreaDestination` on databases already at TripGuide.
+It retires stranded Area bindings in empty Unassigned Places and checks
+moved Areas at transaction end so retained Places can arrive in either
+write order. Downgrading enforcement cannot restore approval.
 
 The owner editor route under `/api/trips/{tripId}/editor/guide` compares
 saved and approved occurrences. Preview and reader use the same projection.
 The typed Web operation `guide-save` uses the structural receipt contract,
 Trip target, antiforgery and a serializable root lock. It checks the comparison
 digest and proposed result again. A scoped session proof permits lookup
-after reply loss. Historical evidence has no authority to republish.
+after reply loss. Preserve unresolved proofs separately from current
+review. A new explicit Hide checks and rotates the revision, invalidating
+earlier proposals. Historical evidence has no authority to republish.
 Planning never writes guide values or Trip freshness. Lifetime triggers
 rotate the revision and remove affected bindings during bulk or individual
 changes. A native rebuild also clears root consent. Graph constructors
@@ -476,7 +482,11 @@ reader at `/Public/Trips/{id}/schedule` is an online no-store presentation,
 outside native interchange and offline caches. An approved stay from
 June 10 through 12 gives Days 1–3. A June 15 window starts on Day 6,
 regardless of omitted June 8 bookings. Only shown clocks affect time order.
-Loose suggestions have no day. Recheck public visibility on every read.
+Month anchors identify private review rows only. Loose suggestions have
+no day. Independent endpoints use the earlier civil day for grouping and
+show both relative days on one card, without continuous coverage. Tokyo
+June 11 to Los Angeles June 10 alone gives departure Day 2 and arrival Day 1.
+Each clock needs its own approval. Recheck public visibility on every read.
 For #1058 include these routes, migration, protected receipt, viewer and
 editor indicator in integrated scope alongside both private calendars.
 Keep existing API, print, export, progress and media authorization separate.

@@ -4,7 +4,10 @@
 
 - Share selected activities as a relative-day Trip guide. Preview individual
   local times, keep private edits separate and revoke sharing from the viewer.
-  Existing Trips start Hidden. Apply the TripGuide migration (#1079).
+  Review month-only choices privately and share cross-zone endpoints
+  separately. Review and revocation remain available after an interrupted
+  request. Existing Trips start Hidden. Apply TripGuide and
+  GuideAreaDestination to retire Areas that lose public visibility (#1079).
 
 - Open **My Schedule** from your account menu to see activities from your
   Trips together. Filter by Trip, search across plans and return from the

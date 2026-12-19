@@ -175,8 +175,8 @@ starts **Hidden**. The map still opens first and Read keeps the story in its
 original order. Sharing progress is a separate choice.
 
 1. Choose **Relative days** to omit all times or **Relative days with times**
-   to allow times. Find a stop by name or private label and select **Use
-   current**. Each visit has its own choice, even on the same Place. Check
+   to allow times. Search by name, private label or month and year
+   (for example, August 2027). Select **Use current**. Each visit has its own choice, even on the same Place. Check
    each local start or end time you want to show. Switching back to timed
    sharing requires fresh checks.
 2. Choose **Preview all**. Review the whole result, including entries outside
@@ -187,6 +187,8 @@ original order. Sharing progress is a separate choice.
 3. Readers open Schedule beside Read. They can jump between days, search
    approved activities and open the corresponding objects. Stays and windows
    can span days. Month-only and undated suggestions have their own section.
+   A flight across time zones shows departure and arrival separately.
+   Arrival can fall on Day 1 even when departure is on Day 2.
    Readers see no Planning labels, calendar dates or bookings. Check ordinary
    public names, Notes and photos separately for details you want to keep private.
 
@@ -198,8 +200,15 @@ approved timing even after clearing Planning, update just one visit or remove
 it. A withheld time can remain different. If another tab changed the guide,
 reopen review before confirming again. **Hide now** revokes the whole guide.
 
+If a connection drops, reopen review to see current sharing. An earlier
+change may still be unconfirmed. You can use **Hide now** to revoke sharing
+even then. If the guide changed in the meantime, reopen review and check
+the latest state before deciding again.
+
 Renames and public images follow the live Trip. Losing a public object
-removes its stops. Recreating it does not restore them. Making the Trip
+removes its stops. For example, an Area moved to empty Unassigned Places
+needs fresh approval after Places return. Recreating an object also requires
+new approval. Making the Trip
 private or replacing it by native import clears approval. Publishing the Trip
 again requires a new selection. Copies, versions and combinations never
 carry over approvals or add stops to a destination guide.
