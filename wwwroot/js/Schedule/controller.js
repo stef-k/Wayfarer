@@ -1,6 +1,6 @@
 import { inventory, opening, results, shift, validPeriod, week } from './calendar.js';
 import { calendar, t } from './presentation.js';
-import { cardLists, repaint } from './lists.js';
+import { cardLists, focusMatch, repaint } from './lists.js';
 
 const today = () => new Date().toLocaleDateString('sv-SE');
 
@@ -73,12 +73,25 @@ export const mountCalendar = (root, { navigate, photos, source }) => {
         element.focus({ preventScroll: true });
         element.scrollIntoView({ block: 'nearest' });
     };
+    // A replacement read may reach the requested virtual group several batches later.
+    let restoring = false;
+    const cancelRestore = () => { restoring = false; };
+    for (const event of ['pointerdown', 'keydown', 'wheel', 'focusin'])
+        root.addEventListener(event, cancelRestore, { capture: true, passive: true });
+    const restoreMatch = () => {
+        const match = get(`[data-result="${position.key}"]`);
+        if (match) focusMatch(scroll, match, position.top);
+        restoring = !match && partial;
+        if (!match && !partial) query.focus({ preventScroll: true });
+    };
+
     /** A progressive paint must not navigate away from the current interaction. */
     const publish = (incoming, trips, pending) => {
         rows = incoming;
         partial = pending;
         source.update(trips, pending);
-        repaint(content, scroll, render, chosen, searching, highlight);
+        repaint(content, scroll, render, restoring ? position.key : chosen, searching, highlight);
+        if (restoring) restoreMatch();
     };
     const refresh = (retry = false) => {
         if (source?.read({ day, view, search: searching || filtered(), trips: source.selection() }, publish, retry)) {
@@ -89,6 +102,7 @@ export const mountCalendar = (root, { navigate, photos, source }) => {
     };
     const show = (date, mode, key, focus) => {
         if (!date) return;
+        cancelRestore();
         day = date;
         view = mode;
         chosen = key;
@@ -102,9 +116,11 @@ export const mountCalendar = (root, { navigate, photos, source }) => {
         searching = true;
         refresh();
         scroll.scrollTop = position?.scroll ?? 0;
-        (get(`[data-result="${position?.key}"]`) || query).focus({ preventScroll: true });
+        if (position) restoreMatch();
+        else query.focus({ preventScroll: true });
     };
     const edit = () => {
+        cancelRestore();
         searching = filtered();
         chosen = position = null;
         refresh();
@@ -155,7 +171,7 @@ export const mountCalendar = (root, { navigate, photos, source }) => {
         if (!button) return;
         const data = button.dataset;
         if (data.result) {
-            position = { scroll: scroll.scrollTop, key: data.result };
+            position = { scroll: scroll.scrollTop, top: button.getBoundingClientRect().top, key: data.result };
             const { anchor } = matches.find(item => item.row.key === data.result);
             const date = anchor ? (anchor + '-01').slice(0, 10) : day;
             show(date, anchor?.length === 7 ? 'month' : 'day', data.result);

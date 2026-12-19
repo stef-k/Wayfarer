@@ -46,12 +46,20 @@ export const cardLists = (content, onAdded) => {
     };
 };
 
+/** Anchor the focused match even when preceding virtual groups change height or order. */
+export const focusMatch = (scroll, match, top) => {
+    match.focus({ preventScroll: true });
+    scroll.scrollTop += match.getBoundingClientRect().top - top;
+};
+
 /** Snapshot position and focus before replacing a partial calendar with more results. */
 export const repaint = (content, scroll, render, chosen, searching, highlight) => {
     const get = selector => content.querySelector(selector);
     const active = document.activeElement;
     const field = ['result', 'object', 'day', 'step', 'view', 'reveal'].find(key => active?.dataset[key]);
     const value = active?.dataset[field];
+    const matchTop = field === 'result' && active.getBoundingClientRect().top;
+    const on = active?.dataset.on;
     const top = scroll.scrollTop;
     const grid = get('.sc-week');
     const gridPosition = [grid?.scrollLeft, grid?.scrollTop];
@@ -60,7 +68,12 @@ export const repaint = (content, scroll, render, chosen, searching, highlight) =
     content.querySelectorAll('details').forEach((el, i) => { el.open = open[i] ?? el.open; });
     if (grid) get('.sc-week')?.scrollTo(...gridPosition);
     scroll.scrollTop = top;
-    if (field) get(`[data-${field}="${value}"]`)?.focus({ preventScroll: true });
+    if (field) {
+        const date = on ? `[data-on="${on}"]` : '';
+        const replacement = get(`[data-${field}="${value}"]${date}`);
+        if (replacement && field === 'result') focusMatch(scroll, replacement, matchTop);
+        else replacement?.focus({ preventScroll: true });
+    }
     if (chosen && !searching) {
         const element = get(`[data-object="${chosen}"]`);
         element?.setAttribute('aria-current', 'true');
