@@ -45,3 +45,25 @@ test('one continuation, overlapping labels, stable authored ties and separate co
     assert.doesNotMatch(grid, /top:0px;height:1440px/);
     assert.equal(daily(rows, '2027-06-14').length, 0);
 });
+
+test('undated ideas and open or incomparable journeys never fill the intervening days', () => {
+    const journey = period('travel', '1910-01-01T22:00', '1910-01-04T08:00', false);
+    journey.entry.when.start.value.zone = 'Europe/Athens';
+    journey.entry.when.end.value.zone = 'Europe/London';
+    const rows = inventory({ title: 'Archive', tripId: 'trip', targets: [
+        { type: 'region', id: 'r', name: 'West', entries: [] },
+        { type: 'segment', id: 's', name: 'Crossing', anchors: ['Πειραιάς', 'London'], entries: [
+            journey, { entry: { id: 'open', when: { form: 'period', start: { state: 'flexible' },
+                end: { state: 'known', value: value('1910-01-06') } } } },
+            { entry: { id: 'idea', when: { form: 'unknown' } } }
+        ] }
+    ] });
+    assert.equal(opening(rows), '1910-01-01T22:00');
+    assert.equal(daily(rows, '1910-01-02').length, 0);
+    assert.equal(results(rows, { query: 'ΠΕΙΡΑΙΑΣ', period: '1910-01-04' })[0].anchor, '1910-01-04T08:00');
+    assert.equal(results(rows, { query: 'crossing', precision: 'incomplete' })[0].anchor, '1910-01-06');
+    assert.equal(results(rows, { query: '', precision: 'unknown' }).length, 1);
+    const empty = rows.filter(row => !row.entry);
+    assert.equal(opening(empty), undefined);
+    assert.match(calendar(empty, '2027-01-01', 'month'), /alert-info/);
+});
