@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Clone eligible public Trips with long names and complete credits. Explain
+  when required credits cannot fit and recover the original result after an
+  interruption. Save Recovery now lets owners acknowledge duplicate risk when
+  a Clone can no longer run and its history is unknown. Large valid credits
+  survive PostgreSQL readback and Google KML export (#1081).
+
 - Share selected activities as a relative-day Trip guide. Preview individual
   local times, keep private edits separate and revoke sharing from the viewer.
   Compare repeated visits and month-only choices privately. Share journey endpoints

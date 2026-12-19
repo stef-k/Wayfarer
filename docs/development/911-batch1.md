@@ -24,8 +24,24 @@ view-only for other-user reuse. No migration manufactures a grant.
 or source description must be readable. Contributor/source title: 200 characters;
 licence/terms and notices: 4000 each; modifications: 2000; optional absolute HTTP(S)
 URLs without credentials: 2000. Unknown readable inherited licence text survives;
-it never becomes another selectable author licence. Complete JSON is bounded at
-262144 characters and depth 16. Duplicate/unknown typed properties refuse.
+it never becomes another selectable author licence. External raw arrays and compact escaped Web JSON
+arrays are each bounded at 262,144 UTF-16 units inclusive, depth 16.
+Reject duplicate and unknown fields. PostgreSQL jsonb can expand punctuation
+or unescape text. Validate stored typed values and their canonical size after
+decoding, independently of database formatting.
+
+For [public Clone](api.md#protected-public-trip-clone-and-restart-recovery),
+append the full original title, owner display name (empty if absent) and BY or
+CC0 policy with other fields null. Preserve the first occurrence of each exact
+seven-field record in order, including case and null versus empty distinctions.
+Check count and canonical size after deduplication. Refuse rather than truncate
+terms. Authored input retains its original limits. The private destination has
+no selected policy, public Schedule, private Planning or source origins.
+
+Only the generated name reserves seven UTF-16 units for ` (Copy)`. Keep up to
+193 units verbatim. For longer names take the longest prefix of whole .NET
+text elements fitting 193, then drop whole trailing elements while their final
+character is whitespace. Use `Trip (Copy)` if no non-whitespace prefix remains.
 
 ```json
 {
@@ -135,6 +151,14 @@ attribution. One Document `Data name="WayfarerAttribution"` contains:
     "licence": "CC-BY-4.0", "licenceUrl": null, "notices": "Retain notice",
     "modifications": "Adapted", "sourceUrl": null }] }
 ```
+
+The Google v1 wrapper alone allows 263,488 UTF-16 units including the nested
+array. Maximum canonical output with a fully escaped 200-unit title is 263,418.
+Both raw and canonical nested limits still apply. Older readers capped at 262,144
+may reject large valid wrappers. Include this boundary in
+[#1060 compatibility qualification](https://github.com/stef-k/Wayfarer/issues/1060).
+Native v5 array encoding is unchanged. XML line endings and unsupported characters
+remain separate [#1085](https://github.com/stef-k/Wayfarer/issues/1085) work.
 
 Its Document description contains the shared codec's complete readable projection.
 Recognized typed/readable disagreement refuses. Generic CreateNew preserves terms

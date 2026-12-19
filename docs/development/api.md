@@ -176,7 +176,7 @@ Bearer-only mobile/integration mutations do not require MVC antiforgery. Do not 
 | `/api/icons`, `/api/tags`, `/api/settings` | UI/reference data | endpoint/controller rules |
 | `GET /api/activity` | shared catalog, ordered by Name, `[{id,name,description}]` | active Identity cookie first, otherwise existing opaque Bearer token; direct 401 on missing/invalid/inactive identity |
 | `/api/users` | user lookup, caller/self statistics from cookie Identity claims, authenticated activity/management actions | endpoint rules; statistics use the caller's `NameIdentifier`; cookie roles and ownership for management |
-| `/api/trips` | trip reads/search, public trip discovery/images and legacy trip mutations/clone | public where explicitly exposed; otherwise token/cookie ownership |
+| `/api/trips` | trip reads/search, public trip discovery/images and legacy trip mutations | public where explicitly exposed; otherwise token/cookie ownership |
 | `/api/trips/{tripId}/editor` | Vue Trip Editor state, metadata, regions, areas, places, segments, tags, share progress and geocode search | User cookie + ownership; mutations antiforgery |
 | `/api/trip-editor/{tripId}/segments/{segmentId}/route-proposals` | external route proposal generation | User cookie + ownership + antiforgery |
 | `/api/location` | location ingestion, queries, edits, deletion and stats | token/cookie depending on action; ownership required |
@@ -1848,11 +1848,57 @@ mobile coordination brief](911-batch1.md). Segment Title, Trip credits and the
 owner contribution policy are additive fields. Public full reads remain available
 and planning-redacted; reuse eligibility applies separately to Clone and downloads.
 
-Legacy bearer `POST /api/trips/{id}/clone` revalidates the incoming token after
-acquisition waits inside the Clone transaction and holds its credential barrier
-through commit. Revocation refuses with HTTP 401 and no copied graph; another
-cookie or token cannot substitute for that incoming credential. Cookie Clone uses
-its existing authority path.
+### Protected public Trip Clone and restart recovery
+
+Use `trip-lifecycle-receipt-1` under `/api/trip-lifecycle/{web|bearer}/clone`.
+Legacy Clone writers are closed. Web POSTs require the current User cookie and
+antiforgery token. Bearer writes revalidate the incoming credential after source
+lock waits and hold its barrier through commit. Only public BY or CC0 sources
+grant foreign acquisition. Issuance checks eligibility without reserving capacity.
+
+1. Freeze the confirmed request. Bearer JSON has exactly `receiptContract` and
+   `sourceTripId`. Web form fields are `receiptContract` and `id`. POST
+   `/operations` with JSON `{contract, scope: [sourceTripId], requestDigest}`.
+   The digest is lowercase `sha256:` plus hex over length-prefixed frames.
+   Prefix every frame with its unsigned 32-bit big-endian byte length. Frame
+   UTF-8 contract, `clone`, adapter, subject ID, shape (`json` or `form`),
+   the four-byte big-endian scope count 1 and lowercase D-format source UUID.
+   Finish with one exact UTF-8 JSON body frame or, for each Web field in order,
+   its name, four-byte count and each decoded value as separate frames.
+2. Before POST `/write`, durably retain the request, permit and proof partitioned
+   by server and account. Send the original proof in `X-Wayfarer-Trip-Attempt`
+   on writes and GET `/operations/{operationId}`. Use current same-account,
+   same-adapter authority. After restart or a lost response, look up that exact
+   attempt first. Never infer delivery from a title, list or device clock.
+3. Reject duplicate JSON names before decoding loses them. Match contract,
+   subjectId, adapter, kind, ordered scope, requestDigest, operationId and
+   executeBeforeUtc. Require coherent state, historicalOutcome, futureEffects
+   and HTTP status. Terminal evidence has UTC completedAtUtc and a later
+   receiptRetainUntilUtc. A retained lookup returns HTTP 200. Exact write
+   replay returns the original status and evidence even after withdrawal or
+   correction of the source. Neither creates another graph or schedules work.
+
+| Write or exact replay | Correlated evidence | Action |
+|---|---|---|
+| 200 | `applied/applied/false`, format 1, `cloned`, result.tripId, creditsDigest, mediaOmitted, continuation and inline effects or manifest | Open only the confirmed private destination after checking current access. |
+| 400 | `terminalUnapplied/unapplied/false`, code `clone-attribution-invalid`, no result or manifest | No copy was created. Complete credits could not be carried. Review before separately confirming another action. |
+| Web 200 or bearer 400 for own Trip | Web `checkedNoOp` with `alreadyOwned` or bearer `clone-already-owned` refusal | Preserve the existing owned Trip. Other refusal codes retain their own domain statuses. |
+
+A timeout, denial, malformed response, bare error or 5xx leaves custody intact.
+Older servers can return 500 even after issuance at title or credit limits.
+G05 must retain the original attempt across restarts and recheck when authorized.
+Never fall back to a legacy write or automatically start a new operation.
+
+On correlated GET 200, `unobserved/unknown/true` still allows first delivery.
+Only an explicitly authorized exact retry may reuse the original request.
+For `unresolved/unknown/null` or unavailable evidence, hold and recheck.
+Only `retired/unknown/false` with a valid UTC observedAtUtc and no conflicting
+terminal fields establishes that execution is closed with unknown history.
+A private copy might exist. Review My Trips and explicitly acknowledge duplicate
+risk in Save Recovery. Recheck the original authenticated lookup, then release
+only that matching pending Clone atomically. Cancellation, authority changes,
+stale state or storage failure keep it held. Acknowledgement sends no write,
+infers no destination and leaves a new Clone subject to ordinary confirmation.
 
 ## Copy selected objects into an existing Trip (#911 Batch 5)
 
