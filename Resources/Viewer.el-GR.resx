@@ -508,4 +508,184 @@
   <data name="Viewer.ShareCurrentState" xml:space="preserve"><value>Τρέχουσα ορατότητα ταξιδιού {0}, κοινοποίηση {1}.</value></data>
   <data name="Viewer.ShareAdoptCurrent" xml:space="preserve"><value>Χρήση τρεχουσών ρυθμίσεων κοινοποίησης ως βάση σύγκρισης</value></data>
   <data name="Viewer.ShareSaveChoice" xml:space="preserve"><value>Αποθήκευση επιλογής κοινοποίησης</value></data>
+  <data name="Viewer.Schedule" xml:space="preserve">
+    <value>Πρόγραμμα</value>
+  </data>
+  <data name="Viewer.ScheduleSearch" xml:space="preserve">
+    <value>Αναζήτηση στο πρόγραμμα</value>
+  </data>
+  <data name="Viewer.ScheduleFilters" xml:space="preserve">
+    <value>Φίλτρα</value>
+  </data>
+  <data name="Viewer.ScheduleGo" xml:space="preserve">
+    <value>Μετάβαση</value>
+  </data>
+  <data name="Viewer.ScheduleType" xml:space="preserve">
+    <value>Τύπος αντικειμένου</value>
+  </data>
+  <data name="Viewer.SchedulePrecision" xml:space="preserve">
+    <value>Ακρίβεια σχεδιασμού</value>
+  </data>
+  <data name="Viewer.SchedulePeriod" xml:space="preserve">
+    <value>Έτος, μήνας ή ημερομηνία (ΕΕΕΕ / ΕΕΕΕ-ΜΜ / ΕΕΕΕ-ΜΜ-ΗΗ)</value>
+  </data>
+  <data name="Viewer.ScheduleBack" xml:space="preserve">
+    <value>Πίσω στα αποτελέσματα</value>
+  </data>
+  <data name="Viewer.ScheduleClear" xml:space="preserve">
+    <value>Καθαρισμός αναζήτησης</value>
+  </data>
+  <data name="Viewer.Scheduleall" xml:space="preserve">
+    <value>Όλα</value>
+  </data>
+  <data name="Viewer.Scheduletrip" xml:space="preserve">
+    <value>Ταξίδι</value>
+  </data>
+  <data name="Viewer.Scheduleplace" xml:space="preserve">
+    <value>Τοποθεσία</value>
+  </data>
+  <data name="Viewer.Schedulearea" xml:space="preserve">
+    <value>Περιοχή</value>
+  </data>
+  <data name="Viewer.Scheduleregion" xml:space="preserve">
+    <value>Περιφέρεια</value>
+  </data>
+  <data name="Viewer.Schedulesegment" xml:space="preserve">
+    <value>Τμήμα διαδρομής</value>
+  </data>
+  <data name="Viewer.Schedulemonth" xml:space="preserve">
+    <value>Μήνας</value>
+  </data>
+  <data name="Viewer.Scheduleweek" xml:space="preserve">
+    <value>Εβδομάδα</value>
+  </data>
+  <data name="Viewer.Scheduleday" xml:space="preserve">
+    <value>Ημέρα</value>
+  </data>
+  <data name="Viewer.Scheduledate" xml:space="preserve">
+    <value>Ημερομηνία</value>
+  </data>
+  <data name="Viewer.ScheduledateTime" xml:space="preserve">
+    <value>Ημερομηνία και ώρα</value>
+  </data>
+  <data name="Viewer.Scheduleincomplete" xml:space="preserve">
+    <value>Ανοιχτή ή μεικτή περίοδος</value>
+  </data>
+  <data name="Viewer.Scheduleunknown" xml:space="preserve">
+    <value>Άγνωστο</value>
+  </data>
+  <data name="Viewer.Scheduleunspecified" xml:space="preserve">
+    <value>Δεν καθορίστηκε</value>
+  </data>
+  <data name="Viewer.Scheduleflexible" xml:space="preserve">
+    <value>Ευέλικτο</value>
+  </data>
+  <data name="Viewer.Scheduleunplanned" xml:space="preserve">
+    <value>Χωρίς σχέδιο</value>
+  </data>
+  <data name="Viewer.Schedulemissing" xml:space="preserve">
+    <value>Λείπει</value>
+  </data>
+  <data name="Viewer.Schedulewindow" xml:space="preserve">
+    <value>Διαθεσιμότητα</value>
+  </data>
+  <data name="Viewer.Schedulestay" xml:space="preserve">
+    <value>Διαμονή</value>
+  </data>
+  <data name="Viewer.Scheduletravel" xml:space="preserve">
+    <value>Μετακίνηση</value>
+  </data>
+  <data name="Viewer.Schedulepresence" xml:space="preserve">
+    <value>Παρουσία</value>
+  </data>
+  <data name="Viewer.Scheduleunclassified" xml:space="preserve">
+    <value>Χωρίς κατηγορία</value>
+  </data>
+  <data name="Viewer.Schedulecheckout" xml:space="preserve">
+    <value>Αναχώρηση</value>
+  </data>
+  <data name="Viewer.Schedulestart" xml:space="preserve">
+    <value>Έναρξη</value>
+  </data>
+  <data name="Viewer.Scheduleend" xml:space="preserve">
+    <value>Λήξη</value>
+  </data>
+  <data name="Viewer.Schedulederived" xml:space="preserve">
+    <value>Υπολογισμένη λήξη</value>
+  </data>
+  <data name="Viewer.Scheduleambiguous" xml:space="preserve">
+    <value>Αμφίσημη τοπική ώρα</value>
+  </data>
+  <data name="Viewer.Scheduleminutes" xml:space="preserve">
+    <value>{0} λεπτά</value>
+  </data>
+  <data name="Viewer.Schedulemoment" xml:space="preserve">
+    <value>Στιγμή (0 λεπτά)</value>
+  </data>
+  <data name="Viewer.Scheduleduration" xml:space="preserve">
+    <value>Άγνωστη διάρκεια</value>
+  </data>
+  <data name="Viewer.Scheduleestimate" xml:space="preserve">
+    <value>Αποθηκευμένη εκτίμηση</value>
+  </data>
+  <data name="Viewer.Schedulelocal" xml:space="preserve">
+    <value>Τοπικές ώρες</value>
+  </data>
+  <data name="Viewer.Schedulecontext" xml:space="preserve">
+    <value>Διαμονές και διαθεσιμότητα</value>
+  </data>
+  <data name="Viewer.Scheduleuntimed" xml:space="preserve">
+    <value>Χωρίς ώρα</value>
+  </data>
+  <data name="Viewer.Scheduleplanned" xml:space="preserve">
+    <value>Σχέδια για {0}</value>
+  </data>
+  <data name="Viewer.Scheduleloose" xml:space="preserve">
+    <value>Ευέλικτα και χωρίς ημερομηνία</value>
+  </data>
+  <data name="Viewer.Scheduleempty" xml:space="preserve">
+    <value>Δεν υπάρχουν δραστηριότητες αυτή την ημέρα.</value>
+  </data>
+  <data name="Viewer.Scheduleguide" xml:space="preserve">
+    <value>Δεν υπάρχουν ακόμη ημερομηνίες. Δείτε τις ιδέες σας παρακάτω ή προσθέστε ημερομηνίες στην επεξεργασία ταξιδιού.</value>
+  </data>
+  <data name="Viewer.Scheduleprev" xml:space="preserve">
+    <value>Προηγούμενη περίοδος</value>
+  </data>
+  <data name="Viewer.Schedulenext" xml:space="preserve">
+    <value>Επόμενη περίοδος</value>
+  </data>
+  <data name="Viewer.Schedulecount" xml:space="preserve">
+    <value>Δραστηριότητες · {0}</value>
+  </data>
+  <data name="Viewer.Scheduleresults" xml:space="preserve">
+    <value>Αποτελέσματα · {0}</value>
+  </data>
+  <data name="Viewer.Schedulenone" xml:space="preserve">
+    <value>Κανένα αποτέλεσμα. Δοκιμάστε άλλα φίλτρα.</value>
+  </data>
+  <data name="Viewer.Scheduleloading" xml:space="preserve">
+    <value>Φόρτωση προγράμματος…</value>
+  </data>
+  <data name="Viewer.Schedulelost" xml:space="preserve">
+    <value>Δεν έχετε πρόσβαση. Συνδεθείτε ως ενεργός ιδιοκτήτης.</value>
+  </data>
+  <data name="Viewer.Schedulefailed" xml:space="preserve">
+    <value>Το πρόγραμμα δεν είναι διαθέσιμο. Κλείστε και ανοίξτε ξανά.</value>
+  </data>
+  <data name="Viewer.Scheduleinvalid" xml:space="preserve">
+    <value>Δώστε έγκυρο έτος, μήνα ή ημερομηνία από 0001 έως 9999.</value>
+  </data>
+  <data name="Viewer.Scheduleagenda" xml:space="preserve">
+    <value>Πρόγραμμα εβδομάδας</value>
+  </data>
+  <data name="Viewer.Scheduleopen" xml:space="preserve">
+    <value>Προβολή στο ταξίδι</value>
+  </data>
+  <data name="Viewer.Schedulecontinued" xml:space="preserve">
+    <value>Συνέχεια</value>
+  </data>
+  <data name="Viewer.Schedulechanged" xml:space="preserve">
+    <value>Το στοιχείο άλλαξε. Φορτώστε ξανά το ταξίδι.</value>
+  </data>
 </root>

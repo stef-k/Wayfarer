@@ -1,0 +1,186 @@
+import { date, message, number } from '../localization/messages.js';
+import { encodeFeatureText as escape } from '../util/feature-metadata.js';
+import { civil, clock, daily, contextItem, intersection, shift, week } from './calendar.js';
+
+/** Only translated labels and encoded display values enter markup. */
+export const t = (key, ...args) => message('Viewer.Schedule' + key, key, ...args);
+const format = (day, options) => date(civil(day), { ...options, timeZone: 'UTC' });
+const heading = day => format(day, { dateStyle: 'full' });
+const monthTitle = day => format(day, { month: 'long', year: 'numeric' });
+const pad = n => String(n).padStart(2, '0');
+const offset = seconds => {
+    const n = Math.abs(seconds);
+    return ' UTC' + (seconds < 0 ? '−' : '+') + pad(Math.floor(n / 3600)) + ':' +
+        pad(Math.floor(n / 60) % 60) + (n % 60 ? ':' + pad(n % 60) : '');
+};
+
+/** Endpoints retain their independent zone and explicit fold choice. */
+const endpoint = value => value.local.replace('T', ' ') + (value.zone ? ' ' + value.zone : '')
+    + (value.selectedOffsetSeconds == null ? '' : offset(value.selectedOffsetSeconds));
+const bound = part => part?.value ? endpoint(part.value) : t(part?.state ?? 'missing');
+
+const timing = row => {
+    const { entry, form, derivedEnd } = row;
+    if (form === 'period') return [
+        t('start') + ' · ' + bound(entry.when.start),
+        t(entry.kind === 'stay' ? 'checkout' : 'end') + ' · ' + bound(entry.when.end)
+    ];
+    const parts = [row.start ? endpoint(row.start) : t(form)];
+    if (entry?.allocationMinutes === 0) parts.push(t('moment'));
+    else if (entry?.allocationMinutes) parts.push(t('minutes', number(entry.allocationMinutes)));
+    else if (row.start?.precision === 'dateTime' && !contextItem(row)) parts.push(t('duration'));
+    if (derivedEnd) parts.push(t('derived') + ' · ' + endpoint(derivedEnd));
+    return parts;
+};
+
+/** The viewer's saved transport estimates do not define Planning occupancy. */
+const journey = row => {
+    const { mode, estimatedDistanceKm, minutes } = row.target;
+    return [mode, row.description !== row.name && row.description,
+        estimatedDistanceKm != null && number(estimatedDistanceKm) + ' km',
+        minutes != null && t('estimate') + ' · ' + t('minutes', number(minutes))].filter(Boolean).join(' · ');
+};
+
+const marker = target => {
+    if (target.type === 'place') {
+        const color = encodeURIComponent(target.markerColor?.trim() || 'bg-blue');
+        const icon = encodeURIComponent(target.iconName?.trim().toLowerCase() || 'marker');
+        return `<img width="24" height="41" alt="" data-marker src="/icons/wayfarer-map-icons/dist/png/marker/${color}/${icon}.png">`;
+    }
+    const glyph = { region: 'map', area: 'bounding-box', segment: 'signpost-split', trip: 'suitcase' };
+    return `<i class="bi bi-${glyph[target.type]} fs-5" aria-hidden="true"></i>`;
+};
+
+/** One full, keyboard-operable occurrence. The result and agenda use identical disambiguation. */
+export const card = (row, day, result = false) => {
+    const { entry, target } = row;
+    const time = day && clock(row, day);
+    const continued = day && row.continuous && row.start.local.slice(0, 10) < day;
+    const checkout = day && entry?.kind === 'stay' && row.end?.local.startsWith(day);
+    const kind = checkout ? 'checkout' : entry?.kind ?? 'unclassified';
+    const details = [t(target.type) + ' ' + (row.order + 1), row.context, entry && t(kind),
+        entry && target.entries.length > 1 && `#${row.index + 1}`].filter(Boolean);
+    const meta = [continued && !checkout && t('continued'), ...timing(row)].filter(Boolean);
+    const warning = row.ambiguous ? t('ambiguous') : row.diagnostic?.message;
+    return `<button type="button" class="sc-card sc-${kind}" data-${result ? 'result' : 'object'}="${row.key}">
+        ${time ? `<time>${time}</time>` : ''}${marker(target)}
+        <span class="sc-description">
+            <strong>${escape(row.name)}</strong>${entry?.label ? ' · ' + escape(entry.label) : ''}
+            <small>${escape(details.join(' · '))}</small>
+            <small>${escape(meta.join(' · '))}</small>
+            ${target.type === 'segment' ? '<small>' + escape(journey(row)) + '</small>' : ''}
+            ${warning ? '<strong class="text-warning-emphasis">' + escape(warning) + '</strong>' : ''}
+        </span>
+        ${result ? '' : `<i class="bi bi-chevron-right" aria-label="${t('open')}"></i>`}
+    </button>`;
+};
+
+const cards = (rows, day) => rows.map(row => card(row, day)).join('');
+const agenda = (rows, day) => {
+    const items = daily(rows, day);
+    const activity = items.filter(row => !contextItem(row));
+    const untimed = activity.filter(row => !clock(row, day));
+    return `<article class="sc-sheet sc-agenda">
+        <small>${t('local')}</small><h3 class="h5 mt-1 mb-3">${heading(day)}</h3>
+        ${cards(items.filter(contextItem), day)}
+        ${cards(activity.filter(row => clock(row, day)), day)}
+        ${untimed.length ? '<h4 class="h6 mt-3">' + t('untimed') + '</h4>' + cards(untimed, day) : ''}
+        ${items.length ? '' : t('empty')}
+    </article>`;
+};
+
+/** Same selectable day buttons in all views, including days with no activities. */
+const dayButton = (day, selected, content, count = null) => {
+    if (!day) return '<span></span>';
+    const label = heading(day) + (count === null ? '' : ' · ' + t('count', count));
+    return `<button type="button" data-day="${day}" aria-pressed="${day === selected}" aria-label="${label}">${content}</button>`;
+};
+const shortDay = day => day && format(day, { weekday: 'short', day: 'numeric' });
+const chip = row => `<span class="sc-chip sc-${row.entry.kind}">${escape(row.entry.label || row.name)}</span>`;
+
+const month = (rows, day) => {
+    const first = day.slice(0, 7) + '-01';
+    const start = week(first).indexOf(first);
+    const labels = week('2024-01-01').map(d => `<small>${format(d, { weekday: 'short' })}</small>`);
+    const cells = Array(start).fill('<span></span>');
+    for (let d = first; d && d.startsWith(first.slice(0, 7)); d = shift(d, 1)) {
+        const items = daily(rows, d);
+        const context = items.find(contextItem);
+        const activity = items.find(row => !contextItem(row));
+        const count = items.length ? `<b>${items.length}</b>` : '';
+        cells.push(dayButton(d, day, +d.slice(8) + count + (context ? chip(context) : '')
+            + (activity ? chip(activity) : ''), items.length));
+    }
+    return `<div class="sc-layout"><div class="sc-sheet sc-month">${labels.join('')}${cells.join('')}</div>
+        ${agenda(rows, day)}</div>`;
+};
+
+/** Clip to this day only. Point labels have a minimum hit area without asserting a duration. */
+const minute = time => +time.slice(0, 2) * 60 + +time.slice(3, 5);
+const block = (row, day) => {
+    const start = minute(clock(row, day));
+    let end = start;
+    if (row.continuous) end = row.end.local.slice(0, 10) > day ? 1440 : minute(row.end.local.slice(11));
+    return { row, start, end };
+};
+
+/** Allocate separate lanes for intersecting labels, including simultaneous moments. */
+const lanes = (items, day) => {
+    const ends = [];
+    const blocks = items.map(row => block(row, day));
+    for (const item of blocks) {
+        let lane = ends.findIndex(end => end <= item.start);
+        if (lane < 0) lane = ends.length;
+        item.lane = lane;
+        ends[lane] = Math.max(item.end, item.start + 32);
+    }
+    return blocks.map(({ row, start, end, lane }) => {
+        const label = clock(row, day) + ' ' + row.name + ' ' + (row.entry.label ?? '');
+        const style = `top:${start}px;height:${end - start}px;left:${100 * lane / ends.length}%;width:${100 / ends.length}%`;
+        return `<button type="button" data-reveal="${row.key}" data-on="${day}" style="${style}"
+            class="sc-block ${end === start ? 'sc-point' : ''}" title="${escape(label)}">${escape(label)}</button>`;
+    }).join('');
+};
+
+const weekView = (rows, day, days) => {
+    const hours = Array.from({ length: 24 }, (_, i) => `<small>${pad(i)}:00</small>`).join('');
+    const heads = [], columns = [];
+    for (const d of days) {
+        const items = d ? daily(rows, d) : [];
+        const timed = items.filter(row => !contextItem(row) && clock(row, d));
+        const extra = items.filter(row => contextItem(row) || !clock(row, d));
+        heads.push(dayButton(d, day, shortDay(d) + ' · ' + items.length + extra.slice(0, 2).map(chip).join(''), items.length));
+        columns.push(`<div class="sc-column">${lanes(timed, d)}</div>`);
+    }
+    return `<div class="sc-sheet sc-week"><div class="sc-week-head"><span></span>${heads.join('')}</div>
+        <div class="sc-grid"><div>${hours}</div>${columns.join('')}</div></div>
+        <details class="sc-sheet sc-alternative"><summary>${t('agenda')}</summary>
+        ${days.filter(Boolean).map(d => agenda(rows, d)).join('')}</details>`;
+};
+
+const collection = (title, items, open) => items.length ? `<details class="sc-sheet" ${open ? 'open' : ''}>
+    <summary>${title} · ${items.length}</summary>${cards(items)}</details>` : '';
+
+/** The selected day is a navigation cursor, independent of month-only Planning. */
+export const calendar = (rows, day, view) => {
+    const days = week(day);
+    const title = view === 'week' ? days.filter(Boolean).map(d => format(d, { dateStyle: 'medium' })).filter((_, i, a) => !i || i === a.length - 1).join(' – ')
+        : monthTitle(day);
+    const switcher = ['month', 'week', 'day'].map(mode =>
+        `<button class="btn btn-outline-primary" type="button" data-view="${mode}" aria-pressed="${mode === view}">${t(mode)}</button>`).join('');
+    const nav = `<div class="sc-nav"><div class="d-flex align-items-center gap-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-step="-1" aria-label="${t('prev')}">‹</button>
+        <strong>${title}</strong>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-step="1" aria-label="${t('next')}">›</button>
+        </div><div class="btn-group btn-group-sm">${switcher}</div></div>`;
+    const strip = days.map(d => dayButton(d, day, shortDay(d))).join('');
+    const body = view === 'month' ? month(rows, day) : view === 'week' ? weekView(rows, day, days)
+        : `<div class="sc-day"><div class="sc-strip">${strip}</div>${agenda(rows, day)}</div>`;
+    const monthRows = rows.filter(row => intersection(row, day.slice(0, 7), true));
+    const loose = rows.filter(row => row.entry && !row.anchors.length);
+    const undated = !rows.some(row => row.anchors.length);
+    return nav + (undated ? `<p class="alert alert-info">${t('guide')}</p>` : '') + body
+        + collection(t('planned', monthTitle(day)), monthRows, view === 'month')
+        + collection(t('loose'), loose, undated)
+        + collection(t('unplanned'), rows.filter(row => !row.entry), undated);
+};

@@ -241,23 +241,7 @@
                             </ul>
                         </div>
 
-                        <!-- 2) Recenter map -->
-                        <button id="btn-trip-center"
-                                type="button"
-                                class="btn btn-outline-dark btn-sm"
-                                title="@T["Viewer.Recenter"]" aria-label="@T["Viewer.Recenter"]">
-                            <i class="bi bi-crosshair" aria-hidden="true"></i>
-                        </button>
-
-                        <!-- Expand to readable view -->
-                        <button id="btn-expand-readable"
-                                type="button"
-                                class="btn btn-outline-secondary btn-sm"
-                                data-bs-toggle="modal"
-                                data-bs-target="#readableViewModal"
-                                title="@T["Viewer.Readable"]" aria-label="@T["Viewer.Readable"]">
-                            <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
-                        </button>
+                        <partial name="~/Views/Trip/Partials/_ViewerActions.cshtml" model="@(privateHistory && mountTripPhotos)" />
 
                     </div>
                 </div>
@@ -417,6 +401,11 @@
 </div>
 
 <iframe id="exportFrame" style="display:none"></iframe>
+
+@if (privateHistory && mountTripPhotos)
+{
+    <partial name="~/Views/Trip/Partials/_Schedule.cshtml" model="Model" />
+}
 
 <!-- Readable View Modal -->
 <div class="modal fade" id="readableViewModal" tabindex="-1" aria-labelledby="readableViewModalLabel" aria-hidden="true">

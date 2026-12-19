@@ -1,0 +1,28 @@
+@inject Wayfarer.Localization.WebMessages T
+@model bool
+<!-- 2) Recenter map -->
+<button id="btn-trip-center"
+        type="button"
+        class="btn btn-outline-dark btn-sm"
+        title="@T["Viewer.Recenter"]" aria-label="@T["Viewer.Recenter"]">
+    <i class="bi bi-crosshair" aria-hidden="true"></i>
+</button>
+
+<!-- Expand to readable view -->
+<button id="btn-expand-readable"
+        type="button"
+        class="btn btn-outline-secondary btn-sm"
+        data-bs-toggle="modal"
+        data-bs-target="#readableViewModal"
+        title="@T["Viewer.Readable"]" aria-label="@T["Viewer.Readable"]">
+    <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+</button>
+
+@* Only the ordinary private viewer can mount the Schedule reader. *@
+@if (Model)
+{
+    <button id="open-schedule" type="button" class="btn btn-outline-primary btn-sm"
+            title="@T["Viewer.Schedule"]" aria-label="@T["Viewer.Schedule"]" aria-haspopup="dialog">
+        <i class="bi bi-calendar3" aria-hidden="true"></i>
+    </button>
+}
