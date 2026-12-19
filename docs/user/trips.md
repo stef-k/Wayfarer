@@ -182,8 +182,9 @@ Expand the separate collections below the agenda for loose ideas and
 unplanned objects.
 
 You can start reading while more Trips load. Counts can change until
-**Complete** appears. If loading stops, choose **Retry** to read a fresh
-copy. A blank day during loading may still have activities.
+**Complete** appears. If loading stops, you can still select a result
+and return to the list. Choose **Retry** to load a fresh copy. A blank
+day may still have activities while the list is incomplete.
 
 Choose a result, then select its highlighted card to open the saved
 occurrence in its Trip in a new tab. Allow pop-ups for Wayfarer if needed.

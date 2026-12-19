@@ -113,3 +113,31 @@ test('partial search coverage survives presentation changes until retry or chang
         { selected: false, returned: false, requests: 2, counts: [2, 0] });
     assert.ok(queue[0].aborted);
 });
+
+/** Selecting a hit and returning use the same search body even when the visible day changes. */
+test('interrupted search stays usable until Retry receives a completion frame', async () => {
+    const scope = { day, trips: ['one'], search: true };
+    const states = [], publications = [];
+    let requests = 0, ended;
+    const reader = progressive(state => {
+        states.push(state);
+        if (state !== 'partial') ended.resolve();
+    }, async () => {
+        const batch = [{ trips: [trip] }, { targets: [target] }];
+        if (++requests === 3) batch.push({ complete: true });
+        return new Response(batch.map(frame => JSON.stringify(frame) + '\n').join(''));
+    });
+    const publish = (rows, trips, partial) => publications.push({ rows, partial });
+    for (const attempt of [1, 2, 3]) {
+        ended = Promise.withResolvers();
+        assert.equal(reader.read(scope, publish, attempt > 1), true);
+        await ended.promise;
+        const { rows, partial } = publications.at(-1);
+        assert.equal(partial, attempt < 3);
+        assert.equal(results(rows, { query: trip.name, type: 'place' }).length, 2);
+        assert.equal(reader.read({ ...scope, day: '2027-06-02', view: 'day' }, publish), false);
+        assert.equal(reader.read(scope, publish), false);
+        assert.equal(requests, attempt);
+    }
+    assert.deepEqual(states, ['partial', 'interrupted', 'partial', 'interrupted', 'partial', 'complete']);
+});

@@ -439,7 +439,9 @@ rows from a forward-only PostgreSQL cursor. Selection intersects this set.
 The reader streams narrow projections for each kind and emits NDJSON after
 at most 32 target candidates, including empty batches. Media references use
 the existing owner preview checks. Only the terminal `complete` frame proves
-coverage. Interruption requires a fresh read. No cursor crosses requests.
+coverage. After an interruption, local navigation within the same scope
+keeps received rows and the incomplete status. Retry starts a fresh read.
+No cursor crosses requests. Explicit access loss clears the inventory.
 
 This keeps the first results independent of a complete graph download.
 Full coverage still visits the selected targets and holds a database

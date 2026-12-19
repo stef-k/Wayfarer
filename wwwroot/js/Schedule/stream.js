@@ -139,10 +139,12 @@ export const progressive = (progress, fetcher = fetch) => {
             };
             load().catch(error => {
                 if (signal.aborted) return;
-                coverage = null;
                 const lost = error.message === 'lost';
-                if (lost) publish([], new Map(), true);
-                else if (timer !== undefined) flush();
+                // Keep interrupted results browsable for the same scope until explicit Retry.
+                if (lost) {
+                    coverage = null;
+                    publish([], new Map(), true);
+                } else if (timer !== undefined) flush();
                 progress(lost ? 'lost' : 'interrupted');
             }).finally(() => {
                 cancel();
