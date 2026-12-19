@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Read saved Planning in a private Trip Schedule beside Read. Browse months,
+  weeks and days, find repeat visits and keep flexible or month-only plans
+  separate from dated activities. Public Trip links are unchanged (#1079).
+
 - Select managed ingress checks separately from ordinary operator CI. Require
   reviewed native qualification and independent recovery evidence throughout
   application publication. Maintainers can regenerate evidence without publishing

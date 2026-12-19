@@ -133,6 +133,30 @@ Planning stays private even on public Trips and does not appear on public URLs,
 downloads or another user's copy. Dates written into ordinary Notes keep the
 visibility of those Notes. Personal planning export/import uses [native v5 files](import-export.md#move-trip-plans).
 
+## Read your Trip Schedule
+
+Open your own Trip from **My Trips** and choose the calendar beside Read.
+Schedule reads your saved Planning, including on a Trip you share. Visitors
+and anyone opening the public link see the ordinary viewer without Schedule.
+
+Start with ideas in **Flexible and undated** or **Unplanned**. As you add
+dates, Schedule opens at the earliest Trip date, falling back to the earliest
+date on its contents. A month without a day opens Month. Select any day, even
+an empty one, or use **Go to** with a year, month or date such as
+`2027`, `2027-08` or `2027-08-15`. Week scrolls through all 24 hours.
+Expand **Week agenda** to read simultaneous or short activities in full.
+
+A plan for August stays in **Planned for August** when you open August 15.
+Only plans with a relevant day appear in that day's count. Times use the saved
+local clocks. A derived end uses your allocation. A missing duration stays
+unknown. Travel estimates remain separate from your schedule.
+
+Search by name, Planning label or journey. The filter button adds object type,
+precision and date filters. Select a match to see it highlighted, then use
+**Back to results** to continue searching. Select an agenda item to go to the
+original object. Close Schedule to return to the same map. Reopening on the
+same page remembers your position and reads saved plans again.
+
 ## Check plan when it helps
 
 Choose **Check plan** in the Web editor to review every current saved entry in

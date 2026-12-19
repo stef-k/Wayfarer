@@ -375,3 +375,48 @@ Editor and My Trips Check server records historical evidence and reads a fresh
 owner comparison before cleaning a submitted generation. Later local edits
 keep their own original until explicit adoption. When the owner comparison
 is unavailable, the recovery view exposes only attributed local changes.
+
+## Private Trip Schedule and offline grouping (#1079, Stage 1)
+
+The User viewer fetches `GET /api/trips/{tripId}/editor/planning/schedule`
+each time the dialog opens. The existing editor response policy covers errors
+and authentication challenges. The read checks active ownership inside one
+repeatable-read snapshot. Keep the query, filters and position in the page.
+The public viewer, print, embeds, receipts, personal interchange and Check plan
+have no new data or actions. No migration or minimum client version changes.
+
+For offline readers (#1060), use the existing typed Planning values and apply
+these rules locally. The Web projection is a derived view, never a save format.
+
+- Key each occurrence by Trip, type, target and entry. Empty targets have one
+  unplanned row. Keep flexible, unknown and unspecified separate. A Place
+  planned twice on June 12 and once on June 15 yields counts of two and one.
+  Sort by local clock within groups, then Trip title and ID, author order,
+  aggregate position and stable identity. Local clocks across zones do not
+  express an absolute chronology.
+- Preserve both bounds and all missing or uncertain states. Intersect only
+  supported coverage with the visible period. For a flexible start and a
+  known end, show the end with its start qualifier. For an August start and a
+  September 10 end, keep the first in August's collection and the second on
+  September 10. Supply no intervening days. Month-only stays and windows can
+  span months but never match an exact date.
+- A September 10–13 stay has three nights and a checkout anchor on the 13th.
+  A date window includes the 13th. Neither occupies a timed lane. Exact
+  intervals are half-open. An end at midnight can be read as an endpoint,
+  without occupying time on the new day. Count each occurrence once per day
+  even if both endpoints match.
+- For an At clock, zero minutes is a moment. Absence means duration unknown.
+  Without a zone, 23:30 on June 12 plus 90 civil minutes ends at 01:00 on
+  June 13. Both days find the same occurrence. With a unique zone mapping,
+  add elapsed minutes and convert back. In Europe/Athens on March 28, 2027,
+  02:30 plus 60 minutes becomes 04:30. Mark the result as derived.
+- Show a repeated clock once, preserving any selected offset. Keep unresolved
+  folds, current-rule diagnostics, differing zones and unreliable ends as
+  anchors without continuous blocks. Keep the allocation even at the edge
+  of year 9999. Device time is only a navigation fallback.
+
+`ScheduleOccurrence` uses `PlanningIntervals` to decide continuity.
+`wwwroot/js/Schedule/calendar.js` owns period intersection for display and
+search. The calendar controller takes navigation and photo callbacks from
+the viewer. The current reader loads only one Trip. Combined retrieval and
+public guides remain separate work for #1079 before #1058.
