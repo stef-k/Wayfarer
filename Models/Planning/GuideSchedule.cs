@@ -1,0 +1,134 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Wayfarer.Services;
+using Wayfarer.Services.TripMetadataReceipts;
+
+namespace Wayfarer.Models.Planning;
+
+/// <summary>Only public object identity, never an occurrence key or a Planning aggregate.</summary>
+internal sealed record GuideObject(string Type, Guid Id, string Name, string? IconName = null,
+    string? MarkerColor = null, string? Cover = null)
+{
+    internal string Key => $"{Type}/{Id}";
+}
+
+/// <summary>Private civil anchors. Each endpoint has independent clock consent.</summary>
+internal sealed record GuideTiming(string Meaning, string? Context, DateOnly? Start, DateOnly? End,
+    string? Clock, string? Until)
+{
+    /// <summary>Do not turn allocation, month or estimated duration into authored endpoints.</summary>
+    internal static GuideTiming From(ScheduleOccurrence occurrence)
+    {
+        var entry = occurrence.Entry;
+        var when = entry.When;
+        var first = when.Value ?? when.Start?.Value;
+        var last = when.End?.Value;
+        var start = Day(first);
+        var end = Day(last);
+        var context = when.Form switch
+        {
+            "period" when start == null && end == null => "incomplete",
+            "period" when start == null => "end",
+            "period" when end == null => "start",
+            "period" when end < start => "incomplete",
+            "period" => null,
+            "at" => start == null ? "month" : null,
+            _ => when.Form
+        };
+        if (end < start) return new(entry.Kind ?? "unclassified", context, null, null, null, null);
+        return new(entry.Kind ?? "unclassified", occurrence.Ambiguous ? "ambiguous" :
+            occurrence.Diagnostic != null ? "incomplete" : context, start, end, Time(first), Time(last));
+    }
+
+    private static DateOnly? Day(PlanningValue? value) => value is { Precision: "date" or "dateTime" }
+        ? DateOnly.ParseExact(value.Local[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+    private static string? Time(PlanningValue? value) => value?.Precision == "dateTime" ? value.Local[11..] : null;
+}
+
+/// <summary>Approved binding survives private Clear. Public presentation is resolved on each request.</summary>
+internal sealed record GuideItem(string Target, Guid Entry, GuideTiming Timing)
+{
+    internal string Key => $"{Target}/{Entry}";
+}
+
+/// <summary>Private comparison, including the owner's label solely for identifying repeated entries.</summary>
+internal sealed record GuideRow(string Key, GuideObject Target, string? Label, GuideTiming? Current, GuideTiming? Approved);
+internal sealed record GuideChoice(string Key, bool Update, bool Clock, bool Until);
+internal sealed record GuideDecision(string Snapshot, string Mode, GuideChoice[] Choices, string? Preview = null);
+internal sealed record GuidePublication(string Mode, GuideItem[] Items);
+
+/// <summary>Complete review and immutable reader projection share the same selection logic.</summary>
+internal sealed class GuideSchedule(Guid revision, GuidePublication? saved)
+{
+    private readonly Dictionary<string, GuideObject> targets = [];
+    private readonly Dictionary<string, (GuideItem Item, string? Label)> current = [];
+    private readonly Dictionary<string, GuideItem> approved = saved?.Items.ToDictionary(i => i.Key) ?? [];
+    internal int Unavailable { get; set; }
+    internal string Mode => saved?.Mode ?? "hidden";
+
+    /// <summary>Reader requests supply no private occurrences.</summary>
+    internal void Add(GuideObject target, IEnumerable<ScheduleOccurrence> entries)
+    {
+        targets.Add(target.Key, target);
+        foreach (var entry in entries)
+        {
+            var item = new GuideItem(target.Key, entry.Entry.Id, GuideTiming.From(entry));
+            current.Add(item.Key, (item, entry.Entry.Label));
+        }
+    }
+
+    internal GuideRow[] Rows => current.Keys.Union(approved.Keys).Order(StringComparer.Ordinal).Select(key =>
+    {
+        var (item, label) = current.GetValueOrDefault(key);
+        var prior = approved.GetValueOrDefault(key);
+        var target = item?.Target ?? prior?.Target;
+        return target != null && targets.TryGetValue(target, out var identity)
+            ? new GuideRow(key, identity, label, item?.Timing, prior?.Timing) : null;
+    }).OfType<GuideRow>().ToArray();
+
+    /// <summary>Bind the visible comparison, including lifetime changes and current public identities.</summary>
+    internal string Snapshot => Digest(new { revision, Mode, Rows });
+    internal static string Digest(object value) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, JsonSerializerOptions.Web)));
+
+    /// <summary>Omitted rows are excluded. Retention can only reduce an existing disclosure.</summary>
+    internal GuidePublication Select(GuideDecision decision)
+    {
+        if (decision.Snapshot != Snapshot)
+            throw new TripMetadataMutationRejected(409, "mutation-base-stale", "Review the current guide.");
+        if (decision.Mode is not ("days" or "times") || decision.Choices == null)
+            throw TripStructureBodies.Invalid();
+        var seen = new HashSet<string>();
+        var result = new List<GuideItem>();
+        foreach (var choice in decision.Choices)
+        {
+            if (choice?.Key == null || !seen.Add(choice.Key)) throw TripStructureBodies.Invalid();
+            var item = choice.Update ? current.GetValueOrDefault(choice.Key).Item : approved.GetValueOrDefault(choice.Key);
+            if (item == null || !targets.ContainsKey(item.Target)) throw TripStructureBodies.Invalid();
+            var timing = item.Timing;
+            if (choice.Clock && (decision.Mode != "times" || timing.Clock == null) ||
+                choice.Until && (decision.Mode != "times" || timing.Until == null)) throw TripStructureBodies.Invalid();
+            result.Add(item with { Timing = timing with
+            {
+                Clock = choice.Clock ? timing.Clock : null,
+                Until = choice.Until ? timing.Until : null
+            }});
+        }
+        return new(decision.Mode, result.ToArray());
+    }
+
+    /// <summary>Only approved civil anchors define the sparse sequence. Never sort on withheld clocks.</summary>
+    internal object[] Reader(GuidePublication? proposed = null)
+    {
+        var items = (proposed ?? saved)?.Items.Where(i => targets.ContainsKey(i.Target)).ToArray() ?? [];
+        var origin = items.Min(i => i.Timing.Start ?? i.Timing.End);
+        int? Day(DateOnly? date) => date?.DayNumber - origin?.DayNumber + 1;
+        return items.Select(i => new
+        {
+            target = targets[i.Target], day = Day(i.Timing.Start ?? i.Timing.End), through = Day(i.Timing.End),
+            i.Timing.Meaning, i.Timing.Context, i.Timing.Clock, i.Timing.Until
+        }).OrderBy(i => i.day ?? int.MaxValue).ThenBy(i => i.Clock ?? i.Until ?? "~", StringComparer.Ordinal)
+          .ThenBy(i => i.target.Name, StringComparer.Ordinal).ToArray<object>();
+    }
+}

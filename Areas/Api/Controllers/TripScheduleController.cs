@@ -18,12 +18,7 @@ public sealed partial class TripEditorController
         var owner = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(owner)) return Unauthorized();
         await using var snapshot = await _dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        var trip = await _dbContext.Trips.AsNoTracking().AsSplitQuery()
-            .Include(t => t.Regions).ThenInclude(r => r.Places)
-            .Include(t => t.Regions).ThenInclude(r => r.Areas)
-            .Include(t => t.Segments).ThenInclude(s => s.FromPlace).ThenInclude(p => p!.Region)
-            .Include(t => t.Segments).ThenInclude(s => s.ToPlace).ThenInclude(p => p!.Region)
-            .Include(t => t.Segments).ThenInclude(s => s.Waypoints).ThenInclude(w => w.Place).ThenInclude(p => p.Region)
+        var trip = await ScheduleGraph()
             .SingleOrDefaultAsync(t => t.Id == tripId && t.UserId == owner && t.User.IsActive, token);
         if (trip == null) return NotFound();
 
@@ -68,6 +63,14 @@ public sealed partial class TripEditorController
         }
         return Ok(new { tripId, trip.TripInstanceId, title = trip.Name, targets, media });
     }
+
+    /// <summary>Share viewer membership and journey hydration with the approved guide.</summary>
+    private IQueryable<Wayfarer.Models.Trip> ScheduleGraph() => _dbContext.Trips.AsNoTracking().AsSplitQuery()
+            .Include(t => t.Regions).ThenInclude(r => r.Places)
+            .Include(t => t.Regions).ThenInclude(r => r.Areas)
+            .Include(t => t.Segments).ThenInclude(s => s.FromPlace).ThenInclude(p => p!.Region)
+            .Include(t => t.Segments).ThenInclude(s => s.ToPlace).ThenInclude(p => p!.Region)
+            .Include(t => t.Segments).ThenInclude(s => s.Waypoints).ThenInclude(w => w.Place).ThenInclude(p => p.Region);
 
     /// <summary>Preserve ordered local identities and current TZDB diagnostics without running an assessment.</summary>
     private static ScheduleOccurrence[] Entries(IPlanningTarget target, string kind) => Entries(target.Planning, kind);
