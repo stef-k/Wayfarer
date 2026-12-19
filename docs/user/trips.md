@@ -129,9 +129,120 @@ If the target was deleted, use the retained draft to copy your Planning entries.
 Pending attempts stay held until there is a known outcome. Exit protection stays
 active while the editor has unresolved work.
 
-Planning stays private even on public Trips and does not appear on public URLs,
+Private Planning stays out of public URLs,
 downloads or another user's copy. Dates written into ordinary Notes keep the
 visibility of those Notes. Personal planning export/import uses [native v5 files](import-export.md#move-trip-plans).
+
+## Read your Trip Schedule
+
+Open your own Trip from **My Trips** and choose the calendar beside Read.
+Schedule reads your saved Planning, including on a Trip you share. Visitors
+and anyone opening the public link see Schedule only if you approve a guide.
+
+Start with ideas in **Flexible and undated** or **Unplanned**. As you add
+dates, Schedule opens at the earliest Trip date, falling back to the earliest
+date on its contents. A month without a day opens Month. Select any day, even
+an empty one, or use **Go to** with a year, month or date such as
+`2027`, `2027-08` or `2027-08-15`. Week scrolls through all 24 hours.
+Expand **Week agenda** to read simultaneous or short activities in full.
+
+A plan for August stays in **Planned for August** when you open August 15.
+Only plans with a relevant day appear in that day's count. Times use the saved
+local clocks. A derived end uses your allocation. A missing duration stays
+unknown. Travel estimates remain separate from your schedule. Week shows
+cross-zone departures and arrivals at their own local times. Either point
+opens the same plan.
+
+Search by name, Planning label or journey. The filter button adds object type,
+precision and date filters. Select a match to see it highlighted, then use
+**Back to results** to continue searching. Select an agenda item to go to the
+original object. If Unassigned Places has no places, saved plans still appear
+in Schedule with a note explaining why there is no sidebar link.
+Close Schedule to return to the same map. Reopening on the
+same page remembers your position and reads saved plans again.
+
+![Month with activity counts and the selected day’s agenda](../images/trip-schedule-month.png)
+
+[Overlapping activities in Week](../images/trip-schedule-week.png) ·
+[Search with filters](../images/trip-schedule-search.png) ·
+[Go to a date on a phone](../images/trip-schedule-phone-jump.png) ·
+[Month-only and flexible plans on a phone](../images/trip-schedule-phone-context.png)
+
+## Share a suggested itinerary
+
+Open your public Trip in **View** and choose **Share Schedule**. Every Trip
+starts **Hidden**. The map still opens first and Read keeps the story in its
+original order. Sharing progress is a separate choice.
+
+1. Choose **Relative days** to omit all times or **Relative days with times**
+   to allow times. Search by name, private label or month and year
+   (for example, August 2027). The number beside each private visit follows
+   its saved order on that object, even during search. Compare zones, selected
+   offsets and durations before choosing **Use current**. Check
+   each local start or end time you want to show. Switching back to timed
+   sharing requires fresh checks.
+2. Choose **Preview all**. Review the whole result, including entries outside
+   your search. The earliest selected date becomes Day 1. A museum on the
+   10th and a ferry on the 12th appear on Days 1 and 3. Including an activity
+   on the 9th moves them to Days 2 and 4. Check ordering before choosing
+   **Confirm publication**.
+3. Readers open Schedule beside Read. They can jump between days, search
+   approved activities and open the corresponding objects. Stays and windows
+   can span days. Month-only and undated suggestions have their own section.
+   A flight across time zones shows departure and arrival separately.
+   Arrival can fall on Day 1 even when departure is on Day 2.
+   Readers see no Planning labels, calendar dates or bookings. Check ordinary
+   public names, Notes and photos separately for details you want to keep private.
+
+[Owner review](../images/trip-guide-review.png) · [Reader view](../images/trip-guide-reader.png) · [Phone](../images/trip-guide-phone.png)
+
+Save private edits normally. **Private differences** is a quiet comparison.
+**Review & sync** lets you reconsider every excluded activity, keep the old
+approved timing even after clearing Planning, update just one visit or remove
+it. A withheld time can remain different. If another tab changed the guide,
+reopen review before confirming again. **Hide now** revokes the whole guide.
+
+If a connection drops, reopen review to see current sharing. An earlier
+change may still be unconfirmed. You can use **Hide now** to revoke sharing
+even then. If the guide changed in the meantime, reopen review and check
+the latest state before deciding again.
+
+Renames and public images follow the live Trip. Losing a public object
+removes its stops. For example, an Area moved to empty Unassigned Places
+needs fresh approval after Places return. Recreating an object also requires
+new approval. Making the Trip
+private or replacing it by native import clears approval. Publishing the Trip
+again requires a new selection. Copies, versions and combinations never
+carry over approvals or add stops to a destination guide.
+
+## See several Trips in My Schedule
+
+Open your name menu and choose **My Schedule**. Day starts on your device's
+local date. **Today** brings you back. Week starts near the current time
+when today is selected. Saved clocks keep their original local times.
+
+Open **Trips** and check one or more names to see them together. Use the
+box above the list to find a Trip. Choose **All** to remove the Trip filter.
+Search also matches Trip names. Combine it with a date, object type or
+precision to narrow your results. Clear search to keep browsing that date.
+Expand the separate collections below the agenda for loose ideas and
+unplanned objects.
+
+You can start reading while more Trips load. Counts can change until
+**Complete** appears. If loading stops, you can still select a result
+and return to the list. Choose **Retry** to load a fresh copy. A blank
+day may still have activities while the list is incomplete.
+
+Choose a result, then select its highlighted card to open the saved
+occurrence in its Trip in a new tab. Allow pop-ups for Wayfarer if needed.
+**Return to My Schedule** closes that tab. Your filters, selected date and
+results stay in the original tab. If a match changed or disappeared,
+reload the My Schedule page. Only the owner can use either schedule.
+
+![Two Trips on the same day](../images/my-schedule-day.png)
+
+[Choose several Trips](../images/my-schedule-filters.png) ·
+[Day on a phone in dark mode](../images/my-schedule-phone.png)
 
 ## Check plan when it helps
 

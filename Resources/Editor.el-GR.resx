@@ -4952,4 +4952,6 @@
   <data name="Editor.ActiveTripSelect" xml:space="preserve">
     <value>Ορισμός ως ενεργό</value>
   </data>
+  <data name="Editor.Schedulereview" xml:space="preserve"><value>Έλεγχος και συγχρονισμός</value></data>
+  <data name="Editor.Schedulepending" xml:space="preserve"><value>Ιδιωτικές διαφορές</value></data>
 </root>

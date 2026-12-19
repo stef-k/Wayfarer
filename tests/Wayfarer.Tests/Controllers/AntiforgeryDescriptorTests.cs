@@ -74,6 +74,7 @@ public sealed class AntiforgeryDescriptorTests : TestBase
         Api.TripEditor.OrderAreas Api.TripEditor.PatchMetadata Api.TripEditor.CreateRegion Api.TripEditor.UpdateRegion
         Api.TripEditor.IssueMetadataOperation Api.TripEditor.ExecuteReplaceTags Api.TripEditor.IssueReplaceTags
         Api.TripEditor.ExecuteEditorSharing Api.TripEditor.IssueEditorSharing
+        Api.TripEditor.PreviewGuide Api.TripEditor.SaveGuide
         Api.TripEditor.PatchConditionalMetadata Api.TripEditor.PatchConditionalRegion Api.TripEditor.PatchConditionalArea
         Api.TripEditor.PatchConditionalSegmentNotes Api.TripEditor.PatchConditionalPlace Api.TripEditor.ProtectedPlanning
         Api.TripEditor.ProtectedSegmentFields Api.TripEditor.ProtectedSegmentCreation Api.TripEditor.ProtectedSegmentSave
@@ -141,6 +142,7 @@ public sealed class AntiforgeryDescriptorTests : TestBase
     // Unsafe verbs used only for queries remain deliberate, enumerated exceptions.
     private const string QueryActions = """
         Api.Groups.Latest Api.Groups.Query Api.Location.GetUserLocations Api.Visit.GetLocationCounts
+        Api.TripEditor.MySchedule
         Public.UsersTimeline.GetPublicTimeline
         """;
 

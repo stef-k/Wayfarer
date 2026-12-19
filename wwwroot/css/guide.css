@@ -1,0 +1,39 @@
+/* A top-layer itinerary leaves the map and story mounted. */
+#trip-guide {
+    inset: 0;
+    border: none;
+    padding: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    overflow-wrap: anywhere;
+}
+#trip-guide[open] { display: flex; flex-direction: column; }
+#trip-guide header { overflow: auto; max-height: 26vh; flex: none; }
+.guide-page { overflow: auto; overscroll-behavior: contain; max-width: 930px; }
+.guide-page nav { display: flex; gap: .5rem; overflow: auto; padding: .3rem; }
+.guide-page nav button { white-space: nowrap; }
+.guide-page article { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 30%); gap: .7rem; }
+.guide-page label { display: block; padding-block: .35rem; }
+.guide-page .guide-card { border: 0; border-inline-start: .25rem solid var(--bs-primary); }
+.guide-page .guide-card:hover { outline: 1px solid var(--bs-primary); }
+.guide-page .guide-cover { width: 4rem; height: 3.5rem; object-fit: cover; }
+#trip-guide :focus-visible { outline: 3px solid var(--bs-primary-text-emphasis); outline-offset: 2px; }
+@media (max-width: 600px) {
+    .guide-page article { grid-template-columns: minmax(0, 1fr); }
+}
+@media print {
+    #trip-guide[open], #guide-controls, #open-guide { display: none; }
+}
+/* Match the private calendar outline inks on both tertiary backgrounds. */
+#trip-guide .btn-outline-primary, #review-guide, #open-guide, #hide-guide {
+    --bs-btn-color: var(--bs-primary-text-emphasis);
+    --bs-btn-border-color: var(--bs-primary-text-emphasis);
+}
+#trip-guide .btn-outline-secondary {
+    --bs-btn-color: var(--bs-secondary-text-emphasis);
+    --bs-btn-border-color: var(--bs-secondary-text-emphasis);
+}
+/* Theme surfaces switch immediately. Never interpolate the old light ink over a dark surface. */
+#trip-guide .btn, #guide-controls .btn, #open-guide { transition-property: box-shadow; }

@@ -15,12 +15,27 @@ export async function planningIngress(context: BrowserContext, tripId: string): 
 export async function seedPlanning(page: import('@playwright/test').Page, input: {
   trip: string; target: { type: string; id: string }; parentId: string; value: unknown;
 }): Promise<number> {
-  return page.evaluate(async ({ trip, target, parentId, value }) => {
+  return seedWrite(page, { ...input, createArea: false });
+}
+
+/** Create a real Area in the fixture's initially empty Region for repeated Planning entries. */
+export async function seedArea(page: import('@playwright/test').Page, trip: string, region: string) {
+  const value = { name: 'Garden', notesHtml: null, fillHex: '#123456',
+    geometry: { type: 'Polygon', coordinates: [[[23,37],[24,37],[24,38],[23,38],[23,37]]] } };
+  return seedWrite(page, { trip, target: { type: 'region', id: region }, parentId: trip, value, createArea: true });
+}
+
+/** Bind the exact run-owned request to its authenticated protected route. */
+async function seedWrite(page: import('@playwright/test').Page, input: {
+  trip: string; target: { type: string; id: string }; parentId: string; value: unknown; createArea: boolean;
+}) {
+  return page.evaluate(async ({ trip, target, parentId, value, createArea }) => {
     const token = document.querySelector<HTMLInputElement>('input[name=__RequestVerificationToken]')!.value;
     const account = document.querySelector<HTMLElement>('#trip-editor-app, #trip-metadata-recovery')!.dataset.accountId!;
-    const contract = 'trip-planning-receipt-1';
-    const body = JSON.stringify({ receiptContract: contract, expected: { parentId, planning: null }, operation: 'set', value });
-    const frames = [contract, 'planning-save', 'web', account, trip, target.type, target.id, body]
+    const contract = createArea ? 'trip-region-place-area-receipt-1' : 'trip-planning-receipt-1';
+    const body = JSON.stringify(createArea ? { receiptContract: contract, expected: { areas: [] }, value }
+      : { receiptContract: contract, expected: { parentId, planning: null }, operation: 'set', value });
+    const frames = [contract, createArea ? 'area-create' : 'planning-save', 'web', account, trip, target.type, target.id, body]
       .map(frame => new TextEncoder().encode(frame));
     const bytes = new Uint8Array(frames.reduce((total, frame) => total + frame.length + 4, 0));
     let offset = 0;
@@ -30,11 +45,12 @@ export async function seedPlanning(page: import('@playwright/test').Page, input:
       offset += 4 + frame.length;
     }
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
-    const route = `/api/trips/${trip}/editor/planning/${target.type}/${target.id}/receipt`;
+    const route = createArea ? `/api/trips/${trip}/editor/regions/${target.id}/areas/receipt`
+      : `/api/trips/${trip}/editor/planning/${target.type}/${target.id}/receipt`;
     const headers = { 'Content-Type': 'application/json', RequestVerificationToken: token };
     const issuance = await fetch(route + '/operations', { method: 'POST', headers, body: JSON.stringify({ contract, requestDigest: 'sha256:' + hash }) });
     if (issuance.status !== 200) return issuance.status;
     const permit = await issuance.json();
-    return (await fetch(route, { method: 'PATCH', headers: { ...headers, 'X-Wayfarer-Trip-Attempt': permit.proof }, body })).status;
+    return (await fetch(route, { method: createArea ? 'POST' : 'PATCH', headers: { ...headers, 'X-Wayfarer-Trip-Attempt': permit.proof }, body })).status;
   }, input);
 }

@@ -375,3 +375,120 @@ Editor and My Trips Check server records historical evidence and reads a fresh
 owner comparison before cleaning a submitted generation. Later local edits
 keep their own original until explicit adoption. When the owner comparison
 is unavailable, the recovery view exposes only attributed local changes.
+
+## Private Trip Schedule and offline grouping (#1079)
+
+The User viewer fetches `GET /api/trips/{tripId}/editor/planning/schedule`
+each time the dialog opens. The existing editor response policy covers errors
+and authentication challenges. The read checks active ownership inside one
+repeatable-read snapshot. Keep the query, filters and position in the page.
+The private calendar adds nothing to print, embeds, personal interchange or Check plan.
+
+For offline readers (#1060), use the existing typed Planning values and apply
+these rules locally. The Web projection is a derived view, never a save format.
+
+- Key each occurrence by Trip, type, target and entry. Empty targets have one
+  unplanned row except for the unused internal Unassigned Places category.
+  Without Places, its saved plans, Areas and retained content remain available
+  in Schedule without a sidebar action. Keep flexible, unknown and unspecified separate. A Place
+  planned twice on June 12 and once on June 15 yields counts of two and one.
+  Sort by local clock within groups, then Trip title and ID, author order,
+  aggregate position and stable identity. Local clocks across zones do not
+  express an absolute chronology. Sort independent Week points by local clock
+  before assigning lanes, even when both belong to one day and one entry.
+- Preserve both bounds and all missing or uncertain states. Intersect only
+  supported coverage with the visible period. For a flexible start and a
+  known end, show the end with its start qualifier. For an August start and a
+  September 10 end, keep the first in August's collection and the second on
+  September 10. Supply no intervening days. Month-only stays and windows can
+  span months but never match an exact date.
+- A September 10–13 stay has three nights and a checkout anchor on the 13th.
+  A date window includes the 13th. Neither occupies a timed lane. Exact
+  intervals are half-open. An end at midnight can be read as an endpoint,
+  without occupying time on the new day. Count each occurrence once per day
+  even if both endpoints match.
+- For an At clock, zero minutes is a moment. Absence means duration unknown.
+  Without a zone, 23:30 on June 12 plus 90 civil minutes ends at 01:00 on
+  June 13. Both days find the same occurrence. With a unique zone mapping,
+  add elapsed minutes and convert back. In Europe/Athens on March 28, 2027,
+  02:30 plus 60 minutes becomes 04:30. Mark the result as derived.
+- Show a repeated clock once, preserving any selected offset. Keep unresolved
+  folds, current-rule diagnostics, differing zones and unreliable ends as
+  anchors without continuous blocks. Keep the allocation even at the edge
+  of year 9999. Device time is only a navigation fallback.
+
+`ScheduleOccurrence` uses `PlanningIntervals` to decide continuity.
+`wwwroot/js/Schedule/calendar.js` owns period intersection for display and
+search. The calendar controller takes navigation and photo callbacks from
+each host. The private viewer still requests one Trip.
+
+### My Schedule and progressive coverage
+
+The signed-in menu opens `/User/Trip/Schedule`. Device time selects today
+and the Week scroll position. The calendar applies the same civil rules
+above across Trips. Offline clients can group owned snapshots identically
+without sending search text or adopting the Web transport.
+
+`POST /api/trips/planning/schedule` is read-only. The JSON body carries
+`trips` (an empty array means all owned Trips) and optional inclusive
+`first` and `last` civil months. Search omits month constraints so that
+open and undated results remain reachable. Text matching stays in memory.
+One active-owner repeatable-read transaction admits batches of 24 directory
+rows from a forward-only PostgreSQL cursor. Selection intersects this set.
+The reader streams narrow projections for each kind and emits NDJSON after
+at most 32 target candidates, including empty batches. Media references use
+the existing owner preview checks. Only the terminal `complete` frame proves
+coverage. After an interruption, local navigation within the same scope
+keeps received rows and the incomplete status. Retry starts a fresh read.
+No cursor crosses requests. Explicit access loss clears the inventory.
+
+This keeps the first results independent of a complete graph download.
+Full coverage still visits the selected targets and holds a database
+connection while streaming. The client keeps matching inventory in memory,
+recycles offscreen card groups and provides Day and the full Week agenda
+for lane overflow. A new request aborts superseded work. A private viewer
+tab compares the selected identity and saved values against a fresh owner
+snapshot before revealing it. No query or selection goes into a public URL.
+## Approved public Schedule (#1079 F4–F7)
+
+The sole #789 exception is the reader projection of an explicitly approved
+guide. The private aggregate stays private. No native contract changes.
+Migration `20261219120000_TripGuide` adds two unmapped Trip columns.
+A null JSONB guide means Hidden, including on upgrade. Each selected item
+binds a typed public target and private occurrence key to civil bounds,
+meaning, uncertainty and consented clocks. No excluded rows, labels, Notes,
+media inventory or object names are persisted. Downgrade loses consent.
+Apply both guide migrations before starting the new writer, including
+`20261219130000_GuideAreaDestination` on databases already at TripGuide.
+It retires stranded Area bindings in empty Unassigned Places and checks
+moved Areas at transaction end so retained Places can arrive in either
+write order. Downgrading enforcement cannot restore approval.
+
+The owner editor route under `/api/trips/{tripId}/editor/guide` compares
+saved and approved occurrences. Preview and reader use the same projection.
+The typed Web operation `guide-save` uses the structural receipt contract,
+Trip target, antiforgery and a serializable root lock. It checks the comparison
+digest and proposed result again. A scoped session proof permits lookup
+after reply loss. Preserve unresolved proofs separately from current
+review. A new explicit Hide checks and rotates the revision, invalidating
+earlier proposals. Historical evidence has no authority to republish.
+Planning never writes guide values or Trip freshness. Lifetime triggers
+rotate the revision and remove affected bindings during bulk or individual
+changes. A native rebuild also clears root consent. Graph constructors
+cannot map these columns into copies, versions or composition results.
+
+For #1060, private offline readers retain the grouping above. The Web
+reader at `/Public/Trips/{id}/schedule` is an online no-store presentation,
+outside native interchange and offline caches. An approved stay from
+June 10 through 12 gives Days 1–3. A June 15 window starts on Day 6,
+regardless of omitted June 8 bookings. Only shown clocks affect time order.
+Month anchors identify private review rows only. Loose suggestions have
+no day. Independent endpoints use the earlier civil day for grouping and
+show both relative days on one card, without continuous coverage. Tokyo
+June 11 to Los Angeles June 10 alone gives departure Day 2 and arrival Day 1.
+Each clock needs its own approval. Sort that journey by the Day 1 arrival
+or as untimed if withheld. On the same day use the approved departure
+first, then the arrival if only that clock is shown. Recheck public visibility on every read.
+For #1058 include these routes, migration, protected receipt, viewer and
+editor indicator in integrated scope alongside both private calendars.
+Keep existing API, print, export, progress and media authorization separate.

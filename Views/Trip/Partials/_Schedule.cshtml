@@ -1,0 +1,16 @@
+@inject Wayfarer.Localization.WebMessages T
+@model Wayfarer.Models.Trip
+@* A modal top layer keeps the underlying Leaflet and Read documents mounted and inert. *@
+<link rel="stylesheet" href="~/css/schedule.css" asp-append-version="true" />
+<dialog id="schedule" data-trip="@Model.Id" aria-labelledby="schedule-heading">
+    <header class="d-flex align-items-center gap-2 border-bottom bg-body px-3 py-2">
+        <i class="bi bi-calendar3 text-primary" aria-hidden="true"></i>
+        <h2 class="h5 mb-0 flex-grow-1" id="schedule-heading">@Model.Name / @T["Viewer.Schedule"]</h2>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-theme aria-label="@T["Shell.ChangeTheme"]">
+            <i class="bi bi-circle-half" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="btn-close" data-close aria-label="@T["Shell.Close"]"></button>
+    </header>
+    <partial name="~/Views/Trip/Partials/_Calendar.cshtml" model="false" />
+</dialog>
+<script type="module" src="~/js/Schedule/viewer.js" asp-append-version="true"></script>

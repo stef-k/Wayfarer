@@ -41,6 +41,10 @@
             <a class="nav-link theme-toggle" asp-area="User" asp-controller="Trip" asp-action="Index"
                 title="@T["Shell.MyTripsLink"]">@T["Shell.Trips"]</a>
         </li>
+        @* The combined calendar belongs to the authenticated owner. *@
+        <li class="nav-item">
+            <a class="nav-link theme-toggle" asp-area="User" asp-controller="Trip" asp-action="Schedule">@T["Viewer.Schedulemine"]</a>
+        </li>
         <li class="nav-item">
             <a class="nav-link theme-toggle" asp-area="User" asp-controller="Visit" asp-action="Index"
                 title="@T["Shell.TripVisitHistoryLink"]">@T["Shell.TripVisitHistory"]</a>

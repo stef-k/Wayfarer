@@ -508,4 +508,230 @@
   <data name="Viewer.ShareCurrentState" xml:space="preserve"><value>Current Trip is {0}, with sharing {1}.</value></data>
   <data name="Viewer.ShareAdoptCurrent" xml:space="preserve"><value>Use current sharing settings as comparison base</value></data>
   <data name="Viewer.ShareSaveChoice" xml:space="preserve"><value>Save sharing choice</value></data>
+  <data name="Viewer.Schedule" xml:space="preserve">
+    <value>Schedule</value>
+  </data>
+  <data name="Viewer.ScheduleSearch" xml:space="preserve">
+    <value>Search schedule</value>
+  </data>
+  <data name="Viewer.ScheduleFilters" xml:space="preserve">
+    <value>Filters</value>
+  </data>
+  <data name="Viewer.ScheduleGo" xml:space="preserve">
+    <value>Go to</value>
+  </data>
+  <data name="Viewer.ScheduleType" xml:space="preserve">
+    <value>Object type</value>
+  </data>
+  <data name="Viewer.SchedulePrecision" xml:space="preserve">
+    <value>Planning precision</value>
+  </data>
+  <data name="Viewer.SchedulePeriod" xml:space="preserve">
+    <value>Year, month or date (YYYY / YYYY-MM / YYYY-MM-DD)</value>
+  </data>
+  <data name="Viewer.ScheduleBack" xml:space="preserve">
+    <value>Back to results</value>
+  </data>
+  <data name="Viewer.ScheduleClear" xml:space="preserve">
+    <value>Clear search</value>
+  </data>
+  <data name="Viewer.Scheduleall" xml:space="preserve">
+    <value>All</value>
+  </data>
+  <data name="Viewer.Scheduletrip" xml:space="preserve">
+    <value>Trip</value>
+  </data>
+  <data name="Viewer.Scheduleplace" xml:space="preserve">
+    <value>Place</value>
+  </data>
+  <data name="Viewer.Schedulearea" xml:space="preserve">
+    <value>Area</value>
+  </data>
+  <data name="Viewer.Scheduleregion" xml:space="preserve">
+    <value>Region</value>
+  </data>
+  <data name="Viewer.Schedulesegment" xml:space="preserve">
+    <value>Segment</value>
+  </data>
+  <data name="Viewer.Schedulemonth" xml:space="preserve">
+    <value>Month</value>
+  </data>
+  <data name="Viewer.Scheduleweek" xml:space="preserve">
+    <value>Week</value>
+  </data>
+  <data name="Viewer.Scheduleday" xml:space="preserve">
+    <value>Day</value>
+  </data>
+  <data name="Viewer.Scheduledate" xml:space="preserve">
+    <value>Date</value>
+  </data>
+  <data name="Viewer.ScheduledateTime" xml:space="preserve">
+    <value>Date and time</value>
+  </data>
+  <data name="Viewer.Scheduleincomplete" xml:space="preserve">
+    <value>Open or mixed</value>
+  </data>
+  <data name="Viewer.Scheduleunknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="Viewer.Scheduleunspecified" xml:space="preserve">
+    <value>Unspecified</value>
+  </data>
+  <data name="Viewer.Scheduleflexible" xml:space="preserve">
+    <value>Flexible</value>
+  </data>
+  <data name="Viewer.Scheduleunplanned" xml:space="preserve">
+    <value>Unplanned</value>
+  </data>
+  <data name="Viewer.Schedulemissing" xml:space="preserve">
+    <value>Missing</value>
+  </data>
+  <data name="Viewer.Schedulewindow" xml:space="preserve">
+    <value>Availability</value>
+  </data>
+  <data name="Viewer.Schedulestay" xml:space="preserve">
+    <value>Stay</value>
+  </data>
+  <data name="Viewer.Scheduletravel" xml:space="preserve">
+    <value>Travel</value>
+  </data>
+  <data name="Viewer.Schedulepresence" xml:space="preserve">
+    <value>Presence</value>
+  </data>
+  <data name="Viewer.Scheduleunclassified" xml:space="preserve">
+    <value>Unclassified</value>
+  </data>
+  <data name="Viewer.Schedulecheckout" xml:space="preserve">
+    <value>Checkout</value>
+  </data>
+  <data name="Viewer.Scheduledeparture" xml:space="preserve">
+    <value>Departure</value>
+  </data>
+  <data name="Viewer.Schedulearrival" xml:space="preserve">
+    <value>Arrival</value>
+  </data>
+  <data name="Viewer.Schedulestart" xml:space="preserve">
+    <value>Start</value>
+  </data>
+  <data name="Viewer.Scheduleend" xml:space="preserve">
+    <value>End</value>
+  </data>
+  <data name="Viewer.Schedulederived" xml:space="preserve">
+    <value>Derived end</value>
+  </data>
+  <data name="Viewer.Scheduleambiguous" xml:space="preserve">
+    <value>Ambiguous local time</value>
+  </data>
+  <data name="Viewer.Scheduleminutes" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="Viewer.Schedulemoment" xml:space="preserve">
+    <value>Moment (0 min)</value>
+  </data>
+  <data name="Viewer.Scheduleduration" xml:space="preserve">
+    <value>Duration unknown</value>
+  </data>
+  <data name="Viewer.Scheduleestimate" xml:space="preserve">
+    <value>Saved estimate</value>
+  </data>
+  <data name="Viewer.Schedulelocal" xml:space="preserve">
+    <value>Local times</value>
+  </data>
+  <data name="Viewer.Schedulecontext" xml:space="preserve">
+    <value>Stays and availability</value>
+  </data>
+  <data name="Viewer.Scheduleuntimed" xml:space="preserve">
+    <value>Without a time</value>
+  </data>
+  <data name="Viewer.Scheduleplanned" xml:space="preserve">
+    <value>Planned for {0}</value>
+  </data>
+  <data name="Viewer.Scheduleloose" xml:space="preserve">
+    <value>Flexible and undated</value>
+  </data>
+  <data name="Viewer.Scheduleempty" xml:space="preserve">
+    <value>No activities on this date.</value>
+  </data>
+  <data name="Viewer.Scheduleguide" xml:space="preserve">
+    <value>No dates yet. Explore your ideas below or add dates in the Trip editor.</value>
+  </data>
+  <data name="Viewer.Scheduleprev" xml:space="preserve">
+    <value>Previous period</value>
+  </data>
+  <data name="Viewer.Schedulenext" xml:space="preserve">
+    <value>Next period</value>
+  </data>
+  <data name="Viewer.Schedulecount" xml:space="preserve">
+    <value>Activities · {0}</value>
+  </data>
+  <data name="Viewer.Scheduleresults" xml:space="preserve">
+    <value>Results · {0}</value>
+  </data>
+  <data name="Viewer.Schedulenone" xml:space="preserve">
+    <value>No matches. Try changing the filters.</value>
+  </data>
+  <data name="Viewer.Scheduleloading" xml:space="preserve">
+    <value>Loading schedule…</value>
+  </data>
+  <data name="Viewer.Schedulelost" xml:space="preserve">
+    <value>Access lost. Sign in as the active owner.</value>
+  </data>
+  <data name="Viewer.Schedulefailed" xml:space="preserve">
+    <value>Schedule unavailable. Close and reopen to retry.</value>
+  </data>
+  <data name="Viewer.Scheduleinvalid" xml:space="preserve">
+    <value>Enter a valid year, month or date from 0001 to 9999.</value>
+  </data>
+  <data name="Viewer.Scheduleagenda" xml:space="preserve">
+    <value>Week agenda</value>
+  </data>
+  <data name="Viewer.Scheduleopen" xml:space="preserve">
+    <value>Show in viewer</value>
+  </data>
+  <data name="Viewer.Schedulecontinued" xml:space="preserve">
+    <value>Continues</value>
+  </data>
+  <data name="Viewer.SchedulescheduleOnly" xml:space="preserve">
+    <value>No sidebar link while Unassigned Places has no places.</value>
+  </data>
+  <data name="Viewer.Schedulechanged" xml:space="preserve">
+    <value>This item has changed. Reload the Trip.</value>
+  </data>
+  <data name="Viewer.Schedulemine" xml:space="preserve"><value>My Schedule</value></data>
+  <data name="Viewer.Scheduletoday" xml:space="preserve"><value>Today</value></data>
+  <data name="Viewer.Scheduletrips" xml:space="preserve"><value>Trips</value></data>
+  <data name="Viewer.Schedulefind" xml:space="preserve"><value>Find a Trip</value></data>
+  <data name="Viewer.Scheduleretry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Viewer.Schedulepartial" xml:space="preserve"><value>Loading · partial counts</value></data>
+  <data name="Viewer.Scheduleinterrupted" xml:space="preserve"><value>Incomplete · retry loading</value></data>
+  <data name="Viewer.Schedulestale" xml:space="preserve"><value>This activity changed or is no longer available.</value></data>
+  <data name="Viewer.Schedulereturn" xml:space="preserve"><value>Return to My Schedule</value></data>
+  <data name="Viewer.Schedulepopup" xml:space="preserve"><value>Open the Trip in a new tab. Allow pop-ups to continue.</value></data>
+  <data name="Viewer.Schedulemore" xml:space="preserve"><value>More activities · open Day</value></data>
+  <data name="Viewer.Schedulecomplete" xml:space="preserve"><value>Complete</value></data>
+  <data name="Viewer.ScheduleshareGuide" xml:space="preserve"><value>Share Schedule</value></data>
+  <data name="Viewer.Schedulereview" xml:space="preserve"><value>Review &amp; sync</value></data>
+  <data name="Viewer.Schedulerevoke" xml:space="preserve"><value>Hide now</value></data>
+  <data name="Viewer.Schedulepending" xml:space="preserve"><value>Private differences</value></data>
+  <data name="Viewer.Scheduledays" xml:space="preserve"><value>Relative days</value></data>
+  <data name="Viewer.Scheduletimes" xml:space="preserve"><value>Relative days with times</value></data>
+  <data name="Viewer.Schedulehidden" xml:space="preserve"><value>Hidden</value></data>
+  <data name="Viewer.Schedulesuggest" xml:space="preserve"><value>Other suggestions</value></data>
+  <data name="Viewer.Scheduleinclude" xml:space="preserve"><value>Use current</value></data>
+  <data name="Viewer.Scheduleretain" xml:space="preserve"><value>Keep approved</value></data>
+  <data name="Viewer.Scheduleomit" xml:space="preserve"><value>Keep private</value></data>
+  <data name="Viewer.Scheduleremove" xml:space="preserve"><value>Remove</value></data>
+  <data name="Viewer.Schedulecurrent" xml:space="preserve"><value>Private</value></data>
+  <data name="Viewer.Scheduleapproved" xml:space="preserve"><value>Approved</value></data>
+  <data name="Viewer.SchedulepreviewGuide" xml:space="preserve"><value>Preview all</value></data>
+  <data name="Viewer.Schedulepublish" xml:space="preserve"><value>Confirm publication</value></data>
+  <data name="Viewer.ScheduleprivateOnly" xml:space="preserve"><value>Only objects visible in the public viewer are eligible.</value></data>
+  <data name="Viewer.Schedulesuggested" xml:space="preserve"><value>Suggested itinerary · Local times where shown</value></data>
+  <data name="Viewer.Scheduledisclose" xml:space="preserve"><value>Share</value></data>
+  <data name="Viewer.ScheduleguideSearch" xml:space="preserve"><value>Search itinerary</value></data>
+  <data name="Viewer.ScheduleguideHelp" xml:space="preserve"><value>Select saved activities and approve each time separately. Private edits never sync automatically.</value></data>
+  <data name="Viewer.ScheduleguideUnknown" xml:space="preserve"><value>An earlier change could not be confirmed. Check current sharing below.</value></data>
+  <data name="Viewer.ScheduleguideRejected" xml:space="preserve"><value>An earlier change was not applied.</value></data>
+  <data name="Viewer.ScheduleguideError" xml:space="preserve"><value>Could not confirm. Reopen review to check the latest guide.</value></data>
+  <data name="Viewer.ScheduleguideSaved" xml:space="preserve"><value>Schedule updated</value></data>
 </root>

@@ -1,0 +1,24 @@
+@inject Wayfarer.Localization.WebMessages T
+@model Wayfarer.Models.Trip
+@* The reader route never mounts comparison controls, even for the author. *@
+<link rel="stylesheet" href="~/css/guide.css" asp-append-version="true" />
+<dialog id="trip-guide" class="bg-body-tertiary text-body" data-trip="@Model.Id" aria-labelledby="guide-title">
+    <header class="bg-body border-bottom p-3 d-flex align-items-center gap-2">
+        <i class="bi bi-calendar3 text-primary"></i>
+        <h2 class="h5 mb-0 flex-grow-1" id="guide-title">@Model.Name / @T["Viewer.Schedule"]</h2>
+        <button class="btn btn-outline-secondary" data-theme aria-label="@T["Shell.ChangeTheme"]"><i class="bi bi-circle-half"></i></button>
+        <button class="btn-close" data-close aria-label="@T["Shell.Close"]"></button>
+    </header>
+    <div class="guide-page container py-3">
+        <div role="status"></div>
+        <div data-content></div>
+    </div>
+</dialog>
+@if (ViewBag.IsPublicProjection == true)
+{
+    <script type="module" src="~/js/Schedule/reader.js" asp-append-version="true"></script>
+}
+else
+{
+    <script type="module" src="~/js/Schedule/review.js" asp-append-version="true"></script>
+}
