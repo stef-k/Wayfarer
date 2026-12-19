@@ -148,23 +148,7 @@ public sealed partial class PlanningPostgresTests
         client.DefaultRequestHeaders.Remove("RequestVerificationToken");
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
 
-        async Task Publish()
-        {
-            var review = await client.GetFromJsonAsync<JsonElement>(route);
-            var snapshot = review.GetProperty("snapshot");
-            var choices = review.GetProperty("rows").EnumerateArray().Select(row =>
-                new { key = row.GetProperty("key"), update = true, clock = false, until = false }).ToArray();
-            var proposal = await client.PostAsJsonAsync(route + "/preview", new { snapshot, mode = "days", choices });
-            proposal.EnsureSuccessStatusCode();
-            var result = await proposal.Content.ReadFromJsonAsync<JsonElement>();
-            var preview = result.GetProperty("preview");
-            await TripMetadataReceiptHttp.StructureResultAsync(await TripMetadataReceiptHttp.DispatchWebStructureAsync(
-                client, trip.UserId, trip.Id, new("trip", trip.Id), "guide-save", HttpMethod.Patch, route,
-                new { snapshot, mode = "days", choices, preview }));
-            Assert.Equal(result.GetProperty("rows").GetRawText(), await reader.GetStringAsync(url));
-        }
-
-        await Publish();
+        await PublishAll(trip, client, reader);
         var rows = await reader.GetFromJsonAsync<JsonElement[]>(url);
         Assert.Equal(5, rows!.Length);
         await CheckGuideCopiesAsync(trip, foreign);
@@ -180,11 +164,85 @@ public sealed partial class PlanningPostgresTests
         Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
         await root.ExecuteUpdateAsync(set => set.SetProperty(t => t.IsPublic, true));
         Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
-        await Publish();
+        await PublishAll(trip, client, reader);
         var importer = new TripImportService(db, NullLogger<TripImportService>.Instance);
         await using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(TripWayfarerKmlExporter.BuildKml(trip)));
         await importer.ImportWithReviewAsync(file, trip.UserId, TripImportMode.Upsert);
         Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
+    }
+
+    /// <summary>Retained Areas require continuous viewer membership, even across separate deletions.</summary>
+    [PostgresTheory]
+    [InlineData("keep", "keep")]
+    [InlineData("delete", "keep")]
+    [InlineData("keep", "delete")]
+    [InlineData("delete", "delete")]
+    public async Task GuideAreaDestination(string places, string areas)
+    {
+        var trip = await SeedAsync();
+        var region = trip.Regions.Single();
+        var area = region.Areas.Single();
+        trip.Planning = Plan();
+        area.Planning = Plan();
+        await using var db = fixture.CreateContext();
+        db.Update(trip);
+        var second = new Region { Id = Guid.NewGuid(), TripId = trip.Id, UserId = trip.UserId, Name = "Elsewhere" };
+        second.Places.Add(new Place { Id = Guid.NewGuid(), RegionId = second.Id, UserId = trip.UserId,
+            Name = "Another", Location = region.Places.First().Location });
+        db.Regions.Add(second);
+        await db.SaveChangesAsync();
+        await using var app = await HostAsync(db);
+        using var client = app.GetTestClient();
+        using var reader = app.GetTestClient();
+        UserConnectionTokenHttpTests.Cookie(client, app.Services, trip.UserId);
+        await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
+        var url = $"/Public/Trips/{trip.Id}/schedule";
+        async Task Delete(Guid id, string placeChoice, string areaChoice)
+        {
+            await using var fresh = fixture.CreateContext();
+            var service = new PlaceRegionLifecycleService(fresh, Models.RegionDeletionTestGraph.Confirmation());
+            var preview = await service.PreviewRegionDeletionAsync(trip.Id, id, trip.UserId, new(placeChoice, areaChoice), default);
+            await service.ConfirmRegionDeletionAsync(trip.Id, id, trip.UserId,
+                new(placeChoice, areaChoice, preview.Confirmation.Token), default);
+        }
+
+        await PublishAll(trip, client, reader);
+        area.Planning = Plan();
+        await db.SaveChangesAsync();
+        await Delete(region.Id, places, areas);
+        var continuous = places == "keep" && areas == "keep";
+        var first = await reader.GetStringAsync(url);
+        Assert.Contains(trip.Id.ToString(), first);
+        Assert.Equal(continuous, first.Contains(area.Id.ToString()));
+        Assert.Equal(continuous, await db.Database.SqlQuery<bool>($"""
+            SELECT guide::text LIKE {'%' + area.Id.ToString() + '%'} AS "Value" FROM public."Trips" WHERE "Id" = {trip.Id}
+            """).SingleAsync());
+        await Delete(second.Id, "keep", "keep");
+        Assert.Equal(first, await reader.GetStringAsync(url));
+        if (!continuous && areas == "keep")
+        {
+            await PublishAll(trip, client, reader);
+            Assert.Contains(area.Id.ToString(), await reader.GetStringAsync(url));
+        }
+    }
+
+    /// <summary>Confirm the exact preview of every current occurrence without clocks.</summary>
+    private static async Task PublishAll(Trip trip, HttpClient client, HttpClient reader)
+    {
+        var route = $"/api/trips/{trip.Id}/editor/guide";
+        var url = $"/Public/Trips/{trip.Id}/schedule";
+        var review = await client.GetFromJsonAsync<JsonElement>(route);
+        var snapshot = review.GetProperty("snapshot");
+        var choices = review.GetProperty("rows").EnumerateArray().Select(row =>
+            new { key = row.GetProperty("key"), update = true, clock = false, until = false }).ToArray();
+        var proposal = await client.PostAsJsonAsync(route + "/preview", new { snapshot, mode = "days", choices });
+        proposal.EnsureSuccessStatusCode();
+        var result = await proposal.Content.ReadFromJsonAsync<JsonElement>();
+        var preview = result.GetProperty("preview");
+        await TripMetadataReceiptHttp.StructureResultAsync(await TripMetadataReceiptHttp.DispatchWebStructureAsync(
+            client, trip.UserId, trip.Id, new("trip", trip.Id), "guide-save", HttpMethod.Patch, route,
+            new { snapshot, mode = "days", choices, preview }));
+        Assert.Equal(result.GetProperty("rows").GetRawText(), await reader.GetStringAsync(url));
     }
 
     /// <summary>Exercise each constructor with real approved state on its source before any public toggle.</summary>
