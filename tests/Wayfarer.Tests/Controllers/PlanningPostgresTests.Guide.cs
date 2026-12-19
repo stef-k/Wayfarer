@@ -231,22 +231,68 @@ public sealed partial class PlanningPostgresTests
         }
     }
 
-    /// <summary>Confirm the exact preview of every current occurrence without clocks.</summary>
-    private static async Task PublishAll(Trip trip, HttpClient client, HttpClient reader)
+    /// <summary>Cross-zone travel has two local anchors and one independently selectable occurrence.</summary>
+    [PostgresFact]
+    public async Task GuideTravelPreservesBothLocalDays()
     {
+        var trip = await SeedAsync();
+        PlanningEntry Flight(string arrival) => new(Guid.NewGuid(), new("period",
+            Start: new("known", new("dateTime", "2027-06-11T00:30", "Asia/Tokyo")),
+            End: new("known", new("dateTime", arrival, "America/Los_Angeles"))), Kind: "travel");
+        trip.Planning = new(1, [Flight("2027-06-10T18:30"), Flight("2027-06-11T18:30"), Flight("2027-06-12T18:30")]);
+        PlanningValidation.Validate(trip.Planning, "trip");
+        await using var db = fixture.CreateContext();
+        db.Update(trip);
+        await db.SaveChangesAsync();
+        await using var app = await HostAsync(db);
+        using var client = app.GetTestClient();
+        using var reader = app.GetTestClient();
+        UserConnectionTokenHttpTests.Cookie(client, app.Services, trip.UserId);
+        await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
+        var review = await client.GetFromJsonAsync<JsonElement>($"/api/trips/{trip.Id}/editor/guide");
+        Assert.All(review.GetProperty("rows").EnumerateArray(), row =>
+        {
+            var current = row.GetProperty("current");
+            Assert.True(current.GetProperty("independent").GetBoolean());
+            Assert.Equal("00:30", current.GetProperty("clock").GetString());
+            Assert.Equal("18:30", current.GetProperty("until").GetString());
+        });
+        foreach (var (clock, until) in new[] { (true, true), (true, false), (false, true), (false, false) })
+        {
+            await PublishAll(trip, client, reader, clock, until);
+            var json = await reader.GetStringAsync($"/Public/Trips/{trip.Id}/schedule");
+            Assert.DoesNotContain("2027", json);
+            Assert.DoesNotContain("Tokyo", json);
+            var rows = JsonSerializer.Deserialize<JsonElement[]>(json)!;
+            Assert.Equal([1, 2, 3], rows.Select(row => row.GetProperty("endDay").GetInt32()).Order());
+            Assert.All(rows, row =>
+            {
+                Assert.Equal(2, row.GetProperty("startDay").GetInt32());
+                Assert.Equal(JsonValueKind.Null, row.GetProperty("through").ValueKind);
+                Assert.Equal(clock ? "00:30" : null, row.GetProperty("clock").GetString());
+                Assert.Equal(until ? "18:30" : null, row.GetProperty("until").GetString());
+            });
+        }
+    }
+
+    /// <summary>Confirm the exact preview of every current occurrence with the chosen clock permissions.</summary>
+    private static async Task PublishAll(Trip trip, HttpClient client, HttpClient reader,
+        bool clock = false, bool until = false)
+    {
+        var mode = clock || until ? "times" : "days";
         var route = $"/api/trips/{trip.Id}/editor/guide";
         var url = $"/Public/Trips/{trip.Id}/schedule";
         var review = await client.GetFromJsonAsync<JsonElement>(route);
         var snapshot = review.GetProperty("snapshot");
         var choices = review.GetProperty("rows").EnumerateArray().Select(row =>
-            new { key = row.GetProperty("key"), update = true, clock = false, until = false }).ToArray();
-        var proposal = await client.PostAsJsonAsync(route + "/preview", new { snapshot, mode = "days", choices });
+            new { key = row.GetProperty("key"), update = true, clock, until }).ToArray();
+        var proposal = await client.PostAsJsonAsync(route + "/preview", new { snapshot, mode, choices });
         proposal.EnsureSuccessStatusCode();
         var result = await proposal.Content.ReadFromJsonAsync<JsonElement>();
         var preview = result.GetProperty("preview");
         await TripMetadataReceiptHttp.StructureResultAsync(await TripMetadataReceiptHttp.DispatchWebStructureAsync(
             client, trip.UserId, trip.Id, new("trip", trip.Id), "guide-save", HttpMethod.Patch, route,
-            new { snapshot, mode = "days", choices, preview }));
+            new { snapshot, mode, choices, preview }));
         Assert.Equal(result.GetProperty("rows").GetRawText(), await reader.GetStringAsync(url));
     }
 

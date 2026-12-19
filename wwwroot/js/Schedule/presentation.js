@@ -6,7 +6,8 @@ import { civil, clock, daily, dayOrder, visibleDays, contextItem, intersection, 
 export const t = (key, ...args) => message('Viewer.Schedule' + key, key, ...args);
 const format = (day, options) => date(civil(day), { ...options, timeZone: 'UTC' });
 const heading = day => format(day, { dateStyle: 'full' });
-const monthTitle = day => format(day, { month: 'long', year: 'numeric' });
+/** Localize month precision consistently in calendars and owner review. */
+export const monthTitle = day => format(day, { month: 'long', year: 'numeric' });
 const pad = n => String(n).padStart(2, '0');
 const offset = seconds => {
     const n = Math.abs(seconds);

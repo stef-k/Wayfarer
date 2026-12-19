@@ -15,7 +15,7 @@ internal sealed record GuideObject(string Type, Guid Id, string Name, string? Ic
 
 /// <summary>Private civil anchors. Each endpoint has independent clock consent.</summary>
 internal sealed record GuideTiming(string Meaning, string? Context, DateOnly? Start, DateOnly? End,
-    string? Clock, string? Until)
+    string? Clock, string? Until, bool Independent = false, string? StartMonth = null, string? EndMonth = null)
 {
     /// <summary>Do not turn allocation, month or estimated duration into authored endpoints.</summary>
     internal static GuideTiming From(ScheduleOccurrence occurrence)
@@ -31,16 +31,21 @@ internal sealed record GuideTiming(string Meaning, string? Context, DateOnly? St
             "period" when start == null && end == null => "incomplete",
             "period" when start == null => "end",
             "period" when end == null => "start",
-            "period" when end < start => "incomplete",
             "period" => null,
             "at" => start == null ? "month" : null,
             _ => when.Form
         };
-        if (end < start) return new(entry.Kind ?? "unclassified", context, null, null, null, null);
+        // Preserve both civil anchors even when Planning cannot establish a continuous lane.
+        var independent = start != null && end != null && !occurrence.Continuous;
         return new(entry.Kind ?? "unclassified", occurrence.Ambiguous ? "ambiguous" :
-            occurrence.Diagnostic != null ? "incomplete" : context, start, end, Time(first), Time(last));
+            occurrence.Diagnostic != null ? "incomplete" : context, start, end, Time(first), Time(last),
+            independent, Month(first), Month(last));
     }
 
+    /// <summary>Group a journey once, under its earliest approved local day.</summary>
+    internal DateOnly? Earliest => End < Start ? End : Start ?? End;
+
+    private static string? Month(PlanningValue? value) => value?.Precision == "month" ? value.Local : null;
     private static DateOnly? Day(PlanningValue? value) => value is { Precision: "date" or "dateTime" }
         ? DateOnly.ParseExact(value.Local[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
     private static string? Time(PlanningValue? value) => value?.Precision == "dateTime" ? value.Local[11..] : null;
@@ -123,11 +128,14 @@ internal sealed class GuideSchedule(Guid revision, GuidePublication? saved)
     internal object[] Reader(GuidePublication? proposed = null)
     {
         var items = (proposed ?? saved)?.Items.Where(i => targets.ContainsKey(i.Target)).ToArray() ?? [];
-        var origin = items.Min(i => i.Timing.Start ?? i.Timing.End);
+        var origin = items.Min(i => i.Timing.Earliest);
         int? Day(DateOnly? date) => date?.DayNumber - origin?.DayNumber + 1;
         return items.Select(i => new
         {
-            target = targets[i.Target], day = Day(i.Timing.Start ?? i.Timing.End), through = Day(i.Timing.End),
+            target = targets[i.Target], day = Day(i.Timing.Earliest),
+            through = i.Timing.Independent ? null : Day(i.Timing.End),
+            startDay = i.Timing.Independent ? Day(i.Timing.Start) : null,
+            endDay = i.Timing.Independent ? Day(i.Timing.End) : null,
             i.Timing.Meaning, i.Timing.Context, i.Timing.Clock, i.Timing.Until
         }).OrderBy(i => i.day ?? int.MaxValue).ThenBy(i => i.Clock ?? i.Until ?? "~", StringComparer.Ordinal)
           .ThenBy(i => i.target.Name, StringComparer.Ordinal).ToArray<object>();

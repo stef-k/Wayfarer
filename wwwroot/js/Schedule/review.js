@@ -1,5 +1,5 @@
-import { root, status, content, itinerary, search, normalize, trip } from './guide.js';
-import { t, marker } from './presentation.js';
+import { root, status, content, itinerary, role, search, normalize, trip } from './guide.js';
+import { t, marker, monthTitle } from './presentation.js';
 import { encodeFeatureText as escape } from '../util/feature-metadata.js';
 import { framedDigest, proofHeader } from '../Areas/User/Trip/lifecycleWire.js';
 
@@ -73,8 +73,14 @@ const commit = async (decision, revision) => {
 };
 
 /** Compare private scheduling values without copying labels into the public proposal. */
-const describe = value => value ? [t(value.meaning), value.context && t(value.context),
-    value.start, value.clock, value.end && '→ ' + value.end, value.until].filter(Boolean).join(' · ') : '—';
+const describe = value => {
+    if (!value) return '—';
+    const start = value.start || (value.startMonth && monthTitle(value.startMonth + '-01'));
+    const end = value.end || (value.endMonth && monthTitle(value.endMonth + '-01'));
+    return [t(value.meaning), value.context && t(value.context),
+        value.independent && role(value.meaning, true), start, value.clock,
+        end && role(value.meaning, false), end, value.until].filter(Boolean).join(' · ');
+};
 const option = (value, label = value) => `<option value="${value}">${t(label)}</option>`;
 
 const comparison = (row, mode) => {
@@ -98,7 +104,7 @@ const comparison = (row, mode) => {
             if (!value[field]) continue;
             const label = document.createElement('label');
             label.innerHTML = `<input type="checkbox" class="form-check-input" name="${field}">
-                ${t('disclose')} · ${t(field === 'clock' ? 'start' : 'end')} ${value[field]}`;
+                ${t('disclose')} · ${role(value.meaning, field === 'clock')} ${value[field]}`;
             label.firstElementChild.checked = preserve && action.value === 'retain';
             times.append(label);
         }

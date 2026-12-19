@@ -60,11 +60,19 @@ export const itinerary = (rows, preview = false) => {
     if (!preview) panel.querySelector('input').oninput = event => filter(normalize(event.target.value.trim()));
 };
 
+/** Independently anchored local days carry endpoint roles, never a coverage arrow. */
+export const role = (meaning, first) => meaning === 'travel'
+    ? t(first ? 'departure' : 'arrival') : t(first ? 'start' : 'end');
+
 const activity = (row, preview) => {
     const { target, day, through, clock, until, context, meaning } = row;
     const card = document.createElement(preview ? 'div' : 'button');
     card.className = 'guide-card w-100 text-start d-flex align-items-center gap-3 p-3 mb-2 rounded shadow-sm bg-body text-body';
-    const timing = [clock, through && day !== through ? t('day') + ' ' + through : '',
+    const endpoint = (first, number, time) =>
+        [role(meaning, first), t('day'), number, time].filter(Boolean).join(' ');
+    const timing = row.startDay
+        ? endpoint(true, row.startDay, clock) + ' · ' + endpoint(false, row.endDay, until)
+        : [clock, through && day !== through ? t('day') + ' ' + through : '',
         until && (meaning === 'stay' ? t('checkout') : t('end')) + ' ' + until].filter(Boolean).join(' → ');
     const detail = [t(target.type), meaning !== 'unclassified' && t(meaning), context && t(context)].filter(Boolean);
     card.innerHTML = `${marker(target)}<span class="flex-grow-1">
