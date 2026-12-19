@@ -68,7 +68,7 @@ test('private Trip Schedule returns to Map and Read', async ({ page, context }, 
     await expect(schedule.locator('.sc-month')).toBeVisible();
     await capture('month');
     await schedule.locator('[data-view=week]').click();
-    await expect(schedule.locator('.sc-block')).toHaveCount(5);
+    await expect(schedule.locator('.sc-block[data-on="2027-08-01"]')).toHaveCount(4);
     await capture('week');
     await schedule.locator('[data-view=day]').click();
     await expect(schedule.locator('[data-marker]').first()).toHaveJSProperty('complete', true);
@@ -90,6 +90,7 @@ test('private Trip Schedule returns to Map and Read', async ({ page, context }, 
     expect(await map()).toEqual(before);
     await page.locator('#btn-expand-readable').click();
     await expect(page.locator('#readableViewModal .itinerary-place-label')).toHaveText('1-Browser place');
+    await expect(page.locator("#readableViewModal")).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('#readableViewModal')).toBeHidden();
     await page.getByRole('button', { name: 'Language', exact: true }).click();
