@@ -4,7 +4,7 @@
 
 - Share selected activities as a relative-day Trip guide. Preview individual
   local times, keep private edits separate and revoke sharing from the viewer.
-  Review month-only choices privately and share cross-zone endpoints
+  Compare repeated visits and month-only choices privately. Share journey endpoints
   separately. Review and revocation remain available after an interrupted
   request. Existing Trips start Hidden. Apply TripGuide and
   GuideAreaDestination to retire Areas that lose public visibility (#1079).

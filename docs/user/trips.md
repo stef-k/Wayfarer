@@ -176,7 +176,9 @@ original order. Sharing progress is a separate choice.
 
 1. Choose **Relative days** to omit all times or **Relative days with times**
    to allow times. Search by name, private label or month and year
-   (for example, August 2027). Select **Use current**. Each visit has its own choice, even on the same Place. Check
+   (for example, August 2027). The number beside each private visit follows
+   its saved order on that object, even during search. Compare zones, selected
+   offsets and durations before choosing **Use current**. Check
    each local start or end time you want to show. Switching back to timed
    sharing requires fresh checks.
 2. Choose **Preview all**. Review the whole result, including entries outside
@@ -235,7 +237,7 @@ Choose a result, then select its highlighted card to open the saved
 occurrence in its Trip in a new tab. Allow pop-ups for Wayfarer if needed.
 **Return to My Schedule** closes that tab. Your filters, selected date and
 results stay in the original tab. If a match changed or disappeared,
-reload the list with **Retry**. Only the owner can use either schedule.
+reload the My Schedule page. Only the owner can use either schedule.
 
 ![Two Trips on the same day](../images/my-schedule-day.png)
 
