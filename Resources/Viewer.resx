@@ -691,6 +691,9 @@
   <data name="Viewer.Schedulecontinued" xml:space="preserve">
     <value>Continues</value>
   </data>
+  <data name="Viewer.SchedulescheduleOnly" xml:space="preserve">
+    <value>No sidebar link while Unassigned Places has no places.</value>
+  </data>
   <data name="Viewer.Schedulechanged" xml:space="preserve">
     <value>This item has changed. Reload the Trip.</value>
   </data>

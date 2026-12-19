@@ -59,11 +59,14 @@ export const card = (row, day, result = false) => {
     const continued = day && row.continuous && row.start.local.slice(0, 10) < day;
     const checkout = day && entry?.kind === 'stay' && row.end?.local.startsWith(day);
     const kind = checkout ? 'checkout' : entry?.kind ?? 'unclassified';
-    const details = [t(target.type), row.context, entry && t(kind),
+    // Search still reveals the saved card. Only an actual viewer destination can be opened.
+    const readOnly = target.viewerMissing && !result;
+    const tag = readOnly ? 'article tabindex="-1"' : 'button type="button"';
+    const details = [t(target.type), row.context, entry && t(kind), target.viewerMissing && t('scheduleOnly'),
         result && `#${row.order + 1}.${row.index + 1}`].filter(Boolean);
     const meta = [continued && !checkout && t('continued'), ...timing(row)].filter(Boolean);
     const warning = [row.ambiguous && t('ambiguous'), row.diagnostic?.message].filter(Boolean).join(' · ');
-    return `<button type="button" class="sc-card sc-${kind}" data-${result ? 'result' : 'object'}="${row.key}">
+    return `<${tag} class="sc-card sc-${kind}" data-${result ? 'result' : 'object'}="${row.key}">
         ${time ? `<time>${time}</time>` : ''}${marker(target)}
         <span class="sc-description">
             <strong>${escape(row.name)}</strong>${entry?.label ? ' · ' + escape(entry.label) : ''}
@@ -72,8 +75,8 @@ export const card = (row, day, result = false) => {
             ${target.type === 'segment' ? '<small>' + escape(journey(row)) + '</small>' : ''}
             ${warning ? '<strong class="text-warning-emphasis">' + escape(warning) + '</strong>' : ''}
         </span>
-        ${result ? '' : `<i class="bi bi-chevron-right" aria-label="${t('open')}"></i>`}
-    </button>`;
+        ${result || readOnly ? '' : `<i class="bi bi-chevron-right" aria-label="${t('open')}"></i>`}
+    </${readOnly ? 'article' : 'button'}>`;
 };
 
 const cards = (rows, day) => rows.map(row => card(row, day)).join('');

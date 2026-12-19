@@ -57,4 +57,42 @@ public sealed partial class PlanningPostgresTests
         Assert.False(inactive.IsSuccessStatusCode);
         Assert.True(inactive.Headers.CacheControl is { Private: true, NoStore: true });
     }
+
+    /// <summary>Moving the last Place removes only the unused category, never saved Planning or Areas.</summary>
+    [PostgresFact]
+    public async Task ScheduleTracksUnassignedViewerDestinations()
+    {
+        var trip = await SeedAsync();
+        var region = trip.Regions.Single();
+        await using var db = fixture.CreateContext();
+        var shadow = new Wayfarer.Models.Region { Id = Guid.NewGuid(), TripId = trip.Id, UserId = trip.UserId, Name = "Unassigned Places" };
+        var empty = new Wayfarer.Models.Region { Id = Guid.NewGuid(), TripId = trip.Id, UserId = trip.UserId, Name = "Empty" };
+        db.Regions.AddRange(shadow, empty);
+        await db.SaveChangesAsync();
+        await using var app = await HostAsync(db);
+        using var owner = app.GetTestClient();
+        UserConnectionTokenHttpTests.Cookie(owner, app.Services, trip.UserId);
+        async Task<Dictionary<Guid, JsonElement>> ReadAsync() =>
+            (await owner.GetFromJsonAsync<JsonElement>($"/api/trips/{trip.Id}/editor/planning/schedule"))
+                .GetProperty("targets").EnumerateArray().ToDictionary(t => t.GetProperty("id").GetGuid());
+
+        var place = db.Places.Where(p => p.Id == region.Places.First().Id);
+        await place.ExecuteUpdateAsync(s => s.SetProperty(p => p.RegionId, shadow.Id));
+        var populated = await ReadAsync();
+        Assert.Contains(shadow.Id, populated.Keys);
+        Assert.Contains(empty.Id, populated.Keys);
+        await place.ExecuteUpdateAsync(s => s.SetProperty(p => p.RegionId, region.Id));
+        Assert.DoesNotContain(shadow.Id, (await ReadAsync()).Keys);
+        Assert.False(populated[shadow.Id].GetProperty("viewerMissing").GetBoolean());
+
+        shadow.Planning = Plan();
+        await db.SaveChangesAsync();
+        Assert.True((await ReadAsync())[shadow.Id].GetProperty("viewerMissing").GetBoolean());
+        var areaId = region.Areas.Single().Id;
+        await db.Areas.Where(a => a.Id == areaId).ExecuteUpdateAsync(s => s.SetProperty(a => a.RegionId, shadow.Id));
+        var retained = await ReadAsync();
+        Assert.Equal(1, retained[shadow.Id].GetProperty("entries").GetArrayLength());
+        Assert.True(retained[shadow.Id].GetProperty("viewerMissing").GetBoolean());
+        Assert.True(retained[areaId].GetProperty("viewerMissing").GetBoolean());
+    }
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { daily, intersection, inventory, opening, results, shift, validPeriod, week } from '../../wwwroot/js/Schedule/calendar.js';
-import { calendar } from '../../wwwroot/js/Schedule/presentation.js';
+import { calendar, card } from '../../wwwroot/js/Schedule/presentation.js';
 
 /** Exercise the private read shape, including one target with several independent intentions. */
 const value = local => ({ local, precision: ({ 7: 'month', 10: 'date' })[local.length] ?? 'dateTime' });
@@ -98,4 +98,17 @@ test('Week keeps endpoint roles across a backwards fold and shows both uncertain
     assert.match(grid, /01:10 arrival.*UTC\+00:00/);
     assert.match(grid, /01:50 departure.*UTC\+01:00/);
     assert.match(grid, /ambiguous.*Zone &lt;changed&gt;/);
+});
+
+test('retained content without a sidebar destination can be revealed but offers no open action', () => {
+    const rows = inventory({ tripId: '1', title: 'Island', targets: [
+        { type: 'region', id: 'r', shadow: true, viewerMissing: true, entries: [at('2027-08-15')] },
+        { type: 'area', id: 'a', regionId: 'r', name: 'Bay', viewerMissing: true, entries: [] }
+    ] });
+    const day = calendar(rows, '2027-08-15', 'day');
+    assert.match(day, /<article[^>]+data-object="1\/region\/r\/2027-08-15"/);
+    assert.match(day, /<article[^>]+data-object="1\/area\/a\/"/);
+    assert.doesNotMatch(day, /bi-chevron-right/);
+    assert.match(day, /scheduleOnly/);
+    assert.match(card(rows[0], null, true), /<button[^>]+data-result=/);
 });

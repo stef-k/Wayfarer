@@ -389,11 +389,14 @@ For offline readers (#1060), use the existing typed Planning values and apply
 these rules locally. The Web projection is a derived view, never a save format.
 
 - Key each occurrence by Trip, type, target and entry. Empty targets have one
-  unplanned row. Keep flexible, unknown and unspecified separate. A Place
+  unplanned row except for the unused internal Unassigned Places category.
+  Without Places, its saved plans, Areas and retained content remain available
+  in Schedule without a sidebar action. Keep flexible, unknown and unspecified separate. A Place
   planned twice on June 12 and once on June 15 yields counts of two and one.
   Sort by local clock within groups, then Trip title and ID, author order,
   aggregate position and stable identity. Local clocks across zones do not
-  express an absolute chronology.
+  express an absolute chronology. Sort independent Week points by local clock
+  before assigning lanes, even when both belong to one day and one entry.
 - Preserve both bounds and all missing or uncertain states. Intersect only
   supported coverage with the visible period. For a flexible start and a
   known end, show the end with its start qualifier. For an August start and a

@@ -117,6 +117,25 @@ test('private Trip Schedule returns to Map and Read', async ({ page, context }, 
     await expect(page.locator('#readableViewModal')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('#readableViewModal')).toBeHidden();
+    // Supplement the real snapshot once with the hidden Region shape covered by the routed database test.
+    await page.route('**/editor/planning/schedule', async route => {
+        const response = await route.fetch({ headers: { ...route.request().headers(), 'x-wayfarer-verified-trip-ingress': '5' } });
+        const snapshot = await response.json();
+        snapshot.targets.push({ type: 'region', id: crypto.randomUUID(), shadow: true, viewerMissing: true,
+            entries: [ { entry: { id: crypto.randomUUID(), label: 'Retained plan',
+                when: { form: 'at', value: { precision: 'date', local: '2027-08-01' } } } } ] });
+        await route.fulfill({ response, json: snapshot });
+    }, { times: 1 });
+    await open.click();
+    await schedule.locator('[data-query]').fill('Retained plan');
+    await schedule.locator('[data-result]').click();
+    await expect(current).toContainText('No sidebar link');
+    await expect(current).toBeFocused();
+    await expect(current).toHaveJSProperty('tagName', 'ARTICLE');
+    await capture('retained');
+    await schedule.locator('.sc-agenda button[data-object]').filter({ hasText: 'Browser region' }).first().click();
+    await expect(schedule).toBeHidden();
+    await expect(page.locator('#sidebar-primary .accordion-item:focus')).toContainText('Browser region');
     await page.getByRole('button', { name: 'Language', exact: true }).click();
     await page.locator('#language-dialog input[value="el-GR"]').check();
     await page.getByRole('button', { name: 'Apply', exact: true }).click();

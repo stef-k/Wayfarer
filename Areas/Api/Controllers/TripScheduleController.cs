@@ -36,14 +36,22 @@ public sealed partial class TripEditorController
         foreach (var region in ItineraryPresentation.OrderRegions(trip.Regions).OrderByDescending(ItineraryPresentation.IsShadowRegion))
         {
             token.ThrowIfCancellationRequested();
-            targets.Add(new { type = "region", region.Id, region.Name,
-                cover = ImageProxyHelper.ToProxyUrl(region.CoverImageUrl), shadow = ItineraryPresentation.IsShadowRegion(region),
-                entries = Entries(region, "region") });
+            // The viewer mounts the canonical accordion (including its Areas) only while it has Places.
+            var shadow = ItineraryPresentation.IsShadowRegion(region);
+            var viewerMissing = shadow && region.Places.Count == 0;
+            var entries = Entries(region, "region");
+            if (!viewerMissing || entries.Length > 0 || region.Areas.Count > 0 ||
+                !string.IsNullOrWhiteSpace(region.CoverImageUrl) || HtmlHelpers.HasVisibleContent(region.Notes) ||
+                photos.Any(p => p.Id == region.Id && p.Kind is "region" or "region-cover" && p.Count > 0))
+            {
+                targets.Add(new { type = "region", region.Id, region.Name, shadow, viewerMissing,
+                    cover = ImageProxyHelper.ToProxyUrl(region.CoverImageUrl), entries });
+            }
             foreach (var place in ItineraryPresentation.OrderPlaces(region.Places))
                 targets.Add(new { type = "place", place.Id, place.Name, place.RegionId, place.IconName, place.MarkerColor,
                     entries = Entries(place, "place") });
             foreach (var area in region.Areas.OrderBy(a => a.DisplayOrder).ThenBy(a => a.Id))
-                targets.Add(new { type = "area", area.Id, area.Name, area.RegionId,
+                targets.Add(new { type = "area", area.Id, area.Name, area.RegionId, viewerMissing,
                     entries = Entries(area, "area") });
         }
         foreach (var segment in trip.Segments.OrderBy(s => s.DisplayOrder).ThenBy(s => s.Id))

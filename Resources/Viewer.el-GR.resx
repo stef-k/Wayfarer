@@ -691,6 +691,9 @@
   <data name="Viewer.Schedulecontinued" xml:space="preserve">
     <value>Συνέχεια</value>
   </data>
+  <data name="Viewer.SchedulescheduleOnly" xml:space="preserve">
+    <value>Δεν υπάρχει σύνδεσμος στην πλαϊνή στήλη όσο η ενότητα «Τοποθεσίες χωρίς περιοχή» είναι κενή.</value>
+  </data>
   <data name="Viewer.Schedulechanged" xml:space="preserve">
     <value>Το στοιχείο άλλαξε. Φορτώστε ξανά το ταξίδι.</value>
   </data>

@@ -149,12 +149,16 @@ Expand **Week agenda** to read simultaneous or short activities in full.
 A plan for August stays in **Planned for August** when you open August 15.
 Only plans with a relevant day appear in that day's count. Times use the saved
 local clocks. A derived end uses your allocation. A missing duration stays
-unknown. Travel estimates remain separate from your schedule.
+unknown. Travel estimates remain separate from your schedule. Week shows
+cross-zone departures and arrivals at their own local times. Either point
+opens the same plan.
 
 Search by name, Planning label or journey. The filter button adds object type,
 precision and date filters. Select a match to see it highlighted, then use
 **Back to results** to continue searching. Select an agenda item to go to the
-original object. Close Schedule to return to the same map. Reopening on the
+original object. If Unassigned Places has no places, saved plans still appear
+in Schedule with a note explaining why there is no sidebar link.
+Close Schedule to return to the same map. Reopening on the
 same page remembers your position and reads saved plans again.
 
 ![Month with activity counts and the selected day’s agenda](../images/trip-schedule-month.png)
