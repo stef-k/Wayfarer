@@ -157,6 +157,13 @@ precision and date filters. Select a match to see it highlighted, then use
 original object. Close Schedule to return to the same map. Reopening on the
 same page remembers your position and reads saved plans again.
 
+![Month with activity counts and the selected day’s agenda](../images/trip-schedule-month.png)
+
+[Overlapping activities in Week](../images/trip-schedule-week.png) ·
+[Search with filters](../images/trip-schedule-search.png) ·
+[Go to a date on a phone](../images/trip-schedule-phone-jump.png) ·
+[Month-only and flexible plans on a phone](../images/trip-schedule-phone-context.png)
+
 ## Check plan when it helps
 
 Choose **Check plan** in the Web editor to review every current saved entry in
