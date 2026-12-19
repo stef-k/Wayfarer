@@ -103,13 +103,18 @@ public sealed partial class PlanningPostgresTests
         await TripMetadataReceiptHttp.StructureResultAsync(await (await Review("times", 0, 1, 3))());
         var retained = await reader.GetStringAsync(url);
         Assert.DoesNotContain("10:00", retained);
+        var beforeClear = root.Planning;
         root.Planning = null;
         await db.SaveChangesAsync();
         Assert.Equal(retained, await reader.GetStringAsync(url));
         var comparison = await client.GetFromJsonAsync<JsonElement>(route);
         var revoke = await TripMetadataReceiptHttp.PrepareTypedAsync(client, identity, HttpMethod.Patch, route,
             JsonSerializer.Serialize(new { mode = "hidden", snapshot = comparison.GetProperty("revision"), choices = Array.Empty<object>() }));
+        root.Planning = beforeClear;
+        await db.SaveChangesAsync();
+        var delayed = await Review("times", 1, 3);
         await TripMetadataReceiptHttp.StructureResultAsync(await revoke());
+        Assert.Equal(HttpStatusCode.Conflict, (await delayed()).StatusCode);
         await TripMetadataReceiptHttp.StructureResultAsync(await publish());
         Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
     }

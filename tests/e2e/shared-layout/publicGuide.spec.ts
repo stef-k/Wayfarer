@@ -113,8 +113,30 @@ test('selective public guide', async ({ page, context, browser }, info) => {
     await expect(publicGuide).toContainText('18:00');
     await publicGuide.locator('[data-theme]').click();
     await capture(reader, folder, 'phone');
+    // Interrupt Hide after issuance. Reload and manual review must retain the proof without replay.
+    let interrupted = false;
+    await page.route('**/editor/guide', route => {
+        if (interrupted || route.request().method() !== 'PATCH') return route.fallback();
+        interrupted = true;
+        return route.abort();
+    });
+    const observe = () => page.waitForResponse(r => r.url().includes('/guide/operations/') && r.status() === 200);
+    const attempt = observe();
+    await page.locator('#hide-guide').click();
+    expect((await (await attempt).json()).state).toBe('unobserved');
+    await page.reload();
+    await expect(page.locator('#guide-status')).toContainText('could not be confirmed');
+    await expect(page.locator('#hide-guide')).toBeVisible();
+    await page.locator('#review-guide').click();
+    await expect(guide).toContainText('could not be confirmed');
+    await expect(guide.locator('article')).toHaveCount(2);
+    await capture(page, folder, 'interrupted');
+    expect(writes).toBe(2);
+    expect((await reader.request.get(url + '/schedule')).status()).toBe(200);
+    await page.keyboard.press('Escape');
     await page.locator('#hide-guide').click();
     await expect(page.locator('#hide-guide')).toBeHidden();
     expect((await reader.request.get(url + '/schedule')).status()).toBe(404);
+    expect(writes).toBe(3);
     await reader.close();
 });

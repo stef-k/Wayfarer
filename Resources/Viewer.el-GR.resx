@@ -730,6 +730,8 @@
   <data name="Viewer.Scheduledisclose" xml:space="preserve"><value>Κοινοποίηση</value></data>
   <data name="Viewer.ScheduleguideSearch" xml:space="preserve"><value>Αναζήτηση προγράμματος</value></data>
   <data name="Viewer.ScheduleguideHelp" xml:space="preserve"><value>Επιλέξτε αποθηκευμένες δραστηριότητες και εγκρίνετε κάθε ώρα ξεχωριστά. Οι ιδιωτικές αλλαγές δεν συγχρονίζονται αυτόματα.</value></data>
+  <data name="Viewer.ScheduleguideUnknown" xml:space="preserve"><value>Μια προηγούμενη αλλαγή δεν επιβεβαιώθηκε. Ελέγξτε την τρέχουσα κοινοποίηση.</value></data>
+  <data name="Viewer.ScheduleguideRejected" xml:space="preserve"><value>Μια προηγούμενη αλλαγή δεν εφαρμόστηκε.</value></data>
   <data name="Viewer.ScheduleguideError" xml:space="preserve"><value>Δεν έγινε επιβεβαίωση. Ανοίξτε ξανά τον έλεγχο για την τελευταία έκδοση.</value></data>
   <data name="Viewer.ScheduleguideSaved" xml:space="preserve"><value>Το πρόγραμμα ενημερώθηκε</value></data>
 </root>

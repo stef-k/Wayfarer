@@ -730,6 +730,8 @@
   <data name="Viewer.Scheduledisclose" xml:space="preserve"><value>Share</value></data>
   <data name="Viewer.ScheduleguideSearch" xml:space="preserve"><value>Search itinerary</value></data>
   <data name="Viewer.ScheduleguideHelp" xml:space="preserve"><value>Select saved activities and approve each time separately. Private edits never sync automatically.</value></data>
+  <data name="Viewer.ScheduleguideUnknown" xml:space="preserve"><value>An earlier change could not be confirmed. Check current sharing below.</value></data>
+  <data name="Viewer.ScheduleguideRejected" xml:space="preserve"><value>An earlier change was not applied.</value></data>
   <data name="Viewer.ScheduleguideError" xml:space="preserve"><value>Could not confirm. Reopen review to check the latest guide.</value></data>
   <data name="Viewer.ScheduleguideSaved" xml:space="preserve"><value>Schedule updated</value></data>
 </root>

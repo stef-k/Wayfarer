@@ -15,27 +15,33 @@ let busy = false;
 const request = async (suffix = '', method = 'GET', body, proof) => {
     const headers = { RequestVerificationToken: token, 'Content-Type': 'application/json' };
     if (proof) headers[proofHeader] = proof;
-    const response = await fetch(route + suffix, { method, body, headers, cache: 'no-store', redirect: 'error' });
+    const response = await fetch(route + suffix, { method, body, headers, cache: 'no-store', redirect: 'error',
+        signal: method === 'GET' && proof ? AbortSignal.timeout(5000) : undefined });
     if (!response.ok) throw new Error();
     return response.json();
 };
 
-/** Only the scoped proof survives a lost reply. Recovery never sends a replacement PATCH. */
+/** Keep each uncertain permit, including the original single-proof format. Never replay a PATCH. */
 const key = 'guide-receipt/' + account + '/' + trip;
-const recover = async () => {
-    const pending = sessionStorage.getItem(key);
-    if (!pending) return;
-    const { operationId, proof } = JSON.parse(pending);
-    const result = await request('/operations/' + operationId, 'GET', undefined, proof);
-    if (result.state === 'applied') {
-        sessionStorage.removeItem(key);
-        return true;
-    }
-    if (['terminalUnapplied', 'retired'].includes(result.state)) sessionStorage.removeItem(key);
-    throw new Error();
+const attempts = () => [JSON.parse(sessionStorage.getItem(key) || '[]')].flat();
+const forget = operationId => {
+    const rest = attempts().filter(item => item.operationId !== operationId);
+    if (rest.length) sessionStorage.setItem(key, JSON.stringify(rest));
+    else sessionStorage.removeItem(key);
 };
 
-const commit = async decision => {
+/** A receipt describes one historical attempt. Only the guide GET describes current sharing. */
+const observe = async ({ operationId, proof }) => {
+    try {
+        const { state } = await request('/operations/' + operationId, 'GET', undefined, proof);
+        if (['applied', 'terminalUnapplied', 'retired'].includes(state)) forget(operationId);
+        return state;
+    } catch {
+        return 'unresolved';
+    }
+};
+
+const commit = async (decision, revision) => {
     if (busy) return;
     busy = true;
     generation++;
@@ -47,12 +53,14 @@ const commit = async decision => {
         const requestDigest = await framedDigest([receiptContract, 'guide-save', 'web', account, trip, 'trip', trip, body]);
         const permit = await request('/operations', 'POST', JSON.stringify({ contract: receiptContract, requestDigest }));
         const { operationId, proof } = permit;
-        sessionStorage.setItem(key, JSON.stringify({ operationId, proof }));
+        sessionStorage.setItem(key, JSON.stringify([...attempts(), { operationId, proof, revision }]));
         try {
             const result = await request('', 'PATCH', body, proof);
             if (result.state !== 'applied') throw new Error();
-            sessionStorage.removeItem(key);
-        } catch { await recover(); }
+            forget(operationId);
+        } catch {
+            if (await observe(permit) !== 'applied') throw new Error();
+        }
         root.close();
         await refresh(false, true);
     } catch {
@@ -136,7 +144,7 @@ const render = review => {
                 content.replaceChildren(...controls);
                 mode.focus();
             };
-            content.lastElementChild.onclick = () => commit({ ...decision, preview: result.preview });
+            content.lastElementChild.onclick = () => commit({ ...decision, preview: result.preview }, review.revision);
             itinerary(result.rows, true);
             content.firstElementChild.focus();
         } catch { if (version === generation) status.textContent = t('guideError'); }
@@ -152,17 +160,21 @@ const refresh = async (open, saved = false) => {
         status.textContent = t('loading');
     }
     try {
-        const recovered = await recover();
+        const outcomes = await Promise.all(attempts().map(observe));
+        const uncertain = outcomes.some(state => !['applied', 'terminalUnapplied'].includes(state));
+        const feedback = uncertain ? t('guideUnknown') : outcomes.includes('terminalUnapplied')
+            ? t('guideRejected') : outcomes.includes('applied') ? t('guideSaved') : '';
         const review = await request(open ? '' : '?statusOnly=true');
         if (version !== generation) return;
         const enabled = review.mode !== 'hidden';
         opener.textContent = t(enabled ? 'review' : 'shareGuide');
-        hide.hidden = !enabled;
-        hide.onclick = () => commit({ snapshot: review.revision, mode: 'hidden', choices: [] });
+        // Even a currently hidden guide can have an outstanding publication permit.
+        hide.hidden = !enabled && !attempts().some(item => !item.revision || item.revision === review.revision);
+        hide.onclick = () => commit({ snapshot: review.revision, mode: 'hidden', choices: [] }, review.revision);
         const pending = review.pending;
-        indicator.textContent = [saved || recovered ? t('guideSaved') : '', pending ? t('pending') : ''].filter(Boolean).join(' · ');
+        indicator.textContent = [saved ? t('guideSaved') : '', feedback, pending ? t('pending') : ''].filter(Boolean).join(' · ');
         if (open) {
-            status.textContent = '';
+            status.textContent = feedback;
             render(review);
         }
     } catch {
