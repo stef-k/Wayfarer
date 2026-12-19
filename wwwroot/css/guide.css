@@ -35,3 +35,5 @@
     --bs-btn-color: var(--bs-secondary-text-emphasis);
     --bs-btn-border-color: var(--bs-secondary-text-emphasis);
 }
+/* Theme surfaces switch immediately. Never interpolate the old light ink over a dark surface. */
+#trip-guide .btn, #guide-controls .btn, #open-guide { transition-property: box-shadow; }

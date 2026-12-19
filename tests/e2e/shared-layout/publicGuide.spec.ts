@@ -14,10 +14,10 @@ async function capture(page: Page, folder: string, name: string) {
     }));
     const contrast = await textContrast(root.locator('strong').first());
     const day = root.locator('nav button').first();
+    if (await day.count()) await expect.poll(() => textContrast(day)).toBeGreaterThanOrEqual(4.5);
     const dayContrast = await day.count() ? await textContrast(day) : null;
     await page.screenshot({ path: `${folder}/${name}.png` });
     await writeFile(`${folder}/${name}.json`, JSON.stringify({ ...layout, contrast, dayContrast }));
-    if (dayContrast !== null) expect(dayContrast).toBeGreaterThanOrEqual(4.5);
     expect(layout.overflow).toBe(0);
     expect(contrast).toBeGreaterThanOrEqual(4.5);
 }
