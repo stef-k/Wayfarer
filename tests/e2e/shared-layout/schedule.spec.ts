@@ -1,0 +1,112 @@
+import { expect, test } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import { planningIngress, seedPlanning } from './planningIngress';
+import { loadSharedLayoutConfig } from './sharedLayoutConfig';
+
+/** Read the mounted map's camera, marker position, selection and legend without changing viewer state. */
+test('private Trip Schedule returns to Map and Read', async ({ page, context }, info) => {
+    const { username, password } = loadSharedLayoutConfig();
+    const trip = process.env.WAYFARER_E2E_TRIP_ID!;
+    const path = `/User/Trip/View/${trip}`;
+    const folder = process.env.WAYFARER_SCHEDULE_SCREENSHOTS ?? info.outputDir;
+    const schedule = page.locator('#schedule');
+    const capture = async (name: string) => {
+        await page.screenshot({ path: `${folder}/${name}.png` });
+        const layout = await schedule.evaluate(element => ({
+            route: location.pathname, language: document.documentElement.lang, theme: document.body.dataset.bsTheme,
+            width: innerWidth, height: innerHeight, display: getComputedStyle(element).display,
+            overflow: element.scrollWidth - element.clientWidth,
+            columns: getComputedStyle(element.querySelector('.sc-month,.sc-grid,.sc-agenda,[data-result]')!).gridTemplateColumns,
+            background: getComputedStyle(element).backgroundColor
+        }));
+        await writeFile(`${folder}/${name}.json`, JSON.stringify(layout));
+        expect(layout.overflow).toBe(0);
+        expect(layout.display).toBe('flex');
+    };
+    await planningIngress(context, trip);
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await page.goto('/Identity/Account/Login');
+    await page.getByLabel('Username').fill(username);
+    await page.getByLabel('Password').fill(password);
+    await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')),
+        page.getByRole('button', { name: 'Log in' }).click()]);
+    await page.goto(`/User/Trip/Edit/${trip}`);
+    await expect(page.locator('.trip-editor-workspace')).toBeVisible();
+    const graph = await (await page.request.get(`/api/trips/${trip}/editor`)).json();
+    const region = graph.regionOrder[0];
+    const place = graph.placeOrderByRegionId[region][0];
+    const bound = (local: string) => ({ state: 'known', value: { precision: 'date', local } });
+    const timed = (label: string, local: string, allocationMinutes?: number) => ({
+        id: crypto.randomUUID(), label, allocationMinutes, when: { form: 'at', value: { precision: 'dateTime', local } }
+    });
+    const save = (type: string, id: string, parentId: string, entries: unknown[]) =>
+        seedPlanning(page, { trip, target: { type, id }, parentId, value: { format: 1, entries } });
+    expect(await save('trip', trip, trip, [{ id: crypto.randomUUID(), label: 'Crete',
+        when: { form: 'at', value: { precision: 'month', local: '2027-08' } } }])).toBe(200);
+    expect(await save('region', region, trip, [{ id: crypto.randomUUID(), kind: 'stay',
+        when: { form: 'period', start: bound('2027-08-01'), end: bound('2027-08-06') } }])).toBe(200);
+    expect(await save('place', place, region, [
+        timed('Knossos · Main entrance', '2027-08-01T09:00', 120), timed('Κνωσός · Ξενάγηση', '2027-08-01T09:15', 75),
+        timed('Lunch', '2027-08-01T13:00'), timed('Ferry', '2027-08-01T23:30', 90),
+        timed('Knossos · Gardens', '2027-08-05T10:15'), { id: crypto.randomUUID(), label: 'Museum', when: { form: 'flexible' } }
+    ])).toBe(200);
+    await page.goto(`/Public/Trips/${trip}`);
+    await expect(page.locator('#btn-expand-readable')).toBeAttached();
+    await expect(schedule).toHaveCount(0);
+    await page.goto(path);
+    await page.locator('#mapContainer .leaflet-control-zoom-in').click();
+    await expect(page).toHaveURL(/zoom=13/);
+    const map = () => page.evaluate(() => ({
+        camera: location.search, marker: document.querySelector<HTMLElement>('.leaflet-marker-icon')?.style.transform,
+        selection: document.querySelector('#trip-view')?.getAttribute('data-active-segment-id'),
+        scroll: document.querySelector('#sidebar-primary')?.scrollTop
+    }));
+    const before = await map();
+    expect(before.marker).toBeTruthy();
+    const open = page.locator('#open-schedule');
+    await open.click();
+    await expect(schedule.locator('.sc-month')).toBeVisible();
+    await capture('month');
+    await schedule.locator('[data-view=week]').click();
+    await expect(schedule.locator('.sc-block')).toHaveCount(5);
+    await capture('week');
+    await schedule.locator('[data-view=day]').click();
+    await expect(schedule.locator('[data-marker]').first()).toHaveJSProperty('complete', true);
+    expect(await schedule.locator('[data-marker]').first().evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    await capture('day');
+    await schedule.locator('[data-query]').fill('ΚΝΩΣΟΣ');
+    await capture('search');
+    await schedule.locator('[data-result]').click();
+    const current = schedule.locator('[aria-current=true]');
+    await expect(current).toContainText('Ξενάγηση');
+    await schedule.locator('[data-theme]').click();
+    await expect(page.locator('body')).toHaveAttribute('data-bs-theme', 'dark');
+    await capture('dark-selection');
+    await schedule.locator('[data-back]').click();
+    await expect(schedule.locator('[data-result]')).toBeFocused();
+    await schedule.locator('[data-clear]').click();
+    await page.keyboard.press('Escape');
+    await expect(open).toBeFocused();
+    expect(await map()).toEqual(before);
+    await page.locator('#btn-expand-readable').click();
+    await expect(page.locator('#readableViewModal .itinerary-place-label')).toHaveText('1-Browser place');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#readableViewModal')).toBeHidden();
+    await page.getByRole('button', { name: 'Language', exact: true }).click();
+    await page.locator('#language-dialog input[value="el-GR"]').check();
+    await page.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'el-GR');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open.click();
+    await expect(schedule.locator('.sc-month')).toBeVisible();
+    await capture('phone-month');
+    await schedule.locator('[data-jump]').click();
+    const input = schedule.locator('[data-date] input');
+    await input.fill('2027-08-02');
+    await capture('phone-jump');
+    await input.press('Enter');
+    await expect(schedule.locator('.sc-agenda')).toContainText('01:00');
+    await schedule.locator('details summary').first().click();
+    await schedule.locator('details summary').last().click();
+    await capture('phone-context');
+});
