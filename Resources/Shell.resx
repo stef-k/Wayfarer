@@ -799,4 +799,10 @@
     <value>Deletion could not be confirmed. The earlier action may still finish. Open the location details and choose Delete to review the retained attempt.</value>
   </data>
   <data name="Shell.LocationDeletePhotos" xml:space="preserve"><value>Deleting this record also removes its Timeline photo attachments and retires their links. Immich originals and Trip photos are unchanged.</value></data>
+  <data name="Shell.CloneCreditsInvalid" xml:space="preserve"><value>No copy was created. Wayfarer can’t include all required credits for this Trip.</value></data>
+  <data name="Shell.LifecycleClone" xml:space="preserve"><value>Clone Trip</value></data>
+  <data name="Shell.CloneRetired" xml:space="preserve"><value>This attempt can no longer run. A private copy might already exist. Review My Trips before continuing.</value></data>
+  <data name="Shell.CloneAcknowledge" xml:space="preserve"><value>Acknowledge duplicate risk</value></data>
+  <data name="Shell.CloneConfirm" xml:space="preserve"><value>I have reviewed My Trips and accept that cloning again could create a duplicate. Release this attempt?</value></data>
+  <data name="Shell.CloneReleased" xml:space="preserve"><value>The original outcome is still unknown. No new request was sent. Confirm separately to clone again.</value></data>
 </root>

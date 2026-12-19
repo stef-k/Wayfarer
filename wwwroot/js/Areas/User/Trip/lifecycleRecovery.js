@@ -1,5 +1,5 @@
 import { message as tr } from '../../../localization/messages.js';
-import { listLifecycle, requireLifecycleRetry, settleLifecycle } from './lifecycleCustody.js';
+import { acknowledgeRetiredClone, listLifecycle, requireLifecycleRetry, settleLifecycle } from './lifecycleCustody.js';
 import { confirmTripInstance, lifecycleEffects, lifecycleMessage, lookupLifecycle, requireResultTrip, sendRetainedLifecycle, terminalLifecycle } from './lifecycleClient.js';
 import { contract, isLifecycleId } from './lifecycleWire.js';
 
@@ -22,7 +22,7 @@ export function browserLifecycleScope() {
 
 const labels = {
     'trip-create': ['Editor.TripsNewTrip', 'New Trip'], 'trip-delete': ['Editor.TripsDeleteTrip', 'Delete Trip'],
-    clone: ['Viewer.CloneTrip', 'Clone Trip'], version: ['Editor.LifecycleVersion', 'Create version'],
+    clone: ['Shell.LifecycleClone', 'Clone Trip'], version: ['Editor.LifecycleVersion', 'Create version'],
     'compose-start': ['Editor.LifecycleStart', 'Start comparison'], 'compose-apply': ['Editor.LifecycleApply', 'Apply comparison choices'],
     'compose-finish': ['Editor.CompositionFinishComparison', 'Finish comparison'],
     copy: ['Editor.CompositionCopyToExistingTrip', 'Copy to existing Trip'], 'kml-import': ['Editor.LifecycleImport', 'Import KML']
@@ -44,8 +44,14 @@ function button(label, act) {
 async function showOutcome(status, actions, attempt, evidence, current) {
     const result = evidence.result;
     if (!result) {
-        status.textContent = evidence.state === 'terminalUnapplied' ? lifecycleMessage({ code: 'refused' }) :
-            lifecycleMessage({ code: 'unknown' });
+        if (attempt.permit.kind === 'clone' && evidence.state === 'retired' && !attempt.evidence) {
+            showRetiredClone(status, actions, attempt, current);
+            return;
+        }
+        if (attempt.evidence?.state === 'retired' && attempt.permit.kind === 'clone') return;
+        const refused = evidence.state === 'terminalUnapplied';
+        const attribution = attempt.permit.kind === 'clone' && evidence.code === 'clone-attribution-invalid';
+        status.textContent = lifecycleMessage({ code: refused ? (attribution ? evidence.code : 'refused') : 'unknown' });
         return;
     }
     status.textContent = result.compositionId
@@ -75,13 +81,44 @@ async function showOutcome(status, actions, attempt, evidence, current) {
     }
 }
 
+/** Retirement rules out delivery, but only the owner can accept the risk of a second copy. */
+function showRetiredClone(status, actions, attempt, current) {
+    status.textContent = tr('Shell.CloneRetired', 'This attempt can no longer run. A private copy might already exist. Review My Trips before continuing.');
+    const acknowledge = button(tr('Shell.CloneAcknowledge', 'Acknowledge duplicate risk'), async () => {
+        const active = () => current() && acknowledge.isConnected;
+        if (!active() || !window.confirm(tr('Shell.CloneConfirm', 'I have reviewed My Trips and accept that cloning again could create a duplicate. Release this attempt?'))) return;
+        try {
+            // The page may still show the previous account after a cookie change in another tab.
+            const latest = await lookupLifecycle(attempt.permit);
+            if (!active()) return;
+            if (latest.state !== 'retired') {
+                actions.replaceChildren();
+                status.textContent = lifecycleMessage({ code: 'unknown' });
+                return;
+            }
+            await acknowledgeRetiredClone(attempt, active);
+            // The row may remain mounted until the next refresh. Do not offer a second release.
+            attempt.evidence = latest;
+            if (!active()) return;
+            actions.replaceChildren();
+            status.textContent = tr('Shell.CloneReleased', 'The original outcome is still unknown. No new request was sent. Confirm separately to clone again.');
+        } catch (error) {
+            if (!active()) return;
+            actions.replaceChildren();
+            status.textContent = lifecycleMessage(error?.code ? error : { code: 'storage' });
+        }
+    });
+    actions.append(acknowledge);
+}
+
 /** Mounts lookup on all recovery surfaces. Delete remains lookup-only even on its writer surface. */
 export function mountLifecycleRecovery(root, filter = () => true) {
     if (!root) return () => {};
     const scope = browserLifecycleScope();
     if (!scope.account) return () => {};
     let generation = 0;
-    const active = () => root.isConnected && scope.current();
+    let mounted = true;
+    const active = () => mounted && root.isConnected && scope.current();
     const refresh = async () => {
         const observed = ++generation;
         let unavailable = false;
@@ -105,6 +142,7 @@ export function mountLifecycleRecovery(root, filter = () => true) {
     window.addEventListener('trip-lifecycle-change', refresh);
     void refresh();
     return () => {
+        mounted = false;
         ++generation;
         window.removeEventListener('focus', refresh);
         window.removeEventListener('trip-lifecycle-change', refresh);

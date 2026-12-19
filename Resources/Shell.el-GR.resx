@@ -799,4 +799,10 @@
     <value>Η διαγραφή δεν επιβεβαιώθηκε. Η προηγούμενη ενέργεια μπορεί ακόμη να ολοκληρωθεί. Ανοίξτε τα στοιχεία της καταγραφής και επιλέξτε Διαγραφή για να ελέγξετε τη διατηρημένη προσπάθεια.</value>
   </data>
   <data name="Shell.LocationDeletePhotos" xml:space="preserve"><value>Η διαγραφή της εγγραφής αφαιρεί και τις συνημμένες φωτογραφίες της από το Χρονολόγιο και καταργεί τους συνδέσμους τους. Τα πρωτότυπα στο Immich και οι φωτογραφίες ταξιδιών δεν αλλάζουν.</value></data>
+  <data name="Shell.CloneCreditsInvalid" xml:space="preserve"><value>Δεν δημιουργήθηκε αντίγραφο. Το Wayfarer δεν μπορεί να συμπεριλάβει όλες τις απαιτούμενες αναφορές δημιουργών και πηγών για αυτό το ταξίδι.</value></data>
+  <data name="Shell.LifecycleClone" xml:space="preserve"><value>Αντιγραφή ταξιδιού</value></data>
+  <data name="Shell.CloneRetired" xml:space="preserve"><value>Αυτή η προσπάθεια δεν μπορεί πλέον να εκτελεστεί. Ίσως υπάρχει ήδη ιδιωτικό αντίγραφο. Ελέγξτε την ενότητα «Τα ταξίδια μου» πριν συνεχίσετε.</value></data>
+  <data name="Shell.CloneAcknowledge" xml:space="preserve"><value>Αποδοχή κινδύνου διπλοεγγραφής</value></data>
+  <data name="Shell.CloneConfirm" xml:space="preserve"><value>Έλεγξα την ενότητα «Τα ταξίδια μου» και αποδέχομαι ότι η νέα αντιγραφή μπορεί να δημιουργήσει διπλότυπο. Να αποδεσμευτεί αυτή η προσπάθεια;</value></data>
+  <data name="Shell.CloneReleased" xml:space="preserve"><value>Το αρχικό αποτέλεσμα παραμένει άγνωστο. Δεν στάλθηκε νέο αίτημα. Για νέα αντιγραφή απαιτείται ξεχωριστή επιβεβαίωση.</value></data>
 </root>

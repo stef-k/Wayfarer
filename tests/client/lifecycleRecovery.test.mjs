@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mountLifecycleRecovery, importHoldKey } from '../../wwwroot/js/Areas/User/Trip/lifecycleRecovery.js';
 import { createTripImporter } from '../../wwwroot/js/Areas/User/Trip/tripImportClient.js';
-import { reserveLifecycle, captureLifecycleScopes } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
-import { deleteInput } from '../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
+import { reserveLifecycle, captureLifecycleScopes, listLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
+import { deleteInput, sendRetainedLifecycle, lifecycleMessage } from '../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { allPlanning } from '../../wwwroot/js/Areas/User/Trip/planningPreflight.js';
 import { tripCustodyFixture } from './tripCustodyFixture.mjs';
 
@@ -131,4 +131,136 @@ test('My Trips Delete recovery only looks up the original attempt', async () => 
   if (action) await action.click();
   assert.deepEqual(requests.map(([method]) => method), ['GET']);
   assert.equal(action, undefined);
+});
+
+/** One pending public Clone with the exact fields stored by the form dispatcher. */
+async function pendingClone() {
+  const permit = { ...permitFor('clone', [trip]), requestDigest: 'sha256:' + 'a'.repeat(64),
+    executeBeforeUtc: '2026-01-01T00:15:00Z' };
+  const { proof, ...identity } = permit;
+  const input = { kind: 'clone', scope: [trip], shape: 'form', body: 'receiptContract=' + permit.contract + '&id=' + trip };
+  const attempt = { account, operationId: permit.operationId, input, permit, scopes: [], slot: JSON.stringify(['clone', [trip]]) };
+  await reserveLifecycle(attempt, () => true);
+  return { attempt, identity };
+}
+
+const refusal = { state: 'terminalUnapplied', historicalOutcome: 'unapplied', futureEffects: false,
+  code: 'clone-attribution-invalid', completedAtUtc: '2026-01-01T00:00:00.123456Z', receiptRetainUntilUtc: '2026-02-01T00:15:00Z' };
+const retired = { state: 'retired', historicalOutcome: 'unknown', futureEffects: false, observedAtUtc: '2026-03-01T00:00:00Z' };
+const feedback = 'No copy was created. Wayfarer can’t include all required credits for this Trip.';
+
+test('only a complete Clone refusal settles a write or lookup and explains the credits', async () => {
+  const root = surface({ readOnly: '' });
+  const { attempt, identity } = await pendingClone();
+  const valid = { ...identity, ...refusal };
+  const duplicate = () => new Response('{"co\\u0064e":"other",' + JSON.stringify(valid).slice(1), { status: 400 });
+  for (const send of [duplicate, () => reply(valid, 500), () => reply(valid), () => reply(valid, 409),
+    ...[{ completedAtUtc: undefined }, { receiptRetainUntilUtc: undefined }, { completedAtUtc: '2026-02-30T00:00:00Z' },
+      { receiptRetainUntilUtc: refusal.completedAtUtc }, { historicalOutcome: 'unknown' }, { futureEffects: true },
+      { code: 'invalid' }, { manifest: {} }, { result: null }, { scope: [instance] }, { subjectId: 'other' },
+      { operationId: undefined }, { state: 'retired' }].map(change => () => reply({ ...valid, ...change }, 400))]) {
+    await assert.rejects(sendRetainedLifecycle(attempt, 'token', send), { code: 'unknown' });
+    assert.equal((await listLifecycle(account))[0].evidence, undefined);
+  }
+  mountLifecycleRecovery(root);
+  const check = await recoveryButton(root);
+  const [, status, , actions] = root.children[0].children;
+  for (const response of [reply(valid, 201), reply(valid, 503), reply({ ...valid, code: undefined }),
+    new Response('{"state":"applied",' + JSON.stringify(valid).slice(1)), reply(valid, 403)]) {
+    globalThis.fetch = async () => response;
+    await check.click();
+    assert.notEqual(status.textContent, feedback);
+    assert.equal(actions.children.length, 0);
+    assert.equal((await listLifecycle(account))[0].evidence, undefined);
+  }
+  globalThis.fetch = async () => reply(valid);
+  await check.click();
+  assert.equal(status.textContent, feedback);
+  assert.deepEqual((await listLifecycle(account))[0].evidence, valid);
+  const next = await pendingClone();
+  await assert.rejects(sendRetainedLifecycle(next.attempt, 'token', async () => reply({ ...next.identity, ...refusal }, 400)),
+    error => lifecycleMessage(error) === feedback);
+  assert.ok((await listLifecycle(account)).every(row => row.evidence));
+});
+
+test('retired Clone requires explicit risk acceptance and fresh authority, even in a stale tab', async () => {
+  const root = surface({ readOnly: '' });
+  const { identity } = await pendingClone();
+  const other = new Element('div', { readOnly: '' });
+  let response = () => reply({ ...identity, ...retired });
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push([init.method ?? 'GET', url]);
+    return response();
+  };
+  mountLifecycleRecovery(root);
+  mountLifecycleRecovery(other);
+  const check = await recoveryButton(root);
+  const [, status, , actions] = root.children[0].children;
+  for (const change of [{ observedAtUtc: undefined }, { code: refusal.code }, { completedAtUtc: refusal.completedAtUtc },
+    { result: {} }, { scope: [instance] }, { state: 'unresolved', futureEffects: null, code: 'trip-attempt-in-flight' },
+    { state: 'unobserved', futureEffects: true }]) {
+    response = () => reply({ ...identity, ...retired, ...change });
+    await check.click();
+    assert.equal(actions.children.length, 0);
+  }
+  const authorize = () => reply({ ...identity, ...retired });
+  response = authorize;
+  await check.click();
+  assert.match(status.textContent, /private copy.*My Trips/);
+  await assert.rejects(pendingClone(), /attempt-held/);
+  window.confirm = () => false;
+  await actions.children[0].click();
+  await assert.rejects(pendingClone(), /attempt-held/);
+  window.confirm = prompt => /reviewed My Trips.*duplicate/.test(prompt);
+  response = () => reply({}, 401);
+  await actions.children[0].click();
+  await assert.rejects(pendingClone(), /attempt-held/);
+  response = authorize;
+  await check.click();
+  const storage = globalThis.indexedDB;
+  globalThis.indexedDB = { open() { throw new Error('offline'); } };
+  await actions.children[0].click();
+  globalThis.indexedDB = storage;
+  await assert.rejects(pendingClone(), /attempt-held/);
+  await check.click();
+  await (await recoveryButton(other)).click();
+  const stale = other.children[0].children.at(-1).children[0];
+  await actions.children[0].click();
+  assert.match(status.textContent, /still unknown/);
+  assert.equal((await listLifecycle(account)).length, 0);
+  const fresh = await pendingClone();
+  await stale.click();
+  assert.deepEqual(await listLifecycle(account), [fresh.attempt]);
+  assert.ok(requests.every(([method, url]) => method === 'GET' && url.endsWith(identity.operationId)));
+});
+
+test('fresh public Clone still waits for ordinary confirmation and shows a direct refusal on the page', async () => {
+  surface({});
+  const form = new Element('form', { tripId: trip, confirmTitle: 'Clone this Trip?' });
+  const byId = document.getElementById;
+  document.getElementById = id => id === 'clone-trip-form' ? form : byId(id);
+  document.querySelector = () => null;
+  document.querySelectorAll = () => [];
+  let confirm, alert, correlation;
+  window.wayfarer = {
+    showConfirmationModal(options) { confirm = options.onConfirm; },
+    showAlert(level, text) { alert = [level, text]; }
+  };
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push(url);
+    if (url.endsWith('/operations')) {
+      const { proof, ...permit } = permitFor('clone', [trip]);
+      correlation = { ...permit, ...JSON.parse(init.body) };
+      return reply({ ...correlation, proof });
+    }
+    return reply({ ...correlation, ...refusal }, 400);
+  };
+  await import('../../wwwroot/js/Areas/User/Trip/lifecycleEntries.js');
+  form.handlers.get('submit')({ preventDefault() {} });
+  assert.deepEqual(calls, []);
+  await confirm();
+  assert.deepEqual(calls, [endpoint('clone') + '/operations', endpoint('clone') + '/write']);
+  assert.deepEqual(alert, ['danger', feedback]);
 });
