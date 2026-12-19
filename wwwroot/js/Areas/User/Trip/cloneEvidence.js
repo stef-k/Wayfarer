@@ -31,9 +31,9 @@ const refusalStatus = new Map([
 /** Validate the Web Clone variants after exact echo comparison and before any custody change. */
 export function coherentClone(value, status, lookup, correlation) {
     const { state, historicalOutcome, futureEffects, code, result, scope } = value;
-    if (value.contract !== contract || value.adapter !== 'web' || !value.subjectId || !isLifecycleId(value.operationId)
-        || !Array.isArray(scope) || scope.length !== 1 || !isLifecycleId(scope[0]) || !utc(value.executeBeforeUtc)
-        || !/^sha256:[0-9a-f]{64}$/.test(value.requestDigest)) return false;
+    if (value.contract !== contract || value.adapter !== 'web' || typeof value.subjectId !== 'string' || !value.subjectId
+        || !isLifecycleId(value.operationId) || !Array.isArray(scope) || scope.length !== 1 || !isLifecycleId(scope[0]) || !utc(value.executeBeforeUtc)
+        || !digest(value.requestDigest)) return false;
     const only = (...fields) => Object.keys(value).every(key => correlation.includes(key) ||
         ['state', 'historicalOutcome', 'futureEffects', ...fields].includes(key));
     if (state === 'terminalUnapplied') {
@@ -44,12 +44,10 @@ export function coherentClone(value, status, lookup, correlation) {
     if (status !== 200) return false;
     if (state === 'applied' || state === 'checkedNoOp') {
         if (!completed(value) || !only('completedAtUtc', 'receiptRetainUntilUtc', 'result', 'manifest')) return false;
-        if (state === 'checkedNoOp') return result?.outcome === 'alreadyOwned' && result.continuation === 'edit' && !('manifest' in value || 'effects' in result);
-        return result?.outcome === 'cloned' && result.tripId !== scope[0] && result.continuation === 'edit' &&
-            typeof result.mediaOmitted === 'boolean' && /^sha256:[0-9a-f]{64}$/.test(result.creditsDigest) &&
-            ('effects' in result ? Array.isArray(result.effects) && result.effects.length > 0 && !('manifest' in value)
-                : value.manifest?.format === 1 && Number.isSafeInteger(value.manifest.rowCount) && value.manifest.rowCount > 128 &&
-                    value.manifest.pageCount === Math.ceil(value.manifest.rowCount / 128) && /^sha256:[0-9a-f]{64}$/.test(value.manifest.digest));
+        if (result?.continuation !== 'edit') return false;
+        if (state === 'checkedNoOp') return result.outcome === 'alreadyOwned' && !('manifest' in value) &&
+            onlyFields(result, resultFields);
+        return foreignClone(value);
     }
     if (historicalOutcome !== 'unknown' || !utc(value.observedAtUtc) || !only('observedAtUtc', 'code')) return false;
     if (state === 'unresolved') return futureEffects === null && ['trip-attempt-in-flight', 'trip-attempt-awaiting-retirement'].includes(code);
@@ -57,8 +55,63 @@ export function coherentClone(value, status, lookup, correlation) {
     return state === 'retired' ? lookup && futureEffects === false : state === 'unobserved' && futureEffects === true;
 }
 
-/** Completion and retention are paired terminal facts, never observation timestamps. */
-function completed(value) {
-    return !('observedAtUtc' in value) && utc(value.completedAtUtc) && utc(value.receiptRetainUntilUtc) &&
-        Date.parse(value.receiptRetainUntilUtc) > Date.parse(value.completedAtUtc);
+// Compare validated UTC strings at the full seven-digit precision of the wire.
+const instant = value => value.slice(0, 19) + value.slice(20, -1).padEnd(7, '0');
+
+/** The admitted server sample must precede both bounds, independent of observation time. */
+function completed({ completedAtUtc, executeBeforeUtc, receiptRetainUntilUtc }) {
+    if (!utc(completedAtUtc) || !utc(receiptRetainUntilUtc)) return false;
+    const completion = instant(completedAtUtc);
+    return completion < instant(executeBeforeUtc) && completion < instant(receiptRetainUntilUtc);
+}
+
+// Format 1 shares the common lifecycle identity checks in evidenceFor.
+const resultFields = ['format', 'outcome', 'tripId', 'continuation'];
+const mappingFields = ['kind', 'source', 'sourceId', 'destinationId', 'decision', 'parentId', 'order', 'planning', 'route'];
+const onlyFields = (value, fields) => Object.keys(value).every(key => fields.includes(key));
+const digest = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
+// Display orders and manifest counts are Int32 in the server projection.
+const int32 = value => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
+const rowsPerPage = 128;
+
+/** Foreign Clone has no origin, workspace or owned Planning projection. */
+function foreignClone(envelope) {
+    const { result, scope } = envelope;
+    if (result.outcome !== 'cloned' || result.tripId === scope[0] || !utc(result.updatedAtUtc) ||
+        typeof result.mediaOmitted !== 'boolean' || result.keepOwnBasePlanning !== false || !digest(result.creditsDigest) ||
+        ('fallbackRegionId' in result && !isLifecycleId(result.fallbackRegionId)) ||
+        !onlyFields(result, [...resultFields, 'updatedAtUtc', 'mediaOmitted', 'keepOwnBasePlanning',
+            'creditsDigest', 'fallbackRegionId', 'effects'])) return false;
+    if ('manifest' in envelope) return !('effects' in result) && validManifest(envelope.manifest);
+    const rows = result.effects;
+    if (!Array.isArray(rows) || !rows.length || rows.length > rowsPerPage) return false;
+    if (result.fallbackRegionId && !rows.some(row => row?.kind === 'region' && row.destinationId === result.fallbackRegionId))
+        return false;
+    const roots = rows.filter(row => row?.kind === 'trip');
+    return roots.length === 1 && roots[0].sourceId === scope[0] && roots[0].destinationId === result.tripId &&
+        rows.every(row => validEffect(row, result.tripId));
+}
+
+/** Page bytes and their aggregate digest are checked separately when retrieved. */
+function validManifest(manifest) {
+    return manifest?.format === 1 && onlyFields(manifest, ['format', 'rowCount', 'pageCount', 'digest']) &&
+        int32(manifest.rowCount) && manifest.rowCount > rowsPerPage &&
+        manifest.pageCount === Math.ceil(manifest.rowCount / rowsPerPage) && digest(manifest.digest);
+}
+
+/** Check the saved mapping shape without reconstructing the Trip graph or route geometry. */
+function validEffect(row, destination) {
+    if (row?.kind === 'tag') return row.effect === 'joined' && isLifecycleId(row.id) && onlyFields(row, ['kind', 'id', 'effect']);
+    if (row?.source !== 'a' || row.decision !== 'included' || row.planning !== null ||
+        !isLifecycleId(row.sourceId) || !isLifecycleId(row.destinationId) || !onlyFields(row, mappingFields)) return false;
+    if (row.kind === 'trip') return row.parentId === null && row.order === null && row.route === null;
+    if (row.kind === 'place' || row.kind === 'area') return isLifecycleId(row.parentId) &&
+        (row.order === null || int32(row.order)) && row.route === null;
+    if (row.parentId !== destination || !int32(row.order)) return false;
+    if (row.kind === 'region') return row.route === null;
+    const route = row.route;
+    return row.kind === 'segment' && route?.id === row.destinationId && route.displayOrder === row.order &&
+        Array.isArray(route.anchors) && Array.isArray(route.waypoints) &&
+        (route.route?.storedDigest === null || digest(route.route?.storedDigest)) &&
+        (route.route.effectiveDigest === null || digest(route.route.effectiveDigest));
 }
