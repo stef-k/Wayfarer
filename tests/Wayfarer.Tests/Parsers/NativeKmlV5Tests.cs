@@ -12,6 +12,31 @@ public sealed class NativeKmlV5Tests
 {
     private static readonly XNamespace K = "http://www.opengis.net/kml/2.2";
 
+    /// <summary>The wrapper has its own budget. Neither padding nor unescaped Unicode can evade array limits.</summary>
+    [Fact]
+    public void GoogleCapacityRetainsNativeArrayBounds()
+    {
+        var credits = Enumerable.Range(0, 11).Select(i =>
+            new TripCredit("Alice", $"Source {i}", "BY", Notices: new string('α', 3900))).ToArray();
+        var remaining = 262144 - TripCreditCodec.Write(credits).Length;
+        credits[0] = credits[0] with { Licence = "BY" + new string('x', remaining) };
+        var trip = new Trip { Id = Guid.NewGuid(), Name = new string('α', 200), ContributionPolicy = "CC-BY-4.0", Credits = credits };
+        var raw = TripCreditCodec.Write(credits);
+        var envelope = TripCreditCodec.WriteAttribution(trip);
+        Assert.Equal(262144, raw.Length);
+        Assert.Equal(263418, envelope.Length);
+        Assert.Equal(credits, TripCreditCodec.ReadAttribution(envelope.PadRight(263488)).Credits);
+        Assert.Equal(credits, Parse(TripWayfarerKmlExporter.BuildKml(trip)).Document!.Credits);
+        Assert.Throws<FormatException>(() => TripCreditCodec.ReadAttribution(envelope.PadRight(263489)));
+        Assert.Throws<FormatException>(() => TripCreditCodec.ReadAttribution(envelope.Replace("[{", "[ {")));
+        Assert.Throws<FormatException>(() => TripCreditCodec.Read(raw + " "));
+        credits[0] = credits[0] with { Licence = credits[0].Licence + "x" };
+        Assert.Throws<FormatException>(() => TripCreditCodec.WriteAttribution(trip));
+        var compact = envelope.Replace("\\u03B1", "α").Replace("BYx", "BYxx");
+        Assert.True(compact.Length < 262144);
+        Assert.Throws<FormatException>(() => TripCreditCodec.ReadAttribution(compact));
+    }
+
     /// <summary>Even empty unlicensed default output requires v5; explicit fields round trip independently.</summary>
     [Fact]
     public void DefaultAndPersonalCarryV5FieldsWithoutPlanningHints()

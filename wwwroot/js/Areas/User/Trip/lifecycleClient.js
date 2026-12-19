@@ -1,3 +1,4 @@
+import { coherentClone, readCloneJson } from './cloneEvidence.js';
 import { message } from '../../../localization/messages.js';
 import { contract, framedDigest, isLifecycleId, lifecycleForm, proofHeader, requestDigest } from './lifecycleWire.js';
 import { captureLifecycleScopes, LifecycleCustodyError, reserveLifecycle, settleLifecycle } from './lifecycleCustody.js';
@@ -24,6 +25,7 @@ export function lifecycleMessage(error) {
     switch (error?.code ?? error?.message) {
         case 'photo_loss_web_review_required': return 'Review this action in Wayfarer Web.';
         case 'photo_loss_review_stale': return 'The saved photos changed. Review the current deletion preview.';
+        case 'clone-attribution-invalid': return message('Shell.CloneCreditsInvalid', 'No copy was created. Wayfarer can’t include all required credits for this Trip.');
         case 'stale': return message('Editor.LifecycleDraftChanged', 'Your choices changed before sending. Review them and submit again.');
         case 'attempt-held': return message('Editor.LifecycleUnconfirmed', 'The Trip save is unconfirmed. Use Save Recovery to check its outcome.');
         case 'held': return message('Editor.PlanningPreflightHeld', 'Check server for the earlier Planning save and verify your current Trip before trying again.');
@@ -53,7 +55,7 @@ export async function issueLifecycle(account, token, input, send = fetch, fileBy
         method: 'POST', headers: { 'Content-Type': 'application/json', RequestVerificationToken: token },
         body: JSON.stringify({ contract, scope: input.scope, requestDigest: requestHash })
     });
-    const permit = await reply.json().catch(() => null);
+    const permit = await (input.kind === 'clone' ? readCloneJson(reply) : reply.json()).catch(() => null);
     if (!reply.ok) {
         if (permit?.code === 'trip-write-upgrade-required') throw new LifecycleError('unsupported');
         if (reply.status === 401 || reply.status === 403) throw new LifecycleError('authority');
@@ -68,8 +70,12 @@ export async function issueLifecycle(account, token, input, send = fetch, fileBy
 }
 
 /** Accepts historical identity and effect-bearing result only for the exact submitted attempt. */
-function evidenceFor(value, permit) {
+async function evidenceFor(reply, permit, lookup = false) {
+    if (reply.status >= 500) throw new LifecycleError('unknown', true);
+    const clone = permit.kind === 'clone';
+    const value = await (clone ? readCloneJson(reply) : reply.json()).catch(() => null);
     if (!value || !correlation.every(key => same(value[key], permit[key]))) throw new LifecycleError('unknown', true);
+    if (clone && !coherentClone(value, reply.status, lookup, correlation)) throw new LifecycleError('unknown', true);
     if (saved(value)) {
         const result = value.result;
         if (value.futureEffects !== false || value.historicalOutcome !== value.state || !time(value.completedAtUtc)
@@ -104,7 +110,7 @@ export async function writeLifecycle(permit, input, token, send = fetch, file = 
         body.append('file', file);
     } else headers['Content-Type'] = input.shape === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
     const reply = await request(send, root(input.kind) + '/write', { method: 'POST', headers, body }, true);
-    const evidence = evidenceFor(await reply.json().catch(() => null), permit);
+    const evidence = await evidenceFor(reply, permit);
     if (saved(evidence) && !reply.ok) throw new LifecycleError('unknown', true);
     return evidence;
 }
@@ -113,7 +119,7 @@ export async function writeLifecycle(permit, input, token, send = fetch, file = 
 export async function lookupLifecycle(permit, send = fetch) {
     const reply = await request(send, lookupUrl(permit), { headers: { [proofHeader]: permit.proof } });
     if (!reply.ok) throw new LifecycleError(reply.status === 401 || reply.status === 403 ? 'authority' : 'unknown', true);
-    return evidenceFor(await reply.json().catch(() => null), permit);
+    return evidenceFor(reply, permit, true);
 }
 
 const lookupUrl = permit => `${root(permit.kind)}/operations/${permit.operationId}`;

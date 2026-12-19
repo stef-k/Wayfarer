@@ -9,6 +9,8 @@ public static class TripCreditCodec
 {
     /// <summary>The only author-selectable contribution policies. Null is legacy/unlicensed, never a grant.</summary>
     public static readonly string[] Policies = ["CC-BY-4.0", "CC0-1.0", "view-only"];
+    private const int ArrayLimit = 262144;
+    private const int GoogleLimit = ArrayLimit + 1344;
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -26,9 +28,16 @@ public static class TripCreditCodec
     /// <summary>Rejects oversize, ambiguous or unknown JSON rather than stripping required terms.</summary>
     public static IReadOnlyList<TripCredit> Read(string json)
     {
+        RequireLength(json, ArrayLimit);
+        return ReadStored(json);
+    }
+
+    /// <summary>PostgreSQL may expand punctuation or unescape text. Only canonical size governs storage.</summary>
+    internal static IReadOnlyList<TripCredit> ReadStored(string json)
+    {
         CheckJson(json);
         var credits = Deserialize<TripCredit[]>(json) ?? throw new FormatException("Credits must be a list.");
-        Validate(credits);
+        _ = Write(credits);
         return credits;
     }
 
@@ -50,23 +59,43 @@ public static class TripCreditCodec
     public static string Write(IReadOnlyList<TripCredit> credits)
     {
         Validate(credits);
-        var json = JsonSerializer.Serialize(credits, Options);
-        if (json.Length > 262144) throw new FormatException("Credits exceed the supported payload limit.");
-        return json;
+        return WriteValidated(credits) ?? throw new FormatException("Credits exceed the supported payload limit.");
     }
 
-    /// <summary>Encodes the same policy/credit projection for native and Google files.</summary>
-    public static string WriteAttribution(Trip trip) => JsonSerializer.Serialize(
-        new Attribution(1, trip.Name, Policy(trip.ContributionPolicy), Read(Write(trip.Credits))), Options);
+    /// <summary>Separate expected credit violations from unexpected serializer failures.</summary>
+    internal static bool CanWrite(IReadOnlyList<TripCredit> credits)
+    {
+        try { Validate(credits); }
+        catch (FormatException) { return false; }
+        return WriteValidated(credits) != null;
+    }
+
+    private static string? WriteValidated(IReadOnlyList<TripCredit> credits)
+    {
+        var json = JsonSerializer.Serialize(credits, Options);
+        return json.Length <= ArrayLimit ? json : null;
+    }
+
+    /// <summary>Google wraps the unchanged bounded array with a separately budgeted title and policy.</summary>
+    public static string WriteAttribution(Trip trip)
+    {
+        Text(trip.Name, 200);
+        _ = Write(trip.Credits);
+        var json = JsonSerializer.Serialize(new Attribution(1, trip.Name, Policy(trip.ContributionPolicy), trip.Credits), Options);
+        RequireLength(json, GoogleLimit);
+        return json;
+    }
 
     /// <summary>Reads a strict typed projection with no rights inference from links or source identities.</summary>
     public static Attribution ReadAttribution(string json)
     {
-        CheckJson(json);
+        RequireLength(json, GoogleLimit);
+        CheckJson(json, google: true);
         var value = Deserialize<Attribution>(json) ?? throw new FormatException("Attribution is required.");
         if (value.Version != 1 || value.Credits == null || string.IsNullOrWhiteSpace(value.SourceTitle))
             throw new FormatException("Unsupported attribution structure.");
-        Text(value.SourceTitle, 200); Policy(value.ContributionPolicy); Validate(value.Credits);
+        Text(value.SourceTitle, 200); Policy(value.ContributionPolicy);
+        _ = Write(value.Credits);
         return value;
     }
 
@@ -113,13 +142,20 @@ public static class TripCreditCodec
             throw new FormatException("Credit links must be absolute HTTP(S) URLs without credentials.");
     }
 
-    private static void CheckJson(string json)
+    private static void RequireLength(string json, int maximum)
     {
-        if (json.Length > 262144) throw new FormatException("Attribution exceeds the supported payload limit.");
+        if (json.Length > maximum) throw new FormatException("Attribution exceeds the supported payload limit.");
+    }
+
+    private static void CheckJson(string json, bool google = false)
+    {
         try
         {
             using var syntax = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16 });
             Unique(syntax.RootElement);
+            if (google && syntax.RootElement.ValueKind == JsonValueKind.Object &&
+                syntax.RootElement.TryGetProperty("credits", out var credits))
+                RequireLength(credits.GetRawText(), ArrayLimit);
         }
         catch (JsonException error) { throw new FormatException("Invalid attribution JSON.", error); }
     }

@@ -135,3 +135,18 @@ export const persistLifecycleDraft = (account, slot, generation, body) => transa
         result(next);
     });
 });
+
+/** After authorized retirement recheck, release only the pending public Clone slot, never a draft. */
+export const acknowledgeRetiredClone = (attempt, current) => transact('readwrite', (attempts, _, read) => {
+    const { account, operationId, permit } = attempt;
+    const slot = JSON.stringify(['clone', permit.scope]);
+    const key = [account, operationId];
+    read(attempts.get(key), stored => {
+        if (!current() || !stored || stored.evidence || stored.account !== account || stored.operationId !== operationId ||
+            stored.permit.subjectId !== account || stored.permit.operationId !== operationId || stored.permit.kind !== 'clone' ||
+            !permit.proof || stored.permit.proof !== permit.proof || stored.slot !== slot || stored.scopes.length ||
+            JSON.stringify([stored.input.kind, stored.input.scope]) !== slot ||
+            JSON.stringify(stored.permit) !== JSON.stringify(permit)) throw new LifecycleCustodyError('stale');
+        attempts.delete(key);
+    });
+});

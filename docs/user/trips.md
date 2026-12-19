@@ -46,6 +46,19 @@ result**. Use the same account and browser that submitted the action. You can
 check the result after your role changes. If you still have access to the saved
 Trip, choose **Edit Trip** to open it. Your newer drafts stay available for review.
 
+If Wayfarer says it cannot include all required credits, no copy was created.
+If the result is uncertain, keep checking the original submission. Once an
+attempt can no longer run, a private copy might still exist. Review **My Trips**
+before choosing **Acknowledge duplicate risk**. Cancel to keep the attempt on
+hold. Confirming releases only that attempt after another account check. The
+original outcome stays unknown. Creating another copy requires a separate
+Clone confirmation.
+
+![Save Recovery asking you to review My Trips](../images/clone-retired.png)
+
+[Greek prompt](../images/clone-retired-el.png) ·
+[Greek confirmation after release](../images/clone-released-el.png)
+
 For Trip Settings, Region, Place, Area, Segment or Planning saves, open
 **Recover Trip saves and drafts** in **My Trips** or use the recovery controls in
 the Trip Editor. Select **Check server** for structure or Planning, or
@@ -509,7 +522,8 @@ Making the Trip private stops its public Wayfarer view but cannot recall copies.
 Browse public Trips from the top-level **Trips** link. Search names and descriptions,
 filter tags using all/any matching, and choose a sort or grid/list view. Sign in
 with a User account to **Clone** a public Trip into your own plans. Edit your copy
-independently; cloning does not change the original.
+independently. Wayfarer shortens long names to fit **(Copy)** and keeps the full
+source title in the credits. The original stays unchanged.
 
 For KML imports, reusable exports and printable PDF guides, see
 [Trip import and export](import-export.md#move-trip-plans).
