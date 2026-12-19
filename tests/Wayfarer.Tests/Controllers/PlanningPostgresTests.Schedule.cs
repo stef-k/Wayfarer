@@ -1,0 +1,60 @@
+using Microsoft.EntityFrameworkCore;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.TestHost;
+using Wayfarer.Tests.Infrastructure;
+using Xunit;
+
+namespace Wayfarer.Tests.Controllers;
+
+public sealed partial class PlanningPostgresTests
+{
+    /// <summary>Public visibility never grants Schedule access. Even refusals bypass shared caches.</summary>
+    [PostgresFact]
+    public async Task ScheduleRequiresActiveOwnerForEitherVisibility()
+    {
+        var trip = await SeedAsync();
+        await using var db = fixture.CreateContext();
+        await using var app = await HostAsync(db);
+        using var client = app.GetTestClient();
+        var path = $"/api/trips/{trip.Id}/editor/planning/schedule";
+        using var anonymous = await client.GetAsync(path);
+        Assert.False(anonymous.IsSuccessStatusCode);
+        Assert.True(anonymous.Headers.CacheControl is { Private: true, NoStore: true });
+        UserConnectionTokenHttpTests.Cookie(client, app.Services, (await fixture.CreateUserAsync()).Id);
+        using var other = await client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+        Assert.True(other.Headers.CacheControl is { Private: true, NoStore: true });
+        using var owner = app.GetTestClient();
+        UserConnectionTokenHttpTests.Cookie(owner, app.Services, trip.UserId);
+        var before = await owner.GetByteArrayAsync($"/api/trips/{trip.Id}");
+        var saved = Plan();
+        // Match the protected writer's column-only update so fixture setup leaves public freshness alone.
+        var region = trip.Regions.Single();
+        var placeId = region.Places.First().Id;
+        await db.Trips.Where(t => t.Id == trip.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.Planning, saved));
+        await db.Regions.Where(r => r.TripId == trip.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.Planning, saved));
+        await db.Places.Where(p => p.Id == placeId).ExecuteUpdateAsync(s => s.SetProperty(p => p.Planning, saved));
+        await db.Areas.Where(a => a.RegionId == region.Id).ExecuteUpdateAsync(s => s.SetProperty(a => a.Planning, saved));
+        await db.Segments.Where(t => t.TripId == trip.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.Planning, saved));
+        using var result = await owner.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        Assert.True(result.Headers.CacheControl is { Private: true, NoStore: true });
+        var targets = (await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("targets");
+        Assert.Equal(["trip", "region", "place", "place", "area", "segment"],
+            targets.EnumerateArray().Select(t => t.GetProperty("type").GetString()));
+        Assert.Equal(5, targets.EnumerateArray().Sum(t => t.GetProperty("entries").GetArrayLength()));
+        Assert.Equal(before, await owner.GetByteArrayAsync($"/api/trips/{trip.Id}"));
+        await db.Trips.Where(t => t.Id == trip.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.IsPublic, false));
+        using var privateRead = await owner.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, privateRead.StatusCode);
+        var user = await db.Users.FindAsync(trip.UserId);
+        Assert.NotNull(user);
+        user.IsActive = false;
+        await db.SaveChangesAsync();
+        using var inactive = await owner.GetAsync(path);
+        Assert.False(inactive.IsSuccessStatusCode);
+        Assert.True(inactive.Headers.CacheControl is { Private: true, NoStore: true });
+    }
+}

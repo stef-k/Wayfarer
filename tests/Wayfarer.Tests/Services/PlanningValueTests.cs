@@ -94,4 +94,23 @@ public sealed class PlanningValueTests
             Start: new("known", new("dateTime", "2027-04-01T10:00")), End: new("known", new("month", "2027-03"))))]);
         Assert.Throws<PlanningValidationException>(() => PlanningValidation.Validate(mixed, "place"));
     }
+
+    /// <summary>Civil arithmetic, elapsed time through DST, unresolved folds and range overflow.</summary>
+    [Theory]
+    [InlineData("2027-06-12T23:30", null, null, 90, "2027-06-13T01:00")]
+    [InlineData("2027-03-28T02:30", "Europe/Athens", null, 60, "2027-03-28T04:30")]
+    [InlineData("2027-10-31T03:30", "Europe/Athens", null, 90, null)]
+    [InlineData("2027-10-31T03:30", "Europe/Athens", 10800, 90, "2027-10-31T04:00")]
+    [InlineData("9999-12-31T23:59", "UTC", null, 30, null)]
+    [InlineData("0001-01-01T00:00", null, null, 0, "0001-01-01T00:00")]
+    [InlineData("0001-01-01T00:00", null, null, null, null)]
+    public void SchedulePreservesAuthoredTime(string local, string? zone, int? offset, int? minutes, string? expected)
+    {
+        var entry = At("dateTime", local, zone, offset).Entries.Single() with { AllocationMinutes = minutes };
+        var occurrence = ScheduleOccurrence.Read(entry);
+        Assert.Equal(expected, occurrence.DerivedEnd?.Local);
+        Assert.Equal(expected != null, occurrence.Continuous);
+        Assert.Equal(local == "2027-10-31T03:30" && offset == null, occurrence.Ambiguous);
+        Assert.Equal(entry, occurrence.Entry);
+    }
 }
