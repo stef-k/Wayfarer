@@ -62,7 +62,7 @@ export const card = (row, day, result = false) => {
     // Search still reveals the saved card. Only an actual viewer destination can be opened.
     const readOnly = target.viewerMissing && !result;
     const tag = readOnly ? 'article tabindex="-1"' : 'button type="button"';
-    const details = [row.combined && row.attribution, t(target.type), row.context, entry && t(kind), target.viewerMissing && t('scheduleOnly'),
+    const details = [row.combined && row.name !== row.attribution && row.attribution, t(target.type), row.context, entry && t(kind), target.viewerMissing && t('scheduleOnly'),
         (result || row.combined) && `#${row.order + 1}.${row.index + 1}`].filter(Boolean);
     const meta = [continued && !checkout && t('continued'), ...timing(row)].filter(Boolean);
     const warning = [row.ambiguous && t('ambiguous'), row.diagnostic?.message].filter(Boolean).join(' · ');
@@ -164,7 +164,7 @@ const lanes = (items, day) => {
         ends[lane] = Math.max(item.end, item.start + 32);
     }
     return blocks.map(({ row, start, end, lane, cluster, label: clockLabel }) => {
-        const label = clockLabel + ' ' + [row.combined && row.attribution, row.entry.label, row.name].filter(Boolean).join(' · ');
+        const label = clockLabel + ' ' + [row.combined && row.attribution, row.entry.label, row.name !== row.attribution && row.name].filter(Boolean).join(' · ');
         const style = `top:${start}px;height:${end - start}px;left:${100 * lane / cluster.length}%;width:${100 / cluster.length}%`;
         return `<button type="button" data-reveal="${row.key}" data-on="${day}" style="${style}"
             class="sc-block ${end === start ? 'sc-point' : ''}" title="${escape(label)}">${escape(label)}</button>`;

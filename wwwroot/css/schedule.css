@@ -168,3 +168,5 @@ button.sc-card:hover, .sc-month button:hover, .sc-week-head button:hover { box-s
 #schedule [data-list] label { display: block; padding: .35rem; }
 #schedule [data-progress] { font-size: .875rem; color: var(--bs-secondary-color); }
 #schedule [data-more] { min-height: 2rem; }
+/* The host background switches immediately. Avoid dark-on-dark ink during Bootstrap's button fade. */
+#schedule.sc-owner .btn { transition-property: box-shadow; }

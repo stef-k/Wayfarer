@@ -1,3 +1,4 @@
+import { textContrast } from './textContrast';
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { planningIngress, seedPlanning } from './planningIngress';
@@ -109,5 +110,12 @@ test('private My Schedule combines Trips and returns to a selected match', async
     if (await page.locator('body').getAttribute('data-bs-theme') !== 'dark') await page.locator('#themeToggle').click();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(root.locator('.sc-agenda button')).toHaveCount(2);
+    const ratios = [];
+    for (const selector of ['[data-today]', '[data-trips]', '[data-jump]', '[data-filters]']) {
+        const ratio = await textContrast(root.locator(selector));
+        ratios.push([selector, ratio]);
+        expect(ratio).toBeGreaterThanOrEqual(4.5);
+    }
+    await writeFile(`${folder}/my-contrast.json`, JSON.stringify(ratios));
     await capture(page, folder, 'phone');
 });
