@@ -28,13 +28,17 @@ public sealed partial class TripEditorController
 
     /// <summary>Private comparison never changes consent or dismisses a difference.</summary>
     [HttpGet("guide")]
-    public async Task<IActionResult> ReviewGuide(Guid tripId, CancellationToken token)
+    public async Task<IActionResult> ReviewGuide(Guid tripId, CancellationToken token, bool statusOnly = false)
     {
         var failure = RequireEditorUser(out var owner);
         if (failure != null) return failure;
         await using var tx = await _dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         var guide = await LoadGuideAsync(tripId, owner, token);
-        return guide == null ? NotFound() : Ok(new { guide.Mode, guide.Rows, guide.Snapshot, guide.Unavailable });
+        if (guide == null) return NotFound();
+        var rows = guide.Rows;
+        var pending = guide.Mode != "hidden" && rows.Any(row => row.Current != row.Approved);
+        if (statusOnly) return Ok(new { guide.Mode, pending });
+        return Ok(new { guide.Mode, rows, guide.Snapshot, guide.Unavailable, pending });
     }
 
     /// <summary>Show the entire proposal before issuing a write permit.</summary>

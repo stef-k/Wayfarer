@@ -54,6 +54,7 @@ test('selective public guide', async ({ page, context, browser }, info) => {
     await page.goto(path);
     await page.locator('#review-guide').click();
     await guide.locator('select').first().selectOption('times');
+    await expect(guide.locator('article')).toHaveCount(2);
     for (const card of await guide.locator('article').all()) {
         await card.locator('select').selectOption('include');
         await card.locator('input').check();
