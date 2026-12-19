@@ -604,6 +604,12 @@
   <data name="Viewer.Schedulecheckout" xml:space="preserve">
     <value>Αναχώρηση</value>
   </data>
+  <data name="Viewer.Scheduledeparture" xml:space="preserve">
+    <value>Αναχώρηση</value>
+  </data>
+  <data name="Viewer.Schedulearrival" xml:space="preserve">
+    <value>Άφιξη</value>
+  </data>
   <data name="Viewer.Schedulestart" xml:space="preserve">
     <value>Έναρξη</value>
   </data>

@@ -112,3 +112,13 @@ export const results = (rows, { query, type, precision, period }) => {
         return period && !anchor ? [] : [{ row, anchor }];
     }).sort((a, b) => compare(a.anchor ?? '~', b.anchor ?? '~') || byAuthor(a.row, b.row));
 };
+
+/** Expand only timed Week geometry. A row still owns its count, agenda card and search hit. */
+export const weekFragments = (items, day) => items.flatMap(row => {
+    if (!row.continuous && (row.form === 'period' || row.derivedEnd)) {
+        return [row.start, row.end].flatMap((point, index) =>
+            point?.local.startsWith(day + 'T')
+                ? [{ row, time: point.local.slice(11), point, isEnd: index === 1 }] : []);
+    }
+    return [{ row, time: clock(row, day) }];
+}).sort((a, b) => compare(a.time, b.time) || byAuthor(a.row, b.row));

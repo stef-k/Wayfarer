@@ -604,6 +604,12 @@
   <data name="Viewer.Schedulecheckout" xml:space="preserve">
     <value>Checkout</value>
   </data>
+  <data name="Viewer.Scheduledeparture" xml:space="preserve">
+    <value>Departure</value>
+  </data>
+  <data name="Viewer.Schedulearrival" xml:space="preserve">
+    <value>Arrival</value>
+  </data>
   <data name="Viewer.Schedulestart" xml:space="preserve">
     <value>Start</value>
   </data>

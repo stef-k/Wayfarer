@@ -1,6 +1,6 @@
 import { date, message, number } from '../localization/messages.js';
 import { encodeFeatureText as escape } from '../util/feature-metadata.js';
-import { civil, clock, daily, contextItem, intersection, shift, week } from './calendar.js';
+import { civil, clock, daily, contextItem, intersection, shift, week, weekFragments } from './calendar.js';
 
 /** Only translated labels and encoded display values enter markup. */
 export const t = (key, ...args) => message('Viewer.Schedule' + key, key, ...args);
@@ -15,8 +15,9 @@ const offset = seconds => {
 };
 
 /** Endpoints retain their independent zone and explicit fold choice. */
-const endpoint = value => value.local.replace('T', ' ') + (value.zone ? ' ' + value.zone : '')
+const zoneLabel = value => (value.zone ? ' ' + value.zone : '')
     + (value.selectedOffsetSeconds == null ? '' : offset(value.selectedOffsetSeconds));
+const endpoint = value => value.local.replace('T', ' ') + zoneLabel(value);
 const bound = part => part?.value ? endpoint(part.value) : t(part?.state ?? 'missing');
 
 const timing = row => {
@@ -61,7 +62,7 @@ export const card = (row, day, result = false) => {
     const details = [t(target.type), row.context, entry && t(kind),
         result && `#${row.order + 1}.${row.index + 1}`].filter(Boolean);
     const meta = [continued && !checkout && t('continued'), ...timing(row)].filter(Boolean);
-    const warning = row.ambiguous ? t('ambiguous') : row.diagnostic?.message;
+    const warning = [row.ambiguous && t('ambiguous'), row.diagnostic?.message].filter(Boolean).join(' · ');
     return `<button type="button" class="sc-card sc-${kind}" data-${result ? 'result' : 'object'}="${row.key}">
         ${time ? `<time>${time}</time>` : ''}${marker(target)}
         <span class="sc-description">
@@ -124,17 +125,23 @@ const month = (rows, day) => {
 
 /** Clip to this day only. Point labels have a minimum hit area without asserting a duration. */
 const minute = time => +time.slice(0, 2) * 60 + +time.slice(3, 5);
-const block = (row, day) => {
-    const start = minute(clock(row, day));
+const block = ({ row, time, point, isEnd }, day) => {
+    const start = minute(time);
     let end = start;
     if (row.continuous) end = row.end.local.slice(0, 10) > day ? 1440 : minute(row.end.local.slice(11));
-    return { row, start, end };
+    let label = time;
+    if (point) {
+        const roles = row.entry.kind === 'travel' ? ['departure', 'arrival'] : ['start', 'end'];
+        const role = isEnd && row.derivedEnd ? 'derived' : roles[isEnd ? 1 : 0];
+        label += ' ' + t(role) + zoneLabel(point);
+    }
+    return { row, start, end, label };
 };
 
 /** Allocate separate lanes for intersecting labels, including simultaneous moments. */
 const lanes = (items, day) => {
     let ends = [];
-    const blocks = items.map(row => block(row, day));
+    const blocks = weekFragments(items, day).map(fragment => block(fragment, day));
     for (const item of blocks) {
         // A later independent activity can use the full column again.
         if (ends.every(end => end <= item.start)) ends = [];
@@ -144,8 +151,8 @@ const lanes = (items, day) => {
         item.lane = lane;
         ends[lane] = Math.max(item.end, item.start + 32);
     }
-    return blocks.map(({ row, start, end, lane, cluster }) => {
-        const label = clock(row, day) + ' ' + [row.entry.label, row.name].filter(Boolean).join(' · ');
+    return blocks.map(({ row, start, end, lane, cluster, label: clockLabel }) => {
+        const label = clockLabel + ' ' + [row.entry.label, row.name].filter(Boolean).join(' · ');
         const style = `top:${start}px;height:${end - start}px;left:${100 * lane / cluster.length}%;width:${100 / cluster.length}%`;
         return `<button type="button" data-reveal="${row.key}" data-on="${day}" style="${style}"
             class="sc-block ${end === start ? 'sc-point' : ''}" title="${escape(label)}">${escape(label)}</button>`;

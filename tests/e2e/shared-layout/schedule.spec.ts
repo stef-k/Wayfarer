@@ -12,13 +12,19 @@ const savePlans = async (page: Page, trip: string) => {
     const region = graph.regionOrder[0];
     const place = graph.placeOrderByRegionId[region][0];
     const bound = (local: string) => ({ state: 'known', value: { precision: 'date', local } });
+    const flightClock = (time: string, zone: string) => ({
+        state: 'known', value: { precision: 'dateTime', local: '2027-08-01T' + time, zone }
+    });
     const timed = (label: string, local: string, allocationMinutes?: number) => ({
         id: crypto.randomUUID(), label, allocationMinutes, when: { form: 'at', value: { precision: 'dateTime', local } }
     });
     const save = (type: string, id: string, parentId: string, entries: unknown[]) =>
         seedPlanning(page, { trip, target: { type, id }, parentId, value: { format: 1, entries } });
     expect(await save('trip', trip, trip, [{ id: crypto.randomUUID(), label: 'Crete',
-        when: { form: 'at', value: { precision: 'month', local: '2027-08' } } }])).toBe(200);
+        when: { form: 'at', value: { precision: 'month', local: '2027-08' } } },
+        { id: crypto.randomUUID(), kind: 'travel', label: 'Flight', when: { form: 'period',
+            start: flightClock('11:15', 'Europe/London'), end: flightClock('15:00', 'Europe/Athens') } }
+    ])).toBe(200);
     expect(await save('region', region, trip, [{ id: crypto.randomUUID(), kind: 'stay',
         when: { form: 'period', start: bound('2027-08-01'), end: bound('2027-08-06') } }])).toBe(200);
     expect(await save('place', place, region, [
@@ -74,12 +80,17 @@ test('private Trip Schedule returns to Map and Read', async ({ page, context }, 
     await expect(schedule.locator('.sc-month')).toBeVisible();
     await capture('month');
     await schedule.locator('[data-view=week]').click();
-    await expect(schedule.locator('.sc-block[data-on="2027-08-01"]')).toHaveCount(4);
+    await expect(schedule.locator('.sc-block[data-on="2027-08-01"]')).toHaveCount(6);
+    const arrival = schedule.locator('.sc-point').filter({ hasText: '15:00 Arrival Europe/Athens' });
+    await expect(arrival).toHaveCSS('top', '900px');
+    await expect(schedule.locator('.sc-point').filter({ hasText: '11:15 Departure Europe/London' })).toHaveCSS('top', '675px');
     await expect(schedule.locator('.sc-block').first()).toBeInViewport();
     await capture('week');
     await schedule.locator('.sc-week').evaluate(grid => grid.scrollTop = 0);
     await capture('midnight');
-    await schedule.locator('[data-view=day]').click();
+    await arrival.click();
+    await expect(schedule.locator('[aria-current=true]')).toContainText('Flight');
+    await capture('arrival');
     await expect(schedule.locator('[data-marker]').first()).toHaveJSProperty('complete', true);
     expect(await schedule.locator('[data-marker]').first().evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
     await capture('day');

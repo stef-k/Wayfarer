@@ -67,3 +67,35 @@ test('undated ideas and open or incomparable journeys never fill the intervening
     assert.equal(opening(empty), undefined);
     assert.match(calendar(empty, '2027-01-01', 'month'), /alert-info/);
 });
+
+test('Week positions independent travel endpoints without duplicating the occurrence', () => {
+    const day = '2027-08-15';
+    const flight = period('travel', day + 'T09:00', day + 'T15:00', false);
+    flight.entry.when.start.value.zone = 'Europe/London';
+    flight.entry.when.end.value.zone = 'Europe/Athens';
+    const rows = inventory({ title: 'Island', tripId: '1', targets: [
+        { type: 'segment', id: 's', name: 'Flight', entries: [flight] }
+    ] });
+    assert.equal(rows.length, 1);
+    assert.equal(daily(rows, day).length, 1);
+    assert.equal(results(rows, { query: 'flight', period: day }).length, 1);
+    const grid = calendar([...rows, ...trip([at(day + 'T14:50')])], day, 'week');
+    const points = grid.match(/<button[^>]*data-reveal="1\/segment\/s\/travel"[^>]*>/g);
+    assert.equal(points.length, 2);
+    assert.match(points[0], /top:540px;height:0px;left:0%;width:100%.*09:00 departure.*Europe\/London/s);
+    assert.match(points[1], /top:900px;height:0px;left:50%;width:50%.*15:00 arrival.*Europe\/Athens/s);
+});
+
+test('Week keeps endpoint roles across a backwards fold and shows both uncertainty messages', () => {
+    const day = '2027-10-31';
+    const fold = period('travel', day + 'T01:50', day + 'T01:10', false);
+    Object.assign(fold.entry.when.start.value, { zone: 'Europe/London', selectedOffsetSeconds: 3600 });
+    Object.assign(fold.entry.when.end.value, { zone: 'Europe/London', selectedOffsetSeconds: 0 });
+    const repeated = { ...at(day + 'T01:20'), ambiguous: true, diagnostic: { message: 'Zone <changed>' } };
+    repeated.entry.when.value.zone = 'Europe/London';
+    const grid = calendar(trip([fold, repeated]), day, 'week');
+    assert.equal(grid.match(/data-reveal=/g).length, 3);
+    assert.match(grid, /01:10 arrival.*UTC\+00:00/);
+    assert.match(grid, /01:50 departure.*UTC\+01:00/);
+    assert.match(grid, /ambiguous.*Zone &lt;changed&gt;/);
+});
