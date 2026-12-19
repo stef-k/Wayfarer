@@ -1,5 +1,5 @@
 import { root, status, content, itinerary, role, search, normalize, trip } from './guide.js';
-import { t, marker, monthTitle } from './presentation.js';
+import { t, marker, monthTitle, endpoint, allocation } from './presentation.js';
 import { encodeFeatureText as escape } from '../util/feature-metadata.js';
 import { framedDigest, proofHeader } from '../Areas/User/Trip/lifecycleWire.js';
 
@@ -81,17 +81,31 @@ const describe = value => {
         value.independent && role(value.meaning, true), start, value.clock,
         end && role(value.meaning, false), end, value.until].filter(Boolean).join(' · ');
 };
+/** Show authored values, including missing bounds, separately from the approved projection. */
+const privateTiming = ({ position, current, when, allocationMinutes, label }) => {
+    if (!current) return '—';
+    const value = point => point.precision === 'month' ? monthTitle(point.local + '-01') : endpoint(point);
+    const bound = (part, first) => role(current.meaning, first) + ' · ' +
+        (part?.value ? value(part.value) : t(part?.state ?? 'missing'));
+    const timing = when.form === 'period'
+        ? [bound(when.start, true), bound(when.end, false)]
+        : [when.value ? value(when.value) : t(when.form), allocation(allocationMinutes, when.value?.precision === 'dateTime')];
+    const warning = ['ambiguous', 'incomplete'].includes(current.context) && t(current.context);
+    return ['#' + position, label, t(current.meaning), ...timing, warning].filter(Boolean).join(' · ');
+};
+
 const option = (value, label = value) => `<option value="${value}">${t(label)}</option>`;
 
 const comparison = (row, mode) => {
-    const { target, label, current, approved } = row;
+    const { target, current, approved } = row;
+    const description = 'guide-' + row.key;
     const card = document.createElement('article');
     card.className = 'bg-body rounded border p-3 my-2';
-    card.innerHTML = `<div><div class="d-flex gap-2 align-items-center">${marker(target)}
+    card.innerHTML = `<div id="${description}"><div class="d-flex gap-2 align-items-center">${marker(target)}
         <strong>${t(target.type)} · ${escape(target.name)}</strong></div>
-        <div>${t('current')} · ${escape(label || '')} ${describe(current)}</div>
+        <div>${t('current')} · ${escape(privateTiming(row))}</div>
         <div class="text-primary-emphasis">${t('approved')} · ${describe(approved)}</div></div>
-        <div><select class="form-select" aria-label="${escape(target.name)}">
+        <div><select class="form-select" aria-label="${escape(target.name)}" aria-describedby="${description}">
         ${approved ? option('retain') : ''}${option('omit', approved ? 'remove' : 'omit')}
         ${current ? option('include') : ''}</select><div></div></div>`;
     const action = card.querySelector('select');
@@ -103,7 +117,7 @@ const comparison = (row, mode) => {
         for (const field of ['clock', 'until']) {
             if (!value[field]) continue;
             const label = document.createElement('label');
-            label.innerHTML = `<input type="checkbox" class="form-check-input" name="${field}">
+            label.innerHTML = `<input type="checkbox" class="form-check-input" name="${field}" aria-describedby="${description}">
                 ${t('disclose')} · ${role(value.meaning, field === 'clock')} ${value[field]}`;
             label.firstElementChild.checked = preserve && action.value === 'retain';
             times.append(label);

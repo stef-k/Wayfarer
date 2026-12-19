@@ -18,8 +18,15 @@ const offset = seconds => {
 /** Endpoints retain their independent zone and explicit fold choice. */
 const zoneLabel = value => (value.zone ? ' ' + value.zone : '')
     + (value.selectedOffsetSeconds == null ? '' : offset(value.selectedOffsetSeconds));
-const endpoint = value => value.local.replace('T', ' ') + zoneLabel(value);
+export const endpoint = value => value.local.replace('T', ' ') + zoneLabel(value);
 const bound = part => part?.value ? endpoint(part.value) : t(part?.state ?? 'missing');
+
+/** Explicit zero represents a moment. Absence can leave duration unknown. */
+export const allocation = (minutes, showUnknown) => {
+    if (minutes === 0) return t('moment');
+    if (minutes) return t('minutes', number(minutes));
+    return showUnknown ? t('duration') : null;
+};
 
 const timing = row => {
     const { entry, form, derivedEnd } = row;
@@ -28,9 +35,8 @@ const timing = row => {
         t(entry.kind === 'stay' ? 'checkout' : 'end') + ' · ' + bound(entry.when.end)
     ];
     const parts = [row.start ? endpoint(row.start) : t(form)];
-    if (entry?.allocationMinutes === 0) parts.push(t('moment'));
-    else if (entry?.allocationMinutes) parts.push(t('minutes', number(entry.allocationMinutes)));
-    else if (row.start?.precision === 'dateTime' && !contextItem(row)) parts.push(t('duration'));
+    const duration = allocation(entry?.allocationMinutes, row.start?.precision === 'dateTime' && !contextItem(row));
+    if (duration) parts.push(duration);
     if (derivedEnd) parts.push(t('derived') + ' · ' + endpoint(derivedEnd));
     return parts;
 };

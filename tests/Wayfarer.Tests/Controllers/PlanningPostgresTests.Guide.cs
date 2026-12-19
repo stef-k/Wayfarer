@@ -17,6 +17,68 @@ namespace Wayfarer.Tests.Controllers;
 
 public sealed partial class PlanningPostgresTests
 {
+    /// <summary>Private qualifiers bind the comparison even when both reader choices look identical.</summary>
+    [PostgresFact]
+    public async Task GuideBindsTheSecondSavedVisit()
+    {
+        var trip = await SeedAsync();
+        var region = trip.Regions.Single();
+        PlanningEntry Visit(string id, int offset, int minutes) => new(Guid.Parse(id),
+            new("at", new("dateTime", "2027-10-31T03:30", "Europe/Athens", offset)), AllocationMinutes: minutes);
+        var first = Visit("ffffffff-ffff-4fff-8fff-ffffffffffff", 10800, 90);
+        var second = Visit("11111111-1111-4111-8111-111111111111", 7200, 30);
+        region.Planning = new(1, [first, second]);
+        PlanningValidation.Validate(region.Planning, "region");
+        await using var db = fixture.CreateContext();
+        db.Update(trip);
+        await db.SaveChangesAsync();
+        await using var app = await HostAsync(db);
+        using var client = app.GetTestClient();
+        using var reader = app.GetTestClient();
+        UserConnectionTokenHttpTests.Cookie(client, app.Services, trip.UserId);
+        await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
+        var route = $"/api/trips/{trip.Id}/editor/guide";
+        var url = $"/Public/Trips/{trip.Id}/schedule";
+        async Task<Func<Task<HttpResponseMessage>>> Choose(bool update, bool remove = false)
+        {
+            var review = await client.GetFromJsonAsync<JsonElement>(route);
+            var rows = review.GetProperty("rows");
+            Assert.Equal(1, rows[0].GetProperty("position").GetInt32());
+            Assert.Equal(2, rows[1].GetProperty("position").GetInt32());
+            Assert.Equal(region.Planning?.Entries[1].AllocationMinutes, rows[1].GetProperty("allocationMinutes").GetInt32());
+            Assert.Equal(7200, rows[1].GetProperty("when").GetProperty("value").GetProperty("selectedOffsetSeconds").GetInt32());
+            var key = rows[1].GetProperty("key").GetString();
+            Assert.EndsWith(second.Id.ToString(), key);
+            Assert.Equal(JsonValueKind.Null, rows[0].GetProperty("approved").ValueKind);
+            if (!update) Assert.Equal("03:30", rows[1].GetProperty("approved").GetProperty("clock").GetString());
+            var snapshot = review.GetProperty("snapshot");
+            var mode = "times";
+            var choices = new[] { new { key, update, clock = true, until = false } }.Take(remove ? 0 : 1);
+            var response = await client.PostAsJsonAsync(route + "/preview", new { snapshot, mode, choices });
+            response.EnsureSuccessStatusCode();
+            var preview = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("preview");
+            var identity = new TripMetadataIdentity(TripMetadataIdentity.StructureVersion, trip.UserId, "web",
+                "guide-save", trip.Id, "", Guid.Empty, default) { Target = new("trip", trip.Id) };
+            return await TripMetadataReceiptHttp.PrepareTypedAsync(client, identity, HttpMethod.Patch, route,
+                JsonSerializer.Serialize(new { snapshot, mode, choices, preview }));
+        }
+        var stale = await Choose(true);
+        region.Planning = new(1, [first with { AllocationMinutes = 0 }, second]);
+        await db.SaveChangesAsync();
+        Assert.Equal(HttpStatusCode.Conflict, (await stale()).StatusCode);
+        await TripMetadataReceiptHttp.StructureResultAsync(await (await Choose(true))());
+        var published = await reader.GetStringAsync(url);
+        Assert.Contains("03:30", published);
+        foreach (var secret in new[] { "2027", "Athens", "offset", "allocation", "position", second.Id.ToString() })
+            Assert.DoesNotContain(secret, published, StringComparison.OrdinalIgnoreCase);
+        region.Planning = new(1, [first, second with { Label = "PRIVATE", AllocationMinutes = 45 }]);
+        await db.SaveChangesAsync();
+        await TripMetadataReceiptHttp.StructureResultAsync(await (await Choose(false))());
+        Assert.Equal(published, await reader.GetStringAsync(url));
+        await TripMetadataReceiptHttp.StructureResultAsync(await (await Choose(false, true))());
+        Assert.DoesNotContain("03:30", await reader.GetStringAsync(url));
+    }
+
     /// <summary>Exercise real permits, server previews and public bytes across independent review sessions.</summary>
     [PostgresFact]
     public async Task GuideOnlyMovesOnExplicitConsent()

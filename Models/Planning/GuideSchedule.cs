@@ -57,8 +57,9 @@ internal sealed record GuideItem(string Target, Guid Entry, GuideTiming Timing)
     internal string Key => $"{Target}/{Entry}";
 }
 
-/// <summary>Private comparison, including the owner's label solely for identifying repeated entries.</summary>
-internal sealed record GuideRow(string Key, GuideObject Target, string? Label, GuideTiming? Current, GuideTiming? Approved);
+/// <summary>Only the private comparison and its digest need the authored order and full timing.</summary>
+internal sealed record GuideRow(string Key, GuideObject Target, string? Label, GuideTiming? Current, GuideTiming? Approved,
+    int? Position, PlanningTiming? When, int? AllocationMinutes);
 internal sealed record GuideChoice(string Key, bool Update, bool Clock, bool Until);
 internal sealed record GuideDecision(string Snapshot, string Mode, GuideChoice[] Choices, string? Preview = null);
 internal sealed record GuidePublication(string Mode, GuideItem[] Items);
@@ -67,7 +68,7 @@ internal sealed record GuidePublication(string Mode, GuideItem[] Items);
 internal sealed class GuideSchedule(Guid revision, GuidePublication? saved)
 {
     private readonly Dictionary<string, GuideObject> targets = [];
-    private readonly Dictionary<string, (GuideItem Item, string? Label)> current = [];
+    private readonly Dictionary<string, (GuideItem Item, PlanningEntry Entry, int Position)> current = [];
     private readonly Dictionary<string, GuideItem> approved = saved?.Items.ToDictionary(i => i.Key) ?? [];
     internal int Unavailable { get; set; }
     internal string Revision => revision.ToString("D");
@@ -77,21 +78,24 @@ internal sealed class GuideSchedule(Guid revision, GuidePublication? saved)
     internal void Add(GuideObject target, IEnumerable<ScheduleOccurrence> entries)
     {
         targets.Add(target.Key, target);
+        var position = 0;
         foreach (var entry in entries)
         {
             var item = new GuideItem(target.Key, entry.Entry.Id, GuideTiming.From(entry));
-            current.Add(item.Key, (item, entry.Entry.Label));
+            current.Add(item.Key, (item, entry.Entry, ++position));
         }
     }
 
-    internal GuideRow[] Rows => current.Keys.Union(approved.Keys).Order(StringComparer.Ordinal).Select(key =>
+    internal GuideRow[] Rows => current.Keys.Union(approved.Keys).Select(key =>
     {
-        var (item, label) = current.GetValueOrDefault(key);
+        var (item, entry, position) = current.GetValueOrDefault(key);
         var prior = approved.GetValueOrDefault(key);
         var target = item?.Target ?? prior?.Target;
         return target != null && targets.TryGetValue(target, out var identity)
-            ? new GuideRow(key, identity, label, item?.Timing, prior?.Timing) : null;
-    }).OfType<GuideRow>().ToArray();
+            ? new GuideRow(key, identity, entry?.Label, item?.Timing, prior?.Timing,
+                entry == null ? null : position, entry?.When, entry?.AllocationMinutes) : null;
+    }).OfType<GuideRow>().OrderBy(row => row.Target.Key, StringComparer.Ordinal)
+        .ThenBy(row => row.Position ?? int.MaxValue).ThenBy(row => row.Key, StringComparer.Ordinal).ToArray();
 
     /// <summary>Bind the visible comparison, including lifetime changes and current public identities.</summary>
     internal string Snapshot => Digest(new { revision, Mode, Rows });
