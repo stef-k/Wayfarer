@@ -137,7 +137,7 @@ visibility of those Notes. Personal planning export/import uses [native v5 files
 
 Open your own Trip from **My Trips** and choose the calendar beside Read.
 Schedule reads your saved Planning, including on a Trip you share. Visitors
-and anyone opening the public link can see only a separately approved guide.
+and anyone opening the public link see Schedule only if you approve a guide.
 
 Start with ideas in **Flexible and undated** or **Unplanned**. As you add
 dates, Schedule opens at the earliest Trip date, falling back to the earliest
@@ -189,6 +189,8 @@ original order. Sharing progress is a separate choice.
    can span days. Month-only and undated suggestions have their own section.
    Readers see no Planning labels, calendar dates or bookings. Check ordinary
    public names, Notes and photos separately for details you want to keep private.
+
+[Owner review](../images/trip-guide-review.png) · [Reader view](../images/trip-guide-reader.png) · [Phone](../images/trip-guide-phone.png)
 
 Save private edits normally. **Private differences** is a quiet comparison.
 **Review & sync** lets you reconsider every excluded activity, keep the old
