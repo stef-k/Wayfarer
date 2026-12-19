@@ -66,7 +66,7 @@ export const card = (row, day, result = false) => {
         (result || row.combined) && `#${row.order + 1}.${row.index + 1}`].filter(Boolean);
     const meta = [continued && !checkout && t('continued'), ...timing(row)].filter(Boolean);
     const warning = [row.ambiguous && t('ambiguous'), row.diagnostic?.message].filter(Boolean).join(' · ');
-    return `<${tag} class="sc-card sc-${kind}" data-${result ? 'result' : 'object'}="${row.key}">
+    return `<${tag} class="sc-card sc-${kind}" data-${result ? 'result' : 'object'}="${row.key}"${day ? ` data-on="${day}"` : ''}>
         ${time ? `<time>${time}</time>` : ''}${marker(target)}
         <span class="sc-description">
             <strong>${escape(row.name)}</strong>${entry?.label ? ' · ' + escape(entry.label) : ''}

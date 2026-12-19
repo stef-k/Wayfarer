@@ -160,7 +160,7 @@ export const mountCalendar = (root, { navigate, photos, source }) => {
             const date = anchor ? (anchor + '-01').slice(0, 10) : day;
             show(date, anchor?.length === 7 ? 'month' : 'day', data.result);
         } else if (data.object) {
-            if (!navigate(rows.find(row => row.key === data.object))) {
+            if (!navigate(rows.find(row => row.key === data.object), data.on ?? day)) {
                 status.classList.remove('visually-hidden');
                 status.textContent = t('changed');
             }

@@ -55,7 +55,7 @@ const openSchedule = async selection => {
         if (!response.ok) throw new Error();
         const snapshot = await response.json();
         if (signal.aborted) return;
-        const row = selection && revalidate(snapshot, selection.expected);
+        const row = selection && revalidate(snapshot, selection.expected, selection.date);
         if (selection && !row) {
             status.textContent = t('stale');
             return;
@@ -63,9 +63,7 @@ const openSchedule = async selection => {
         panel.hidden = false;
         reader.load(snapshot);
         if (row) {
-            const anchor = row.anchors[0];
-            const date = selection.date ?? (anchor ? (anchor + '-01').slice(0, 10) : new Date().toLocaleDateString('sv-SE'));
-            reader.reveal(date, 'day', row.key);
+            reader.reveal(selection.date, 'day', row.key);
             return;
         }
         root.querySelector('[data-query]').focus({ preventScroll: true });

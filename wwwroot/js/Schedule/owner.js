@@ -75,22 +75,27 @@ window.takeScheduleSelection = child => {
     pending.delete(child);
     return selection;
 };
-const navigate = row => {
+const navigate = (row, date) => {
+    const feedback = get('[data-navigation]');
+    feedback.textContent = '';
     const child = window.open('about:blank', '_blank');
     if (!child) {
-        progress('popup');
+        feedback.textContent = t('popup');
         return true;
     }
     const expected = destination(row);
     const open = async () => {
         const response = await fetch(`/api/trips/${row.tripId}/editor/planning/schedule`, { cache: 'no-store' });
-        if (!response.ok || response.redirected || !revalidate(await response.json(), expected)) throw new Error();
-        pending.set(child, { expected, date: get('[data-day][aria-pressed=true]')?.dataset.day });
+        if (!response.ok || response.redirected || !revalidate(await response.json(), expected, date)) throw new Error();
+        if (child.closed) return;
+        pending.set(child, { expected, date });
         child.location.replace('/User/Trip/View/' + row.tripId);
     };
     open().catch(() => {
+        pending.delete(child);
+        if (child.closed) return;
         child.close();
-        progress('stale');
+        feedback.textContent = t('stale');
     });
     return true;
 };

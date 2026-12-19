@@ -33,6 +33,40 @@ async function capture(page: Page, folder: string, name: string) {
     expect(data.display).toBe('flex');
 }
 
+/** Activate today's Week card from another day, then change dates while the owner check waits. */
+async function openWeekCard(page: Page, day: string, folder: string) {
+    const root = page.locator('#schedule');
+    const week = root.locator('[data-view=week]');
+    const complete = () => expect(root.locator('[data-progress]')).toHaveText('Complete');
+    await complete();
+    const others = await root.locator('[data-day][aria-pressed=false]').evaluateAll(nodes =>
+        nodes.map(node => node.getAttribute('data-day')));
+    await root.locator(`[data-day="${others[0]}"]`).click();
+    await week.click();
+    await complete();
+    await root.locator('.sc-alternative summary').click();
+    const card = root.locator('.sc-alternative [data-object]').first();
+    const key = await card.getAttribute('data-object');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/editor/planning/schedule', async route => {
+        await gate;
+        await route.continue();
+    }, { times: 1 });
+    const popup = page.waitForEvent('popup');
+    await card.focus();
+    await card.press('Enter');
+    const viewer = await popup;
+    await root.locator(`[data-day="${others[1]}"]`).click();
+    release();
+    await expect(viewer.locator('#schedule [aria-current=true]')).toHaveAttribute('data-object', key!);
+    await expect(viewer.locator(`#schedule [data-day="${day}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await capture(viewer, folder, 'week-destination');
+    await viewer.locator('[data-return]').click();
+    await root.locator('[data-today]').click();
+    await complete();
+}
+
 test('private My Schedule combines Trips and returns to a selected match', async ({ page, context }, info) => {
     // Includes two protected creations and fresh viewer documents before the locale reload.
     test.setTimeout(60000);
@@ -74,7 +108,7 @@ test('private My Schedule combines Trips and returns to a selected match', async
     await expect(root.locator('.sc-block')).toHaveCount(2);
     await root.locator('.sc-block').first().scrollIntoViewIfNeeded();
     await capture(page, folder, 'week');
-    await root.locator('[data-view=day]').click();
+    await openWeekCard(page, day, folder);
     await root.locator('[data-trips]').click();
     for (const name of ['Crete', 'Cyclades']) {
         await root.locator('[data-list] label').filter({ hasText: name }).locator('input').check();

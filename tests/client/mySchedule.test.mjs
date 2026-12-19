@@ -22,13 +22,14 @@ test('combined matching binds the exact Trip lifetime and entry even for simulta
     const expected = destination(rows[1]);
     const snapshot = { title: trip.name, tripId: trip.id, tripInstanceId: trip.tripInstanceId,
         targets: [{ ...target, entries: target.entries.map(e => structuredClone(e.item)) }] };
-    assert.equal(revalidate(snapshot, expected).entry.id, 'second');
-    assert.equal(revalidate({ ...snapshot, tripInstanceId: 'replacement' }, expected), undefined);
+    assert.equal(revalidate(snapshot, expected, day).entry.id, 'second');
+    assert.equal(revalidate({ ...snapshot, tripInstanceId: 'replacement' }, expected, day), undefined);
+    assert.equal(revalidate(snapshot, expected, '2027-04-02'), undefined);
     snapshot.targets[0].entries[1].entry.label = 'changed';
-    assert.equal(revalidate(snapshot, expected), undefined);
+    assert.equal(revalidate(snapshot, expected, day), undefined);
     snapshot.targets[0].entries.pop();
-    assert.equal(revalidate(snapshot, expected), undefined);
-    assert.equal(revalidate({ ...snapshot, targets: [] }, expected), undefined);
+    assert.equal(revalidate(snapshot, expected, day), undefined);
+    assert.equal(revalidate({ ...snapshot, targets: [] }, expected, day), undefined);
 });
 
 test('superseded streams cannot publish late results and an empty continuation cannot certify coverage', async () => {
