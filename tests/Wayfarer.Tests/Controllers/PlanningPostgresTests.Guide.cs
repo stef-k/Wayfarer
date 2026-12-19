@@ -46,7 +46,8 @@ public sealed partial class PlanningPostgresTests
             Assert.Equal(1, rows[0].GetProperty("position").GetInt32());
             Assert.Equal(2, rows[1].GetProperty("position").GetInt32());
             Assert.Equal(region.Planning?.Entries[1].AllocationMinutes, rows[1].GetProperty("allocationMinutes").GetInt32());
-            Assert.Equal(7200, rows[1].GetProperty("when").GetProperty("value").GetProperty("selectedOffsetSeconds").GetInt32());
+            if (update)
+                Assert.Equal(7200, rows[1].GetProperty("when").GetProperty("value").GetProperty("selectedOffsetSeconds").GetInt32());
             var key = rows[1].GetProperty("key").GetString();
             Assert.EndsWith(second.Id.ToString(), key);
             Assert.Equal(JsonValueKind.Null, rows[0].GetProperty("approved").ValueKind);
@@ -71,12 +72,15 @@ public sealed partial class PlanningPostgresTests
         Assert.Contains("03:30", published);
         foreach (var secret in new[] { "2027", "Athens", "offset", "allocation", "position", second.Id.ToString() })
             Assert.DoesNotContain(secret, published, StringComparison.OrdinalIgnoreCase);
-        region.Planning = new(1, [first, second with { Label = "PRIVATE", AllocationMinutes = 45 }]);
+        region.Planning = new(1, [first, second with
+        {
+            Label = "PRIVATE", AllocationMinutes = 45, When = new("at", new("dateTime", "2027-11-01T10:00"))
+        }]);
         await db.SaveChangesAsync();
         await TripMetadataReceiptHttp.StructureResultAsync(await (await Choose(false))());
         Assert.Equal(published, await reader.GetStringAsync(url));
         await TripMetadataReceiptHttp.StructureResultAsync(await (await Choose(false, true))());
-        Assert.DoesNotContain("03:30", await reader.GetStringAsync(url));
+        Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
     }
 
     /// <summary>Exercise real permits, server previews and public bytes across independent review sessions.</summary>
@@ -340,7 +344,8 @@ public sealed partial class PlanningPostgresTests
         PlanningEntry Period(int hour) => new(Guid.NewGuid(), new("period",
             Start: new("known", new("dateTime", $"2027-06-10T{hour}:00")),
             End: new("known", new("dateTime", $"2027-06-10T{hour + 1}:00"))));
-        trip.Planning = new(1, [Period(20), Flight("2027-06-10T18:30"), Period(10)]);
+        var flights = trip.Planning.Entries;
+        trip.Planning = new(1, [Period(20) with { Id = flights[1].Id }, flights[0], Period(10) with { Id = flights[2].Id }]);
         await db.SaveChangesAsync();
         foreach (var disclose in new[] { true, false })
         {

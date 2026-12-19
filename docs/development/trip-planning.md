@@ -486,7 +486,9 @@ Month anchors identify private review rows only. Loose suggestions have
 no day. Independent endpoints use the earlier civil day for grouping and
 show both relative days on one card, without continuous coverage. Tokyo
 June 11 to Los Angeles June 10 alone gives departure Day 2 and arrival Day 1.
-Each clock needs its own approval. Recheck public visibility on every read.
+Each clock needs its own approval. Sort that journey by the Day 1 arrival
+or as untimed if withheld. On the same day use the approved departure
+first, then the arrival if only that clock is shown. Recheck public visibility on every read.
 For #1058 include these routes, migration, protected receipt, viewer and
 editor indicator in integrated scope alongside both private calendars.
 Keep existing API, print, export, progress and media authorization separate.
