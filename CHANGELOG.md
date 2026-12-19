@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Open **My Schedule** from your account menu to see activities from your
+  Trips together. Filter by Trip, search across plans and return from the
+  original Trip without losing your place. Results load progressively (#1079).
+
 - Read saved Planning in a private Trip Schedule beside Read. Browse months,
   weeks and days, find repeat visits and keep flexible or month-only plans
   separate from dated activities. Public Trip links are unchanged (#1079).

@@ -168,6 +168,29 @@ same page remembers your position and reads saved plans again.
 [Go to a date on a phone](../images/trip-schedule-phone-jump.png) ·
 [Month-only and flexible plans on a phone](../images/trip-schedule-phone-context.png)
 
+## See several Trips in My Schedule
+
+Open your name menu and choose **My Schedule**. Day starts on your device's
+local date. **Today** brings you back. Week starts near the current time
+when today is selected. Saved clocks keep their original local times.
+
+Open **Trips** and check one or more names to see them together. Use the
+box above the list to find a Trip. Choose **All** to remove the Trip filter.
+Search also matches Trip names. Combine it with a date, object type or
+precision to narrow your results. Clear search to keep browsing that date.
+Expand the separate collections below the agenda for loose ideas and
+unplanned objects.
+
+You can start reading while more Trips load. Counts can change until
+**Complete** appears. If loading stops, choose **Retry** to read a fresh
+copy. A blank day during loading may still have activities.
+
+Choose a result, then select its highlighted card to open the saved
+occurrence in its Trip in a new tab. Allow pop-ups for Wayfarer if needed.
+**Return to My Schedule** closes that tab. Your filters, selected date and
+results stay in the original tab. If a match changed or disappeared,
+reload the list with **Retry**. Only the owner can use either schedule.
+
 ## Check plan when it helps
 
 Choose **Check plan** in the Web editor to review every current saved entry in

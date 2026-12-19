@@ -376,7 +376,7 @@ owner comparison before cleaning a submitted generation. Later local edits
 keep their own original until explicit adoption. When the owner comparison
 is unavailable, the recovery view exposes only attributed local changes.
 
-## Private Trip Schedule and offline grouping (#1079, Stage 1)
+## Private Trip Schedule and offline grouping (#1079)
 
 The User viewer fetches `GET /api/trips/{tripId}/editor/planning/schedule`
 each time the dialog opens. The existing editor response policy covers errors
@@ -421,5 +421,31 @@ these rules locally. The Web projection is a derived view, never a save format.
 `ScheduleOccurrence` uses `PlanningIntervals` to decide continuity.
 `wwwroot/js/Schedule/calendar.js` owns period intersection for display and
 search. The calendar controller takes navigation and photo callbacks from
-the viewer. The current reader loads only one Trip. Combined retrieval and
-public guides remain separate work for #1079 before #1058.
+each host. The private viewer still requests one Trip.
+
+### My Schedule and progressive coverage
+
+The signed-in menu opens `/User/Trip/Schedule`. Device time selects today
+and the Week scroll position. The calendar applies the same civil rules
+above across Trips. Offline clients can group owned snapshots identically
+without sending search text or adopting the Web transport.
+
+`POST /api/trips/planning/schedule` is read-only. The JSON body carries
+`trips` (an empty array means all owned Trips) and optional inclusive
+`first` and `last` civil months. Search omits month constraints so that
+open and undated results remain reachable. Text matching stays in memory.
+One active-owner repeatable-read transaction admits batches of 24 directory
+rows from a forward-only PostgreSQL cursor. Selection intersects this set.
+The reader streams narrow projections for each kind and emits NDJSON after
+at most 32 target candidates, including empty batches. Media references use
+the existing owner preview checks. Only the terminal `complete` frame proves
+coverage. Interruption requires a fresh read. No cursor crosses requests.
+
+This keeps the first results independent of a complete graph download.
+Full coverage still visits the selected targets and holds a database
+connection while streaming. The client keeps matching inventory in memory,
+recycles offscreen card groups and provides Day and the full Week agenda
+for lane overflow. A new request aborts superseded work. A private viewer
+tab compares the selected identity and saved values against a fresh owner
+snapshot before revealing it. No query or selection goes into a public URL.
+Public guides remain separate work under #1079.
