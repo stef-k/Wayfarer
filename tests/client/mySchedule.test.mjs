@@ -56,3 +56,59 @@ test('superseded streams cannot publish late results and an empty continuation c
     const partial = calendar([], day, 'day', undefined, true);
     assert.doesNotMatch(partial, /guide|empty/);
 });
+
+/** Pause after a sparse batch. No later matching frame should be needed to paint the Place. */
+test('a stalled read publishes trailing rows and retains them on interruption', async () => {
+    let stream;
+    const response = new Response(new ReadableStream({ start(controller) { stream = controller; } }));
+    const states = [], publications = [];
+    const ended = Promise.withResolvers();
+    const reader = progressive(state => {
+        states.push(state);
+        if (state === 'interrupted') ended.resolve();
+    }, async () => response);
+    reader.read({ day, trips: [] }, (rows, trips, partial) => publications.push([rows.length, partial]));
+    const unplanned = { ...target, type: 'trip', id: trip.id, entries: [] };
+    const send = frame => stream.enqueue(new TextEncoder().encode(JSON.stringify(frame) + '\n'));
+    send({ trips: [trip] });
+    send({ targets: [unplanned] });
+    send({ targets: [target] });
+    send({ targets: [] });
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const paused = publications.slice();
+    send({ targets: [{ ...target, id: 'later' }] });
+    send({ targets: [{ ...target, id: 'last' }] });
+    stream.close();
+    await ended.promise;
+    assert.deepEqual({ paused, final: publications.at(-1), states }, {
+        paused: [[1, true], [3, true]], final: [7, true], states: ['partial', 'interrupted']
+    });
+});
+
+test('partial search coverage survives presentation changes until retry or changed scope', async () => {
+    const queue = [], counts = [];
+    const lost = Promise.withResolvers();
+    const reader = progressive(state => {
+        if (state === 'lost') lost.resolve();
+    }, async (_, { signal }) => {
+        queue.push(signal);
+        if (queue.length > 1) return new Response(null, { status: 403 });
+        return new Response(new ReadableStream({ start(controller) {
+            for (const frame of [{ trips: [trip] }, { targets: [target] }, { targets: [target] }])
+                controller.enqueue(new TextEncoder().encode(JSON.stringify(frame) + '\n'));
+            signal.addEventListener('abort', () => controller.close());
+        } }));
+    });
+    const publish = rows => counts.push(rows.length);
+    const scope = { day, trips: ['one'], search: true };
+    reader.read(scope, publish);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const selected = reader.read({ ...scope, day: '2027-06-02', view: 'day' }, publish);
+    const returned = reader.read(scope, publish);
+    reader.read(scope, publish, true);
+    await lost.promise;
+    await new Promise(resolve => setTimeout(resolve, 250));
+    assert.deepEqual({ selected, returned, requests: queue.length, counts },
+        { selected: false, returned: false, requests: 2, counts: [2, 0] });
+    assert.ok(queue[0].aborted);
+});

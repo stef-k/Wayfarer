@@ -87,7 +87,7 @@ export const combinedInventory = () => {
 
 /** One generation owns the reader, photo lifetime and every publication, including error states. */
 export const progressive = (progress, fetcher = fetch) => {
-    let request, completed;
+    let request, coverage;
     return {
         get signal() { return request?.signal; },
         stop() { request?.abort(); },
@@ -95,37 +95,58 @@ export const progressive = (progress, fetcher = fetch) => {
             const days = view === 'week' ? week(day).filter(Boolean) : [day];
             const body = JSON.stringify({ trips, first: search ? null : days[0].slice(0, 7),
                 last: search ? null : days.at(-1).slice(0, 7) });
-            if (!retry && body === completed) return false;
+            if (!retry && body === coverage && !request.signal.aborted) return false;
             request?.abort();
-            completed = null;
+            coverage = body;
             request = new AbortController();
             const { signal } = request;
             const data = combinedInventory();
             progress('partial');
+            // A quiet network must not strand the last batch. One timer belongs to this read.
+            let timer, next = 0;
+            const cancel = () => {
+                clearTimeout(timer);
+                timer = undefined;
+            };
+            const flush = (partial = true) => {
+                cancel();
+                if (signal.aborted) return;
+                publish(data.rows(), data.trips, partial);
+                next = performance.now() + 180;
+            };
+            signal.addEventListener('abort', cancel);
             const load = async () => {
-                let next = 0;
                 const response = await fetcher('/api/trips/planning/schedule', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' }, body, cache: 'no-store', signal
                 });
                 for await (const frame of frames(response, signal)) {
                     if (signal.aborted) return;
                     data.add(frame);
-                    if (frame.complete || performance.now() >= next && frame.targets?.some(target => target.type)) {
-                        publish(data.rows(), data.trips, !frame.complete);
-                        if (frame.complete) {
-                            completed = body;
-                            progress('complete');
-                            return;
-                        }
-                        next = performance.now() + 180;
+                    if (frame.complete) {
+                        flush(false);
+                        progress('complete');
+                        return;
+                    }
+                    if (!frame.targets?.length && !frame.trips?.length) continue;
+                    const remaining = next - performance.now();
+                    if (remaining <= 0 && frame.targets?.some(target => target.type)) {
+                        flush();
                         await new Promise(resolve => setTimeout(resolve, 0));
+                    } else {
+                        timer ??= setTimeout(flush, remaining > 0 ? remaining : 180);
                     }
                 }
             };
             load().catch(error => {
                 if (signal.aborted) return;
-                if (error.message === 'lost') publish([], new Map(), true);
-                progress(error.message === 'lost' ? 'lost' : 'interrupted');
+                coverage = null;
+                const lost = error.message === 'lost';
+                if (lost) publish([], new Map(), true);
+                else if (timer !== undefined) flush();
+                progress(lost ? 'lost' : 'interrupted');
+            }).finally(() => {
+                cancel();
+                signal.removeEventListener('abort', cancel);
             });
             return true;
         }
