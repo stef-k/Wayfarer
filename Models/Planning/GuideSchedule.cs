@@ -141,7 +141,10 @@ internal sealed class GuideSchedule(Guid revision, GuidePublication? saved)
             startDay = i.Timing.Independent ? Day(i.Timing.Start) : null,
             endDay = i.Timing.Independent ? Day(i.Timing.End) : null,
             i.Timing.Meaning, i.Timing.Context, i.Timing.Clock, i.Timing.Until
-        }).OrderBy(i => i.day ?? int.MaxValue).ThenBy(i => i.Clock ?? i.Until ?? "~", StringComparer.Ordinal)
+        }).OrderBy(i => i.day ?? int.MaxValue).ThenBy(i =>
+            // Independent journeys may start or finish on a different civil day.
+            i.startDay != i.endDay ? (i.day == i.startDay ? i.Clock : i.Until) ?? "~"
+                : i.Clock ?? i.Until ?? "~", StringComparer.Ordinal)
           .ThenBy(i => i.target.Name, StringComparer.Ordinal).ToArray<object>();
     }
 }

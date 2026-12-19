@@ -335,6 +335,20 @@ public sealed partial class PlanningPostgresTests
                 Assert.Equal(until ? "18:30" : null, row.GetProperty("until").GetString());
             });
         }
+
+        // The arrival groups the reverse journey. Withholding it puts the journey after both periods.
+        PlanningEntry Period(int hour) => new(Guid.NewGuid(), new("period",
+            Start: new("known", new("dateTime", $"2027-06-10T{hour}:00")),
+            End: new("known", new("dateTime", $"2027-06-10T{hour + 1}:00"))));
+        trip.Planning = new(1, [Period(20), Flight("2027-06-10T18:30"), Period(10)]);
+        await db.SaveChangesAsync();
+        foreach (var disclose in new[] { true, false })
+        {
+            await PublishAll(trip, client, reader, true, disclose);
+            var ordered = await reader.GetFromJsonAsync<JsonElement[]>($"/Public/Trips/{trip.Id}/schedule");
+            var expected = disclose ? new[] { "10:00", "00:30", "20:00" } : ["10:00", "20:00", "00:30"];
+            Assert.Equal(expected, ordered!.Select(row => row.GetProperty("clock").GetString()));
+        }
     }
 
     /// <summary>Confirm the exact preview of every current occurrence with the chosen clock permissions.</summary>
