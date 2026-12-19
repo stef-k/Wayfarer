@@ -66,14 +66,17 @@ public sealed partial class TripEditorController
                 entries = Entries(segment, "segment")
             });
         }
-        return Ok(new { tripId, title = trip.Name, targets, media });
+        return Ok(new { tripId, trip.TripInstanceId, title = trip.Name, targets, media });
     }
 
     /// <summary>Preserve ordered local identities and current TZDB diagnostics without running an assessment.</summary>
-    private static ScheduleOccurrence[] Entries(IPlanningTarget target, string kind)
+    private static ScheduleOccurrence[] Entries(IPlanningTarget target, string kind) => Entries(target.Planning, kind);
+
+    /// <summary>Shared projection for narrow combined reads and the full viewer.</summary>
+    private static ScheduleOccurrence[] Entries(PlanningAggregate? planning, string kind)
     {
-        if (target.Planning == null) return [];
-        var diagnostics = PlanningValidation.Diagnostics(target.Planning, kind).ToDictionary(d => d.EntryId);
-        return target.Planning.Entries.Select(e => ScheduleOccurrence.Read(e, diagnostics.GetValueOrDefault(e.Id))).ToArray();
+        if (planning == null) return [];
+        var diagnostics = PlanningValidation.Diagnostics(planning, kind).ToDictionary(d => d.EntryId);
+        return planning.Entries.Select(e => ScheduleOccurrence.Read(e, diagnostics.GetValueOrDefault(e.Id))).ToArray();
     }
 }

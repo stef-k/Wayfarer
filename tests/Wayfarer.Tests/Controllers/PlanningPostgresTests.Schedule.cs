@@ -10,6 +10,45 @@ namespace Wayfarer.Tests.Controllers;
 
 public sealed partial class PlanningPostgresTests
 {
+    /// <summary>A later batch carries a stay into April. The selection cannot widen active ownership.</summary>
+    [PostgresFact]
+    public async Task MyScheduleStreamsOnlyOwnedCandidatesUntilCompletion()
+    {
+        const string path = "/api/trips/planning/schedule";
+        var trip = await SeedAsync();
+        var foreign = await SeedAsync();
+        await using var db = fixture.CreateContext();
+        var extra = Enumerable.Range(1, 26).Select(i => new Wayfarer.Models.Trip {
+            Id = Guid.NewGuid(), Name = $"Stop {i}", UserId = trip.UserId, Planning = Plan()
+        }).OrderBy(t => t.Id).ToArray();
+        extra[^1].Planning = new(1, [new(Guid.NewGuid(), new("period",
+            Start: new("known", new("date", "2027-01-02")), End: new("known", new("date", "2027-05-01"))), Kind: "stay")]);
+        db.Trips.AddRange(extra);
+        await db.SaveChangesAsync();
+        foreach (var item in extra) fixture.RegisterTrip(item.Id);
+        await using var app = await HostAsync(db);
+        using var owner = app.GetTestClient();
+        var body = new { trips = extra.Select(t => t.Id).Append(foreign.Id).ToArray(), first = "2027-04", last = "2027-04" };
+        using var anonymous = await owner.PostAsJsonAsync(path, body);
+        Assert.False(anonymous.IsSuccessStatusCode);
+        Assert.True(anonymous.Headers.CacheControl is { Private: true, NoStore: true });
+        UserConnectionTokenHttpTests.Cookie(owner, app.Services, trip.UserId);
+        using var response = await owner.PostAsJsonAsync(path, body);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, text);
+        Assert.True(response.Headers.CacheControl is { Private: true, NoStore: true });
+        Assert.DoesNotContain(foreign.Id.ToString(), text);
+        var frames = text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+        Assert.Empty(frames[1].GetProperty("targets").EnumerateArray());
+        Assert.Contains(extra[^1].Id.ToString(), frames[^2].ToString());
+        Assert.True(frames[^1].GetProperty("complete").GetBoolean());
+        using var all = await owner.PostAsJsonAsync(path, new { trips = Array.Empty<Guid>() });
+        var inventory = await all.Content.ReadAsStringAsync();
+        Assert.Contains(trip.Segments.Single().Id.ToString(), inventory);
+        Assert.DoesNotContain(foreign.Id.ToString(), inventory);
+        Assert.DoesNotContain("geometry", inventory, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Public visibility never grants Schedule access. Even refusals bypass shared caches.</summary>
     [PostgresFact]
     public async Task ScheduleRequiresActiveOwnerForEitherVisibility()
