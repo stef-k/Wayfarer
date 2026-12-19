@@ -129,7 +129,7 @@ If the target was deleted, use the retained draft to copy your Planning entries.
 Pending attempts stay held until there is a known outcome. Exit protection stays
 active while the editor has unresolved work.
 
-Planning stays private even on public Trips and does not appear on public URLs,
+Private Planning stays out of public URLs,
 downloads or another user's copy. Dates written into ordinary Notes keep the
 visibility of those Notes. Personal planning export/import uses [native v5 files](import-export.md#move-trip-plans).
 
@@ -137,7 +137,7 @@ visibility of those Notes. Personal planning export/import uses [native v5 files
 
 Open your own Trip from **My Trips** and choose the calendar beside Read.
 Schedule reads your saved Planning, including on a Trip you share. Visitors
-and anyone opening the public link see the ordinary viewer without Schedule.
+and anyone opening the public link can see only a separately approved guide.
 
 Start with ideas in **Flexible and undated** or **Unplanned**. As you add
 dates, Schedule opens at the earliest Trip date, falling back to the earliest
@@ -167,6 +167,40 @@ same page remembers your position and reads saved plans again.
 [Search with filters](../images/trip-schedule-search.png) ·
 [Go to a date on a phone](../images/trip-schedule-phone-jump.png) ·
 [Month-only and flexible plans on a phone](../images/trip-schedule-phone-context.png)
+
+## Share a suggested itinerary
+
+Open your public Trip in **View** and choose **Share Schedule**. Every Trip
+starts **Hidden**. The map still opens first and Read keeps the story in its
+original order. Sharing progress is a separate choice.
+
+1. Choose **Relative days** to omit all times or **Relative days with times**
+   to allow times. Find a stop by name or private label and select **Use
+   current**. Each visit has its own choice, even on the same Place. Check
+   each local start or end time you want to show. Switching back to timed
+   sharing requires fresh checks.
+2. Choose **Preview all**. Review the whole result, including entries outside
+   your search. The earliest selected date becomes Day 1. A museum on the
+   10th and a ferry on the 12th appear on Days 1 and 3. Including an activity
+   on the 9th moves them to Days 2 and 4. Check ordering before choosing
+   **Confirm publication**.
+3. Readers open Schedule beside Read. They can jump between days, search
+   approved activities and open the corresponding objects. Stays and windows
+   can span days. Month-only and undated suggestions have their own section.
+   Readers see no Planning labels, calendar dates or bookings. Check ordinary
+   public names, Notes and photos separately for details you want to keep private.
+
+Save private edits normally. **Private differences** is a quiet comparison.
+**Review & sync** lets you reconsider every excluded activity, keep the old
+approved timing even after clearing Planning, update just one visit or remove
+it. A withheld time can remain different. If another tab changed the guide,
+reopen review before confirming again. **Hide now** revokes the whole guide.
+
+Renames and public images follow the live Trip. Losing a public object
+removes its stops. Recreating it does not restore them. Making the Trip
+private or replacing it by native import clears approval. Publishing the Trip
+again requires a new selection. Copies, versions and combinations never
+carry over approvals or add stops to a destination guide.
 
 ## See several Trips in My Schedule
 

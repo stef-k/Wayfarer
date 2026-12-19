@@ -3,7 +3,7 @@ import { t } from './presentation.js';
 import { message } from '../localization/messages.js';
 
 /** Check availability again at activation. Never retain itinerary rows across openings. */
-const read = () => fetch('/Public/Trips/' + trip + '/schedule', { cache: 'no-store' });
+const read = (method = 'GET') => fetch('/Public/Trips/' + trip + '/schedule', { method, cache: 'no-store' });
 const button = document.createElement('button');
 button.id = 'open-guide';
 button.className = 'btn btn-outline-primary btn-sm';
@@ -13,7 +13,7 @@ button.setAttribute('aria-haspopup', 'dialog');
 button.innerHTML = '<i class="bi bi-calendar3"></i>';
 document.querySelector('#btn-expand-readable').after(button);
 button.hidden = true;
-const available = () => read().then(response => { button.hidden = !response.ok; }).catch(() => { button.hidden = true; });
+const available = () => read('HEAD').then(response => { button.hidden = response.status !== 200; }).catch(() => { button.hidden = true; });
 available();
 window.addEventListener('pageshow', event => { if (event.persisted) available(); });
 let generation = 0;

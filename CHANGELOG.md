@@ -2,13 +2,17 @@
 
 ## [Unreleased]
 
+- Share selected activities as a relative-day Trip guide. Preview individual
+  local times, keep private edits separate and revoke sharing from the viewer.
+  Existing Trips start Hidden. Apply the TripGuide migration (#1079).
+
 - Open **My Schedule** from your account menu to see activities from your
   Trips together. Filter by Trip, search across plans and return from the
   original Trip without losing your place. Results load progressively (#1079).
 
 - Read saved Planning in a private Trip Schedule beside Read. Browse months,
   weeks and days, find repeat visits and keep flexible or month-only plans
-  separate from dated activities. Public Trip links are unchanged (#1079).
+  separate from dated activities. Private calendar details stay private (#1079).
 
 - Select managed ingress checks separately from ordinary operator CI. Require
   reviewed native qualification and independent recovery evidence throughout

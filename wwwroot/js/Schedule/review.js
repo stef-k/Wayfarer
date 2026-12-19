@@ -107,7 +107,7 @@ const comparison = (row, mode) => {
 /** Preview replaces the comparison so confirmation always refers to frozen choices. */
 const render = review => {
     const { snapshot, rows } = review;
-    content.innerHTML = `<p>${t('guideHelp')} ${review.unavailable ? t('privateOnly') : ''}</p>
+    content.innerHTML = `<p><strong>${t(review.mode)}</strong> · ${t('guideHelp')} ${review.unavailable ? t('privateOnly') : ''}</p>
         <div class="d-flex gap-2"><select class="form-select" aria-label="${t('shareGuide')}">
         ${option('days')}${option('times')}</select>
         <button class="btn btn-primary flex-shrink-0">${t('previewGuide')}</button></div>${search()}`;
@@ -153,12 +153,12 @@ const refresh = async (open, saved = false) => {
     }
     try {
         const recovered = await recover();
-        const review = await request();
+        const review = await request(open ? '' : '?statusOnly=true');
         if (version !== generation) return;
         const enabled = review.mode !== 'hidden';
         opener.textContent = t(enabled ? 'review' : 'shareGuide');
         hide.hidden = !enabled;
-        hide.onclick = () => commit({ snapshot: review.snapshot, mode: 'hidden', choices: [] });
+        hide.onclick = () => commit({ snapshot: review.revision, mode: 'hidden', choices: [] });
         const pending = review.pending;
         indicator.textContent = [saved || recovered ? t('guideSaved') : '', pending ? t('pending') : ''].filter(Boolean).join(' · ');
         if (open) {

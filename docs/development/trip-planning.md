@@ -382,8 +382,7 @@ The User viewer fetches `GET /api/trips/{tripId}/editor/planning/schedule`
 each time the dialog opens. The existing editor response policy covers errors
 and authentication challenges. The read checks active ownership inside one
 repeatable-read snapshot. Keep the query, filters and position in the page.
-The public viewer, print, embeds, receipts, personal interchange and Check plan
-have no new data or actions. No migration or minimum client version changes.
+The private calendar adds nothing to print, embeds, personal interchange or Check plan.
 
 For offline readers (#1060), use the existing typed Planning values and apply
 these rules locally. The Web projection is a derived view, never a save format.
@@ -450,4 +449,34 @@ recycles offscreen card groups and provides Day and the full Week agenda
 for lane overflow. A new request aborts superseded work. A private viewer
 tab compares the selected identity and saved values against a fresh owner
 snapshot before revealing it. No query or selection goes into a public URL.
-Public guides remain separate work under #1079.
+## Approved public Schedule (#1079 F4–F7)
+
+The sole #789 exception is the reader projection of an explicitly approved
+guide. The private aggregate stays private. No native contract changes.
+Migration `20261219120000_TripGuide` adds two unmapped Trip columns.
+A null JSONB guide means Hidden, including on upgrade. Each selected item
+binds a typed public target and private occurrence key to civil bounds,
+meaning, uncertainty and consented clocks. No excluded rows, labels, Notes,
+media inventory or object names are persisted. Downgrade loses consent.
+Apply migrations before starting the new writer.
+
+The owner editor route under `/api/trips/{tripId}/editor/guide` compares
+saved and approved occurrences. Preview and reader use the same projection.
+The typed Web operation `guide-save` uses the structural receipt contract,
+Trip target, antiforgery and a serializable root lock. It checks the comparison
+digest and proposed result again. A scoped session proof permits lookup
+after reply loss. Historical evidence has no authority to republish.
+Planning never writes guide values or Trip freshness. Lifetime triggers
+rotate the revision and remove affected bindings during bulk or individual
+changes. A native rebuild also clears root consent. Graph constructors
+cannot map these columns into copies, versions or composition results.
+
+For #1060, private offline readers retain the grouping above. The Web
+reader at `/Public/Trips/{id}/schedule` is an online no-store presentation,
+outside native interchange and offline caches. An approved stay from
+June 10 through 12 gives Days 1–3. A June 15 window starts on Day 6,
+regardless of omitted June 8 bookings. Only shown clocks affect time order.
+Loose suggestions have no day. Recheck public visibility on every read.
+For #1058 include these routes, migration, protected receipt, viewer and
+editor indicator in integrated scope alongside both private calendars.
+Keep existing API, print, export, progress and media authorization separate.

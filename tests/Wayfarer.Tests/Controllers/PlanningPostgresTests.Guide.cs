@@ -1,3 +1,4 @@
+using Wayfarer.Parsers;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -6,6 +7,10 @@ using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models.Planning;
 using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Tests.Infrastructure;
+using Wayfarer.Models;
+using Wayfarer.Services;
+using Wayfarer.Util;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Wayfarer.Tests.Controllers;
@@ -37,9 +42,12 @@ public sealed partial class PlanningPostgresTests
             var choices = review.GetProperty("rows").EnumerateArray().Select(row =>
             {
                 var index = int.Parse(row.GetProperty("label").GetString()![^1..]);
-                return new { index, key = row.GetProperty("key").GetString() };
+                var prior = row.TryGetProperty("approved", out var value) && value.ValueKind == JsonValueKind.Object;
+                var update = !prior || index == 3;
+                var clock = mode == "times" && index != 0 && (update || value.GetProperty("clock").ValueKind == JsonValueKind.String);
+                return new { index, key = row.GetProperty("key").GetString(), update, clock };
             }).Where(x => selected.Contains(x.index)).Select(x =>
-                new { x.key, update = true, clock = mode == "times" && x.index != 0, until = false }).ToArray();
+                new { x.key, x.update, x.clock, until = false }).ToArray();
             var snapshot = review.GetProperty("snapshot").GetString();
             string? preview = null;
             if (mode != "hidden")
@@ -61,11 +69,19 @@ public sealed partial class PlanningPostgresTests
         await db.SaveChangesAsync();
         var publish = await Review("times", 1, 2, 3);
         await TripMetadataReceiptHttp.StructureResultAsync(await publish());
-        var first = await reader.GetStringAsync(url);
+        using var publicReply = await reader.GetAsync(url);
+        Assert.True(publicReply.Headers.CacheControl?.NoStore);
+        var first = await publicReply.Content.ReadAsStringAsync();
         Assert.DoesNotContain("PRIVATE", first);
         Assert.DoesNotContain("2027", first);
         Assert.DoesNotContain(museum.Id.ToString(), first);
         Assert.Contains("17:00", first);
+        // Two tabs may hold different permits for the same publication revision.
+        var left = await Review("times", 1, 2, 3);
+        var right = await Review("times", 1, 2, 3);
+        var replies = await Task.WhenAll(left(), right());
+        Assert.Single(replies, reply => reply.StatusCode == HttpStatusCode.OK);
+        Assert.Single(replies, reply => reply.StatusCode == HttpStatusCode.Conflict);
         var stale = await Review("times", 1, 2);
         var appointment = Stop(9, "08:00");
         root.Planning = new(1, [appointment, museum, lunch, ferry]);
@@ -84,9 +100,85 @@ public sealed partial class PlanningPostgresTests
         var days = await reader.GetFromJsonAsync<JsonElement[]>(url);
         Assert.Equal([1, 2, 4], days!.Select(d => d.GetProperty("day").GetInt32()));
         Assert.DoesNotContain("18:00", await reader.GetStringAsync(url));
-        var revoke = await Review("hidden");
+        await TripMetadataReceiptHttp.StructureResultAsync(await (await Review("times", 0, 1, 3))());
+        var retained = await reader.GetStringAsync(url);
+        Assert.DoesNotContain("10:00", retained);
+        root.Planning = null;
+        await db.SaveChangesAsync();
+        Assert.Equal(retained, await reader.GetStringAsync(url));
+        var comparison = await client.GetFromJsonAsync<JsonElement>(route);
+        var revoke = await TripMetadataReceiptHttp.PrepareTypedAsync(client, identity, HttpMethod.Patch, route,
+            JsonSerializer.Serialize(new { mode = "hidden", snapshot = comparison.GetProperty("revision"), choices = Array.Empty<object>() }));
         await TripMetadataReceiptHttp.StructureResultAsync(await revoke());
         await TripMetadataReceiptHttp.StructureResultAsync(await publish());
+        Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
+    }
+
+    /// <summary>Public object changes and lifetime loss use the real database triggers, including bulk deletion.</summary>
+    [PostgresFact]
+    public async Task GuideFollowsObjectsButNeverReappearsAfterLifetimeLoss()
+    {
+        var trip = await SeedAsync();
+        var region = trip.Regions.Single();
+        var area = region.Areas.Single();
+        trip.Planning = Plan();
+        area.Planning = Plan();
+        region.Planning = new(1, [new(Guid.NewGuid(), new("period",
+            Start: new("known", new("date", "2027-01-01")), End: new("known", new("date", "2027-01-04"))), Kind: "stay")]);
+        region.Places.First().Planning = new(1, [new(Guid.NewGuid(), new("flexible"))]);
+        trip.Segments.Single().Planning = Plan();
+        await using var db = fixture.CreateContext();
+        db.Update(trip);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        await using var app = await HostAsync(db);
+        using var client = app.GetTestClient();
+        using var reader = app.GetTestClient();
+        var route = $"/api/trips/{trip.Id}/editor/guide";
+        var url = $"/Public/Trips/{trip.Id}/schedule";
+        UserConnectionTokenHttpTests.Cookie(client, app.Services, (await fixture.CreateUserAsync()).Id);
+        await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(route)).StatusCode);
+        client.DefaultRequestHeaders.Remove("Cookie");
+        UserConnectionTokenHttpTests.Cookie(client, app.Services, trip.UserId);
+        client.DefaultRequestHeaders.Remove("RequestVerificationToken");
+        await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
+
+        async Task Publish()
+        {
+            var review = await client.GetFromJsonAsync<JsonElement>(route);
+            var snapshot = review.GetProperty("snapshot");
+            var choices = review.GetProperty("rows").EnumerateArray().Select(row =>
+                new { key = row.GetProperty("key"), update = true, clock = false, until = false }).ToArray();
+            var proposal = await client.PostAsJsonAsync(route + "/preview", new { snapshot, mode = "days", choices });
+            proposal.EnsureSuccessStatusCode();
+            var result = await proposal.Content.ReadFromJsonAsync<JsonElement>();
+            var preview = result.GetProperty("preview");
+            await TripMetadataReceiptHttp.StructureResultAsync(await TripMetadataReceiptHttp.DispatchWebStructureAsync(
+                client, trip.UserId, trip.Id, new("trip", trip.Id), "guide-save", HttpMethod.Patch, route,
+                new { snapshot, mode = "days", choices, preview }));
+            Assert.Equal(result.GetProperty("rows").GetRawText(), await reader.GetStringAsync(url));
+        }
+
+        await Publish();
+        var rows = await reader.GetFromJsonAsync<JsonElement[]>(url);
+        Assert.Equal(5, rows!.Length);
+        Assert.Equal(4, rows[0].GetProperty("through").GetInt32());
+        await db.Areas.Where(a => a.Id == area.Id).ExecuteUpdateAsync(set => set.SetProperty(a => a.Name, "Renamed area"));
+        Assert.Contains("Renamed area", await reader.GetStringAsync(url));
+        await db.Areas.Where(a => a.Id == area.Id).ExecuteDeleteAsync();
+        db.Areas.Add(new Area { Id = area.Id, Name = "Replacement", RegionId = region.Id, Geometry = area.Geometry, Planning = area.Planning });
+        await db.SaveChangesAsync();
+        Assert.Equal(4, (await reader.GetFromJsonAsync<JsonElement[]>(url))!.Length);
+        var root = db.Trips.Where(t => t.Id == trip.Id);
+        await root.ExecuteUpdateAsync(set => set.SetProperty(t => t.IsPublic, false));
+        Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
+        await root.ExecuteUpdateAsync(set => set.SetProperty(t => t.IsPublic, true));
+        Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
+        await Publish();
+        var importer = new TripImportService(db, NullLogger<TripImportService>.Instance);
+        await using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(TripWayfarerKmlExporter.BuildKml(trip)));
+        await importer.ImportWithReviewAsync(file, trip.UserId, TripImportMode.Upsert);
         Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync(url)).StatusCode);
     }
 }

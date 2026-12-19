@@ -15,6 +15,19 @@ namespace Wayfarer.Areas.Api.Controllers;
 
 public sealed partial class TripEditorController
 {
+    /// <summary>Do not load the itinerary just to decide whether to offer the action.</summary>
+    [AllowAnonymous]
+    [HttpHead("/Public/Trips/{tripId:guid}/schedule")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GuideAvailable(Guid tripId, CancellationToken token)
+    {
+        var visible = await _dbContext.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM public."Trips" WHERE "Id" = {tripId} AND "IsPublic"
+                AND jsonb_array_length(guide->'items') > 0) AS "Value"
+            """).SingleAsync(token);
+        return visible ? Ok() : NoContent();
+    }
+
     /// <summary>Always read from the public audience, even with an owner cookie.</summary>
     [AllowAnonymous]
     [HttpGet("/Public/Trips/{tripId:guid}/schedule")]
@@ -33,12 +46,12 @@ public sealed partial class TripEditorController
         var failure = RequireEditorUser(out var owner);
         if (failure != null) return failure;
         await using var tx = await _dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        var guide = await LoadGuideAsync(tripId, owner, token);
+        var guide = await LoadGuideAsync(tripId, owner, token, statusOnly);
         if (guide == null) return NotFound();
         var rows = guide.Rows;
         var pending = guide.Mode != "hidden" && rows.Any(row => row.Current != row.Approved);
-        if (statusOnly) return Ok(new { guide.Mode, pending });
-        return Ok(new { guide.Mode, rows, guide.Snapshot, guide.Unavailable, pending });
+        if (statusOnly) return Ok(new { guide.Mode, guide.Revision, pending });
+        return Ok(new { guide.Mode, guide.Revision, rows, guide.Snapshot, guide.Unavailable, pending });
     }
 
     /// <summary>Show the entire proposal before issuing a write permit.</summary>
@@ -91,7 +104,7 @@ public sealed partial class TripEditorController
         string? json = null;
         if (decision.Mode == "hidden")
         {
-            if (decision.Snapshot != guide.Snapshot || decision.Choices is not { Length: 0 })
+            if (decision.Snapshot != guide.Revision || decision.Choices is not { Length: 0 })
                 throw new TripMetadataMutationRejected(409, "mutation-base-stale", "Refresh the guide.");
         }
         else
@@ -111,13 +124,16 @@ public sealed partial class TripEditorController
     }
 
     /// <summary>One snapshot joins approved times to live viewer identities. No owner media lookup.</summary>
-    private async Task<GuideSchedule?> LoadGuideAsync(Guid id, string? owner, CancellationToken token)
+    private async Task<GuideSchedule?> LoadGuideAsync(Guid id, string? owner, CancellationToken token, bool statusOnly = false)
     {
         var state = await _dbContext.Database.SqlQuery<GuideState>($"""
             SELECT guide_revision AS "Revision", guide::text AS "Content" FROM public."Trips"
             WHERE "Id" = {id} AND "IsPublic" AND ({owner}::text IS NULL OR "UserId" = {owner})
             """).SingleOrDefaultAsync(token);
         if (state == null || owner == null && state.Content == null) return null;
+        if (statusOnly && state.Content == null)
+            return await _dbContext.Trips.AnyAsync(t => t.Id == id && t.UserId == owner && t.User.IsActive, token)
+                ? new GuideSchedule(state.Revision, null) : null;
         var trip = await ScheduleGraph().SingleOrDefaultAsync(t => t.Id == id && t.IsPublic &&
             (owner == null || t.UserId == owner && t.User.IsActive), token);
         if (trip == null) return null;

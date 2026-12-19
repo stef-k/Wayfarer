@@ -13,8 +13,11 @@ async function capture(page: Page, folder: string, name: string) {
         overflow: element.scrollWidth - element.clientWidth, background: getComputedStyle(element).backgroundColor
     }));
     const contrast = await textContrast(root.locator('strong').first());
+    const day = root.locator('nav button').first();
+    const dayContrast = await day.count() ? await textContrast(day) : null;
     await page.screenshot({ path: `${folder}/${name}.png` });
-    await writeFile(`${folder}/${name}.json`, JSON.stringify({ ...layout, contrast }));
+    await writeFile(`${folder}/${name}.json`, JSON.stringify({ ...layout, contrast, dayContrast }));
+    if (dayContrast !== null) expect(dayContrast).toBeGreaterThanOrEqual(4.5);
     expect(layout.overflow).toBe(0);
     expect(contrast).toBeGreaterThanOrEqual(4.5);
 }
@@ -60,9 +63,23 @@ test('selective public guide', async ({ page, context, browser }, info) => {
         await card.locator('input').check();
     }
     await capture(page, folder, 'review');
+    // Drop the reply after the host commits, then observe receipt lookup without another dispatch.
+    let writes = 0;
+    await page.route('**/editor/guide', async route => {
+        if (route.request().method() !== 'PATCH') return route.fallback();
+        writes++;
+        if (writes !== 1) return route.fallback();
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        await route.abort();
+    });
+    const recovery = page.waitForResponse(r => r.url().includes('/guide/operations/') && r.status() === 200);
     await publish();
+    await recovery;
+    expect(writes).toBe(1);
     const reader = await browser.newPage({ baseURL: new URL(page.url()).origin, viewport: { width: 1366, height: 900 } });
     await reader.goto(url);
+    expect(await reader.content()).not.toContain('PRIVATE');
     await reader.locator('#open-guide').click();
     const publicGuide = reader.locator('#trip-guide');
     await expect(publicGuide).toContainText('17:00');

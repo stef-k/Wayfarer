@@ -65,6 +65,7 @@ internal sealed class GuideSchedule(Guid revision, GuidePublication? saved)
     private readonly Dictionary<string, (GuideItem Item, string? Label)> current = [];
     private readonly Dictionary<string, GuideItem> approved = saved?.Items.ToDictionary(i => i.Key) ?? [];
     internal int Unavailable { get; set; }
+    internal string Revision => revision.ToString("D");
     internal string Mode => saved?.Mode ?? "hidden";
 
     /// <summary>Reader requests supply no private occurrences.</summary>
