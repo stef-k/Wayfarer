@@ -41,9 +41,11 @@ export const mountCalendar = (root, { navigate, photos }) => {
         content.innerHTML = calendar(rows, day, view);
         const grid = get('.sc-week');
         if (grid) {
-            const top = [...grid.querySelectorAll('.sc-block')].map(button => parseInt(button.style.top));
-            grid.scrollTop = top.length ? Math.max(0, Math.min(...top) - 60) : 480;
-            grid.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+            // Prefer the selected day's first anchor, keeping off-hours reachable in both directions.
+            const first = grid.querySelector(`.sc-block[data-on="${day}"]`) ?? grid.querySelector('.sc-block');
+            grid.scrollTop = first ? Math.max(0, parseInt(first.style.top) - 60) : 480;
+            const selected = grid.querySelector('[aria-pressed=true]');
+            grid.scrollLeft = selected.offsetLeft - (grid.clientWidth - selected.clientWidth) / 2;
         }
         get('.sc-strip [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
         if (view === 'day') photos(content, rows);
@@ -57,7 +59,7 @@ export const mountCalendar = (root, { navigate, photos }) => {
         if (section) section.open = true;
         element.setAttribute('aria-current', 'true');
         element.focus({ preventScroll: true });
-        element.scrollIntoView({ block: 'center' });
+        element.scrollIntoView({ block: 'nearest' });
     };
     const show = (date, mode, key, focus) => {
         if (!date) return;

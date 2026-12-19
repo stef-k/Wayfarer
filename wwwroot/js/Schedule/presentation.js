@@ -58,8 +58,8 @@ export const card = (row, day, result = false) => {
     const continued = day && row.continuous && row.start.local.slice(0, 10) < day;
     const checkout = day && entry?.kind === 'stay' && row.end?.local.startsWith(day);
     const kind = checkout ? 'checkout' : entry?.kind ?? 'unclassified';
-    const details = [t(target.type) + ' ' + (row.order + 1), row.context, entry && t(kind),
-        entry && target.entries.length > 1 && `#${row.index + 1}`].filter(Boolean);
+    const details = [t(target.type), row.context, entry && t(kind),
+        result && `#${row.order + 1}.${row.index + 1}`].filter(Boolean);
     const meta = [continued && !checkout && t('continued'), ...timing(row)].filter(Boolean);
     const warning = row.ambiguous ? t('ambiguous') : row.diagnostic?.message;
     return `<button type="button" class="sc-card sc-${kind}" data-${result ? 'result' : 'object'}="${row.key}">
@@ -96,7 +96,12 @@ const dayButton = (day, selected, content, count = null) => {
     return `<button type="button" data-day="${day}" aria-pressed="${day === selected}" aria-label="${label}">${content}</button>`;
 };
 const shortDay = day => day && format(day, { weekday: 'short', day: 'numeric' });
-const chip = row => `<span class="sc-chip sc-${row.entry.kind}">${escape(row.entry.label || row.name)}</span>`;
+const chip = (row, day) => {
+    const checkout = row.entry.kind === 'stay' && row.end?.local.startsWith(day);
+    const kind = checkout ? 'checkout' : row.entry.kind;
+    const label = (contextItem(row) ? t(kind) + ' · ' : '') + (row.entry.label || row.name);
+    return `<span class="sc-chip sc-${kind}" title="${escape(label)}">${escape(label)}</span>`;
+};
 
 const month = (rows, day) => {
     const first = day.slice(0, 7) + '-01';
@@ -108,9 +113,10 @@ const month = (rows, day) => {
         const context = items.find(contextItem);
         const activity = items.find(row => !contextItem(row));
         const count = items.length ? `<b>${items.length}</b>` : '';
-        cells.push(dayButton(d, day, +d.slice(8) + count + (context ? chip(context) : '')
-            + (activity ? chip(activity) : ''), items.length));
+        cells.push(dayButton(d, day, +d.slice(8) + count + (context ? chip(context, d) : '')
+            + (activity ? chip(activity, d) : ''), items.length));
     }
+    while (cells.length % 7) cells.push('<span></span>');
     return `<div class="sc-layout"><div class="sc-sheet sc-month">${labels.join('')}${cells.join('')}</div>
         ${agenda(rows, day)}</div>`;
 };
@@ -126,17 +132,20 @@ const block = (row, day) => {
 
 /** Allocate separate lanes for intersecting labels, including simultaneous moments. */
 const lanes = (items, day) => {
-    const ends = [];
+    let ends = [];
     const blocks = items.map(row => block(row, day));
     for (const item of blocks) {
+        // A later independent activity can use the full column again.
+        if (ends.every(end => end <= item.start)) ends = [];
+        item.cluster = ends;
         let lane = ends.findIndex(end => end <= item.start);
         if (lane < 0) lane = ends.length;
         item.lane = lane;
         ends[lane] = Math.max(item.end, item.start + 32);
     }
-    return blocks.map(({ row, start, end, lane }) => {
-        const label = clock(row, day) + ' ' + row.name + ' ' + (row.entry.label ?? '');
-        const style = `top:${start}px;height:${end - start}px;left:${100 * lane / ends.length}%;width:${100 / ends.length}%`;
+    return blocks.map(({ row, start, end, lane, cluster }) => {
+        const label = clock(row, day) + ' ' + [row.entry.label, row.name].filter(Boolean).join(' · ');
+        const style = `top:${start}px;height:${end - start}px;left:${100 * lane / cluster.length}%;width:${100 / cluster.length}%`;
         return `<button type="button" data-reveal="${row.key}" data-on="${day}" style="${style}"
             class="sc-block ${end === start ? 'sc-point' : ''}" title="${escape(label)}">${escape(label)}</button>`;
     }).join('');
@@ -147,9 +156,13 @@ const weekView = (rows, day, days) => {
     const heads = [], columns = [];
     for (const d of days) {
         const items = d ? daily(rows, d) : [];
-        const timed = items.filter(row => !contextItem(row) && clock(row, d));
-        const extra = items.filter(row => contextItem(row) || !clock(row, d));
-        heads.push(dayButton(d, day, shortDay(d) + ' · ' + items.length + extra.slice(0, 2).map(chip).join(''), items.length));
+        const timed = [], extra = [];
+        for (const row of items) {
+            const midnightEnd = row.continuous && row.start.local.slice(0, 10) < d && row.end.local === d + 'T00:00';
+            if (contextItem(row) || !clock(row, d) || midnightEnd) extra.push(row);
+            else timed.push(row);
+        }
+        heads.push(dayButton(d, day, shortDay(d) + ' · ' + items.length + extra.slice(0, 2).map(row => chip(row, d)).join(''), items.length));
         columns.push(`<div class="sc-column">${lanes(timed, d)}</div>`);
     }
     return `<div class="sc-sheet sc-week"><div class="sc-week-head"><span></span>${heads.join('')}</div>

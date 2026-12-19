@@ -41,10 +41,13 @@ const describe = target => {
 };
 
 /** Flatten each aggregate once, retaining a row even for targets without Planning. */
-export const inventory = ({ tripId, title, targets }) => {
+export const inventory = ({ tripId, title, targets, media = [] }) => {
+    const galleries = new Map(media.map(item => [item.kind + '/' + item.id, item]));
     const regions = new Map();
     return targets.flatMap((target, order) => {
         const description = describe(target);
+        const gallery = galleries.get(target.type + '/' + target.id) ?? galleries.get(target.type + '-cover/' + target.id);
+        const object = { ...target, gallery };
         if (target.type === 'region') regions.set(target.id, description);
         const name = target.type === 'segment' && target.name || description;
         const context = regions.get(target.regionId);
@@ -56,7 +59,7 @@ export const inventory = ({ tripId, title, targets }) => {
             const anchors = [start, end].filter(Boolean).map(value => value.local).sort();
             const key = [tripId, target.type, target.id, entry?.id].join('/');
             const search = fold([name, description, target.mode, entry?.label].join(' '));
-            return { ...occurrence, tripId, title, target, order, index, key, name, description, context,
+            return { ...occurrence, tripId, title, target: object, order, index, key, name, description, context,
                 start, end, anchors, search, form: timing?.form ?? 'unplanned' };
         });
     });

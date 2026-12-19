@@ -14,10 +14,12 @@ const photos = (content, rows) => {
     const listings = new Map();
     for (const card of content.querySelectorAll('.sc-agenda [data-object]')) {
         const { target, tripId } = lookup.get(card.dataset.object);
-        if (!target.instance) continue;
-        const path = '/trip-photos/' + tripId + (target.type === 'trip' ? '' : `/planning/${target.type}/${target.id}`);
-        if (!listings.has(path)) listings.set(path, preview(path, target, request.signal));
-        listings.get(path).then(url => {
+        if (!target.gallery && !target.cover) continue;
+        const path = '/trip-photos/' + tripId +
+            (!target.gallery || target.gallery.kind === 'trip' ? '' : `/planning/${target.gallery.kind}/${target.id}`);
+        const key = target.type + target.id;
+        if (!listings.has(key)) listings.set(key, preview(path, target, request.signal));
+        listings.get(key).then(url => {
             if (!url || !card.isConnected) return;
             const image = new Image(64, 56);
             image.alt = '';
@@ -29,11 +31,12 @@ const photos = (content, rows) => {
     }
 };
 const preview = async (path, target, signal) => {
+    if (!target.gallery) return target.cover;
     try {
         const response = await fetch(path + '/owner', { cache: 'no-store', signal });
         if (!response.ok) return target.cover;
         const gallery = await response.json();
-        if (gallery.instance === target.instance) return gallery.photos.find(photo => photo.url)?.url ?? target.cover;
+        if (gallery.instance === target.gallery.instance) return gallery.photos.find(photo => photo.url)?.url ?? target.cover;
     } catch { return target.cover; }
 };
 
@@ -97,3 +100,6 @@ opener.onclick = async () => {
         status.textContent = t('failed');
     }
 };
+
+// A fresh locale document can paint the action before its module dependencies finish loading.
+opener.disabled = false;

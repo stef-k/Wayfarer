@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models.Planning;
 using Wayfarer.Models.ViewModels;
 using Wayfarer.Util;
+using Wayfarer.Services.TripPhotos;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
@@ -26,21 +27,23 @@ public sealed partial class TripEditorController
             .SingleOrDefaultAsync(t => t.Id == tripId && t.UserId == owner && t.User.IsActive, token);
         if (trip == null) return NotFound();
 
+        // One local inventory for the graph. Only populated uses need a fresh owner preview check.
+        var photos = await PlanningPhotoLoss.ReadAsync(_dbContext, tripId, token, rootGallery: true);
+        var media = photos.Where(photo => photo.Count > 0).Select(photo => new { photo.Kind, photo.Id, photo.Instance });
         var targets = new List<object>();
-        targets.Add(new { type = "trip", trip.Id, trip.Name, instance = trip.TripInstanceId,
+        targets.Add(new { type = "trip", trip.Id, trip.Name,
             cover = ImageProxyHelper.ToProxyUrl(trip.CoverImageUrl), entries = Entries(trip, "trip") });
         foreach (var region in ItineraryPresentation.OrderRegions(trip.Regions).OrderByDescending(ItineraryPresentation.IsShadowRegion))
         {
             token.ThrowIfCancellationRequested();
-            targets.Add(new { type = "region", region.Id, region.Name, instance = region.PhotoInstanceId,
+            targets.Add(new { type = "region", region.Id, region.Name,
                 cover = ImageProxyHelper.ToProxyUrl(region.CoverImageUrl), shadow = ItineraryPresentation.IsShadowRegion(region),
                 entries = Entries(region, "region") });
             foreach (var place in ItineraryPresentation.OrderPlaces(region.Places))
                 targets.Add(new { type = "place", place.Id, place.Name, place.RegionId, place.IconName, place.MarkerColor,
-                    instance = place.PhotoInstanceId,
                     entries = Entries(place, "place") });
             foreach (var area in region.Areas.OrderBy(a => a.DisplayOrder).ThenBy(a => a.Id))
-                targets.Add(new { type = "area", area.Id, area.Name, area.RegionId, instance = area.PhotoInstanceId,
+                targets.Add(new { type = "area", area.Id, area.Name, area.RegionId,
                     entries = Entries(area, "area") });
         }
         foreach (var segment in trip.Segments.OrderBy(s => s.DisplayOrder).ThenBy(s => s.Id))
@@ -55,7 +58,7 @@ public sealed partial class TripEditorController
                 entries = Entries(segment, "segment")
             });
         }
-        return Ok(new { tripId, title = trip.Name, targets });
+        return Ok(new { tripId, title = trip.Name, targets, media });
     }
 
     /// <summary>Preserve ordered local identities and current TZDB diagnostics without running an assessment.</summary>
