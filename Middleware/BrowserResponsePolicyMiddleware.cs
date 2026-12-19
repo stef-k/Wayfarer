@@ -21,7 +21,8 @@ public sealed class BrowserResponsePolicyMiddleware(RequestDelegate next)
         var connectionPage = context.Request.Path.StartsWithSegments("/User/ApiToken", StringComparison.OrdinalIgnoreCase);
         // Fence the original private route before authentication, errors or status-code re-execution.
         var path = context.Request.Path.Value ?? "";
-        var privateCalendar = context.Request.Path.StartsWithSegments("/User/Timeline/calendar", StringComparison.OrdinalIgnoreCase);
+        var privateCalendar = context.Request.Path.StartsWithSegments("/User/Timeline/calendar", StringComparison.OrdinalIgnoreCase)
+            || context.Request.Path.StartsWithSegments("/User/Trip/Schedule", StringComparison.OrdinalIgnoreCase);
         var privatePlanning = path.StartsWith("/api/trips/", StringComparison.OrdinalIgnoreCase)
             && (path.Contains("/planning", StringComparison.OrdinalIgnoreCase) || path.Contains("/editor", StringComparison.OrdinalIgnoreCase)
                 || path.Contains("/conditional/", StringComparison.OrdinalIgnoreCase)

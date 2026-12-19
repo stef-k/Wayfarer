@@ -161,3 +161,10 @@ button.sc-card:hover, .sc-month button:hover, .sc-week-head button:hover { box-s
 @media print {
     #schedule[open], #open-schedule { display: none; }
 }
+
+/* Keep the signed-in navigation outside the calendar scroll surface. */
+#schedule.sc-owner { display: flex; flex-direction: column; height: calc(100dvh - 8rem); min-height: 20rem; }
+#schedule [data-list] { max-height: 12rem; overflow: auto; }
+#schedule [data-list] label { display: block; padding: .35rem; }
+#schedule [data-progress] { font-size: .875rem; color: var(--bs-secondary-color); }
+#schedule [data-more] { min-height: 2rem; }

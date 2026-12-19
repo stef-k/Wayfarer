@@ -1,3 +1,5 @@
+import { revalidate } from './destination.js';
+import { photos, markers } from './media.js';
 import { mountCalendar } from './controller.js';
 import { t } from './presentation.js';
 
@@ -7,38 +9,6 @@ const status = root.querySelector('[data-status]');
 const panel = root.querySelector('[data-calendar]');
 const theme = document.querySelector('#themeToggle');
 let request;
-
-/** Use existing owner previews, one listing per visible object and only for the same lifetime. */
-const photos = (content, rows) => {
-    const lookup = new Map(rows.map(row => [row.key, row]));
-    const listings = new Map();
-    for (const card of content.querySelectorAll('.sc-agenda [data-object]')) {
-        const { target, tripId } = lookup.get(card.dataset.object);
-        if (!target.gallery && !target.cover) continue;
-        const path = '/trip-photos/' + tripId +
-            (!target.gallery || target.gallery.kind === 'trip' ? '' : `/planning/${target.gallery.kind}/${target.id}`);
-        const key = target.type + target.id;
-        if (!listings.has(key)) listings.set(key, preview(path, target, request.signal));
-        listings.get(key).then(url => {
-            if (!url || !card.isConnected) return;
-            const image = new Image(64, 56);
-            image.alt = '';
-            image.className = 'sc-photo rounded';
-            image.onerror = () => image.remove();
-            image.src = url;
-            card.lastElementChild.before(image);
-        });
-    }
-};
-const preview = async (path, target, signal) => {
-    if (!target.gallery) return target.cover;
-    try {
-        const response = await fetch(path + '/owner', { cache: 'no-store', signal });
-        if (!response.ok) return target.cover;
-        const gallery = await response.json();
-        if (gallery.instance === target.gallery.instance) return gallery.photos.find(photo => photo.url)?.url ?? target.cover;
-    } catch { return target.cover; }
-};
 
 /** Explicit object selection alone may move the underlying viewer. */
 const navigate = ({ target }) => {
@@ -59,21 +29,16 @@ const navigate = ({ target }) => {
     return true;
 };
 
-const reader = mountCalendar(root, { navigate, photos });
+const reader = mountCalendar(root, { navigate, photos: (content, rows) => photos(content, rows, request.signal) });
 root.querySelector('[data-theme]').onclick = () => theme.click();
 root.querySelector('[data-close]').onclick = () => root.close();
-root.addEventListener('error', event => {
-    const img = event.target;
-    if (!img.hasAttribute('data-marker')) return;
-    img.removeAttribute('data-marker');
-    img.src = '/icons/wayfarer-map-icons/dist/png/marker/bg-blue/marker.png';
-}, true);
+markers(root);
 root.addEventListener('close', () => {
     request.abort();
     if (!panel.hidden) reader.save();
     panel.hidden = true;
 });
-opener.onclick = async () => {
+const openSchedule = async selection => {
     request = new AbortController();
     const { signal } = request;
     status.classList.remove('visually-hidden');
@@ -90,8 +55,19 @@ opener.onclick = async () => {
         if (!response.ok) throw new Error();
         const snapshot = await response.json();
         if (signal.aborted) return;
+        const row = selection && revalidate(snapshot, selection.expected);
+        if (selection && !row) {
+            status.textContent = t('stale');
+            return;
+        }
         panel.hidden = false;
         reader.load(snapshot);
+        if (row) {
+            const anchor = row.anchors[0];
+            const date = selection.date ?? (anchor ? (anchor + '-01').slice(0, 10) : new Date().toLocaleDateString('sv-SE'));
+            reader.reveal(date, 'day', row.key);
+            return;
+        }
         root.querySelector('[data-query]').focus({ preventScroll: true });
     } catch (error) {
         if (signal.aborted) return;
@@ -102,4 +78,21 @@ opener.onclick = async () => {
 };
 
 // A fresh locale document can paint the action before its module dependencies finish loading.
+opener.onclick = () => openSchedule();
 opener.disabled = false;
+
+// Only a same-origin calendar with this exact window pending can supply a private match.
+if (window.opener) {
+    let selection;
+    try { selection = window.opener.takeScheduleSelection?.(window); }
+    catch { /* An unrelated cross-origin opener has no calendar context. */ }
+    if (selection) {
+        const back = document.createElement('button');
+        back.className = 'btn btn-sm btn-outline-primary';
+        back.textContent = t('return');
+        back.dataset.return = '';
+        back.onclick = () => window.close();
+        root.querySelector('header').append(back);
+        openSchedule(selection);
+    }
+}

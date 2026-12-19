@@ -697,4 +697,16 @@
   <data name="Viewer.Schedulechanged" xml:space="preserve">
     <value>Το στοιχείο άλλαξε. Φορτώστε ξανά το ταξίδι.</value>
   </data>
+  <data name="Viewer.Schedulemine" xml:space="preserve"><value>Το πρόγραμμά μου</value></data>
+  <data name="Viewer.Scheduletoday" xml:space="preserve"><value>Σήμερα</value></data>
+  <data name="Viewer.Scheduletrips" xml:space="preserve"><value>Ταξίδια</value></data>
+  <data name="Viewer.Schedulefind" xml:space="preserve"><value>Αναζήτηση ταξιδιού</value></data>
+  <data name="Viewer.Scheduleretry" xml:space="preserve"><value>Επανάληψη</value></data>
+  <data name="Viewer.Schedulepartial" xml:space="preserve"><value>Φόρτωση · μερικά σύνολα</value></data>
+  <data name="Viewer.Scheduleinterrupted" xml:space="preserve"><value>Ελλιπής φόρτωση · δοκιμάστε ξανά</value></data>
+  <data name="Viewer.Schedulestale" xml:space="preserve"><value>Η δραστηριότητα άλλαξε ή δεν είναι πλέον διαθέσιμη.</value></data>
+  <data name="Viewer.Schedulereturn" xml:space="preserve"><value>Επιστροφή στο πρόγραμμά μου</value></data>
+  <data name="Viewer.Schedulepopup" xml:space="preserve"><value>Επιτρέψτε τα αναδυόμενα παράθυρα για άνοιγμα σε νέα καρτέλα.</value></data>
+  <data name="Viewer.Schedulemore" xml:space="preserve"><value>Περισσότερες δραστηριότητες · άνοιγμα ημέρας</value></data>
+  <data name="Viewer.Schedulecomplete" xml:space="preserve"><value>Ολοκληρώθηκε</value></data>
 </root>

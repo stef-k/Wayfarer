@@ -26,7 +26,7 @@ export const week = (day, first = regionalWeekStart().day) => {
 };
 
 /** Fold accents and both Greek sigma forms identically for queries and saved names. */
-const fold = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('ς', 'σ');
+export const fold = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('ς', 'σ');
 
 /** Preserve the viewer trail even when the author supplied a separate title. */
 const describe = target => {
@@ -41,7 +41,7 @@ const describe = target => {
 };
 
 /** Flatten each aggregate once, retaining a row even for targets without Planning. */
-export const inventory = ({ tripId, title, targets, media = [] }) => {
+export const inventory = ({ tripId, title, targets, media = [], combined = false }) => {
     const galleries = new Map(media.map(item => [item.kind + '/' + item.id, item]));
     const regions = new Map();
     return targets.flatMap((target, order) => {
@@ -50,7 +50,7 @@ export const inventory = ({ tripId, title, targets, media = [] }) => {
         const object = { ...target, gallery };
         if (target.type === 'region') regions.set(target.id, description);
         const name = target.type === 'segment' && target.name || description;
-        const context = regions.get(target.regionId);
+        const context = regions.get(target.regionId) ?? target.regionName;
         return (target.entries.length ? target.entries : [{}]).map((occurrence, index) => {
             const { entry, derivedEnd } = occurrence;
             const timing = entry?.when;
@@ -58,8 +58,8 @@ export const inventory = ({ tripId, title, targets, media = [] }) => {
             const end = timing?.end?.value ?? derivedEnd;
             const anchors = [start, end].filter(Boolean).map(value => value.local).sort();
             const key = [tripId, target.type, target.id, entry?.id].join('/');
-            const search = fold([name, description, target.mode, entry?.label].join(' '));
-            return { ...occurrence, tripId, title, target: object, order, index, key, name, description, context,
+            const search = fold([combined && title || "", name, description, target.mode, entry?.label].join(' '));
+            return { ...occurrence, tripId, title, combined, target: object, order, index: occurrence.ordinal ?? index, key, name, description, context,
                 start, end, anchors, search, form: timing?.form ?? 'unplanned' };
         });
     });
@@ -97,8 +97,9 @@ export const contextItem = row => ['stay', 'window'].includes(row.entry?.kind);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const byAuthor = (a, b) => a.title.localeCompare(b.title) || compare(a.tripId, b.tripId)
     || a.order - b.order || a.index - b.index || compare(a.key, b.key);
+export const dayOrder = day => (a, b) => compare(clock(a, day) ?? '~', clock(b, day) ?? '~') || byAuthor(a, b);
 export const daily = (rows, day) => rows.filter(row => intersection(row, day))
-    .sort((a, b) => compare(clock(a, day) ?? '~', clock(b, day) ?? '~') || byAuthor(a, b));
+    .sort(dayOrder(day));
 
 /** Keep the matching anchor for navigation, including the end of open or mixed periods. */
 export const results = (rows, { query, type, precision, period }) => {

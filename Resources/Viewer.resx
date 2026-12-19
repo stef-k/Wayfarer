@@ -697,4 +697,16 @@
   <data name="Viewer.Schedulechanged" xml:space="preserve">
     <value>This item has changed. Reload the Trip.</value>
   </data>
+  <data name="Viewer.Schedulemine" xml:space="preserve"><value>My Schedule</value></data>
+  <data name="Viewer.Scheduletoday" xml:space="preserve"><value>Today</value></data>
+  <data name="Viewer.Scheduletrips" xml:space="preserve"><value>Trips</value></data>
+  <data name="Viewer.Schedulefind" xml:space="preserve"><value>Find a Trip</value></data>
+  <data name="Viewer.Scheduleretry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Viewer.Schedulepartial" xml:space="preserve"><value>Loading · partial counts</value></data>
+  <data name="Viewer.Scheduleinterrupted" xml:space="preserve"><value>Incomplete · retry loading</value></data>
+  <data name="Viewer.Schedulestale" xml:space="preserve"><value>This activity changed or is no longer available.</value></data>
+  <data name="Viewer.Schedulereturn" xml:space="preserve"><value>Return to My Schedule</value></data>
+  <data name="Viewer.Schedulepopup" xml:space="preserve"><value>Open the Trip in a new tab. Allow pop-ups to continue.</value></data>
+  <data name="Viewer.Schedulemore" xml:space="preserve"><value>More activities · open Day</value></data>
+  <data name="Viewer.Schedulecomplete" xml:space="preserve"><value>Complete</value></data>
 </root>

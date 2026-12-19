@@ -1,0 +1,51 @@
+@inject Wayfarer.Localization.WebMessages T
+@model bool
+@* Shared keyboard and display controls. Only the combined host has Trip selection. *@
+    <div class="schedule-scroll">
+        <div class="container-xl py-3">
+            @if (Model)
+            {
+                <div class="d-flex flex-wrap gap-2 mb-2 align-items-center">
+                    <button class="btn btn-sm btn-outline-primary" data-today>@T["Viewer.Scheduletoday"]</button>
+                    <time data-now></time>
+                    <button class="btn btn-sm btn-outline-secondary" data-trips aria-expanded="false">@T["Viewer.Scheduletrips"]</button>
+                    <span role="status" data-progress></span>
+                    <button class="btn btn-sm btn-outline-primary" data-retry hidden>@T["Viewer.Scheduleretry"]</button>
+                </div>
+                <div data-picker hidden class="sc-sheet p-2 mb-2">
+                    <input type="search" class="form-control mb-2" autocomplete="off" data-find-trip
+                        aria-label="@T["Viewer.Schedulefind"]" placeholder="@T["Viewer.Schedulefind"]" />
+                    <button data-all class="btn btn-sm btn-link">@T["Viewer.Scheduleall"]</button>
+                    <div data-list></div>
+                </div>
+            }
+            <div role="status" data-status></div>
+            <div data-calendar hidden>
+                <div class="d-flex gap-2">
+                    <input type="search" class="form-control" data-query aria-label="@T["Viewer.ScheduleSearch"]"
+                           placeholder="@T["Viewer.ScheduleSearch"]" autocomplete="off" />
+                    <button class="btn btn-outline-secondary" type="button" data-filters aria-expanded="false"
+                            title="@T["Viewer.ScheduleFilters"]" aria-label="@T["Viewer.ScheduleFilters"]">
+                        <i class="bi bi-funnel" aria-hidden="true"></i>
+                    </button>
+                    <button class="btn btn-outline-primary text-nowrap" type="button" data-jump aria-expanded="false">
+                        <i class="bi bi-calendar-event" aria-hidden="true"></i> @T["Viewer.ScheduleGo"]
+                    </button>
+                </div>
+                <div data-options class="schedule-controls" hidden>
+                    <label>@T["Viewer.ScheduleType"]<select data-type class="form-select"></select></label>
+                    <label>@T["Viewer.SchedulePrecision"]<select data-precision class="form-select"></select></label>
+                    <label>@T["Viewer.SchedulePeriod"]<input data-period class="form-control" autocomplete="off" /></label>
+                </div>
+                <form data-date class="schedule-controls" hidden>
+                    <label>@T["Viewer.SchedulePeriod"]<input class="form-control" required autocomplete="off" /></label>
+                    <button class="btn btn-primary" type="submit">@T["Viewer.ScheduleGo"]</button>
+                </form>
+                <div data-actions class="d-flex flex-wrap gap-2 my-2" hidden>
+                    <button type="button" class="btn btn-sm btn-outline-primary" data-back>@T["Viewer.ScheduleBack"]</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-clear>@T["Viewer.ScheduleClear"]</button>
+                </div>
+                <div data-content></div>
+            </div>
+        </div>
+    </div>

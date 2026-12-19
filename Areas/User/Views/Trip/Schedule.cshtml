@@ -1,0 +1,15 @@
+@inject Wayfarer.Localization.WebMessages T
+@{
+    // Use the viewer message bundle inside the standard signed-in layout.
+    ViewData["WebCatalog"] = "Viewer";
+    ViewData["Title"] = T["Viewer.Schedulemine"];
+    ViewData["BodyClass"] = "container-fluid";
+}
+<link rel="stylesheet" href="~/css/schedule.css" asp-append-version="true" />
+<section id="schedule" class="sc-owner" aria-labelledby="schedule-heading">
+    <h1 class="h4 px-3 pt-3 mb-0" id="schedule-heading">
+        <i class="bi bi-calendar3 text-primary" aria-hidden="true"></i> @ViewData["Title"]
+    </h1>
+    <partial name="~/Views/Trip/Partials/_Calendar.cshtml" model="true" />
+</section>
+<script type="module" src="~/js/Schedule/owner.js" asp-append-version="true"></script>
