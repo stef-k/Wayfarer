@@ -42,7 +42,7 @@ const journey = row => {
         minutes != null && t('estimate') + ' · ' + t('minutes', number(minutes))].filter(Boolean).join(' · ');
 };
 
-const marker = target => {
+export const marker = target => {
     if (target.type === 'place') {
         const color = encodeURIComponent(target.markerColor?.trim() || 'bg-blue');
         const icon = encodeURIComponent(target.iconName?.trim().toLowerCase() || 'marker');

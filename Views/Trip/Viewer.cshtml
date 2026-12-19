@@ -246,6 +246,15 @@
                     </div>
                 </div>
             </div>
+            @* Manual review is independent of every normal editor save. *@
+            @if (privateHistory && mountTripPhotos && Model.IsPublic)
+            {
+                <div class="px-2 py-1 small" id="guide-controls">
+                    <button class="btn btn-sm btn-outline-primary" id="review-guide">@T["Viewer.ScheduleshareGuide"]</button>
+                    <button class="btn btn-sm btn-link" id="hide-guide" hidden>@T["Viewer.Schedulerevoke"]</button>
+                    <span id="guide-status"></span>
+                </div>
+            }
             <div class="row small px-2 pt-1 mb-2 gx-2">
                 <div class="col-6">
                     @if (!string.IsNullOrWhiteSpace(Model.User?.DisplayName))
@@ -405,6 +414,11 @@
 @if (privateHistory && mountTripPhotos)
 {
     <partial name="~/Views/Trip/Partials/_Schedule.cshtml" model="Model" />
+}
+
+@if (Model.IsPublic && mountTripPhotos && (privateHistory || publicProjection))
+{
+    <partial name="~/Views/Trip/Partials/_Guide.cshtml" model="Model" />
 }
 
 <!-- Readable View Modal -->

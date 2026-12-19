@@ -1,0 +1,174 @@
+import { root, status, content, itinerary, search, normalize, trip } from './guide.js';
+import { t, marker } from './presentation.js';
+import { encodeFeatureText as escape } from '../util/feature-metadata.js';
+import { framedDigest, proofHeader } from '../Areas/User/Trip/lifecycleWire.js';
+
+const route = '/api/trips/' + trip + '/editor/guide';
+const account = document.querySelector('#viewer-sharing-recovery').dataset.accountId;
+const opener = document.querySelector('#review-guide');
+const hide = document.querySelector('#hide-guide');
+const indicator = document.querySelector('#guide-status');
+const token = document.querySelector('#__AjaxAntiForgeryForm input').value;
+let generation = 0;
+let busy = false;
+
+const request = async (suffix = '', method = 'GET', body, proof) => {
+    const headers = { RequestVerificationToken: token, 'Content-Type': 'application/json' };
+    if (proof) headers[proofHeader] = proof;
+    const response = await fetch(route + suffix, { method, body, headers, cache: 'no-store', redirect: 'error' });
+    if (!response.ok) throw new Error();
+    return response.json();
+};
+
+/** Only the scoped proof survives a lost reply. Recovery never sends a replacement PATCH. */
+const key = 'guide-receipt/' + account + '/' + trip;
+const recover = async () => {
+    const pending = sessionStorage.getItem(key);
+    if (!pending) return;
+    const { operationId, proof } = JSON.parse(pending);
+    const result = await request('/operations/' + operationId, 'GET', undefined, proof);
+    if (result.state === 'applied') {
+        sessionStorage.removeItem(key);
+        return true;
+    }
+    if (['terminalUnapplied', 'retired'].includes(result.state)) sessionStorage.removeItem(key);
+    throw new Error();
+};
+
+const commit = async decision => {
+    if (busy) return;
+    busy = true;
+    generation++;
+    opener.disabled = hide.disabled = true;
+    status.textContent = t('loading');
+    try {
+        const receiptContract = 'trip-region-place-area-receipt-1';
+        const body = JSON.stringify({ receiptContract, ...decision });
+        const requestDigest = await framedDigest([receiptContract, 'guide-save', 'web', account, trip, 'trip', trip, body]);
+        const permit = await request('/operations', 'POST', JSON.stringify({ contract: receiptContract, requestDigest }));
+        const { operationId, proof } = permit;
+        sessionStorage.setItem(key, JSON.stringify({ operationId, proof }));
+        try {
+            const result = await request('', 'PATCH', body, proof);
+            if (result.state !== 'applied') throw new Error();
+            sessionStorage.removeItem(key);
+        } catch { await recover(); }
+        root.close();
+        await refresh(false, true);
+    } catch {
+        status.textContent = indicator.textContent = t('guideError');
+        content.replaceChildren();
+    } finally {
+        busy = false;
+        opener.disabled = hide.disabled = false;
+    }
+};
+
+/** Compare private scheduling values without copying labels into the public proposal. */
+const describe = value => value ? [t(value.meaning), value.context && t(value.context),
+    value.start, value.clock, value.end && '→ ' + value.end, value.until].filter(Boolean).join(' · ') : '—';
+const option = (value, label = value) => `<option value="${value}">${t(label)}</option>`;
+
+const comparison = (row, mode) => {
+    const { target, label, current, approved } = row;
+    const card = document.createElement('article');
+    card.className = 'bg-body rounded border p-3 my-2';
+    card.innerHTML = `<div><div class="d-flex gap-2 align-items-center">${marker(target)}
+        <strong>${t(target.type)} · ${escape(target.name)}</strong></div>
+        <div>${t('current')} · ${escape(label || '')} ${describe(current)}</div>
+        <div class="text-primary-emphasis">${t('approved')} · ${describe(approved)}</div></div>
+        <div><select class="form-select" aria-label="${escape(target.name)}">
+        ${approved ? option('retain') : ''}${option('omit', approved ? 'remove' : 'omit')}
+        ${current ? option('include') : ''}</select><div></div></div>`;
+    const action = card.querySelector('select');
+    const times = action.nextElementSibling;
+    const clocks = preserve => {
+        times.replaceChildren();
+        const value = action.value === 'retain' ? approved : action.value === 'include' ? current : null;
+        if (!value || mode.value !== 'times') return;
+        for (const field of ['clock', 'until']) {
+            if (!value[field]) continue;
+            const label = document.createElement('label');
+            label.innerHTML = `<input type="checkbox" class="form-check-input" name="${field}">
+                ${t('disclose')} · ${t(field === 'clock' ? 'start' : 'end')} ${value[field]}`;
+            label.firstElementChild.checked = preserve && action.value === 'retain';
+            times.append(label);
+        }
+    };
+    clocks(true);
+    action.onchange = () => clocks(false);
+    const choice = () => action.value === 'omit' ? [] : [{
+        key: row.key, update: action.value === 'include',
+        clock: !!times.querySelector('[name=clock]:checked'), until: !!times.querySelector('[name=until]:checked')
+    }];
+    return { card, choice, clocks };
+};
+
+/** Preview replaces the comparison so confirmation always refers to frozen choices. */
+const render = review => {
+    const { snapshot, rows } = review;
+    content.innerHTML = `<p>${t('guideHelp')} ${review.unavailable ? t('privateOnly') : ''}</p>
+        <div class="d-flex gap-2"><select class="form-select" aria-label="${t('shareGuide')}">
+        ${option('days')}${option('times')}</select>
+        <button class="btn btn-primary flex-shrink-0">${t('previewGuide')}</button></div>${search()}`;
+    const mode = content.querySelector('select');
+    mode.value = review.mode === 'times' ? 'times' : 'days';
+    const cards = rows.map(row => comparison(row, mode));
+    mode.onchange = () => cards.forEach(item => item.clocks(false));
+    content.append(...cards.map(item => item.card));
+    content.querySelector('input').oninput = event => {
+        const query = normalize(event.target.value.trim());
+        for (const { card } of cards) card.hidden = !normalize(card.firstElementChild.textContent).includes(query);
+    };
+    content.querySelector('button').onclick = async () => {
+        const version = ++generation;
+        const decision = { snapshot, mode: mode.value, choices: cards.flatMap(item => item.choice()) };
+        const controls = [...content.childNodes];
+        content.replaceChildren();
+        status.textContent = t('loading');
+        try {
+            const result = await request('/preview', 'POST', JSON.stringify(decision));
+            if (generation !== version) return;
+            status.textContent = '';
+            content.innerHTML = `<button class="btn btn-outline-secondary me-2">${t('Back')}</button>
+                <button class="btn btn-primary">${t('publish')}</button>`;
+            content.firstElementChild.onclick = () => {
+                content.replaceChildren(...controls);
+                mode.focus();
+            };
+            content.lastElementChild.onclick = () => commit({ ...decision, preview: result.preview });
+            itinerary(result.rows, true);
+            content.firstElementChild.focus();
+        } catch { if (version === generation) status.textContent = t('guideError'); }
+    };
+    mode.focus();
+};
+
+/** A quiet status on load, never an automatic prompt or a save continuation. */
+const refresh = async (open, saved = false) => {
+    const version = ++generation;
+    if (open) {
+        root.showModal();
+        status.textContent = t('loading');
+    }
+    try {
+        const recovered = await recover();
+        const review = await request();
+        if (version !== generation) return;
+        const enabled = review.mode !== 'hidden';
+        opener.textContent = t(enabled ? 'review' : 'shareGuide');
+        hide.hidden = !enabled;
+        hide.onclick = () => commit({ snapshot: review.snapshot, mode: 'hidden', choices: [] });
+        const pending = review.pending;
+        indicator.textContent = [saved || recovered ? t('guideSaved') : '', pending ? t('pending') : ''].filter(Boolean).join(' · ');
+        if (open) {
+            status.textContent = '';
+            render(review);
+        }
+    } catch {
+        if (version === generation) status.textContent = indicator.textContent = t('guideError');
+    }
+};
+root.addEventListener('close', () => { if (!busy) generation++; });
+opener.onclick = () => refresh(true);
+refresh(location.hash === '#review-guide');

@@ -709,4 +709,27 @@
   <data name="Viewer.Schedulepopup" xml:space="preserve"><value>Επιτρέψτε τα αναδυόμενα παράθυρα για άνοιγμα σε νέα καρτέλα.</value></data>
   <data name="Viewer.Schedulemore" xml:space="preserve"><value>Περισσότερες δραστηριότητες · άνοιγμα ημέρας</value></data>
   <data name="Viewer.Schedulecomplete" xml:space="preserve"><value>Ολοκληρώθηκε</value></data>
+  <data name="Viewer.ScheduleshareGuide" xml:space="preserve"><value>Κοινοποίηση προγράμματος</value></data>
+  <data name="Viewer.Schedulereview" xml:space="preserve"><value>Έλεγχος και συγχρονισμός</value></data>
+  <data name="Viewer.Schedulerevoke" xml:space="preserve"><value>Απόκρυψη τώρα</value></data>
+  <data name="Viewer.Schedulepending" xml:space="preserve"><value>Ιδιωτικές διαφορές</value></data>
+  <data name="Viewer.Scheduledays" xml:space="preserve"><value>Σχετικές ημέρες</value></data>
+  <data name="Viewer.Scheduletimes" xml:space="preserve"><value>Σχετικές ημέρες με ώρες</value></data>
+  <data name="Viewer.Schedulehidden" xml:space="preserve"><value>Κρυφό</value></data>
+  <data name="Viewer.Schedulesuggest" xml:space="preserve"><value>Άλλες προτάσεις</value></data>
+  <data name="Viewer.Scheduleinclude" xml:space="preserve"><value>Χρήση τρέχοντος</value></data>
+  <data name="Viewer.Scheduleretain" xml:space="preserve"><value>Διατήρηση εγκεκριμένου</value></data>
+  <data name="Viewer.Scheduleomit" xml:space="preserve"><value>Παραμένει ιδιωτικό</value></data>
+  <data name="Viewer.Scheduleremove" xml:space="preserve"><value>Αφαίρεση</value></data>
+  <data name="Viewer.Schedulecurrent" xml:space="preserve"><value>Ιδιωτικό</value></data>
+  <data name="Viewer.Scheduleapproved" xml:space="preserve"><value>Εγκεκριμένο</value></data>
+  <data name="Viewer.SchedulepreviewGuide" xml:space="preserve"><value>Προεπισκόπηση όλων</value></data>
+  <data name="Viewer.Schedulepublish" xml:space="preserve"><value>Επιβεβαίωση δημοσίευσης</value></data>
+  <data name="Viewer.ScheduleprivateOnly" xml:space="preserve"><value>Μόνο ορατά αντικείμενα στη δημόσια προβολή είναι διαθέσιμα.</value></data>
+  <data name="Viewer.Schedulesuggested" xml:space="preserve"><value>Προτεινόμενο πρόγραμμα · Τοπικές ώρες όπου εμφανίζονται</value></data>
+  <data name="Viewer.Scheduledisclose" xml:space="preserve"><value>Κοινοποίηση</value></data>
+  <data name="Viewer.ScheduleguideSearch" xml:space="preserve"><value>Αναζήτηση προγράμματος</value></data>
+  <data name="Viewer.ScheduleguideHelp" xml:space="preserve"><value>Επιλέξτε αποθηκευμένες δραστηριότητες και εγκρίνετε κάθε ώρα ξεχωριστά. Οι ιδιωτικές αλλαγές δεν συγχρονίζονται αυτόματα.</value></data>
+  <data name="Viewer.ScheduleguideError" xml:space="preserve"><value>Δεν έγινε επιβεβαίωση. Ανοίξτε ξανά τον έλεγχο για την τελευταία έκδοση.</value></data>
+  <data name="Viewer.ScheduleguideSaved" xml:space="preserve"><value>Το πρόγραμμα ενημερώθηκε</value></data>
 </root>

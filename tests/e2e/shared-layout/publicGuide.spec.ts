@@ -1,0 +1,102 @@
+import { expect, test, type Page } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import { planningIngress, seedPlanning } from './planningIngress';
+import { loadSharedLayoutConfig } from './sharedLayoutConfig';
+import { textContrast } from './textContrast';
+
+/** Retain rendered measurements beside each guide capture. */
+async function capture(page: Page, folder: string, name: string) {
+    const root = page.locator('#trip-guide');
+    const layout = await root.evaluate(element => ({
+        route: location.pathname, language: document.documentElement.lang, theme: document.body.dataset.bsTheme,
+        width: innerWidth, height: innerHeight, display: getComputedStyle(element).display,
+        overflow: element.scrollWidth - element.clientWidth, background: getComputedStyle(element).backgroundColor
+    }));
+    const contrast = await textContrast(root.locator('strong').first());
+    await page.screenshot({ path: `${folder}/${name}.png` });
+    await writeFile(`${folder}/${name}.json`, JSON.stringify({ ...layout, contrast }));
+    expect(layout.overflow).toBe(0);
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+}
+
+/** One mounted journey with independent cookies and a real private editor save. */
+test('selective public guide', async ({ page, context, browser }, info) => {
+    const { username, password } = loadSharedLayoutConfig();
+    const folder = process.env.WAYFARER_SCHEDULE_SCREENSHOTS ?? info.outputDir;
+    const trip = process.env.WAYFARER_E2E_TRIP_ID!;
+    const path = `/User/Trip/View/${trip}`;
+    const url = `/Public/Trips/${trip}`;
+    await planningIngress(context, trip);
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await page.goto('/Identity/Account/Login');
+    await page.getByLabel('Username').fill(username);
+    await page.getByLabel('Password').fill(password);
+    await Promise.all([page.waitForURL(u => !u.pathname.endsWith('/Account/Login')),
+        page.getByRole('button', { name: 'Log in' }).click()]);
+    await page.goto(`/User/Trip/Edit/${trip}`);
+    await expect(page.locator('.trip-editor-workspace')).toBeVisible();
+    const graph = await (await page.request.get(`/api/trips/${trip}/editor`)).json();
+    const region = graph.regionOrder[0];
+    const place = graph.placeOrderByRegionId[region][0];
+    const entry = (local: string) => ({ id: crypto.randomUUID(), label: 'PRIVATE',
+        when: { form: 'at', value: { precision: 'dateTime', local } } });
+    expect(await seedPlanning(page, { trip, target: { type: 'place', id: place }, parentId: region,
+        value: { format: 1, entries: [entry('2027-06-10T10:00')] } })).toBe(200);
+    expect(await seedPlanning(page, { trip, target: { type: 'trip', id: trip }, parentId: trip,
+        value: { format: 1, entries: [entry('2027-06-12T17:00')] } })).toBe(200);
+    const guide = page.locator('#trip-guide');
+    const publish = async () => {
+        await guide.getByText('Preview all').click();
+        await guide.getByText('Confirm publication').click();
+        await expect(guide).toBeHidden();
+        await expect(page.locator('#hide-guide')).toBeVisible();
+    };
+    await page.goto(path);
+    await page.locator('#review-guide').click();
+    await guide.locator('select').first().selectOption('times');
+    for (const card of await guide.locator('article').all()) {
+        await card.locator('select').selectOption('include');
+        await card.locator('input').check();
+    }
+    await capture(page, folder, 'review');
+    await publish();
+    const reader = await browser.newPage({ baseURL: new URL(page.url()).origin, viewport: { width: 1366, height: 900 } });
+    await reader.goto(url);
+    await reader.locator('#open-guide').click();
+    const publicGuide = reader.locator('#trip-guide');
+    await expect(publicGuide).toContainText('17:00');
+    await expect(publicGuide).not.toContainText('PRIVATE');
+    await capture(reader, folder, 'reader');
+    await publicGuide.locator('input').fill('Browser place');
+    await publicGuide.locator('.guide-card').click();
+    await expect(publicGuide).toBeHidden();
+    await page.goto(`/User/Trip/Edit/${trip}`);
+    const planning = page.locator('[data-planning]');
+    await planning.locator('summary').first().click();
+    await planning.locator('input[type=time]').fill('18:00');
+    await planning.getByRole('button', { name: 'Save planning', exact: true }).click();
+    await expect(planning.getByRole('status')).toHaveText('Planning saved.');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText(/Private differences/).first()).toBeVisible();
+    expect(await (await reader.request.get(url + '/schedule')).text()).toContain('17:00');
+    await page.goto(path);
+    await page.locator('#review-guide').click();
+    const ferry = guide.locator('article').filter({ hasText: '18:00' });
+    await ferry.locator('select').selectOption('include');
+    await ferry.locator('input').check();
+    await publish();
+    await reader.goto(url);
+    await reader.getByRole('button', { name: 'Language', exact: true }).click();
+    await reader.locator('#language-dialog input[value="el-GR"]').check();
+    await reader.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(reader.locator('html')).toHaveAttribute('lang', 'el-GR');
+    await reader.setViewportSize({ width: 390, height: 844 });
+    await reader.locator('#open-guide').click();
+    await expect(publicGuide).toContainText('18:00');
+    await publicGuide.locator('[data-theme]').click();
+    await capture(reader, folder, 'phone');
+    await page.locator('#hide-guide').click();
+    await expect(page.locator('#hide-guide')).toBeHidden();
+    expect((await reader.request.get(url + '/schedule')).status()).toBe(404);
+    await reader.close();
+});

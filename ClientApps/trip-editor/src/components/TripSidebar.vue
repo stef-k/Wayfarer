@@ -115,6 +115,27 @@ const sidebarSearch = computed<SidebarSearchResult>(() => {
 const hasSidebarSearchMatches = computed(() => sidebarSearch.value.hasMatches || filteredSegments.value.length > 0);
 // Combine child-owned flags without feeding the parent's aggregate back into either editor.
 // Shared navigation accounts for independently saved Planning across all five target editors.
+// Only saved graph changes refresh the quiet guide status. A review opens separately from this draft.
+const guide = ref<{ mode: string; pending: boolean }>();
+watch(() => [props.state.metadata.isPublic, props.state.metadata.planning,
+  ...[props.state.regionsById, props.state.placesById, props.state.areasById, props.state.segmentsById]
+    .flatMap(collection => Object.values(collection).map(row => row.planning))], async (_, __, cleanup) => {
+  if (!props.state.metadata.isPublic) {
+    guide.value = undefined;
+    return;
+  }
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  try {
+    const response = await fetch(`/api/trips/${props.state.tripId}/editor/guide?statusOnly=true`,
+      { signal: controller.signal, cache: 'no-store' });
+    const data = response.ok ? await response.json() : undefined;
+    if (!controller.signal.aborted) guide.value = data;
+  } catch {
+    if (!controller.signal.aborted) guide.value = undefined;
+  }
+}, { immediate: true });
+
 const planningWorkspace = inject(planningWorkspaceKey, null);
 const hasAnyDraftChanges = computed(() => regionDraftDirty.value || segmentDraftDirty.value || Boolean(planningWorkspace?.hasChanges.value));
 /// Resolves the visible phone drawer height while preserving the active shared editor.
@@ -276,6 +297,10 @@ function normalize(value: string): string {
         <p class="trip-editor-sidebar__eyebrow">{{ localize("Editor.Title", "Trip Editor") }}</p>
         <h1>{{ state.metadata.name }}</h1>
       </div>
+      <a v-if="guide && guide.mode !== 'hidden'" :href="`/User/Trip/View/${state.tripId}#review-guide`" target="_blank" rel="noopener">
+        {{ localize('Viewer.Schedulereview', 'Review & sync') }}
+        <small v-if="guide.pending"> · {{ localize('Viewer.Schedulepending', 'Private differences') }}</small>
+      </a>
       <span class="trip-editor-sidebar__status">{{ state.metadata.isPublic ? localize('Editor.TripPublic', 'Public') : localize('Editor.TripPrivate', 'Private') }}</span>
     </header>
 
