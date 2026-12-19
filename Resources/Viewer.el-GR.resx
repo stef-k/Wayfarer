@@ -638,7 +638,7 @@
     <value>Χωρίς ώρα</value>
   </data>
   <data name="Viewer.Scheduleplanned" xml:space="preserve">
-    <value>Σχέδια για {0}</value>
+    <value>Σχέδια · {0}</value>
   </data>
   <data name="Viewer.Scheduleloose" xml:space="preserve">
     <value>Ευέλικτα και χωρίς ημερομηνία</value>

@@ -1,3 +1,4 @@
+import { textContrast } from './textContrast';
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { planningIngress, seedPlanning } from './planningIngress';
@@ -113,6 +114,13 @@ test('private Trip Schedule returns to Map and Read', async ({ page, context }, 
     await page.setViewportSize({ width: 390, height: 844 });
     await open.click();
     await expect(schedule.locator('.sc-month')).toBeVisible();
+    const ratios = [];
+    for (const selector of ['[data-jump]', '[data-step="1"]', '[data-view=week]', '[data-day="2027-08-01"]']) {
+        const control = schedule.locator(selector);
+        await expect.poll(() => textContrast(control)).toBeGreaterThanOrEqual(4.5);
+        ratios.push([selector, await textContrast(control)]);
+    }
+    await writeFile(`${folder}/contrast.json`, JSON.stringify(ratios));
     await capture('phone-month');
     await schedule.locator('[data-jump]').click();
     const input = schedule.locator('[data-date] input');

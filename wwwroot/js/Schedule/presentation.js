@@ -113,7 +113,8 @@ const month = (rows, day) => {
         const context = items.find(contextItem);
         const activity = items.find(row => !contextItem(row));
         const count = items.length ? `<b>${items.length}</b>` : '';
-        cells.push(dayButton(d, day, +d.slice(8) + count + (context ? chip(context, d) : '')
+        const label = `<span class="sc-number">${+d.slice(8)}${count}</span>`;
+        cells.push(dayButton(d, day, label + (context ? chip(context, d) : '')
             + (activity ? chip(activity, d) : ''), items.length));
     }
     while (cells.length % 7) cells.push('<span></span>');
