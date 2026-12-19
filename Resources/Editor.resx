@@ -4953,4 +4953,6 @@
   <data name="Editor.ActiveTripSelect" xml:space="preserve">
     <value>Set as active</value>
   </data>
+  <data name="Editor.Schedulereview" xml:space="preserve"><value>Review &amp; sync</value></data>
+  <data name="Editor.Schedulepending" xml:space="preserve"><value>Private differences</value></data>
 </root>

@@ -298,8 +298,8 @@ function normalize(value: string): string {
         <h1>{{ state.metadata.name }}</h1>
       </div>
       <a v-if="guide && guide.mode !== 'hidden'" :href="`/User/Trip/View/${state.tripId}#review-guide`" target="_blank" rel="noopener">
-        {{ localize('Viewer.Schedulereview', 'Review & sync') }}
-        <small v-if="guide.pending"> · {{ localize('Viewer.Schedulepending', 'Private differences') }}</small>
+        {{ localize('Editor.Schedulereview', 'Review & sync') }}
+        <small v-if="guide.pending"> · {{ localize('Editor.Schedulepending', 'Private differences') }}</small>
       </a>
       <span class="trip-editor-sidebar__status">{{ state.metadata.isPublic ? localize('Editor.TripPublic', 'Public') : localize('Editor.TripPrivate', 'Private') }}</span>
     </header>
