@@ -124,3 +124,20 @@ export const weekFragments = (items, day) => items.flatMap(row => {
     }
     return [{ row, time: clock(row, day) }];
 }).sort((a, b) => compare(a.time, b.time) || byAuthor(a.row, b.row));
+
+/** Index single-day anchors once. Consult shared intersection only for potentially spanning rows. */
+export const visibleDays = (rows, days) => {
+    const groups = new Map(days.filter(Boolean).map(day => [day, []]));
+    for (const row of rows) {
+        const first = row.anchors[0]?.slice(0, 10);
+        if (!first) continue;
+        const last = row.anchors.at(-1).slice(0, 10);
+        if (first === last || !row.continuous) {
+            groups.get(first)?.push(row);
+            if (first !== last) groups.get(last)?.push(row);
+        } else {
+            for (const [day, group] of groups) if (intersection(row, day)) group.push(row);
+        }
+    }
+    return groups;
+};

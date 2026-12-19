@@ -1,6 +1,6 @@
 import { date, message, number } from '../localization/messages.js';
 import { encodeFeatureText as escape } from '../util/feature-metadata.js';
-import { civil, clock, daily, dayOrder, contextItem, intersection, shift, week, weekFragments } from './calendar.js';
+import { civil, clock, daily, dayOrder, visibleDays, contextItem, intersection, shift, week, weekFragments } from './calendar.js';
 
 /** Only translated labels and encoded display values enter markup. */
 export const t = (key, ...args) => message('Viewer.Schedule' + key, key, ...args);
@@ -81,8 +81,7 @@ export const card = (row, day, result = false) => {
 
 /** Mounted calendars supply viewport-aware groups for long lists. */
 const initialCards = (rows, day) => rows.slice(0, 32).map(row => card(row, day)).join('');
-const agenda = (rows, day, { cards, partial }) => {
-    const items = daily(rows, day);
+const agenda = (items, day, { cards, partial }) => {
     const activity = items.filter(row => !contextItem(row));
     const untimed = activity.filter(row => !clock(row, day));
     return `<article class="sc-sheet sc-agenda">
@@ -113,12 +112,14 @@ const month = (rows, day, options) => {
     const start = week(first).indexOf(first);
     const labels = week('2024-01-01').map(d => `<small>${format(d, { weekday: 'short' })}</small>`);
     const cells = Array(start).fill('<span></span>');
-    for (let d = first; d && d.startsWith(first.slice(0, 7)); d = shift(d, 1)) {
+    const dates = [];
+    for (let d = first; d && d.startsWith(first.slice(0, 7)); d = shift(d, 1)) dates.push(d);
+    const groups = visibleDays(rows, dates);
+    for (const [d, group] of groups) {
         // A cell needs a count and two representatives, never a sorted copy of every row.
         let context, activity, total = 0;
         const earlier = dayOrder(d);
-        for (const row of rows) {
-            if (!intersection(row, d)) continue;
+        for (const row of group) {
             total++;
             if (contextItem(row)) {
                 if (!context || earlier(row, context) < 0) context = row;
@@ -131,7 +132,7 @@ const month = (rows, day, options) => {
     }
     while (cells.length % 7) cells.push('<span></span>');
     return `<div class="sc-layout"><div class="sc-sheet sc-month">${labels.join('')}${cells.join('')}</div>
-        ${agenda(rows, day, options)}</div>`;
+        ${agenda(groups.get(day).sort(dayOrder(day)), day, options)}</div>`;
 };
 
 /** Clip to this day only. Point labels have a minimum hit area without asserting a duration. */
@@ -173,8 +174,9 @@ const lanes = (items, day) => {
 const weekView = (rows, day, days, options) => {
     const hours = Array.from({ length: 24 }, (_, i) => `<small>${pad(i)}:00</small>`).join('');
     const heads = [], columns = [];
+    const groups = visibleDays(rows, days);
     for (const d of days) {
-        const items = d ? daily(rows, d) : [];
+        const items = d ? groups.get(d).sort(dayOrder(d)) : [];
         const timed = [], extra = [];
         for (const row of items) {
             const midnightEnd = row.continuous && row.start.local.slice(0, 10) < d && row.end.local === d + 'T00:00';
@@ -187,7 +189,7 @@ const weekView = (rows, day, days, options) => {
     return `<div class="sc-sheet sc-week"><div class="sc-week-head"><span></span>${heads.join('')}</div>
         <div class="sc-grid"><div>${hours}</div>${columns.join('')}</div></div>
         <details class="sc-sheet sc-alternative"><summary>${t('agenda')}</summary>
-        ${days.filter(Boolean).map(d => agenda(rows, d, options)).join('')}</details>`;
+        ${days.filter(Boolean).map(d => agenda(groups.get(d), d, options)).join('')}</details>`;
 };
 
 const collection = (title, items, open, cards) => items.length ? `<details class="sc-sheet" ${open ? 'open' : ''}>
@@ -208,7 +210,7 @@ export const calendar = (rows, day, view, cards = initialCards, partial = false,
         </div><div class="btn-group btn-group-sm">${switcher}</div></div>`;
     const strip = days.map(d => dayButton(d, day, shortDay(d))).join('');
     const body = view === 'month' ? month(rows, day, options) : view === 'week' ? weekView(rows, day, days, options)
-        : `<div class="sc-day"><div class="sc-strip">${strip}</div>${agenda(rows, day, options)}</div>`;
+        : `<div class="sc-day"><div class="sc-strip">${strip}</div>${agenda(daily(rows, day), day, options)}</div>`;
     const monthRows = rows.filter(row => intersection(row, day.slice(0, 7), true));
     const loose = rows.filter(row => row.entry && !row.anchors.length);
     const undated = !combined && !partial && !rows.some(row => row.anchors.length);
