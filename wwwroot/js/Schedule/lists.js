@@ -4,16 +4,23 @@ import { card } from './presentation.js';
 export const cardLists = (content, onAdded) => {
     let groups = [];
     const fill = slot => {
-        if (!slot?.isConnected || !slot.hasAttribute('data-more')) return;
-        observer.unobserve(slot);
+        if (!slot?.isConnected || slot.childElementCount) return;
         const { rows, day, result } = groups[slot.dataset.more];
         const from = Number(slot.dataset.from);
         slot.innerHTML = rows.slice(from, from + 32).map(row => card(row, day, result)).join('');
-        slot.removeAttribute('data-more');
+        slot.style.minHeight = '';
         onAdded(slot);
     };
     const observer = new IntersectionObserver(entries => {
-        for (const entry of entries) if (entry.isIntersecting) fill(entry.target);
+        for (const { target, isIntersecting } of entries) {
+            if (isIntersecting) fill(target);
+            else if (target.childElementCount && target.offsetHeight && !target.contains(document.activeElement)
+                && !target.querySelector('[aria-current=true]')) {
+                // Preserve measured scroll geometry while releasing offscreen cards and media.
+                target.style.minHeight = target.offsetHeight + 'px';
+                target.replaceChildren();
+            }
+        }
     }, { rootMargin: '250px' });
     return {
         reset() {
@@ -33,8 +40,30 @@ export const cardLists = (content, onAdded) => {
                 const group = groups[slot.dataset.more];
                 const from = Number(slot.dataset.from);
                 if (key && group.rows.slice(from, from + 32).some(row => row.key === key)) fill(slot);
-                else observer.observe(slot);
+                observer.observe(slot);
             }
         }
     };
+};
+
+/** Snapshot position and focus before replacing a partial calendar with more results. */
+export const repaint = (content, scroll, render, chosen, searching, highlight) => {
+    const get = selector => content.querySelector(selector);
+    const active = document.activeElement;
+    const field = ['result', 'object', 'day', 'step', 'view', 'reveal'].find(key => active?.dataset[key]);
+    const value = active?.dataset[field];
+    const top = scroll.scrollTop;
+    const grid = get('.sc-week');
+    const gridPosition = [grid?.scrollLeft, grid?.scrollTop];
+    const open = [...content.querySelectorAll('details')].map(el => el.open);
+    render(value || chosen);
+    content.querySelectorAll('details').forEach((el, i) => { el.open = open[i] ?? el.open; });
+    if (grid) get('.sc-week')?.scrollTo(...gridPosition);
+    scroll.scrollTop = top;
+    if (field) get(`[data-${field}="${value}"]`)?.focus({ preventScroll: true });
+    if (chosen && !searching) {
+        const element = get(`[data-object="${chosen}"]`);
+        element?.setAttribute('aria-current', 'true');
+        if (element && !field && active === document.body) highlight(chosen);
+    }
 };

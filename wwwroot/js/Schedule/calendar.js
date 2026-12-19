@@ -50,7 +50,8 @@ export const inventory = ({ tripId, title, targets, media = [], combined = false
         const object = { ...target, gallery };
         if (target.type === 'region') regions.set(target.id, description);
         const name = target.type === 'segment' && target.name || description;
-        const context = regions.get(target.regionId) ?? target.regionName;
+        const context = regions.get(target.regionId) ?? (target.regionName === 'Unassigned Places'
+            ? message('Shell.UnassignedPlaces', 'Unassigned Places') : target.regionName);
         return (target.entries.length ? target.entries : [{}]).map((occurrence, index) => {
             const { entry, derivedEnd } = occurrence;
             const timing = entry?.when;
@@ -58,7 +59,7 @@ export const inventory = ({ tripId, title, targets, media = [], combined = false
             const end = timing?.end?.value ?? derivedEnd;
             const anchors = [start, end].filter(Boolean).map(value => value.local).sort();
             const key = [tripId, target.type, target.id, entry?.id].join('/');
-            const search = fold([combined && title || "", name, description, target.mode, entry?.label].join(' '));
+            const search = fold([combined ? title : '', name, description, target.mode, entry?.label].join(' '));
             return { ...occurrence, tripId, title, combined, target: object, order, index: occurrence.ordinal ?? index, key, name, description, context,
                 start, end, anchors, search, form: timing?.form ?? 'unplanned' };
         });

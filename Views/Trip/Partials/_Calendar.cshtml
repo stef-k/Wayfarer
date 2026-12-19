@@ -20,7 +20,7 @@
                 </div>
             }
             <div role="status" data-status></div>
-            <div data-calendar hidden>
+            <div data-calendar hidden="@(!Model)">
                 <div class="d-flex gap-2">
                     <input type="search" class="form-control" data-query aria-label="@T["Viewer.ScheduleSearch"]"
                            placeholder="@T["Viewer.ScheduleSearch"]" autocomplete="off" />

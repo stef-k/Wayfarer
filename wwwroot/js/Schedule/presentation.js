@@ -194,7 +194,7 @@ const collection = (title, items, open, cards) => items.length ? `<details class
     <summary>${title} · ${items.length}</summary>${cards(items)}</details>` : '';
 
 /** The selected day is a navigation cursor, independent of month-only Planning. */
-export const calendar = (rows, day, view, cards = initialCards, partial = false) => {
+export const calendar = (rows, day, view, cards = initialCards, partial = false, combined = false) => {
     const options = { cards, partial };
     const days = week(day);
     const title = view === 'week' ? days.filter(Boolean).map(d => format(d, { dateStyle: 'medium' })).filter((_, i, a) => !i || i === a.length - 1).join(' – ')
@@ -211,7 +211,7 @@ export const calendar = (rows, day, view, cards = initialCards, partial = false)
         : `<div class="sc-day"><div class="sc-strip">${strip}</div>${agenda(rows, day, options)}</div>`;
     const monthRows = rows.filter(row => intersection(row, day.slice(0, 7), true));
     const loose = rows.filter(row => row.entry && !row.anchors.length);
-    const undated = !partial && !rows.some(row => row.anchors.length);
+    const undated = !combined && !partial && !rows.some(row => row.anchors.length);
     return nav + (undated ? `<p class="alert alert-info">${t('guide')}</p>` : '') + body
         + collection(t('planned', monthTitle(day)), monthRows, view === 'month', cards)
         + collection(t('loose'), loose, undated, cards)

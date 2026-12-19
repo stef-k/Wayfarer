@@ -33,6 +33,8 @@ async function capture(page: Page, folder: string, name: string) {
 }
 
 test('private My Schedule combines Trips and returns to a selected match', async ({ page, context }, info) => {
+    // Includes two protected creations and fresh viewer documents before the locale reload.
+    test.setTimeout(60000);
     const { username, password } = loadSharedLayoutConfig();
     const folder = process.env.WAYFARER_SCHEDULE_SCREENSHOTS ?? info.outputDir;
     await context.route('**/api/trip-lifecycle/web/trip-create/**', route => route.fallback({
@@ -63,6 +65,7 @@ test('private My Schedule combines Trips and returns to a selected match', async
     const complete = () => expect(root.locator('[data-progress]')).toHaveText('Complete');
     await complete();
     await expect(root.locator('.sc-agenda button')).toHaveCount(2);
+    await expect(root.locator('.sc-agenda')).toBeVisible();
     await capture(page, folder, 'day');
     await root.locator('[data-view=month]').click();
     await expect(root.locator(`[data-day="${day}"] b`)).toHaveText('2');

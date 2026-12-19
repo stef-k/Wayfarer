@@ -38,16 +38,20 @@ public sealed partial class TripEditorController
         if (!await _dbContext.Users.AnyAsync(u => u.Id == owner && u.IsActive, token)) return Unauthorized();
         Response.ContentType = "application/x-ndjson";
         Response.Headers["X-Accel-Buffering"] = "no";
-        var owned = _dbContext.Trips.Where(t => t.UserId == owner && t.User.IsActive);
-        Guid? after = null;
+        // A transaction-local portal avoids repeated owner-wide top-N scans. Its physical order
+        // is private to this stream. The shared calendar applies stable presentation order.
+        await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+            DECLARE schedule_trips NO SCROLL CURSOR FOR
+            SELECT "Id", "Name", "TripInstanceId" FROM public."Trips" WHERE "UserId" = {owner}
+            """, token);
+        var selected = scope.Trips.ToHashSet();
         while (true)
         {
-            var batch = await owned.Where(t => after == null || t.Id.CompareTo(after.Value) > 0)
-                .OrderBy(t => t.Id).Select(t => new { t.Id, t.Name, t.TripInstanceId }).Take(24).ToArrayAsync(token);
+            var batch = await _dbContext.Database.SqlQuery<DirectoryItem>($"FETCH FORWARD 24 FROM schedule_trips")
+                .ToArrayAsync(token);
             if (batch.Length == 0) break;
             await Frame(new { trips = batch }, token);
-            after = batch[^1].Id;
-            var ids = batch.Select(t => t.Id).Where(id => scope.Trips.Length == 0 || scope.Trips.Contains(id)).ToArray();
+            var ids = batch.Select(t => t.Id).Where(id => selected.Count == 0 || selected.Contains(id)).ToArray();
             if (ids.Length > 0) await StreamTargets(ids, scope, token);
         }
         await snapshot.CommitAsync(token);
@@ -116,6 +120,9 @@ public sealed partial class TripEditorController
             new { s.DisplayOrder, s.Mode, s.EstimatedDistanceKm, minutes = s.EstimatedDuration?.TotalMinutes,
                 anchors = ViewerSegmentJourneyResolver.Resolve(s, s.TripId, true).Anchors.Select(a => a.IsPlaceholder ? null : a.DisplayName) }), token);
     }
+
+    /// <summary>Owner directory identity for filtering and destination revalidation.</summary>
+    private sealed record DirectoryItem(Guid Id, string Name, Guid TripInstanceId);
 
     /// <summary>Reference only, never provider metadata.</summary>
     private sealed record Gallery(string Kind, Guid Id, Guid Instance);

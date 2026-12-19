@@ -1,7 +1,6 @@
 import { inventory, opening, results, shift, validPeriod, week } from './calendar.js';
 import { calendar, t } from './presentation.js';
-
-import { cardLists } from './lists.js';
+import { cardLists, repaint } from './lists.js';
 
 const today = () => new Date().toLocaleDateString('sv-SE');
 
@@ -47,7 +46,8 @@ export const mountCalendar = (root, { navigate, photos, source }) => {
         }
         status.classList.add('visually-hidden');
         status.textContent = t(view) + ' · ' + day;
-        content.innerHTML = calendar(rows, day, view, lists.cards, partial);
+        const visible = source && filtered() ? results(rows, filters()).map(hit => hit.row) : rows;
+        content.innerHTML = calendar(visible, day, view, lists.cards, partial, !!source);
         lists.mount(focusKey);
         const grid = get('.sc-week');
         if (grid) {
@@ -73,28 +73,12 @@ export const mountCalendar = (root, { navigate, photos, source }) => {
         element.focus({ preventScroll: true });
         element.scrollIntoView({ block: 'nearest' });
     };
-    /** Preserve live controls and the scroll surface as more activities arrive. */
+    /** A progressive paint must not navigate away from the current interaction. */
     const publish = (incoming, trips, pending) => {
-        const active = document.activeElement;
-        const field = ['result', 'object', 'day', 'step', 'view', 'reveal'].find(key => active?.dataset[key]);
-        const value = active?.dataset[field];
-        const top = scroll.scrollTop;
-        const grid = get('.sc-week');
-        const gridPosition = [grid?.scrollLeft, grid?.scrollTop];
-        const open = [...content.querySelectorAll('details')].map(el => el.open);
         rows = incoming;
         partial = pending;
         source.update(trips, pending);
-        render(value || chosen);
-        content.querySelectorAll('details').forEach((el, i) => { el.open = open[i] ?? el.open; });
-        if (grid) get('.sc-week')?.scrollTo(...gridPosition);
-        scroll.scrollTop = top;
-        if (field) get(`[data-${field}="${value}"]`)?.focus({ preventScroll: true });
-        if (chosen && !searching) {
-            const element = get(`[data-object="${chosen}"]`);
-            element?.setAttribute('aria-current', 'true');
-            if (element && !field && active === document.body) highlight(chosen);
-        }
+        repaint(content, scroll, render, chosen, searching, highlight);
     };
     const refresh = (retry = false) => {
         if (source?.read({ day, view, search: searching || filtered(), trips: source.selection() }, publish, retry)) {

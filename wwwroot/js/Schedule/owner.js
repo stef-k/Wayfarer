@@ -28,7 +28,7 @@ const update = (trips, partial) => {
             labels.delete(id);
         }
     }
-    for (const { id, name } of trips.values()) {
+    for (const { id, name, label: title } of trips.values()) {
         let label = labels.get(id);
         if (!label) {
             label = document.createElement('label');
@@ -40,10 +40,9 @@ const update = (trips, partial) => {
             labels.set(id, label);
             list.append(label);
         }
-        label.lastChild.textContent = ' ' + name + ' · ' + id.slice(0, 6);
+        label.lastChild.textContent = ' ' + title;
         label.hidden = !fold(name).includes(fold(find.value));
     }
-
 };
 const selection = () => [...selected];
 const change = () => {

@@ -21,14 +21,16 @@ public sealed partial class PlanningPostgresTests
         var extra = Enumerable.Range(1, 26).Select(i => new Wayfarer.Models.Trip {
             Id = Guid.NewGuid(), Name = $"Stop {i}", UserId = trip.UserId, Planning = Plan()
         }).OrderBy(t => t.Id).ToArray();
-        extra[^1].Planning = new(1, [new(Guid.NewGuid(), new("period",
+        Wayfarer.Models.Planning.PlanningAggregate stay = new(1, [new(Guid.NewGuid(), new("period",
             Start: new("known", new("date", "2027-01-02")), End: new("known", new("date", "2027-05-01"))), Kind: "stay")]);
+        await db.Trips.Where(t => t.Id == trip.Id).ExecuteUpdateAsync(set => set.SetProperty(t => t.Planning, Plan()));
+        await db.Regions.Where(r => r.TripId == trip.Id).ExecuteUpdateAsync(set => set.SetProperty(r => r.Planning, stay));
         db.Trips.AddRange(extra);
         await db.SaveChangesAsync();
         foreach (var item in extra) fixture.RegisterTrip(item.Id);
         await using var app = await HostAsync(db);
         using var owner = app.GetTestClient();
-        var body = new { trips = extra.Select(t => t.Id).Append(foreign.Id).ToArray(), first = "2027-04", last = "2027-04" };
+        var body = new { trips = extra.Select(t => t.Id).Append(trip.Id).Append(foreign.Id).ToArray(), first = "2027-04", last = "2027-04" };
         using var anonymous = await owner.PostAsJsonAsync(path, body);
         Assert.False(anonymous.IsSuccessStatusCode);
         Assert.True(anonymous.Headers.CacheControl is { Private: true, NoStore: true });
@@ -40,7 +42,8 @@ public sealed partial class PlanningPostgresTests
         Assert.DoesNotContain(foreign.Id.ToString(), text);
         var frames = text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
         Assert.Empty(frames[1].GetProperty("targets").EnumerateArray());
-        Assert.Contains(extra[^1].Id.ToString(), frames[^2].ToString());
+        Assert.Contains(frames.Skip(2), frame => frame.ToString().Contains("2027-01-02"));
+        Assert.Equal(2, frames.Count(frame => frame.TryGetProperty("trips", out _)));
         Assert.True(frames[^1].GetProperty("complete").GetBoolean());
         using var all = await owner.PostAsJsonAsync(path, new { trips = Array.Empty<Guid>() });
         var inventory = await all.Content.ReadAsStringAsync();

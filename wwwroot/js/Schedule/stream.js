@@ -37,11 +37,22 @@ const byRank = (a, b) => {
 
 /** Keep only display fields in memory and flatten each delivered aggregate once. */
 export const combinedInventory = () => {
-    const trips = new Map(), galleries = new Map(), targets = new Map();
+    const names = new Map(), trips = new Map(), galleries = new Map(), targets = new Map();
     return {
         trips,
         add(frame) {
-            for (const trip of frame.trips ?? []) trips.set(trip.id, trip);
+            for (const trip of frame.trips ?? []) {
+                trips.set(trip.id, trip);
+                const same = names.get(trip.name) ?? [];
+                same.push(trip);
+                names.set(trip.name, same);
+                // Disambiguate duplicate titles without adding identifiers to ordinary calendar cells.
+                trip.label = trip.name;
+                if (same.length > 1) {
+                    if (same.length === 2) same[0].label += ' · 1';
+                    trip.label += ' · ' + same.length;
+                }
+            }
             for (const { gallery, tripId, type, id, name, details, entries } of frame.targets ?? []) {
                 if (gallery) {
                     galleries.set(gallery.kind + '/' + gallery.id, gallery);
@@ -64,7 +75,7 @@ export const combinedInventory = () => {
                     for (const row of target.rows) {
                         row.order = order;
                         row.instance = trip.tripInstanceId;
-                        row.attribution = trip.name + ' · ' + id.slice(0, 6);
+                        row.attribution = trip.label;
                         rows.push(row);
                     }
                 });
