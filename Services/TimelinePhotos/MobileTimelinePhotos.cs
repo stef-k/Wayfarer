@@ -9,6 +9,7 @@ namespace Wayfarer.Services.TimelinePhotos;
 /// <summary>Both generations come from the selected owner detail, even for an empty stop.</summary>
 internal sealed record MobileLocationTarget(string Kind, int Id, Guid Instance, Guid Version)
 {
+    /// <summary>The owning query already restricts the stop by account and numeric ID.</summary>
     internal bool Matches(TimelinePhotoStop stop) => Instance == stop.Lifetime && Version == stop.Version;
 }
 
@@ -35,14 +36,12 @@ internal sealed class MobileTimelinePhotos(ApplicationDbContext db, TimelinePhot
         await using var tx = await photos.SnapshotAsync(ct);
         var stop = await store.StopAsync(subject, target.Id, false, ct);
         if (stop == null) return Error(404, "target_unavailable");
-        if (!target.Matches(stop) || page != null && page.Target != target) return Error(409, "refresh_required");
+        if (!target.Matches(stop) || page != null && (page.Target != target || clock.GetUtcNow() >= page.Expires))
+            return Error(409, "refresh_required");
         var initial = await authority.ReadAsync(subject, ct);
         var uses = await store.PageAsync(subject, target.Id, page?.Last ?? Guid.Empty, ct);
         await tx.CommitAsync(ct);
-        if (!await HasUserRoleAsync(db, subject, ct)) return Error(403, "forbidden");
-        var now = clock.GetUtcNow();
-        if (page != null && now >= page.Expires) return Error(409, "refresh_required");
-        var expires = now.AddMinutes(5);
+        var expires = clock.GetUtcNow().AddMinutes(5);
         var items = uses.Take(30).Select(use =>
         {
             var available = initial.Access != null && initial.Profile.ConnectionId == use.ConnectionId;
@@ -51,7 +50,7 @@ internal sealed class MobileTimelinePhotos(ApplicationDbContext db, TimelinePhot
             return new { useId = use.Id, state = available ? "candidate" : "unavailable", reference };
         }).ToArray();
         var next = uses.Count > 30 ? pages.Write(new(subject, target, uses[29].Id, expires)) : null;
-        return Page(subject, target, items, next);
+        return new MobileUserPage(Page(subject, target, items, next), page?.Expires, clock);
     }
 
     /// <summary>Resolve the exact saved asset without granting any rights from a manual or suggested catalog entry.</summary>

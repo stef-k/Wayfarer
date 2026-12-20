@@ -63,9 +63,11 @@ public sealed partial class TripPhotoPostgresTests
         var calls = s.Provider.Credentials.Count;
         var path = $"https://wayfarer.test/api/location/history/{stop.Id}?viewerZone=UTC";
         Assert.DoesNotContain("photoInstanceId", await owner.GetStringAsync(path));
+        Assert.DoesNotContain("photoVersion", await s.OwnerClient.GetStringAsync(path));
         var target = await SelectedStop(owner, stop.Id);
         Assert.Equal(calls, s.Provider.Credentials.Count);
         var item = Assert.Single((await StopPage(s, owner, target)).GetProperty("items").EnumerateArray());
+        await StopPage(s, owner, target, item.GetProperty("reference").GetString(), 404, "target_unavailable");
         await FetchMobile(s, owner, item, 400, "invalid_request", check: true);
         await FetchMobile(s, owner, item, 200, size: "preview");
         Assert.Empty(await VisitorPhotosAsync(s, stop.Id));
@@ -73,7 +75,7 @@ public sealed partial class TripPhotoPostgresTests
         await other.GrantUserAsync();
         using var foreign = await other.BearerAsync();
         await SelectedStop(foreign, stop.Id, 404);
-        await StopPage(s, foreign, target, status: 404, error: "target_unavailable");
+        await StopPage(other, foreign, target, status: 404, error: "target_unavailable");
         await FetchMobile(s, foreign, item, 404, "target_unavailable");
         await SelectedStop(s.OwnerClient, stop.Id, 401);
         s.Visitor.DefaultRequestHeaders.Authorization = owner.DefaultRequestHeaders.Authorization;
@@ -133,8 +135,13 @@ public sealed partial class TripPhotoPostgresTests
         }
         Assert.Equal(expected.Select(u => u.Revision), seen);
         await StopPage(s, owner, other, first, 404, "target_unavailable");
+        await FetchMobile(s, owner, JsonSerializer.SerializeToElement(new { useId = seen[0], reference = first }),
+            404, "target_unavailable");
         await StopPage(s, owner, target, first + "x", 404, "target_unavailable");
         clock.Now = clock.Now.AddMinutes(5);
+        await StopPage(s, owner, target, first, 409, "refresh_required");
+        stop.LocalTimestamp = stop.LocalTimestamp.AddMinutes(1);
+        await db.SaveChangesAsync();
         await StopPage(s, owner, target, first, 409, "refresh_required");
         Assert.Empty(s.Provider.Credentials);
     }

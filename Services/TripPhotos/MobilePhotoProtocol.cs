@@ -65,7 +65,14 @@ internal static class MobilePhotoProtocol
             if (preview && permit == null) return Busy(http, status);
             var result = await prepare(account.Id, ct);
             if (result is MobilePreview buffered) return await buffered.ReleaseAsync(http, CurrentAsync);
-            return await CurrentAsync() ? result : Error(401, "unauthorized");
+            if (!await CurrentAsync()) return Error(401, "unauthorized");
+            if (result is MobileUserPage page)
+            {
+                if (!await HasUserRoleAsync(db, account.Id, ct)) return Error(403, "forbidden");
+                ct.ThrowIfCancellationRequested();
+                return page.Release();
+            }
+            return result;
         }
         catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested) { throw; }
         catch (ApiTokenAdmissionException) { return Busy(http, IncomingApiTokenResolver.GetDeniedStatus(http)); }
@@ -97,4 +104,12 @@ internal static class MobilePhotoProtocol
         http.Response.Headers.RetryAfter = "5";
         return Error(status, "busy");
     }
+}
+
+/// <summary>Hold role-restricted pages through the fresh token read and include all waits in cursor expiry.</summary>
+internal sealed class MobileUserPage(IActionResult page, DateTimeOffset? cursorExpiry, TimeProvider clock) : ActionResult
+{
+    /// <summary>A continuation cannot outlive its original deadline, even when the new page is empty.</summary>
+    internal IActionResult Release() => clock.GetUtcNow() >= cursorExpiry
+        ? MobilePhotoProtocol.Error(409, "refresh_required") : page;
 }

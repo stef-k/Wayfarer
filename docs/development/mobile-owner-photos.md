@@ -31,7 +31,7 @@ Capability, owner context and listing make zero provider requests.
 
 | Pairing | Client behavior |
 |---|---|
-| Existing client and updated server | Ordinary Planning and history each keep its wire shape and status codes. Existing personal exports omit live photo uses. |
+| Existing client and updated server | Ordinary Planning and history retain their wire shapes and status codes. Existing personal exports omit live photo uses. |
 | Updated client and older server | Missing route, domain or marker, HTML or incompatible shape gives no usable photo contract. Keep core data and ordinary permitted imagery. Never use cookies, visitor impersonation or direct Immich access as fallback. |
 | Updated client and Trip support | Negotiate, read complete owner context, list each needed slot and request its images individually. Errors leave membership unknown. |
 | Updated client and Location support | Select an owned stop through history detail and request attached images on demand while online. A Trip-only server leaves the Timeline usable without photos. |
