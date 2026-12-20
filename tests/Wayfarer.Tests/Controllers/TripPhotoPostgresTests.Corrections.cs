@@ -130,6 +130,7 @@ public sealed partial class TripPhotoPostgresTests
     [PostgresTheory]
     [InlineData("planning")]
     [InlineData("journal")]
+    [InlineData("mobile")]
     [InlineData("ordinary")]
     public async Task NativeImportExportsOnlyOrdinaryCoverUrls(string sourceKind)
     {
@@ -143,6 +144,7 @@ public sealed partial class TripPhotoPostgresTests
         var tripUrl = sourceKind switch
         {
             "planning" => $"https://wayfarer.example.test{path}/trip-cover/{id:D}/image/{Guid.NewGuid():D}",
+            "mobile" => "https://wayfarer.example.test/api/mobile/photos/v1/preview",
             "journal" => $"https://wayfarer.example.test{VisitPhotoVisitor.Url(id, Guid.NewGuid())}",
             _ => ordinaryTrip
         };

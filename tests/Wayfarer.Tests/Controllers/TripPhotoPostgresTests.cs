@@ -283,7 +283,8 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
     }
 
     /// <summary>Binds to the guarded database and existing authenticated route fixture.</summary>
-    private async Task<TripPhotoScenario> StartAsync(TimeProvider? clock = null)
+    private async Task<TripPhotoScenario> StartAsync(TimeProvider? clock = null,
+        Func<ReadOnlyMemory<byte>, int, CancellationToken, Task<Wayfarer.Util.ImageTransformResult>>? validation = null)
     {
         var user = await fixture.CreateUserAsync();
         var other = await fixture.CreateUserAsync();
@@ -306,6 +307,8 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
             services.AddScoped(_ => factory.CreateDbContext());
             services.AddSingleton(provider.Options);
             if (clock != null) services.AddSingleton(clock);
+            if (validation != null)
+                services.AddScoped(sp => new PhotoAdmission(sp.GetRequiredService<ImmichMediaProvider>()) { ValidateChange = validation });
             services.AddSingleton(sp => provider.Transport(factory, sp.GetRequiredService<PhotoOutboundPolicy>()));
         }, app => app.Environment.WebRootPath = webRoot);
         var owner = app.GetTestClient();

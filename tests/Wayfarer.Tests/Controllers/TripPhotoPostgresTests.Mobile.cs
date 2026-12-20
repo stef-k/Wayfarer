@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Wayfarer.Services.TripPhotos;
 using Wayfarer.Tests.Infrastructure;
 using Wayfarer.Tests.Util;
+using Wayfarer.Util;
 using Xunit;
 
 namespace Wayfarer.Tests.Controllers;
@@ -137,12 +138,24 @@ public sealed partial class TripPhotoPostgresTests
     [PostgresFact]
     public async Task MobileChangeRequiresCompleteImageAndFinalAuthority()
     {
-        await using var s = await StartAsync();
+        await using var db = fixture.CreateContext();
+        string? withdraw = null;
+        var validations = 0;
+        await using var s = await StartAsync(validation: async (bytes, limit, ct) =>
+        {
+            validations++;
+            var validation = ImageProxyHelper.Supervisor.ValidateCompleteAsync(bytes, limit, ct);
+            if (withdraw != null)
+                await db.ApiTokens.Where(t => t.UserId == withdraw).ExecuteDeleteAsync(ct);
+            return await validation;
+        });
         using var client = await s.BearerAsync();
         s.Provider.Add();
         await s.ConnectAsync("original-key");
         await s.EditAsync("add", selections: await s.SelectionsAsync());
         var use = Assert.Single(await ListMobile(s, client));
+        await FetchMobile(s, client, use, 204, check: true);
+        Assert.Equal(0, validations);
         var truncated = File.ReadAllBytes(Path.Combine(ImageHelperSupervisorTests.Fixtures, "jpeg-truncated-entropy-with-eoi.jpg"));
         foreach (var check in new[] { false, true })
         {
@@ -157,14 +170,18 @@ public sealed partial class TripPhotoPostgresTests
             s.Provider.PreviewStatus = 200;
             await FetchMobile(s, client, use, 409, "preview_changed", check);
         }
-        // The second metadata call occurs only after successful isolated validation.
-        await using var db = fixture.CreateContext();
+        // Fail only the post-validation lifecycle check, then revoke while validation owns the request.
         var seen = 0;
-        s.Provider.BeforeMetadata = async () =>
+        s.Provider.BeforeMetadata = () =>
         {
-            if (++seen == 2) await db.ApiTokens.Where(t => t.UserId == s.Trip.UserId).ExecuteDeleteAsync();
+            if (++seen == 2) throw new IOException("Synthetic final metadata outage");
+            return Task.CompletedTask;
         };
-        await FetchMobile(s, client, use, 401, "unauthorized", true);
+        await FetchMobile(s, client, use, 503, "preview_unavailable");
         Assert.Equal(2, seen);
+        s.Provider.BeforeMetadata = null;
+        withdraw = s.Trip.UserId;
+        await FetchMobile(s, client, use, 401, "unauthorized", true);
+        Assert.True(validations > 0);
     }
 }

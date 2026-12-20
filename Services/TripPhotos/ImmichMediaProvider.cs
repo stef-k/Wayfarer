@@ -82,9 +82,9 @@ internal sealed partial class ImmichMediaProvider(ImmichTransport transport) : I
     }
 
     /// <summary>Requires current full metadata for every selected or attached image.</summary>
-    internal async Task<ImmichAsset> AssetAsync(ImmichAccess access, Guid id, CancellationToken ct)
+    internal async Task<ImmichAsset> AssetAsync(ImmichAccess access, Guid id, CancellationToken ct, bool mobile = false)
     {
-        var asset = ReadOwnedImage(await ReadJsonAsync(access, $"assets/{id:D}", ct), access.AccountId);
+        var asset = ReadOwnedImage(await ReadJsonAsync(access, $"assets/{id:D}", ct, mobile: mobile), access.AccountId);
         return asset?.Id == id ? asset : throw new PhotoProviderUnavailable();
     }
 
@@ -123,9 +123,9 @@ internal sealed partial class ImmichMediaProvider(ImmichTransport transport) : I
     public void Dispose() => derivatives.Dispose();
 
     /// <summary>Parses bounded provider JSON without relaying or logging provider text.</summary>
-    private async Task<JsonElement> ReadJsonAsync(ImmichAccess access, string route, CancellationToken ct, object? body = null)
+    private async Task<JsonElement> ReadJsonAsync(ImmichAccess access, string route, CancellationToken ct, object? body = null, bool mobile = false)
     {
-        var raw = await transport.ReadAsync(access, route, "application/json", 2 * 1024 * 1024, ct, body);
+        var raw = await transport.ReadAsync(access, route, "application/json", 2 * 1024 * 1024, ct, body, requireComplete: mobile);
         try
         {
             using var document = JsonDocument.Parse(raw);
