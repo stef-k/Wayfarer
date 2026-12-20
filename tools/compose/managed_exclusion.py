@@ -65,6 +65,10 @@ def controlled_refusal(journey, digest, probe):
         before = snapshot(journey)
         assert before[0] == run('docker', 'exec', owner, 'stat', '-c', '%d:%i',
                                '/control/recovery.lock', timeout=8).stdout
+        other = run('docker', 'exec', owner, '/lock-probe', 'readonly-byte', '/control/recovery.lock',
+                    check=False, timeout=8)
+        assert other.returncode == 1 and other.stdout.startswith('Recovery lock fcntl-failed code=9.')
+        evidence['readOnlyDescriptorErrno'] = 9
         evidence['schedulerProbeContendedMs'] = scheduler_refusal(journey, probe, before[1])
         result = journey.ctl('dispatch', 'update', '--accept-plan', digest, check=False)
         assert result.returncode == 1

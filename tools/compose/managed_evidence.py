@@ -28,7 +28,7 @@ def observe(action):
 def outcome(result):
     """Project complete fixed operator lines before a checked command can throw."""
     facts = dict(exit=result.returncode, admission=[])
-    for line in result.stderr.splitlines()[-32:]:
+    for line in result.stderr.splitlines():
         match = re.search(r'Listener (construct|bind|dispose) (TCP|UDP) IPv4 (wildcard|loopback) '
                           r'port=(\d{1,5}) code=(-?\d{1,10}) (conflict|denied|resources|unsupported|unknown)\.', line)
         if match:
@@ -38,7 +38,7 @@ def outcome(result):
         match = re.fullmatch(r'Update admission role=(parent|owner) stage=([a-z-]+) '
                              r'authorization=(before-save|unconfirmed|completed|unknown) lock=([a-z-]+) '
                              r'errno=(\d{1,5}) helperExit=(unknown|-?\d{1,10}) secondaryCleanup=(True|False) exit=(-?\d{1,10})', line)
-        if match:
+        if match and len(facts['admission']) < 4:
             role, stage, auth, lock, errno, helper, cleanup, code = match.groups()
             facts['admission'].append(dict(role=role, stage=stage if stage in STAGES else 'unknown',
                 authorization=auth, lock=lock if lock in LOCKS else 'unknown', secondaryCleanup=cleanup == 'True',
@@ -81,17 +81,23 @@ def protected(journey, name):
         return 'unobserved', None
     limit = 2048 if name == 'host-operation.json' else 1048576
     script = '''
+        export LC_ALL=C
+        attributes() {
+            info=$(stat -c '%u:%g:%a:%h' "$1" 2>&1) || {
+                case "$info" in *"No such file or directory") exit 2 ;; *) exit 4 ;; esac
+            }
+        }
+        test ! -L "${1%/*}" && test ! -L "$1" || exit 3
         cd "$1" || exit 4
-        test ! -L "$1" && test "$(stat -c %u:%g:%a .)" = 0:0:755 || exit 3
+        attributes .
+        test "${info%:*}" = 0:0:755 || exit 3
         case "$2" in
           */*) parent=${2%/*}
-               test ! -L "$parent" || exit 3
-               test -e "$parent" || exit 2
-               test "$(stat -c %u:%g:%a "$parent")" = 0:0:700 || exit 3 ;;
+               attributes "$parent"
+               test ! -L "$parent" && test -d "$parent" && test "${info%:*}" = 0:0:700 || exit 3 ;;
         esac
-        test ! -L "$2" || exit 3
-        test -e "$2" || exit 2
-        test -f "$2" && test "$(stat -c %u:%g:%a:%h "$2")" = "$3" || exit 3
+        attributes "$2"
+        test ! -L "$2" && test -f "$2" && test "$info" = "$3" || exit 3
         head -c "$4" "$2" || exit 4
     '''
     mode = '0:1654:640:1' if name == 'host-operation.json' else '0:0:600:1'
@@ -108,7 +114,8 @@ def protected(journey, name):
         if not isinstance(value, dict):
             raise ValueError()
         if name == 'host-operation.json':
-            if value['Schema'] != 1 or type(value['Quiesced']) is not bool or not value['Token'] or not value['Container']:
+            if value['Schema'] != 1 or type(value['Quiesced']) is not bool or not all(
+                    isinstance(value[key], str) and value[key] for key in ('Token', 'Container')):
                 raise ValueError()
         return 'valid', value
     except (ValueError, KeyError, TypeError, RecursionError):

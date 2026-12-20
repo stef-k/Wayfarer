@@ -372,15 +372,24 @@ exec /usr/bin/docker "$@"
 
     def cleanup_project(self, project, **limits):
         """Reap the selected fixture's labelled helpers before releasing its disposable volumes."""
+        failure = None
         for kind, listing, removal in [('container', ['ps', '-aq'], ['rm', '-f']),
                                        ('network', ['network', 'ls', '-q'], ['network', 'rm']),
                                        ('volume', ['volume', 'ls', '-q'], ['volume', 'rm'])]:
             ids = set()
             for label in ['com.docker.compose.project=', 'wayfarer.restore-helper=', 'wayfarer.update-project=',
                           QUALIFICATION_PROXY_LABEL + '=']:
-                ids.update(run('docker', *listing, '--filter', 'label=' + label + project, **limits).stdout.split())
+                try:
+                    ids.update(run('docker', *listing, '--filter', 'label=' + label + project, **limits).stdout.split())
+                except Exception as error:
+                    failure = failure or error
             if ids:
-                run('docker', *removal, *sorted(ids), **limits)
+                try:
+                    run('docker', *removal, *sorted(ids), **limits)
+                except Exception as error:
+                    failure = failure or error
+        if failure:
+            raise failure
 
 
 def main():
