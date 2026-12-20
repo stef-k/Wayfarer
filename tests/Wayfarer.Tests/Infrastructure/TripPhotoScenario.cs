@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using NetTopologySuite.Geometries;
@@ -33,6 +34,21 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
         var client = app.GetTestClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", token);
         return client;
+    }
+
+    private IdentityRole? createdRole;
+
+    /// <summary>Give a bearer real membership independently of the host's synthetic cookie claims.</summary>
+    internal async Task GrantUserAsync()
+    {
+        var role = await seedContext.Roles.SingleOrDefaultAsync(r => r.Name == "User");
+        if (role == null)
+        {
+            createdRole = role = new IdentityRole("User") { NormalizedName = "USER" };
+            seedContext.Roles.Add(role);
+        }
+        seedContext.UserRoles.Add(new IdentityUserRole<string> { UserId = trip.UserId, RoleId = role.Id });
+        await seedContext.SaveChangesAsync();
     }
 
     internal Guid[] LastSelectionIds { get; private set; } = [];
@@ -203,6 +219,8 @@ internal sealed class TripPhotoScenario(WebApplication app, TripPhotoImmichFixtu
             await PlanningPhotoLoss.EraseAccountMediaAsync(seedContext, trip.UserId, CancellationToken.None);
             await tx.CommitAsync();
         }
+        if (createdRole != null)
+            await seedContext.Roles.Where(r => r.Id == createdRole.Id).ExecuteDeleteAsync();
         await seedContext.DisposeAsync();
     }
 

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using Wayfarer.Util;
 
@@ -67,13 +68,18 @@ internal static class MobilePhotoProtocol
     }
 
     /// <summary>Reject combined, repeated and loose legacy token syntax before invoking lookup.</summary>
-    private static string? Bearer(HttpRequest request)
+    internal static string? Bearer(HttpRequest request)
     {
         if (request.Headers.Authorization is not [string value] ||
             !value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return null;
         var token = value[7..];
         return token.Length is > 0 and <= 4096 && !token.Any(c => c is ',' or <= ' ' or > '~') ? token : null;
     }
+
+    /// <summary>Only current database membership confers Timeline rights, independently of cookie claims.</summary>
+    internal static Task<bool> HasUserRoleAsync(ApplicationDbContext db, string subject, CancellationToken ct) =>
+        (from link in db.UserRoles join role in db.Roles on link.RoleId equals role.Id
+         where link.UserId == subject && role.Name == "User" select link).AnyAsync(ct);
 
     /// <summary>Keep the resolver and preview capacity envelopes identical.</summary>
     internal static JsonResult Busy(HttpContext http, int status)

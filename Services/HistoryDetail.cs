@@ -36,9 +36,10 @@ internal static class HistoryDetail
         [("Accuracy", "accuracy"), ("Altitude", "altitude"), ("Speed", "speed"), ("Bearing", "bearing")];
 
     /// <summary>Sanitizes unrepresentable legacy values in SQL before decoding, without treating unavailable as known null.</summary>
-    internal static async Task<object?> ReadAsync(ApplicationDbContext db, string owner, int id, DateTimeZone zone, CancellationToken token, IDataProtectionProvider? protection = null)
+    internal static async Task<object?> ReadAsync(ApplicationDbContext db, string owner, int id, DateTimeZone zone, CancellationToken token, IDataProtectionProvider? protection = null, bool photos = false)
     {
         var fields = Fields();
+        if (photos) fields.AddRange(["l.\"TimelinePhotoLifetime\"", "l.\"TimelinePhotoPositionVersion\""]);
         fields.Add("clock_timestamp() AS \"mutationNow\"");
         fields.AddRange(LocationMutationEvidence.RawProjection());
         fields.Add("l.\"OriginalCreateAddressToken\" IS NOT NULL AS \"createPending\"");
@@ -49,10 +50,20 @@ internal static class HistoryDetail
         await using var reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) return null;
         var (record, unavailable) = Record(reader, zone, db.HistoryEnvironment, token);
-        return new { subjectId = owner, profile = "owner-detail-1", observedAtUtc = HistoryQuery.Utc((DateTime)reader["mutationNow"]),
-            derivationVersions = HistoryPublication.VersionsFor(db.HistoryEnvironment),
-            locationMutation = protection == null ? null : LocationMutationEvidence.Create(protection, owner, id, record, unavailable,
-                LocationMutationEvidence.DeleteFingerprint(reader), (bool)reader["createPending"], (DateTime)reader["mutationNow"]), record, unavailableFields = unavailable, filterMembership = "not-evaluated" };
+        var detail = new Dictionary<string, object?>
+        {
+            ["subjectId"] = owner, ["profile"] = "owner-detail-1", ["observedAtUtc"] = HistoryQuery.Utc((DateTime)reader["mutationNow"]),
+            ["derivationVersions"] = HistoryPublication.VersionsFor(db.HistoryEnvironment),
+            ["locationMutation"] = protection == null ? null : LocationMutationEvidence.Create(protection, owner, id, record,
+                unavailable, LocationMutationEvidence.DeleteFingerprint(reader), (bool)reader["createPending"], (DateTime)reader["mutationNow"]),
+            ["record"] = record, ["unavailableFields"] = unavailable, ["filterMembership"] = "not-evaluated"
+        };
+        if (photos)
+        {
+            detail["photoInstanceId"] = reader["TimelinePhotoLifetime"];
+            detail["photoVersion"] = reader["TimelinePhotoPositionVersion"];
+        }
+        return detail;
     }
 
     /// <summary>Shared explicit rich-field allowlist for selected owner detail and private calendar markers.</summary>
