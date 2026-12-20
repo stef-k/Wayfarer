@@ -75,6 +75,16 @@ internal sealed partial class VisitPhotoStore(ApplicationDbContext db)
              FROM public.visit_photo_placements p WHERE p.owner = {0} AND p.connection = {1} AND p.asset = {2}
             """, owner, connection, asset).SingleOrDefaultAsync(ct) ?? JournalUse.Empty(connection, asset);
 
+    /// <summary>Page only attached Visit uses in PostgreSQL UUID order, with one lookahead.</summary>
+    internal Task<List<PhotoAttachment>> PageAsync(string owner, Guid visit, Guid after, CancellationToken ct) =>
+        db.Database.SqlQuery<PhotoAttachment>($"""
+            SELECT revision AS "Id", connection AS "ConnectionId", asset AS "AssetId", digest AS "Digest",
+                   public_id IS NOT NULL AS "Shared"
+            FROM public.visit_photo_placements
+            WHERE owner = {owner} AND visit = {visit} AND revision > {after}
+            ORDER BY revision LIMIT 31
+            """).ToListAsync(ct);
+
     /// <summary>Reads a fixed set of opaque Visit-use candidates, not a public projection.</summary>
     internal Task<List<JournalUse>> AtAsync(string owner, Guid visit, CancellationToken ct) =>
         db.Database.SqlQueryRaw<JournalUse>("SELECT " + UseFields + """

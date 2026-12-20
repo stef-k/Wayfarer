@@ -1,3 +1,4 @@
+using Wayfarer.Services.VisitPhotos;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -27,13 +28,15 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
 
     private MobileTimelinePhotos Timeline => HttpContext.RequestServices.GetRequiredService<MobileTimelinePhotos>();
 
+    private MobileVisitPhotos Visits => HttpContext.RequestServices.GetRequiredService<MobileVisitPhotos>();
+
     /// <summary>Reports only completely implemented owner domains.</summary>
     [HttpGet]
     public Task<IActionResult> Capability() =>
         RunAsync(HttpContext, db, 5, async (subjectId, ct) =>
         {
             var policy = await HttpContext.RequestServices.GetRequiredService<PhotoOutboundPolicy>().ReadAsync(ct);
-            return new JsonResult(new { contract = Contract, subjectId, domains = new[] { "trip", "location" },
+            return new JsonResult(new { contract = Contract, subjectId, domains = new[] { "trip", "location", "visit" },
                 enabled = policy.Options.Enabled });
         });
 
@@ -58,7 +61,7 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
         return task == null ? Error(400, "invalid_request") : await task;
     }
 
-    /// <summary>Parse the closed target shape before dispatch. Only a Location supports a cursor.</summary>
+    /// <summary>Parse the closed target shape before dispatch. Only a Location or Visit supports a cursor.</summary>
     private Task<IActionResult>? Dispatch(ReadOnlySpan<byte> body, string subject, CancellationToken ct)
     {
         var query = JsonSerializer.Deserialize<ListQuery>(body, Strict);
@@ -66,11 +69,8 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
             return null;
         // Typed decoding reports malformed Unicode escapes through the JSON error boundary.
         if (query.Target.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String &&
-            kind.Deserialize<string>(Strict) == "location")
+            kind.Deserialize<string>(Strict) is string domain && domain is "location" or "visit")
         {
-            var location = query.Target.Deserialize<MobileLocationTarget>(Strict);
-            if (location == null || location.Id <= 0 || location.Instance == Guid.Empty || location.Version == Guid.Empty)
-                return null;
             string? cursor = null;
             if (query.Cursor.ValueKind != JsonValueKind.Undefined)
             {
@@ -79,8 +79,21 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
                     value.Any(c => c is <= ' ' or > '~')) return null;
                 cursor = value;
             }
-            return query.SubjectId == subject ? Timeline.ListAsync(subject, location, cursor, ct)
-                : Task.FromResult<IActionResult>(Error(404, "target_unavailable"));
+            if (domain == "visit")
+            {
+                var visit = query.Target.Deserialize<MobilePlacementTarget<Guid>>(Strict);
+                return visit == null || visit.Id == Guid.Empty ? null : Read(Visits, visit);
+            }
+            var location = query.Target.Deserialize<MobilePlacementTarget<int>>(Strict);
+            return location == null || location.Id <= 0 ? null : Read(Timeline, location);
+
+            // Validate both generations before disclosing a subject mismatch.
+            Task<IActionResult>? Read<T>(MobilePlacementPhotos<T> service, MobilePlacementTarget<T> parent)
+            {
+                if (parent.Instance == Guid.Empty || parent.Version == Guid.Empty) return null;
+                return query.SubjectId == subject ? service.ListAsync(subject, parent, cursor, ct)
+                    : Task.FromResult<IActionResult>(Error(404, "target_unavailable"));
+            }
         }
         var target = query.Target.Deserialize<MobilePhotoTarget>(Strict);
         if (target == null || query.Cursor.ValueKind != JsonValueKind.Undefined) return null;
@@ -108,7 +121,9 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
             return Error(400, "invalid_request");
         return Photos.References.Open(proof) is { } trip
             ? await Photos.PreviewAsync(subject, trip, size, check, ct)
-            : await Timeline.PreviewAsync(subject, proof, size, check, ct);
+            : await Timeline.PreviewAsync(subject, proof, size, check, ct)
+              ?? await Visits.PreviewAsync(subject, proof, size, check, ct)
+              ?? Error(404, "target_unavailable");
     }
 
     /// <summary>Distinguish an omitted continuation from an explicit null.</summary>

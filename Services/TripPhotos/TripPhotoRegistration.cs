@@ -35,6 +35,7 @@ internal static class TripPhotoRegistration
         services.AddScoped<VisitPhotoPrivacy>();
         services.AddScoped<VisitPhotoDiscovery>();
         services.AddScoped<VisitPhotoOwner>();
+        services.AddScoped<MobileVisitPhotos>();
         services.AddScoped<VisitPhotoReviewer>();
         services.AddScoped<VisitPhotoCommit>();
         services.AddScoped<VisitPhotoAttempts>();
