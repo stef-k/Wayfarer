@@ -39,9 +39,7 @@ pub fn validate(bytes: &[u8], max_input: usize) -> Result<&'static str> {
 pub fn validate_complete(bytes: &[u8], max_input: usize) -> Result<&'static str> {
     let mime = validate(bytes, max_input)?;
     if mime == "image/jpeg" {
-        if !bytes.ends_with(&[0xff, 0xd9]) {
-            return Err(Failure::Source);
-        }
+        jpeg_input::require_single_image(bytes)?;
         avatar_input::strict_jpeg_completion(bytes)?;
     }
     Ok(mime)

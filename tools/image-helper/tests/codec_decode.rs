@@ -66,6 +66,24 @@ fn jpeg_recovery_preserves_rejection_and_completed_output() {
     image::load_from_memory(&recovered).unwrap();
 }
 
+/// Only a top-level EOI ends the provider image. APP payloads can contain entire thumbnails.
+#[test]
+fn mobile_jpeg_requires_one_complete_image() {
+    use wayfarer_image::validate_complete;
+    let jpeg = fixture("static.jpg");
+    assert_eq!(validate_complete(&jpeg, MAX_INPUT), Ok("image/jpeg"));
+    let length = u16::try_from(jpeg.len() + 2).unwrap().to_be_bytes();
+    let embedded = [&jpeg[..2], &[0xff, 0xef], &length, &jpeg, &jpeg[2..]].concat();
+    assert_eq!(validate_complete(&embedded, MAX_INPUT), Ok("image/jpeg"));
+
+    let broken = [&jpeg[..40], &[0xff, 0xd9]].concat();
+    for suffix in [&broken, &jpeg] {
+        let pair = [jpeg.as_slice(), suffix].concat();
+        assert_eq!(validate_complete(&pair, MAX_INPUT), Err(Failure::Source));
+        assert_eq!(validate(&pair, MAX_INPUT), Ok("image/jpeg"));
+    }
+}
+
 /// Both WebP routes preserve alpha and reject malformed payloads and container controls.
 #[test]
 fn webp_preserves_alpha_and_strict_admission() {

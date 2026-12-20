@@ -157,10 +157,14 @@ public sealed partial class TripPhotoPostgresTests
         var use = Assert.Single(await ListMobile(s, client));
         await FetchMobile(s, client, use, 204, check: true);
         Assert.Equal(0, validations);
+        // The entire approved JPEG can precede an incomplete or complete second image.
+        var approved = TripPhotoImmichFixture.Image();
+        byte[] brokenPair = [.. approved, .. approved[..40], 0xff, 0xd9];
+        byte[] pair = [.. approved, .. approved];
         var truncated = File.ReadAllBytes(Path.Combine(ImageHelperSupervisorTests.Fixtures, "jpeg-truncated-entropy-with-eoi.jpg"));
         foreach (var check in new[] { false, true })
         {
-            foreach (var body in new[] { Array.Empty<byte>(), "<html>maintenance</html>"u8.ToArray(), truncated })
+            foreach (var body in new[] { Array.Empty<byte>(), "<html>maintenance</html>"u8.ToArray(), truncated, brokenPair, pair })
             {
                 s.Provider.PreviewBody = body;
                 await FetchMobile(s, client, use, 503, "preview_unavailable", check);
@@ -171,6 +175,11 @@ public sealed partial class TripPhotoPostgresTests
             s.Provider.PreviewStatus = 200;
             await FetchMobile(s, client, use, 409, "preview_changed", check);
         }
+        // The same reference must still confirm the original attachment without reselection.
+        s.Provider.PreviewBody = approved;
+        await FetchMobile(s, client, use, 200);
+        await FetchMobile(s, client, use, 204, check: true);
+        s.Provider.PreviewBody = TripPhotoImmichFixture.Image(true);
         // Fail only the post-validation lifecycle check, then revoke while validation owns the request.
         var seen = 0;
         s.Provider.BeforeMetadata = () =>
