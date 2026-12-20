@@ -11,7 +11,9 @@ Development exposes Swagger UI at `/swagger`. Swagger is not enabled by the norm
 Optional profile-photo owner/Group/public-Trip routes, mutation preconditions,
 cache policy and client recovery are specified in [Profile photos](profile-photos.md).
 The separate cookie-only gallery and revocable visitor routes are described in
-[Immich Trip photos](trip-photos.md).
+[Immich Trip photos](trip-photos.md). For bearer discovery, opted-in Planning,
+private gallery and cover delivery, retained-detail confirmation and older-server
+fallback see [Mobile owner photos](mobile-owner-photos.md).
 
 ## Authentication modes
 
@@ -2010,7 +2012,7 @@ before another attempt. No automatic replay or exactly-once guarantee exists.
 | Data | Supported backend representation and presence semantics |
 | --- | --- |
 | Complete reusable graph | `GET /api/trips/{id}`; public remains planning-redacted even for its owner. Private graph requires owner bearer. Empty graphs, nullable coordinates/endpoints/orders and alternative Segments remain valid. |
-| Coherent owned graph/planning | `GET /api/trips/{id}/planning` returns `{ trip, planning }` under owner bearer/private no-store. Planning is the complete ordered format-1 aggregate on all five target types. A read-only Repeatable Read snapshot that verifies the bearer and finds no Trip returns HTTP 404 JSON with `code: "trip_not_found"`, `tripId` equal to the requested GUID, and `Cache-Control: private, no-store`. Missing or invalid bearers and other owners receive 401, including for existing public Trips. Ordinary detail and unmatched-route 404s carry no planning absence code. |
+| Coherent owned graph/planning (without photo opt-in) | `GET /api/trips/{id}/planning` returns `{ trip, planning }` under owner bearer/private no-store. Planning is the complete ordered format-1 aggregate on all five target types. A read-only Repeatable Read snapshot that verifies the bearer and finds no Trip returns HTTP 404 JSON with `code: "trip_not_found"`, `tripId` equal to the requested GUID, and `Cache-Control: private, no-store`. Missing or invalid bearers and other owners receive 401, including for existing public Trips. Ordinary detail and unmatched-route 404s carry no planning absence code. |
 | Exact measurements | Segment `estimatedDistanceKm` nullable double; `estimatedDurationMinutes` retains its existing unit; authoritative `estimatedDurationTicks` is nullable integer ticks (10 ticks/microsecond), alongside `estimatedDurationSource` Automatic/Manual. Never round-trip through integer minutes. |
 | Complete route | `routeJson` nullable GeoJSON LineString **string**, `hasCustomRoute`, nullable From/To, ordered `waypoints` with `placeId`, contiguous `position` and nullable `routeVertexIndex`. A fallback geometry is not a stored custom route. |
 | Provenance | `routeProvider`, `routeStorageMode`, `routeMappingMode`, `routeGeneratedAt`, `routeAttribution`, `routeInstructionsJson`, `routeTransportProfileId`, `routeProviderConfigurationId`, `routeProviderConfigurationVersion`; nullable retained evidence, no credentials or execution authority. |
