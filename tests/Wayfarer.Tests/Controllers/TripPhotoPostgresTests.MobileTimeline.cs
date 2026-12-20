@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Services.TimelinePhotos;
@@ -104,6 +105,22 @@ public sealed partial class TripPhotoPostgresTests
         var stop = await StopAsync(db, subject, PhotoTime);
         var target = await SelectedStop(owner, stop.Id);
         var other = await SelectedStop(owner, (await StopAsync(db, subject, PhotoTime.AddHours(1))).Id);
+        // Send literal escapes so the serializer cannot replace an unpaired surrogate before routing.
+        var query = JsonSerializer.Serialize(new { subjectId = subject, target });
+        foreach (var body in new[]
+        {
+            query.Replace("\"location\"", "\"\\uD800\""),
+            query[..^1] + ",\"cursor\":\"\\uD800\"}"
+        })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, Mobile + "/list")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+            var error = await MobileJson(owner, request, 400, "invalid_request");
+            Assert.Equal("""{"code":"invalid_request"}""", error.GetRawText());
+        }
+        Assert.Empty(s.Provider.Credentials);
         var empty = await StopPage(s, owner, target);
         Assert.Empty(empty.GetProperty("items").EnumerateArray());
         Assert.Equal(JsonValueKind.Null, empty.GetProperty("next").ValueKind);

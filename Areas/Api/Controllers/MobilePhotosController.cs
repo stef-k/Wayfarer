@@ -64,8 +64,9 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
         var query = JsonSerializer.Deserialize<ListQuery>(body, Strict);
         if (query == null || query.SubjectId.Length is 0 or > 4096 || query.Target.ValueKind != JsonValueKind.Object)
             return null;
+        // Typed decoding reports malformed Unicode escapes through the JSON error boundary.
         if (query.Target.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String &&
-            kind.GetString() == "location")
+            kind.Deserialize<string>(Strict) == "location")
         {
             var location = query.Target.Deserialize<MobileLocationTarget>(Strict);
             if (location == null || location.Id <= 0 || location.Instance == Guid.Empty || location.Version == Guid.Empty)
@@ -73,7 +74,8 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
             string? cursor = null;
             if (query.Cursor.ValueKind != JsonValueKind.Undefined)
             {
-                if (query.Cursor.ValueKind != JsonValueKind.String || query.Cursor.GetString() is not { Length: > 0 and <= 4096 } value ||
+                if (query.Cursor.ValueKind != JsonValueKind.String ||
+                    query.Cursor.Deserialize<string>(Strict) is not { Length: > 0 and <= 4096 } value ||
                     value.Any(c => c is <= ' ' or > '~')) return null;
                 cursor = value;
             }
