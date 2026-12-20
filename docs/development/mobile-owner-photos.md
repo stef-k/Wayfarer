@@ -4,8 +4,8 @@ title: Mobile owner photos
 
 # Mobile owner photos
 
-Increment 2 of [#1087](https://github.com/stef-k/Wayfarer/issues/1087) supports
-the Trip and Timeline Location domains. A signed-in owner can view saved private Immich photos even
+[#1087](https://github.com/stef-k/Wayfarer/issues/1087) supports
+Trip, Timeline Location and Visit photos. A signed-in owner can view saved private Immich photos even
 on a public Trip. Web galleries, picker, settings and changes keep their
 cookie requirements. Visitor images still require publication and independent
 sharing checks. Keep ordinary authored cover URLs on their existing path.
@@ -22,7 +22,7 @@ Keep credentials, proofs and private contexts out of logs.
 `GET /api/mobile/photos/v1` returns JSON like this.
 
 ```json
-{"contract":"owner-photos-1","subjectId":"account","domains":["trip","location"],"enabled":true}
+{"contract":"owner-photos-1","subjectId":"account","domains":["trip","location","visit"],"enabled":true}
 ```
 
 Check the marker, active subject and domain. Enabled describes installation
@@ -31,16 +31,17 @@ Capability, owner context and listing make zero provider requests.
 
 | Pairing | Client behavior |
 |---|---|
-| Existing client and updated server | Ordinary Planning and history retain their wire shapes and status codes. Existing personal exports omit live photo uses. |
+| Existing client and updated server | Ordinary Planning, recent Visits and history retain their wire shapes and status codes. Existing personal exports omit live photo uses. |
 | Updated client and older server | Missing route, domain or marker, HTML or incompatible shape gives no usable photo contract. Keep core data and ordinary permitted imagery. Never use cookies, visitor impersonation or direct Immich access as fallback. |
 | Updated client and Trip support | Negotiate, read complete owner context, list each needed slot and request its images individually. Errors leave membership unknown. |
 | Updated client and Location support | Select an owned stop through history detail and request attached images on demand while online. A Trip-only server leaves the Timeline usable without photos. |
+| Updated client and Visit support | Open attached journal photos online with both Visit generations. Missing support or a partial list leaves Visit data usable and gives no evidence of removal. |
 
 Roll out server support first. [WayfarerApp #164](https://github.com/stef-k/WayfarerApp/issues/164)
 owns protected downloads and browsing storage. [#1060](https://github.com/stef-k/Wayfarer/issues/1060)
 requires paired Android and iOS checks at pinned revisions, including offline
 restart, storage pressure, account changes, interrupted refresh and late replies.
-Schedule endpoints belong to #1082. Visit and journal photos await Increment 3.
+Schedule endpoints belong to #1082. Device qualification remains open.
 Historical Visit selection also needs G13. Public acquisition remains separate.
 
 ## Establish Trip membership
@@ -138,7 +139,44 @@ Owner access grants no visitor rights. Public Location eligibility and
 individual photo sharing and eligibility are checked independently, including
 on previously used visitor URLs.
 
-### Continue or restart
+## Open photos for a saved Visit
+
+Require the `visit` domain and current User membership. For recent activity use
+
+```http
+GET /api/mobile/visits/recent?since=60
+Authorization: Bearer <token>
+X-Wayfarer-Photo-Context: 1
+```
+
+The same last-seen window applies (30 seconds by default, clamped to 1–300).
+Each event adds `photoInstanceId` (JournalLifetime) and `photoVersion`
+(JournalVersion) alongside `visitId`. Ordinary polling and SSE omit both.
+Copy these three fields together into a private discovery request.
+
+```http
+POST /api/mobile/photos/v1/list
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"subjectId":"account","target":{"kind":"visit","id":"81ab9200-171a-4f34-996d-e64773934393","instance":"80f81759-74f9-41e6-bc87-5bf698171cb0","version":"047de197-2c2d-4c00-8353-d2fc116560b1"}}
+```
+
+Use the same item shape and preview GET shown above with this Visit's own
+reference. Trip confirmation returns 400. Only deliberate attachments count.
+Repeated stays at one Place have independent lists. Open and unlinked saved
+Visits qualify at any age. G13 must return the selected owner's exact saved
+Visit ID and both current generations together for older history, including
+after correction. Recent polling, Place identity and progress cannot supply
+that history. Backend tests select historical rows directly. Paired Android
+and iOS history-to-photo journeys remain required under #1060.
+
+Owner access requires no publication. Show Visit Progress and Show Journal
+Photos remain independent. A public Trip's flat journal gallery still needs
+current individual approval and applicable privacy checks or reviewed
+exceptions. The gallery discloses no Visit history.
+
+## Continue or restart Location and Visit lists
 
 Each page reads the parent and up to 31 placements in a fresh local snapshot.
 Results contain at most 30 items in ascending PostgreSQL UUID order. Repeat
@@ -151,12 +189,12 @@ Concurrent edits can move uses across a page boundary. Deduplicate by scoped
 `useId` within one refresh only. Restart from fresh detail and page one on
 changes, expiry or refresh. A correction can retain a placement with new
 evidence. A move, removal or replacement invalidates the previous use.
-Never carry a selection across lifetimes on the strength of the numeric ID.
+Never carry a selection across lifetimes on the strength of the ID.
 
-**Online only.** Discard Timeline images when presentation ends or authority
+**Online only.** Discard Timeline and Visit images when presentation ends or authority
 is lost. Reauthorize on foreground return, reference expiry and refresh.
-Never save Timeline photos offline or substitute a downloaded Trip copy of
-the same image. Leave ordinary history and Notes readable during outages.
+Never save Timeline or journal photos offline or substitute a downloaded Trip copy of
+the same image. Leave ordinary Visits, history and Notes readable during outages.
 
 ## Retrieve or confirm
 
@@ -214,7 +252,7 @@ Errors carry one JSON field, for example `{"code":"refresh_required"}`.
 |---|---|
 | 400 invalid_request, 413 request_too_large, 415 unsupported_media_type | Correct syntax, size or content type. |
 | 401 unauthorized | Suspend private display. Preserve copies and reconfirm the bearer for the same subject without cookies. |
-| 403 forbidden | Current User membership is required for Location photos. Keep independent Trip access. |
+| 403 forbidden | Current User membership is required for Location and Visit photos. Keep independent Trip access. |
 | 404 target_unavailable | Missing and foreign targets are indistinguishable. Only a recognized marked owner Planning 404 retires that Trip's photos. Withhold a list or preview target pending fresh context and discovery. |
 | 409 refresh_required | Discard expired or stale proofs and rediscover. Never transfer authority across lifetimes. |
 | 409 preview_changed | Retire the representation for that use pending Web reselection. Requires a complete changed HTTP 200 image, isolated validation and successful final checks. |

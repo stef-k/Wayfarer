@@ -12,8 +12,13 @@ Optional profile-photo owner/Group/public-Trip routes, mutation preconditions,
 cache policy and client recovery are specified in [Profile photos](profile-photos.md).
 The separate cookie-only gallery and revocable visitor routes are described in
 [Immich Trip photos](trip-photos.md). For bearer discovery, opted-in Planning,
-online Timeline photos, private gallery and cover delivery, Trip confirmation and older-server
+online Timeline and Visit photos, private gallery and cover delivery, Trip confirmation and older-server
 fallback see [Mobile owner photos](mobile-owner-photos.md).
+
+For [saved Visit photos](mobile-owner-photos.md#open-photos-for-a-saved-visit),
+send `X-Wayfarer-Photo-Context: 1` on bearer `GET /api/mobile/visits/recent`.
+Only this opt-in adds journal generations to events. The feed retains its
+300-second maximum. Older saved Visits require separate G13 selection.
 
 ## Authentication modes
 
