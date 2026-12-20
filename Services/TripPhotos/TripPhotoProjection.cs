@@ -79,6 +79,12 @@ public sealed class TripPhotoProjection
         return current ? result.Preview.Bytes : null;
     }
 
+    /// <summary>Mobile saved owner uses are independent of visitor sharing, folders and location metadata.</summary>
+    internal Task<PhotoAssessment> MobileImageAsync(PhotoRead read, PhotoAttachment use, string size, bool check, CancellationToken ct) =>
+        use.ConnectionId == read.Profile.ConnectionId && profiles.Access(read.Trip.Owner, read.Profile, read.Policy) is { } access
+            ? admission.MobileAsync(access, use, size, check, ct)
+            : Task.FromResult(new PhotoAssessment(PhotoAdmission.Unavailable));
+
     /// <summary>One independent bounded read per photo. Outages cannot delay or fail the containing Trip shell.</summary>
     private async Task<CheckedPhoto[]> CheckOwnerGalleryAsync(PhotoRead read, CancellationToken ct)
     {

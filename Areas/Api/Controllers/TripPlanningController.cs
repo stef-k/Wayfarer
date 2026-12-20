@@ -7,6 +7,7 @@ using Wayfarer.Models.Dtos.Editor;
 using Wayfarer.Models.Planning;
 using System.Text.Json;
 using Wayfarer.Services;
+using Wayfarer.Services.TripPhotos;
 using Wayfarer.Services.TripMetadataReceipts;
 using Wayfarer.Middleware;
 using Microsoft.AspNetCore.Http.Features;
@@ -26,6 +27,10 @@ public partial class TripsController
         try
         {
             var comparisons = Request.Query["contract"] is { Count: 1 } contract && contract[0] == TripStructureOwnerSnapshot.Contract;
+            if (!comparisons && Request.Headers.ContainsKey(MobilePhotoProtocol.Context))
+                return await MobilePhotoProtocol.RunAsync(HttpContext, _dbContext, 30,
+                    (subject, ct) => ReadTripSnapshotAsync(id, contexts, jsonOptions.Value, ct,
+                        ownerPrivate: true, photoOwner: subject), planning: true);
             if (comparisons) Response.Headers.CacheControl = "private, no-store";
             var response = await ReadTripSnapshotAsync(id, contexts, jsonOptions.Value, budget.Token,
                 ownerPrivate: true, ownerComparisons: comparisons);

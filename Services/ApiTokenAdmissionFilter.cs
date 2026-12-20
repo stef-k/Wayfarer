@@ -14,6 +14,13 @@ public sealed class ApiTokenAdmissionFilter : IAsyncActionFilter
         if (status == 0) return;
         executed.ExceptionHandled = true;
         context.HttpContext.Response.Headers.RetryAfter = "5";
+        // Preserve the single-code response for bearer photos and marked Planning reads.
+        if (context.Controller is Wayfarer.Areas.Api.Controllers.MobilePhotosController ||
+            context.HttpContext.Response.Headers.ContainsKey(TripPhotos.MobilePhotoProtocol.Context))
+        {
+            executed.Result = TripPhotos.MobilePhotoProtocol.Busy(context.HttpContext, status);
+            return;
+        }
         executed.Result = context.Controller is Wayfarer.Areas.Api.Controllers.LocationMutationController
             // Only protected commands use the protocol's problem media type; legacy envelopes retain their format.
             ? new ObjectResult(new { code = status == 429 ? "mutationBusy" : "mutationOutcomeUnknown", message = "API token lookup capacity exceeded." })

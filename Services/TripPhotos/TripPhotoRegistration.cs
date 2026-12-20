@@ -40,6 +40,7 @@ internal static class TripPhotoRegistration
         services.AddScoped<VisitPhotoVisitor>();
         services.AddScoped<TripPhotoStore>();
         services.AddScoped<PhotoReadAuthority>();
+        services.AddScoped<MobileTripPhotos>();
         services.AddScoped<PhotoAdmission>();
         services.AddScoped(sp => new PhotoProfileService(sp.GetRequiredService<TripPhotoStore>(),
             sp.GetRequiredService<PhotoOutboundPolicy>(), sp.GetRequiredService<ImmichMediaProvider>(),

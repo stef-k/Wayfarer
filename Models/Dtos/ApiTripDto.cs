@@ -3,7 +3,7 @@ namespace Wayfarer.Models.Dtos;
 /// <summary>
 /// DTO for trip data returned by the API
 /// </summary>
-public class ApiTripDto
+public class ApiTripDto : PlanningPhotoContext
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
