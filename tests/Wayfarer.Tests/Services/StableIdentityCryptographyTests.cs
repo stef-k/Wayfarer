@@ -157,6 +157,12 @@ public sealed class StableIdentityCryptographyTests
             // Transient owner/scope-bound history cursors are separate from durable provider credentials.
             "Wayfarer.LocationHistory.Continuation.v1",
             "Wayfarer.LocationProviders.PersonalCredentials.v1",
+            // Transient owner photo cursors and preview references are isolated by domain and operation.
+            "Wayfarer.Mobile.OwnerPhotos.Location.Page.v1",
+            "Wayfarer.Mobile.OwnerPhotos.Location.Preview.v1",
+            "Wayfarer.Mobile.OwnerPhotos.Trip.Preview.v1",
+            "Wayfarer.Mobile.OwnerPhotos.Visit.Page.v1",
+            "Wayfarer.Mobile.OwnerPhotos.Visit.Preview.v1",
             // Transient native import review/choice permits are separate from durable provider credentials.
             "Wayfarer.NativeImport.Review.v1",
             "Wayfarer.PlaceCoordinates.Conditions.v1",

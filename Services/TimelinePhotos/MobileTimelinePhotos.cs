@@ -10,7 +10,9 @@ namespace Wayfarer.Services.TimelinePhotos;
 internal sealed class MobileTimelinePhotos(ApplicationDbContext db, TimelinePhotoStore store, TripPhotoStore photos,
     TimelinePhotoAuthorityReader authority, PhotoOutboundPolicy outbound, PhotoAdmission admission,
     IDataProtectionProvider protection, TimeProvider clock)
-    : MobilePlacementPhotos<int>(db, photos, outbound, admission, protection, clock, "Location")
+    : MobilePlacementPhotos<int>(db, photos, outbound, admission, protection, clock,
+        pagePurpose: "Wayfarer.Mobile.OwnerPhotos.Location.Page.v1",
+        previewPurpose: "Wayfarer.Mobile.OwnerPhotos.Location.Preview.v1")
 {
     /// <inheritdoc/>
     protected override async Task<MobilePlacementTarget<int>?> ParentAsync(string owner, int id, bool locked, CancellationToken ct)

@@ -12,7 +12,7 @@ internal sealed record MobilePlacementTarget<T>(string Kind, T Id, Guid Instance
 /// <summary>Online-only pages and double-checked previews for revisioned owner placements.</summary>
 internal abstract class MobilePlacementPhotos<T>(ApplicationDbContext db, TripPhotoStore photos,
     PhotoOutboundPolicy outbound, PhotoAdmission admission, IDataProtectionProvider protection,
-    TimeProvider clock, string domain)
+    TimeProvider clock, string pagePurpose, string previewPurpose)
 {
     /// <summary>Use the domain writer's parent lock after taking the owner fence.</summary>
     protected abstract Task<MobilePlacementTarget<T>?> ParentAsync(string owner, T id, bool locked, CancellationToken ct);
@@ -30,8 +30,9 @@ internal abstract class MobilePlacementPhotos<T>(ApplicationDbContext db, TripPh
     protected sealed record Proof(string Subject, MobilePlacementTarget<T> Target, Guid Revision, Guid Asset,
         string Digest, Guid Connection, Guid Profile, Guid Policy, DateTimeOffset Expires);
 
-    private readonly MobilePhotoTokens<Cursor> pages = new(protection, $"Wayfarer.Mobile.OwnerPhotos.{domain}.Page.v1");
-    private readonly MobilePhotoTokens<Proof> previews = new(protection, $"Wayfarer.Mobile.OwnerPhotos.{domain}.Preview.v1");
+    // Each adapter supplies fixed literals so the purpose inventory covers both operations.
+    private readonly MobilePhotoTokens<Cursor> pages = new(protection, pagePurpose);
+    private readonly MobilePhotoTokens<Proof> previews = new(protection, previewPurpose);
 
     /// <summary>Each page observes the selected parent, local connection and saved uses in one snapshot.</summary>
     internal async Task<IActionResult> ListAsync(string subject, MobilePlacementTarget<T> target, string? cursor, CancellationToken ct)

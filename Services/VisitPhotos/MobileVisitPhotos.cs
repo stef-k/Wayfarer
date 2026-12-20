@@ -11,7 +11,9 @@ namespace Wayfarer.Services.VisitPhotos;
 internal sealed class MobileVisitPhotos(ApplicationDbContext db, VisitPhotoStore store, TripPhotoStore photos,
     VisitPhotoAuthority authority, PhotoOutboundPolicy outbound, PhotoAdmission admission,
     IDataProtectionProvider protection, TimeProvider clock)
-    : MobilePlacementPhotos<Guid>(db, photos, outbound, admission, protection, clock, "Visit")
+    : MobilePlacementPhotos<Guid>(db, photos, outbound, admission, protection, clock,
+        pagePurpose: "Wayfarer.Mobile.OwnerPhotos.Visit.Page.v1",
+        previewPurpose: "Wayfarer.Mobile.OwnerPhotos.Visit.Preview.v1")
 {
     /// <inheritdoc/>
     protected override async Task<MobilePlacementTarget<Guid>?> ParentAsync(string owner, Guid id, bool locked, CancellationToken ct)
