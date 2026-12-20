@@ -374,6 +374,16 @@ Use this order:
 If the state is contradictory or marked unsafe to resume, stop and preserve it for
 administrator investigation.
 
+For uncertain [update authorization](wayfarerctl.md#reading-acceptance-diagnostics),
+consult the exact retained executable. Compare active and historical operations,
+their owners, phase, writes possible, restore links, markers and reservation.
+A phase 8 update resolved by RestoreAccepted can coexist with a different
+unresolved update. A missing or unreadable copy cannot establish safe retry.
+If the evidence lookup fails, treat fencing and writes as uncertain. Keep
+the affected generation, receipts and held archive intact. Reconcile any
+acknowledged writes before considering recovery. Never force progress by
+deleting a lock, moving a pointer, reverting the image or repeating acceptance.
+
 ## Routine security checks
 
 - keep the public host patched and Docker access restricted to administrators;

@@ -545,7 +545,9 @@ def qualify(inputs, pair, output):
         with temporary_fixture('wayfarer-lock-probe-') as directory:
             run('dotnet', 'publish', 'tools/compose/lock-probe', '-c', 'Release', '-r', image.RID,
                 '--self-contained', 'true', '-o', directory)
-            qualify_journey(old, target, output, probe=Path(directory) / 'LockProbe')
+            probe = Path(directory) / 'LockProbe'
+            probe.chmod(0o555)
+            qualify_journey(old, target, output, probe=probe)
     print(f'PASS disposable {pair} {boundaries["predecessor"]["version"]} -> {boundaries["target"]["version"]}', flush=True)
 
 

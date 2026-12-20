@@ -573,6 +573,31 @@ After a v3 restore with the floor in place, use the target bootstrap for
 restored installation selects that capable executable and keeps the v3 writer
 behind the closed gate.
 
+### Reading acceptance diagnostics
+
+For explicit acceptance, read the owner line alongside the dispatch parent's
+exit. The parent records selection, launch, wait or child result. A lost wait
+can leave a running child. Only the owner can attest to persistence.
+
+| Authorization | Meaning for this attempt |
+| --- | --- |
+| `before-save` | This process failed before initial persistence. Earlier operations may still exist. |
+| `unconfirmed` | Save began. Even readable Authorized bytes and a marker cannot prove durable completion. |
+| `completed` | The initial save returned after directory flush. Later execution can still fail. |
+| `unknown` | Child progress is uncertain to the parent. Consult the exact owner. |
+
+The stage identifies the prerequisite or execution step. Helper start, wait,
+actual exit, comparison and cleanup are distinct. A secondary cleanup flag
+indicates uncertainty about cleanup. Inspect the resource with its owner.
+The setup lock serializes host commands. Recovery exclusion protects a separate
+byte range. Only `contention` reports a conflicting kernel lock result.
+Open denial, unsafe identity, other syscall failures and a host reservation
+require separate investigation. An acquired result describes a past call,
+without identifying the current holder.
+
+Preserve evidence and [reconcile the operation](operations.md#when-a-protected-operation-is-unresolved)
+even if the active receipt appears absent. Never infer permission to accept again.
+
 ### Explicit managed Caddy replacement
 
 The replacement-capable **target release bootstrap/operator** is required for this

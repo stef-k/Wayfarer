@@ -1,5 +1,7 @@
 """One independent disposable replacement with a controlled recovery lock holder."""
+from datetime import datetime, timezone
 import json
+import re
 import selectors
 import subprocess
 
@@ -29,6 +31,22 @@ def snapshot(journey):
     return inode, installed, facts, services
 
 
+def scheduler_refusal(journey, probe, installed):
+    """Call the scheduler owner under the controlled holder with no database or destination access."""
+    generation = json.loads(installed)['Backup']['Generation']
+    assert re.fullmatch('[a-f0-9]{64}', generation)
+    config = journey.install / 'recovery-generations' / generation / 'worker.json'
+    control = journey.install / 'recovery-control'
+    tick = run('docker', 'run', '--rm', '--network', 'none', '--user', '1654:1654',
+               '--label', QUALIFICATION_PROXY_LABEL + '=' + journey.project,
+               '-v', str(config) + ':/config/worker.json:ro', '-v', str(control) + ':/control:ro',
+               '-v', str(control / 'recovery.lock') + ':/control/recovery.lock',
+               '-v', str(probe) + ':/lock-probe:ro', HOST, '/lock-probe',
+               'scheduler-tick', datetime.now(timezone.utc).isoformat(), check=False, timeout=20)
+    assert tick.returncode == 1 and re.match(r'Recovery lock contention code=(11|13)\.', tick.stdout)
+    return journey.elapsed()
+
+
 def controlled_refusal(journey, digest, probe):
     """Hold byte zero through one explicit refusal, then require acknowledged process exit."""
     control = journey.install / 'recovery-control'
@@ -47,11 +65,13 @@ def controlled_refusal(journey, digest, probe):
         before = snapshot(journey)
         assert before[0] == run('docker', 'exec', owner, 'stat', '-c', '%d:%i',
                                '/control/recovery.lock', timeout=8).stdout
+        evidence['schedulerProbeContendedMs'] = scheduler_refusal(journey, probe, before[1])
         result = journey.ctl('dispatch', 'update', '--accept-plan', digest, check=False)
         assert result.returncode == 1
         assert any(row['role'] == 'owner' and row['stage'] == 'recovery-lock'
                    and row['lock'] == 'contention' and row['errno'] in (11, 13) and row['authorization'] == 'before-save'
                    for row in outcome(result)['admission'])
+        evidence['acceptanceContendedMs'] = journey.elapsed()
         assert process.poll() is None and snapshot(journey) == before
         evidence.update(unchanged=True, schedulingEnabled=True, joinedPreserved=True, contention=True)
     finally:

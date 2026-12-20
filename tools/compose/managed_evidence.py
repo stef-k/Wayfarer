@@ -125,7 +125,10 @@ def read(journey, name):
 
 def history(kind, operation):
     """Only UUIDs can select a history file."""
-    return f'{kind}-history/{UUID(operation).hex}.json' if operation else None
+    try:
+        return f'{kind}-history/{UUID(operation).hex}.json' if operation else None
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 def describe(value, kind, expected, plans):
@@ -154,6 +157,8 @@ def describe(value, kind, expected, plans):
             raise ValueError()
         resolved = phase >= final or restored
         consistent = data['WritesPossible'] == (7 <= phase <= final)
+        if expected and reference:
+            consistent &= operation == reference['Operation'] and owner == reference['OperatorOwner']
         if update:
             consistent &= schema == plan['UpdateProtocol'] and data['Resolved'] is resolved
             consistent &= not restored or (link is not None and 3 <= phase < final)
@@ -275,7 +280,7 @@ def adapter(journey):
 def finish(journey, directory, name, failed):
     """Collect before removal. Neither a fallback nor cleanup can supersede an earlier failure."""
     summary = journey.summary
-    summary['failed'] = failed
+    summary['journeyFailed'] = failed
     try:
         summary['recovery'] = observe(lambda: recovery(journey))
         summary['adapter'] = observe(lambda: adapter(journey))
@@ -305,5 +310,7 @@ def finish(journey, directory, name, failed):
             row = facts.get(role, {})
             if row.get('state') != 'valid' or not row['operationMatch'] or not row['ownerMatch'] or not row['resolved']:
                 raise RuntimeError('Required terminal history unavailable')
+        if any(facts[key]['state'] != 'missing' for key in ('update', 'restore', 'updateMarker', 'restoreMarker')):
+            raise RuntimeError('Active intent or marker remains uncertain')
         if not facts['links'] or not all(all(link.values()) for link in facts['links']):
             raise RuntimeError('Joined history differs')
