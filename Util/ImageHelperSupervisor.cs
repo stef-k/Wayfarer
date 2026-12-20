@@ -55,6 +55,11 @@ public sealed class ImageHelperSupervisor
         RunAsync(input, new ImageTransform(MaximumInputBytes: maximumInputBytes),
             TimeSpan.FromSeconds(30), true, cancellationToken);
 
+    /// <summary>Provider change evidence cannot rely on the ordinary JPEG recovery path.</summary>
+    internal Task<ImageTransformResult> ValidateCompleteAsync(ReadOnlyMemory<byte> input, int limit, CancellationToken ct) =>
+        RunAsync(input, new ImageTransform(MaximumInputBytes: limit) { RequireCompleteSource = true },
+            TimeSpan.FromSeconds(8), true, ct);
+
     /// <summary>Reserve from actual file length before the first full read or large allocation.</summary>
     internal static async Task<RateLimitLease> AdmitCacheReadAsync(int length, CancellationToken ct)
     {
@@ -189,7 +194,7 @@ public sealed class ImageHelperSupervisor
                 foreach (var argument in new[] { "--crop-x", Number(crop.X), "--crop-y", Number(crop.Y), "--crop-size", Number(crop.Size) })
                     start.ArgumentList.Add(argument);
         }
-        else foreach (var argument in new[] { validation ? "validate" : "transform",
+        else foreach (var argument in new[] { recipe.RequireCompleteSource ? "validate-complete" : validation ? "validate" : "transform",
             "--width", Number(recipe.Width), "--height", Number(recipe.Height),
             "--quality", Number(recipe.Quality), "--output-format", recipe.OutputFormat,
             "--max-input-bytes", Number(recipe.MaximumInputBytes),

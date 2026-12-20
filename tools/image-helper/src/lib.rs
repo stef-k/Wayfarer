@@ -34,6 +34,19 @@ pub fn validate(bytes: &[u8], max_input: usize) -> Result<&'static str> {
     }
 }
 
+/// Require a full bounded raster and independent entropy completion for JPEG.
+/// The ordinary validation pass enforces proxy geometry before native work.
+pub fn validate_complete(bytes: &[u8], max_input: usize) -> Result<&'static str> {
+    let mime = validate(bytes, max_input)?;
+    if mime == "image/jpeg" {
+        if !bytes.ends_with(&[0xff, 0xd9]) {
+            return Err(Failure::Source);
+        }
+        avatar_input::strict_jpeg_completion(bytes)?;
+    }
+    Ok(mime)
+}
+
 /// Fixed public diagnostics never contain source metadata or decoder error strings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {

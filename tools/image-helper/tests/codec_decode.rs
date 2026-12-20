@@ -53,7 +53,16 @@ fn jpeg_recovery_preserves_rejection_and_completed_output() {
             "{name}"
         );
     }
-    let recovered = transform(&fixture("jpeg-truncated-entropy-with-eoi.jpg"), &recipe()).unwrap();
+    let incomplete = fixture("jpeg-truncated-entropy-with-eoi.jpg");
+    assert_eq!(
+        wayfarer_image::validate_complete(&incomplete, MAX_INPUT),
+        Err(Failure::Source)
+    );
+    let recovered = transform(&incomplete, &recipe()).unwrap();
+    assert_eq!(
+        wayfarer_image::validate_complete(&recovered, MAX_INPUT),
+        Ok("image/jpeg")
+    );
     image::load_from_memory(&recovered).unwrap();
 }
 

@@ -26,6 +26,8 @@ public sealed record ImageTransform
     public int Quality { get; init; }
     /// <summary>Only auto, jpeg and png are valid.</summary>
     public string OutputFormat { get; init; }
+    /// <summary>Reject recoverable JPEG damage when establishing a provider change.</summary>
+    internal bool RequireCompleteSource { get; init; }
     /// <summary>Optional oriented square for the fixed avatar command only.</summary>
     public ProfilePhotoCrop? AvatarCrop { get; init; }
     /// <summary>Effective configured stdin byte budget, never greater than the 200 MiB admin ceiling.</summary>

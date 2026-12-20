@@ -89,23 +89,32 @@ internal sealed partial class ImmichMediaProvider(ImmichTransport transport) : I
     }
 
     /// <summary>Recipe 1 fixes size, edit mode and Accept. No provider checksum or cached digest substitutes for these bytes.</summary>
-    internal async Task<(string Digest, byte[] Raw)> RepresentationAsync(ImmichAccess access, Guid id, CancellationToken ct)
+    internal async Task<(string Digest, byte[] Raw)> RepresentationAsync(ImmichAccess access, Guid id, CancellationToken ct, bool mobile = false)
     {
         var raw = await transport.ReadAsync(access, $"assets/{id:D}/thumbnail?size=preview&edited=false",
-            "image/*", MaximumPreviewBytes, ct);
+            "image/*", MaximumPreviewBytes, ct, requireComplete: mobile);
         return ("v1:" + Convert.ToHexStringLower(SHA256.HashData(raw)), raw);
     }
 
     /// <summary>Cache only normalized output, addressed by the digest of freshly checked bytes.</summary>
-    internal async Task<ImmichPreview> NormalizeAsync(string digest, byte[] raw, CancellationToken ct)
+    internal async Task<ImmichPreview> NormalizeAsync(string digest, byte[] raw, CancellationToken ct,
+        string variant = "web")
     {
-        if (derivatives.TryGetValue<byte[]>(digest, out var cached) && cached != null) return new(digest, cached);
+        var (box, quality) = variant switch
+        {
+            "thumbnail" => (320, 75),
+            "preview" => (800, 82),
+            "detail" or "web" => (1280, 86),
+            _ => throw new ArgumentOutOfRangeException(nameof(variant))
+        };
+        var key = (digest, variant, box, quality);
+        if (derivatives.TryGetValue<byte[]>(key, out var cached) && cached != null) return new(digest, cached);
         var result = await ImageProxyHelper.Supervisor.TransformAsync(raw,
-            new ImageTransform(1280, 1280, 86, "jpeg", MaximumPreviewBytes, 2 * 1024 * 1024),
+            new ImageTransform(box, box, quality, "jpeg", MaximumPreviewBytes, 2 * 1024 * 1024),
             TimeSpan.FromSeconds(8), ct);
         if (result is not { Status: ImageTransformStatus.Success, Bytes: { } bytes, MimeType: "image/jpeg" })
             throw new PhotoProviderUnavailable();
-        derivatives.Set(digest, bytes, new MemoryCacheEntryOptions().SetSize(bytes.Length)
+        derivatives.Set(key, bytes, new MemoryCacheEntryOptions().SetSize(bytes.Length)
             .SetAbsoluteExpiration(TimeSpan.FromMinutes(20)));
         return new(digest, bytes);
     }
