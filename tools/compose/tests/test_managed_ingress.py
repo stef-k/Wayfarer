@@ -6,9 +6,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import time
+from uuid import uuid4
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import managed_evidence as evidence
 from qualify import BUNDLE, Stack, managed_config, assert_tls_transition
 from qualify_caddy_replacement import ManagedJourney, caddy
 
@@ -131,33 +134,105 @@ esac
             self.assertIn('exec proxy wget -O /dev/null https://wayfarer.example.org/health/ready', calls)
             self.assertFalse(any(call.startswith('restart ') or ' up ' in call for call in calls))
 
-    def test_failure_diagnostics_retain_issuer_state_and_omit_container_environment(self):
-        """Keep native image, OOM/network/configuration and operator evidence without dumping credentials."""
+    def test_checked_failure_preserves_exit_and_only_private_bounded_projections(self):
+        """Pass hostile streams, Docker data and malformed receipts through real collection and file writing."""
+        secret = 'fixture-private-value'
         with tempfile.TemporaryDirectory() as directory:
             journey = ManagedJourney.__new__(ManagedJourney)
-            journey.directory, journey.project, journey.ca = Path(directory), 'fixture-project', 'fixture-acme'
-            journey.docker_volumes = '/var/lib/docker/volumes'
-            journey.setup_result = subprocess.CompletedProcess([], 1, 'Starting HTTPS...', 'Safe setup failure')
-            journey.host = Mock(return_value=subprocess.CompletedProcess([], 0, 'fixture diagnostics', ''))
-            journey.ctl = Mock(return_value=subprocess.CompletedProcess([], 1, 'safe operator diagnostics', ''))
-            container = dict(Id='id', Name='proxy', Image='sha256:fixture', State={'OOMKilled': False},
-                             Mounts=[], NetworkSettings={'Networks': {}},
-                             Config=dict(Image='caddy@sha256:fixture', Entrypoint=['caddy'], Cmd=['run'],
-                                         Labels={}, Env=['PRIVATE=credential-MUST-NOT-APPEAR']))
-            def observed(*args, **kwargs):
-                """Only container inspection carries the deliberately private environment counterexample."""
-                output = json.dumps([container]) if args[1] == 'inspect' else 'native fixture facts'
-                return subprocess.CompletedProcess(args, 0, output, '')
-            with patch('qualify_caddy_replacement.run', side_effect=observed):
-                journey.retain_diagnostics(Path(directory))
-            self.assertIn('Starting HTTPS', (Path(directory) / 'setup-operator.log').read_text())
-            self.assertTrue((Path(directory) / 'fixture-acme.log').exists())
-            facts = json.loads((Path(directory) / 'fixture-project-caddy-1.json').read_text())
-            self.assertEqual(facts['State'], {'OOMKilled': False})
-            self.assertIn('native fixture facts', (Path(directory) / 'fixture-acme-image.log').read_text())
-            self.assertIn('native fixture facts', (Path(directory) / 'edge-network.json').read_text())
-            self.assertNotIn('credential-MUST-NOT-APPEAR', ''.join(path.read_text() for path in Path(directory).iterdir()))
-            self.assertEqual([call.args[0] for call in journey.ctl.call_args_list], ['status', 'doctor'])
+            journey.directory = journey.install = journey.executable = journey.plugin = Path(directory)
+            journey.trusted_ca = journey.directory
+            journey.socket = journey.docker_volumes = journey.password = secret
+            journey.project = journey.ca = journey.helper_label = secret
+            journey.plans, journey.summary = {}, dict(commands=[])
+            journey.origin, journey.started = time.monotonic(), int(time.time())
+            journey.cleanup = Mock(side_effect=RuntimeError(secret))
+
+            def hostile(args, **kwargs):
+                """Replace only the child process, leaving the checked wrapper and evidence owners intact."""
+                if 'events' in args:
+                    return subprocess.CompletedProcess(args, 0, '1700000000000000000 oom  ' + secret, secret)
+                if '--accept-plan' in args:
+                    line = 'Update admission role=owner stage=helper-wait authorization=before-save '
+                    line += 'lock=unobserved secondaryCleanup=True exit=17'
+                    return subprocess.CompletedProcess(args, 17, secret, secret + '\n' + line)
+                return subprocess.CompletedProcess(args, 0, secret, secret)
+
+            def fail():
+                try:
+                    journey.ctl('dispatch', 'update', '--accept-plan', secret)
+                finally:
+                    evidence.finish(journey, Path(directory), 'summary.json', True)
+
+            with patch('qualify_ctl.subprocess.run', side_effect=hostile):
+                with self.assertRaisesRegex(RuntimeError, 'exit=17') as raised:
+                    fail()
+                path = Path(directory) / 'summary.json'
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                facts = json.loads(path.read_text())
+                self.assertEqual(facts['cleanup'], 'failed')
+                self.assertEqual(facts['commands'][0]['result']['admission'][0]['stage'], 'helper-wait')
+                self.assertEqual(facts['recovery']['update']['state'], 'invalid')
+                self.assertEqual(facts['services'][0]['service'], 'other')
+                with patch.object(evidence, 'write_summary', side_effect=OSError(secret)), \
+                     patch.object(evidence, 'protected', side_effect=OSError(secret)):
+                    with self.assertRaisesRegex(RuntimeError, 'exit=17'):
+                        fail()
+                with self.assertRaisesRegex(RuntimeError, 'cleanup failed'):
+                    evidence.finish(journey, Path(directory), 'other.json', False)
+                self.assertEqual(journey.cleanup.call_count, 3)
+                retained = ''.join(item.read_text() for item in Path(directory).iterdir())
+                self.assertNotIn(secret, retained + str(raised.exception))
+
+    def test_joined_history_coexists_with_distinct_forward_and_unreadable_copy(self):
+        """Do not resolve the forward update from prior history, or infer absence on a failed read."""
+        owner = dict(Name='fixture', OperatorVersion='1.9.24', Fingerprint='fixture', OperatorSha256='fixture')
+        initial, joined, forward = [str(uuid4()) for _ in range(3)]
+        plan = dict(Operation=initial, OperatorOwner=owner, UpdateProtocol=2, Current={'deployment': True})
+        next_plan = dict(plan, Operation=forward)
+        restore = dict(Operation=joined, FromUpdate=initial, OperatorOwner=owner, Target=plan['Current'],
+                       Archive='archive', ArchiveSha256='digest')
+        prior = dict(Schema=2, Plan=plan, Phase=8, WritesPossible=True, Resolved=True, RestoreAccepted=True,
+                     RestoreOperation=joined, RecoveryArchive='archive', RecoverySha256='digest')
+        current = dict(Schema=2, Plan=next_plan, Phase=0, WritesPossible=False, Resolved=False, RestoreAccepted=False)
+        files = {'update.json': current, evidence.history('update', initial): prior,
+                 evidence.history('restore', joined): dict(Schema=2, Plan=restore, Phase=8, WritesPossible=True)}
+        journey = Mock(plans=dict(initial=plan, forward=next_plan))
+
+        def read(_, name):
+            if name == 'restore.json':
+                raise PermissionError()
+            return ('valid', files[name]) if name in files else ('missing', None)
+
+        with patch.object(evidence, 'protected', side_effect=read):
+            facts = evidence.recovery(journey)
+            self.assertTrue(facts['initial']['restoreAccepted'])
+            self.assertTrue(all(facts['links'][0].values()))
+            self.assertEqual(facts['update']['role'], 'forward')
+            self.assertFalse(facts['update']['resolved'])
+            self.assertEqual(facts['restore']['state'], 'unreadable')
+            files[evidence.history('update', forward)] = dict(current, Phase=9, Resolved=True, WritesPossible=True)
+            restore['FromUpdate'] = forward
+            facts = evidence.recovery(journey)
+            self.assertFalse(facts['links'][0]['fromUpdate'])
+            self.assertFalse(facts['forward']['activeAgrees'])
+
+    def test_both_checkpoints_reject_changed_trip_or_upload(self):
+        """Fresh creation must never stand in for the original witnesses."""
+        journey = ManagedJourney.__new__(ManagedJourney)
+        journey.summary = {}
+        journey.compose = Mock(return_value='durable')
+        with patch('qualify_web_lifecycle.trip_count', return_value=1) as count:
+            journey.witnesses('afterRestore', ('original',))
+            journey.witnesses('afterForward', ('original',))
+            count.assert_called_with(journey, 'original')
+            self.assertEqual(count.call_count, 2)
+            journey.compose.return_value = 'changed'
+            with self.assertRaises(AssertionError):
+                journey.witnesses('afterForward', ('original',))
+            journey.compose.return_value = 'durable'
+            count.return_value = 0
+            with self.assertRaises(AssertionError):
+                journey.witnesses('afterRestore', ('original',))
 
     def test_planning_fault_requires_the_capable_proxy_on_the_shared_image(self):
         """The v4 source and restored fallback share the target image and keep their acknowledgements."""

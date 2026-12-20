@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import socket
 import tempfile
+import time
 import uuid
 from urllib.parse import urlencode
 
@@ -45,11 +46,14 @@ def external_tls_policy(policy, tls_directory, port, loopback):
             routes.replace('{$WAYFARER_UPSTREAM}', f'127.0.0.1:{loopback}'))
 
 
-def run(*args, data=None, check=True):
+def run(*args, data=None, check=True, timeout=None):
     """Never echo protected stdin or the credential-bearing authentication body."""
-    result = subprocess.run(args, input=data, text=True, capture_output=True)
+    try:
+        result = subprocess.run(args, input=data, text=True, capture_output=True, timeout=timeout)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        raise RuntimeError('Fixture command unavailable') from None
     if check and result.returncode:
-        raise RuntimeError(f'{args[0]} failed ({result.returncode}): {result.stdout[-5000:]} {result.stderr[-1000:]}')
+        raise RuntimeError(f'Fixture command failed (exit={result.returncode})')
     return result
 
 
@@ -87,7 +91,7 @@ class Journey:
             listener.bind(('127.0.0.1', 0))
             return listener.getsockname()[1]
 
-    def host(self, *args, data=None, check=True):
+    def host(self, *args, data=None, check=True, timeout=None):
         """Host-network fixture checks actual Docker listeners; socket access is test-runner-only."""
         return run('docker', 'run', '--rm', '-i', '--network', 'host',
                    '--add-host', 'wayfarer.example.org:127.0.0.1',
@@ -99,13 +103,21 @@ class Journey:
                    '-e', f'WAYFARER_TEST_FAILURE={self.directory}/failure',
                    '-v', f'{self.plugin}:/usr/libexec/docker/cli-plugins:ro',
                    '-v', f'{self.socket}:/var/run/docker.sock',
-                   '-v', f'{self.docker_volumes}:{self.docker_volumes}:ro', HOST, *args, data=data, check=check)
+                   '-v', f'{self.docker_volumes}:{self.docker_volumes}:ro', HOST, *args, data=data, check=check, timeout=timeout)
 
-    def ctl(self, *args, data=None, check=True):
+    def ctl(self, *args, data=None, check=True, timeout=None):
         """All ordinary work goes through the actual published operator executable."""
-        result = self.host('/ctl/wayfarerctl', '--deployment-root', str(self.install), *args, data=data, check=check)
+        started = time.monotonic()
+        result = self.host('/ctl/wayfarerctl', '--deployment-root', str(self.install), *args,
+                           data=data, check=False, timeout=timeout)
+        self.command_outcome(args, started, result)
+        if check and result.returncode:
+            raise RuntimeError(f'Operator command failed (exit={result.returncode})')
         assert self.password not in result.stdout + result.stderr
         return result
+
+    def command_outcome(self, args, started, result):
+        """Managed fixtures project fixed outcomes before a checked command fails."""
 
     def compose(self, *args):
         """Observe the installed canonical bundle and its active release/storage generation."""

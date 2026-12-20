@@ -1,0 +1,67 @@
+"""One independent disposable replacement with a controlled recovery lock holder."""
+import json
+import selectors
+import subprocess
+
+from qualify_ctl import HOST, run
+from managed_evidence import outcome, recovery
+
+
+def snapshot(journey):
+    """Compare exact state in memory only. An unreadable observation cannot prove non-mutation."""
+    control = journey.install / 'recovery-control'
+    inode = journey.host('stat', '-c', '%d:%i', str(control / 'recovery.lock'), timeout=8).stdout
+    installed = journey.host('cat', str(journey.install / 'installation.json'), timeout=8).stdout
+    assert json.loads(installed)['Backup']['Enabled']
+    facts = recovery(journey)
+    assert all(facts[key]['state'] == 'missing' for key in ('update', 'restore', 'forward', 'updateMarker', 'restoreMarker'))
+    assert facts['reservation'] == 'missing'
+    assert facts['initial']['restoreAccepted'] and facts['initial']['phase'] == 8
+    assert facts['joined']['phase'] == 8 and facts['links']
+    assert all(all(link.values()) for link in facts['links'])
+    services = []
+    for service in ('wayfarer', 'db', 'caddy', 'backup-scheduler'):
+        state = run('docker', 'inspect', '--format',
+                    '{{.State.Running}} {{.Id}} {{.State.StartedAt}} {{.HostConfig.RestartPolicy.Name}}',
+                    journey.project + '-' + service + '-1', timeout=8).stdout
+        assert state.startswith('true ')
+        services.append(state)
+    return inode, installed, facts, services
+
+
+def controlled_refusal(journey, digest, probe):
+    """Hold byte zero through one explicit refusal, then require acknowledged process exit."""
+    control = journey.install / 'recovery-control'
+    owner = journey.project + '-lock-owner'
+    evidence = journey.summary['controlled'] = {}
+    args = ['docker', 'run', '--rm', '-i', '--name', owner, '--network', 'none',
+            '--label', 'com.docker.compose.project=' + journey.project,
+            '-v', str(control) + ':/control', '-v', str(probe) + ':/lock-probe:ro',
+            HOST, '/lock-probe', '/control/recovery.lock']
+    process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            assert selector.select(10) and process.stdout.readline(128) == b'acquired\n'
+        evidence['acquiredMs'] = journey.elapsed()
+        before = snapshot(journey)
+        assert before[0] == run('docker', 'exec', owner, 'stat', '-c', '%d:%i',
+                               '/control/recovery.lock', timeout=8).stdout
+        result = journey.ctl('dispatch', 'update', '--accept-plan', digest, check=False)
+        assert result.returncode == 1
+        assert any(row['role'] == 'owner' and row['stage'] == 'recovery-lock'
+                   and row['lock'] == 'contention' and row['authorization'] == 'before-save'
+                   for row in outcome(result)['admission'])
+        assert process.poll() is None and snapshot(journey) == before
+        evidence.update(unchanged=True, schedulingEnabled=True, joinedPreserved=True, contention=True)
+    finally:
+        try:
+            process.communicate(b'release\n', timeout=15)
+            assert process.returncode == 0
+            evidence['releasedMs'] = journey.elapsed()
+        except Exception:
+            evidence['releaseUncertain'] = True
+            if process.poll() is None:
+                process.terminate()
+            if 'contention' in evidence:
+                raise RuntimeError('Controlled release unconfirmed') from None

@@ -15,6 +15,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+import uuid
+from contextlib import contextmanager
+import managed_evidence as evidence
+from managed_exclusion import controlled_refusal
 import tempfile
 import time
 
@@ -105,6 +109,7 @@ acme-v02.api.letsencrypt.org {
             target_proxy += (
                 ' && test "$(/usr/bin/docker exec "$proxy" wget -qO- '
                 'https://wayfarer.example.org/.well-known/wayfarer-trip-dispatch)" = wayfarer-trip-dispatch-5-planning')
+        self.helper_label = 'wayfarer.qualification-invocation=' + uuid.uuid4().hex
         wrapper = f'''#!/bin/sh
 set -eu
 fixture={directory}
@@ -154,6 +159,12 @@ case " $* " in
   fi
   stage=docker-command ;;
 esac
+# Bind only ephemeral release probes created through this invocation's adapter.
+case "$*" in
+ "--host unix:///var/run/docker.sock create --name wayfarer-release-restore-"*)
+  shift 3
+  set -- --host unix:///var/run/docker.sock create --label {self.helper_label} "$@" ;;
+esac
 # This adapter changes fixture trust and DNS, never release bytes or observed mounts.
 /usr/bin/docker "$@"
 case " $* " in
@@ -196,14 +207,28 @@ esac
 
     def cleanup(self):
         """Remove only this fixture's forwarding rules, preserving a primary resource-cleanup failure."""
+        failed = False
+        if hasattr(self, 'helper_label'):
+            try:
+                helpers = run('docker', 'ps', '-aq', '--no-trunc', '--filter', 'label=' + self.helper_label,
+                              '--filter', 'label=wayfarer.restore-helper=wayfarer-release', timeout=10).stdout.split()
+                if helpers:
+                    run('docker', 'rm', '-f', *helpers, timeout=60)
+            except Exception:
+                failed = True
         try:
-            super().cleanup()
-        finally:
-            failed = False
-            for rule in reversed(getattr(self, 'egress_rules', [])):
-                failed |= run(*self.iptables, '-D', *rule, check=False).returncode != 0
-            if failed and sys.exc_info()[0] is None:
-                raise RuntimeError('Fixture ACME egress rule cleanup failed.')
+            self.cleanup_project(self.project)
+        except Exception:
+            failed = True
+        for rule in reversed(getattr(self, 'egress_rules', [])):
+            try:
+                run(*self.iptables, '-D', *rule, timeout=10)
+            except Exception:
+                failed = True
+        self.host('sh', '-ec', f'chown -R {os.getuid()}:{os.getgid()} {self.directory}; chmod 700 {self.directory}',
+                  timeout=30)
+        if failed:
+            raise RuntimeError('Fixture cleanup incomplete')
 
     def curl(self, path, *args):
         """Use the managed fixture CA and the existing real-login helper."""
@@ -236,7 +261,7 @@ esac
                                    (2, ('dispatch', 'update', '--promote-planning', '--bundle', str(self.target), '--plan')),
                                    (1, ('update', '--accept-plan', digest))]:
                 result = self.ctl(*args, check=False)
-                assert result.returncode == expected, result.stdout + result.stderr
+                assert result.returncode == expected, 'Unexpected predecessor result'
             self.host('test', '!', '-e', str(self.install / 'recovery-control/update.json'))
             assert plan['Current']['Release'] != plan['OperatorOwner']
             # The v4 well-known endpoint is only served by the external policy.
@@ -267,6 +292,7 @@ esac
             try:
                 self.host('timeout', '600', 'sh', '-ec', 'while ! test -e "$1"; do sleep 0.1; done',
                           'ready', str(self.directory / 'failure.ready'))
+                self.summary['faultMs'] = self.elapsed()
                 tls = self.ingress.tls_facts()
                 proxy = self.proxy_facts()
                 floor = self.verify_planning_mode('planning', planning_owner) if planning_owner else None
@@ -299,45 +325,45 @@ esac
                     restart=proxy['HostConfig']['RestartPolicy'],
                     autosaveSha256=self.host('docker', 'exec', self.project + '-caddy-1', 'sha256sum', '/config/caddy/autosave.json').stdout.split()[0])
 
-    def retain_diagnostics(self, evidence):
-        """Capture missing issuer, network, command and native resource facts before existing cleanup; never dump keys or environment."""
-        # These commands are read-only and failures are evidence, not replacement exceptions.
-        for name in ('proxy-command.log', 'proxy-command.stderr', 'proxy-readiness.stderr', 'acme.Caddyfile'):
-            observed = self.host('cat', str(self.directory / name), check=False)
-            (evidence / name).write_text(observed.stdout + observed.stderr)
-        setup = getattr(self, 'setup_result', None)
-        if setup is not None:
-            (evidence / 'setup-operator.log').write_text(
-                f'exitCode={setup.returncode}\n' + setup.stdout + setup.stderr)
-        for command in ('status', 'doctor'):
-            observed = self.ctl(command, check=False)
-            (evidence / ('operator-' + command + '.log')).write_text(observed.stdout + observed.stderr)
-        for name in (self.project + '-caddy-1', getattr(self, 'ca', 'qualification-acme-' + self.project)):
-            observed = run('docker', 'logs', '--tail', '200', name, check=False)
-            (evidence / (name + '.log')).write_text(observed.stdout + observed.stderr)
-            observed = run('docker', 'inspect', name, check=False)
-            if observed.returncode == 0:
-                container = json.loads(observed.stdout)[0]
-                facts = {key: container[key] for key in ('Id', 'Name', 'Image', 'State', 'Mounts', 'NetworkSettings')}
-                facts['config'] = {key: container['Config'][key] for key in ('Image', 'Entrypoint', 'Cmd', 'Labels')}
-                (evidence / (name + '.json')).write_text(json.dumps(facts, indent=2) + '\n')
-                observed = run('docker', 'image', 'inspect', '--format',
-                               '{{json .Id}} {{json .Os}} {{json .Architecture}} {{json .RepoDigests}}', container['Image'], check=False)
-                (evidence / (name + '-image.log')).write_text(observed.stdout + observed.stderr)
-        # The existing client validates TLS here; wget also records the resolved issuer address.
-        observed = run('docker', 'exec', self.project + '-caddy-1', 'sh', '-c',
-                       'cat /etc/resolv.conf /etc/hosts; wget -S -O - https://acme-v02.api.letsencrypt.org/directory', check=False)
-        (evidence / 'issuer-readiness.log').write_text(observed.stdout + observed.stderr)
-        observed = run('docker', 'network', 'inspect', self.project + '_edge', check=False)
-        (evidence / 'edge-network.json').write_text(observed.stdout + observed.stderr)
-        observed = run('docker', 'info', '--format', 'os={{.OSType}} arch={{.Architecture}} cpus={{.NCPU}} memory={{.MemTotal}}', check=False)
-        (evidence / 'resources.log').write_text(observed.stdout + observed.stderr)
-        observed = self.host('df', '-h', str(self.directory), self.docker_volumes, check=False)
-        with (evidence / 'resources.log').open('a') as stream:
-            stream.write(observed.stdout + observed.stderr)
+    def elapsed(self):
+        """Relative monotonic time only."""
+        return int((time.monotonic() - self.origin) * 1000)
+
+    def command_outcome(self, args, started, result):
+        """Discard operands and streams before propagating a command failure."""
+        if result.returncode and args[0] == 'setup':
+            self.summary['failureNetwork'] = evidence.observe(lambda: evidence.listener_counts(self))
+            self.summary['failurePublication'] = evidence.observe(lambda: evidence.publication(self))
+        commands = self.summary['commands']
+        if len(commands) < 64:
+            command = next((arg for arg in args if arg in ('setup', '--plan', '--accept-plan', '--restore',
+                            '--resume', 'start', 'status', 'doctor', 'configure')), 'other')
+            commands.append(dict(command=command, startMs=int((started - self.origin) * 1000),
+                                 endMs=self.elapsed(), result=evidence.observe(lambda: evidence.outcome(result))))
+
+    def authenticate(self, cookie):
+        """Measure the real authenticated round trip without retaining a cookie or response."""
+        record = dict(startMs=self.elapsed(), passed=False)
+        self.summary['authentication'].append(record)
+        try:
+            super().authenticate(cookie)
+            record['passed'] = True
+        finally:
+            record['endMs'] = self.elapsed()
+
+    def witnesses(self, checkpoint, delayed):
+        """Reread the original bytes and Trip from the currently active generation."""
+        comparison = self.summary[checkpoint] = {}
+        comparison['upload'] = self.compose('exec', '-T', 'wayfarer', 'cat',
+            '/var/lib/wayfarer/uploads/imports/caddy-qualification') == 'durable'
+        if delayed:
+            comparison['trip'] = lifecycle.trip_count(self, delayed[0]) == 1
+        assert all(comparison.values()), 'Original fixture data differs'
 
     def setup_bundle(self, bundle):
         """Exercise managed setup with the selected exact operator and bundle."""
+        self.summary['entryNetwork'] = evidence.observe(lambda: evidence.listener_counts(self))
+        self.summary['entryPublication'] = evidence.observe(lambda: evidence.publication(self))
         self.setup_result = self.ctl('setup', '--bundle', str(bundle), '--hostname', 'wayfarer.example.org', '--project', self.project,
                                      '--edge-prefix', '172.30.69', '--mode', 'managed', '--password-stdin', data=self.password + '\n', check=False)
         if self.setup_result.returncode:
@@ -370,6 +396,7 @@ esac
         protocol = 3 if promotion else 2
         self.executable = self.target / 'wayfarerctl'
         plan, digest = self.plan_transition(promotion)
+        self.plans['initial'] = plan
         assert plan['UpdateProtocol'] == protocol and plan['OperatorOwner'] == plan['Target']['Release']
         if promotion:
             self.verify_predecessor_refusals(plan, digest, source_proxy)
@@ -392,6 +419,9 @@ esac
         restored = self.receipt('update', plan['Operation'])
         assert restored['RestoreAccepted'] and restored['Plan']['OperatorOwner'] == plan['OperatorOwner']
         joined = self.receipt('restore', restored['RestoreOperation'])
+        self.plans['joined'] = joined['Plan']
+        assert joined['Plan']['Operation'] == restored['RestoreOperation'] and joined['Plan']['FromUpdate'] == plan['Operation']
+        assert joined['Phase'] == 8 and restored['Phase'] == 8
         assert joined['Schema'] == protocol and joined['Plan']['OperatorOwner'] == plan['OperatorOwner']
         assert_tls_transition(after_target, self.ingress.tls_facts())
         recovered_proxy = self.proxy_facts()
@@ -402,14 +432,23 @@ esac
         elif delayed:
             floor = self.verify_planning_mode('closed', plan['OperatorOwner'])
             delayed_result = lifecycle.restored_delete(self, delayed)
+        self.witnesses('afterRestore', delayed)
         self.ctl('dispatch', 'restore', '--resume', joined['Plan']['Operation'])
         self.ctl('dispatch', 'start')
         with tempfile.NamedTemporaryFile() as cookie:
             self.authenticate(cookie.name)
             next_plan, next_hash = self.plan_transition(promotion)
+            self.plans['forward'] = next_plan
+            assert next_plan['Operation'] != plan['Operation'] and next_plan['UpdateProtocol'] == protocol
+            assert next_plan['OperatorOwner'] == plan['OperatorOwner']
+            if self.probe:
+                controlled_refusal(self, next_hash, self.probe)
             self.ctl('dispatch', 'update', '--accept-plan', next_hash)
             accepted = self.receipt('update', next_plan['Operation'])
-            assert accepted['Phase'] == 9
+            assert accepted['Phase'] == 9 and accepted['Plan'] == next_plan
+            self.witnesses('afterForward', delayed)
+            if self.probe:
+                self.summary['controlled']['acceptedPhase'] = 9
             assert_tls_transition(before, self.ingress.tls_facts())
             assert self.curl('/Admin/Users', '-b', cookie.name, '-o', '/dev/null', '-w', '%{http_code}') == '200'
             self.authenticate(cookie.name)
@@ -433,12 +472,30 @@ esac
         return receipt
 
 
-def qualify_journey(old, target, output, promotion=False, fresh=False):
-    """Keep evidence outside disposable resources and clean only this random project's labelled objects."""
-    with tempfile.TemporaryDirectory(prefix='wayfarer-533-caddy-') as directory, tempfile.TemporaryDirectory(prefix='wayfarer-caddy-client-') as client:
-        journey = ManagedJourney(directory, old / 'wayfarerctl', '')
-        (Path(directory) / 'destination').mkdir()
+@contextmanager
+def temporary_fixture(prefix):
+    """Propagate cleanup-only errors while retaining the first failure through directory disposal."""
+    owned = tempfile.TemporaryDirectory(prefix=prefix)
+    try:
+        yield owned.name
+    finally:
+        failed = sys.exc_info()[0] is not None
         try:
+            owned.cleanup()
+        except Exception:
+            if not failed:
+                raise RuntimeError('Managed directory cleanup failed') from None
+
+
+def qualify_journey(old, target, output, promotion=False, fresh=False, probe=None):
+    """Separate the positive journey and controlled holder, including their retained summaries."""
+    with temporary_fixture('wayfarer-533-caddy-') as directory, temporary_fixture('wayfarer-caddy-client-') as client:
+        journey = ManagedJourney(directory, old / 'wayfarerctl', '')
+        journey.started, journey.origin = int(time.time()), time.monotonic()
+        journey.plans, journey.probe = {}, probe
+        journey.summary = dict(commands=[], authentication=[], holder='unknown')
+        try:
+            (Path(directory) / 'destination').mkdir()
             journey.prepare_managed(old, target, Path(client), promotion)
             if fresh:
                 return journey.fresh()
@@ -446,29 +503,12 @@ def qualify_journey(old, target, output, promotion=False, fresh=False):
                 return journey.transition(promotion, None if promotion else cookie.name)
         finally:
             failed = sys.exc_info()[0] is not None
-            # Preserve non-secret durable authority even when qualification fails.
-            evidence = output.parent / (output.stem + '-operations')
-            evidence.mkdir(exist_ok=True)
-            for service in ('caddy', 'wayfarer', 'db'):
-                observed = journey.host('docker', 'logs', '--tail', '100', journey.project + '-' + service + '-1', check=False)
-                (evidence / (service + '.log')).write_text(observed.stdout + observed.stderr)
-            for name in ('update.json', 'restore.json'):
-                observed = journey.host('cat', str(journey.install / 'recovery-control' / name), check=False)
-                if observed.returncode == 0:
-                    (evidence / name).write_text(observed.stdout)
             try:
-                # Capture while failed containers and issuer state still exist, without resuming setup.
-                if failed:
-                    journey.retain_diagnostics(evidence)
-            except Exception as error:
-                (evidence / 'diagnostics-error.log').write_text(type(error).__name__ + '\n')
-            finally:
-                try:
-                    journey.cleanup()
-                except Exception as error:
-                    (evidence / 'cleanup-error.log').write_text(type(error).__name__ + '\n')
-                    if not failed:
-                        raise
+                evidence.finish(journey, output.parent / (output.stem + '-operations'),
+                                'controlled.json' if probe else 'summary.json', failed)
+            except Exception:
+                if not failed:
+                    raise
 
 
 def qualify(inputs, pair, output):
@@ -490,6 +530,11 @@ def qualify(inputs, pair, output):
     if not promotion:
         receipt['fresh'] = fresh
     output.write_text(json.dumps(receipt, indent=2) + '\n')
+    if not promotion:
+        with temporary_fixture('wayfarer-lock-probe-') as directory:
+            run('dotnet', 'publish', 'tools/compose/lock-probe', '-c', 'Release', '-r', image.RID,
+                '--self-contained', 'true', '-o', directory)
+            qualify_journey(old, target, output, probe=Path(directory) / 'LockProbe')
     print(f'PASS disposable {pair} {boundaries["predecessor"]["version"]} -> {boundaries["target"]["version"]}', flush=True)
 
 
@@ -505,4 +550,7 @@ if __name__ == '__main__':
     if args.command == 'prepare':
         prepare(args.output.resolve(), args.planning, args.replacement)
     else:
-        qualify(json.loads(args.inputs.read_text()), args.pair, args.output.resolve())
+        try:
+            qualify(json.loads(args.inputs.read_text()), args.pair, args.output.resolve())
+        except Exception:
+            raise SystemExit('Managed qualification failed. Inspect bounded operation summaries.') from None
