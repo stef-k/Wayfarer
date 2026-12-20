@@ -4,8 +4,9 @@
 
 - Let bearer clients discover and read private owner Trip photos and covers
   through Wayfarer. Clients can confirm saved details without downloading
-  unchanged JPEGs again. This first backend increment leaves device storage
-  and offline qualification to WayfarerApp (#1087).
+  unchanged JPEGs again. Owners can also view photos attached to a selected
+  Timeline Location online, including private manual attachments without GPS.
+  Device delivery and offline Trip qualification remain with WayfarerApp (#1087).
 
 - Clone eligible public Trips with long names and complete credits. Explain
   when required credits cannot fit and recover the original result after an

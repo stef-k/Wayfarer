@@ -12,7 +12,7 @@ Optional profile-photo owner/Group/public-Trip routes, mutation preconditions,
 cache policy and client recovery are specified in [Profile photos](profile-photos.md).
 The separate cookie-only gallery and revocable visitor routes are described in
 [Immich Trip photos](trip-photos.md). For bearer discovery, opted-in Planning,
-private gallery and cover delivery, retained-detail confirmation and older-server
+online Timeline photos, private gallery and cover delivery, Trip confirmation and older-server
 fallback see [Mobile owner photos](mobile-owner-photos.md).
 
 ## Authentication modes
@@ -629,6 +629,13 @@ no owner parameter. Missing/revoked credentials or an inactive account return th
 existing normalized API 401; missing and foreign detail share the same generic 404. Authority
 is checked at request time (#907); an already authorized read may finish after
 revocation/deactivation. Every success/error is `Cache-Control: no-store`.
+
+For [mobile Timeline photos](mobile-owner-photos.md#open-photos-for-a-timeline-location),
+send `X-Wayfarer-Photo-Context: 1` on detail with the required `viewerZone`.
+This opt-in requires HTTPS, one strict owner bearer and current User membership.
+A conflicting cookie fails with 401. Invalid or repeated opt-in values return 400.
+The same detail query adds root `photoInstanceId` and `photoVersion`. Revalidation
+precedes release with private, no-store caching. No provider lookup is needed.
 
 These are live browsing reads, not backup, synchronization or deletion evidence.
 One read-only repeatable-read database view covers preparation, data, counts and
