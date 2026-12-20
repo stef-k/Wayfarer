@@ -18,11 +18,14 @@ internal sealed record PhotoRead(Guid TripId, PhotoTrip Trip, PhotoProfile Profi
 internal sealed class PhotoReadAuthority(TripPhotoStore store, PhotoOutboundPolicy outbound)
 {
     /// <summary>A visitor request is never upgraded to an owner projection based on its cookie.</summary>
-    internal async Task<PhotoRead?> ReadAsync(Guid tripId, Guid? instance, string? owner, CancellationToken ct, PlanningPhotoScope? scope = null)
+    internal async Task<PhotoRead?> ReadAsync(Guid tripId, Guid? instance, string? owner, CancellationToken ct,
+        PlanningPhotoScope? scope = null, bool locked = false)
     {
-        var trip = await store.TripAsync(tripId, false, ct);
+        // Structural replacement takes child locks before the Trip. Unlocked reads check the owner first.
+        var target = locked && scope != null ? await store.TargetAsync(scope, true, ct) : null;
+        var trip = await store.TripAsync(tripId, locked, ct);
         if (trip == null || (owner == null ? !trip.IsPublic : trip.Owner != owner)) return null;
-        var target = scope == null ? null : await store.TargetAsync(scope, false, ct);
+        if (!locked && scope != null) target = await store.TargetAsync(scope, false, ct);
         if (scope != null && (target == null || target.TripId != tripId || target.Owner != trip.Owner)) return null;
         if (instance.HasValue && instance != (target?.Instance ?? trip.InstanceId)) return null;
         var gallery = scope != null && target != null
@@ -51,9 +54,7 @@ internal sealed class PhotoReadAuthority(TripPhotoStore store, PhotoOutboundPoli
         await using var tx = await store.BeginAsync(ct);
         if (!await store.FenceAsync(proof.Subject, ct)) return Error(401, "unauthorized");
         var target = proof.Target;
-        if (target.Scope is { } scope) await store.TargetAsync(scope, true, ct);
-        await store.TripAsync(target.TripId, true, ct);
-        var read = await ReadAsync(target.TripId, null, proof.Subject, ct, target.Scope);
+        var read = await ReadAsync(target.TripId, null, proof.Subject, ct, target.Scope, locked: true);
         using var lease = await outbound.EnterAsync(ct);
         if (!await current()) return Error(401, "unauthorized");
         if (read == null) return Error(404, "target_unavailable");

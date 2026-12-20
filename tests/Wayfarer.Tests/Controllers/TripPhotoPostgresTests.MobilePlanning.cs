@@ -68,6 +68,14 @@ public sealed partial class TripPhotoPostgresTests
         }
         await s.SetPublicAsync(false);
         await FetchMobile(s, owner, Assert.Single(await ListMobile(s, owner)), 200);
+
+        // A reused child ID cannot inherit retained authority even when the Trip stays the same.
+        var old = Assert.Single(await ListMobile(s, owner, "place", place.Id, place.PhotoInstanceId));
+        var replacement = Guid.NewGuid();
+        s.Provider.PausePreview = () => db.Places.Where(p => p.Id == place.Id)
+            .ExecuteUpdateAsync(q => q.SetProperty(p => p.PhotoInstanceId, replacement));
+        await FetchMobile(s, owner, old, 409, "refresh_required");
+        Assert.Empty(await ListMobile(s, owner, "place", place.Id, replacement));
     }
 
     /// <summary>Keep ordinary and filtered reads separate from authenticated root loss and session suspension.</summary>
@@ -100,6 +108,14 @@ public sealed partial class TripPhotoPostgresTests
         Assert.Equal(s.Trip.UserId, marker.GetProperty("subjectId").GetString());
         Assert.Equal("trip", Assert.Single(marker.GetProperty("domains").EnumerateArray()).GetString());
         Assert.Empty(s.Provider.Credentials);
+        s.Provider.Add();
+        await s.ConnectAsync("original-key");
+        await s.EditAsync("add", selections: await s.SelectionsAsync());
+        var item = Assert.Single(await ListMobile(s, owner));
+        var calls = s.Provider.Credentials.Count;
+        await FetchMobile(s, foreign, item, 404, "target_unavailable");
+        await FetchMobile(s, s.OwnerClient, item, 401, "unauthorized");
+        Assert.Equal(calls, s.Provider.Credentials.Count);
         await using var db = fixture.CreateContext();
         var user = db.Users.Where(u => u.Id == s.Trip.UserId);
         await user.ExecuteUpdateAsync(q => q.SetProperty(u => u.IsActive, false));
@@ -122,6 +138,9 @@ public sealed partial class TripPhotoPostgresTests
         using var head = await client.SendAsync(new(HttpMethod.Head, Mobile + "/preview"));
         Assert.Equal(HttpStatusCode.MethodNotAllowed, head.StatusCode);
         Assert.True(head.Headers.CacheControl?.NoStore);
+        using var duplicate = new HttpRequestMessage(HttpMethod.Get, $"https://wayfarer.test/api/trips/{s.Trip.Id}/planning");
+        duplicate.Headers.Add(PhotoHeader + "Context", new[] { "1", "1" });
+        await MobileJson(client, duplicate, 400, "invalid_request", true);
         var credential = client.DefaultRequestHeaders.Authorization;
         client.DefaultRequestHeaders.Authorization = null;
         await MobileJson(client, new(HttpMethod.Get, Mobile), 401, "unauthorized");

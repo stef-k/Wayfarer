@@ -24,6 +24,7 @@ public sealed partial class TripPhotoPostgresTests
         Assert.Equal(status, (int)response.StatusCode);
         Assert.True(response.Headers.CacheControl is { Private: true, NoStore: true });
         Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        if (error == "busy") Assert.Equal(TimeSpan.FromSeconds(5), response.Headers.RetryAfter?.Delta);
         if (planning)
         {
             Assert.Equal("1", response.Headers.GetValues(PhotoHeader + "Context").Single());
@@ -102,7 +103,7 @@ public sealed partial class TripPhotoPostgresTests
         return bytes;
     }
 
-    /// <summary>Interleave sizes of one approved source, including uncached detail confirmation and no enlargement.</summary>
+    /// <summary>Interleave sizes of one approved source, including detail confirmation and no enlargement.</summary>
     [PostgresFact]
     public async Task MobileRepresentationsUseVerifiedSource()
     {
