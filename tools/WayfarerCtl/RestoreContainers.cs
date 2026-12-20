@@ -3,6 +3,9 @@ namespace WayfarerCtl;
 /// <summary>Named helper ownership survives Docker client cancellation and uncertain daemon acknowledgements.</summary>
 public sealed class RestoreContainers(IProcessRunner runner)
 {
+    /// <summary>Optional progress for the accepting operator only.</summary>
+    internal UpdateAdmission? Admission { get; init; }
+
     /// <summary>Wait for the actual container; on failure stop/wait it independently before reporting cleanup.</summary>
     /// <param name="retainEvidence">Keep receipt-backed transaction helpers; reap successful preparation helpers after confirmed termination.</param>
     public async Task<string> RunAsync(string name, string[] create, CancellationToken token, bool retainEvidence = true)
@@ -11,11 +14,16 @@ public sealed class RestoreContainers(IProcessRunner runner)
         try
         {
             var project = name[..name.LastIndexOf("-restore-", StringComparison.Ordinal)];
+            Admission?.Stage = "helper-create";
             await Required(["create", "--name", name, "--label", "wayfarer.restore-helper=" + project,
                 "--restart=no", "--pull=never", .. create], token);
+            Admission?.Stage = "helper-start";
             await Required(["start", name], token);
+            Admission?.Stage = "helper-wait";
             var exit = await Required(["wait", name], token);
+            Admission?.Stage = "helper-exit";
             if (exit.Trim() != "0") throw new IOException("Restore helper failed.");
+            Admission?.Stage = "helper-logs";
             return await Required(["logs", "--tail", "1", name], token);
         }
         catch (Exception error) { primary = error; throw; }
@@ -25,6 +33,7 @@ public sealed class RestoreContainers(IProcessRunner runner)
             // Failed operations retain evidence; preparation must not leave successful unreceipted helpers.
             try
             {
+                if (primary is null) Admission?.Stage = "helper-cleanup";
                 var known = await Required(["ps", "-a", "--format", "{{.Names}}"], cleanup.Token);
                 if (known.Split('\n').Contains(name))
                 {
@@ -35,7 +44,9 @@ public sealed class RestoreContainers(IProcessRunner runner)
             }
             catch when (primary is not null)
             {
-                Console.Error.WriteLine("Restore helper cleanup uncertain; original failure retained.");
+                Admission?.CleanupFailed = true;
+                try { Console.Error.WriteLine("Restore helper cleanup uncertain; original failure retained."); }
+                catch { /* Preserve primary failure. */ }
             }
         }
     }

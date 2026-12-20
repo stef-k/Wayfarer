@@ -199,23 +199,48 @@ public sealed class Preflight(IProcessRunner runner)
     }
 
     /// <summary>Bind intended listeners briefly; Docker will arbitrate races at actual startup.</summary>
-    public static void CheckPorts(Deployment config)
+    public static void CheckPorts(Deployment config) =>
+        CheckPorts(config, (type, protocol) => new Socket(AddressFamily.InterNetwork, type, protocol));
+
+    /// <summary>Allow isolated socket construction faults without exhausting host resources.</summary>
+    internal static void CheckPorts(Deployment config, Func<SocketType, ProtocolType, Socket> create)
     {
-        try
+        var managed = config.Mode == "managed";
+        Probe(managed ? 80 : config.LoopbackPort, ProtocolType.Tcp);
+        if (!managed) return;
+        Probe(443, ProtocolType.Tcp);
+        Probe(443, ProtocolType.Udp);
+
+        void Probe(int port, ProtocolType protocol)
         {
-            var address = config.Mode == "managed" ? IPAddress.Any : IPAddress.Loopback;
-            foreach (var port in config.Mode == "managed" ? new[] { 80, 443 } : new[] { config.LoopbackPort })
+            var operation = "construct";
+            try
             {
-                using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                socket.Bind(new IPEndPoint(address, port));
+                using var socket = create(protocol == ProtocolType.Tcp ? SocketType.Stream : SocketType.Dgram, protocol);
+                operation = "bind";
+                socket.Bind(new IPEndPoint(managed ? IPAddress.Any : IPAddress.Loopback, port));
+                operation = "dispose";
             }
-            if (config.Mode == "managed")
+            catch (SocketException error)
             {
-                using var udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-                udp.Bind(new IPEndPoint(IPAddress.Any, 443));
+                var advice = error.SocketErrorCode switch
+                {
+                    SocketError.AddressAlreadyInUse when operation == "bind" =>
+                        "conflict. Investigate overlapping bindings before changing services." +
+                        (managed ? "" : " You can choose another external loopback port."),
+                    SocketError.AccessDenied => "denied. Check effective bind privileges and host policy.",
+                    SocketError.TooManyOpenSockets or SocketError.NoBufferSpaceAvailable =>
+                        "resources. Check host descriptor limits and socket memory.",
+                    SocketError.AddressFamilyNotSupported or SocketError.ProtocolFamilyNotSupported or
+                        SocketError.ProtocolNotSupported or SocketError.SocketNotSupported =>
+                        "unsupported. Check host IPv4 and transport support.",
+                    _ => "unknown. Investigate the host socket error before setup."
+                };
+                var transport = protocol == ProtocolType.Tcp ? "TCP" : "UDP";
+                var scope = managed ? "wildcard" : "loopback";
+                throw new UsageException($"Listener {operation} {transport} IPv4 {scope} port={port} code={error.NativeErrorCode} {advice}");
             }
         }
-        catch (SocketException) { throw new UsageException("Required listener occupied: free managed 80/443 or choose another external loopback port."); }
     }
 
     /// <summary>Reject overlapping Docker networks and Linux connected/static IPv4 routes.</summary>

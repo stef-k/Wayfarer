@@ -39,10 +39,22 @@ try
             .BackupAsync(DateTimeOffset.Parse(slot, System.Globalization.CultureInfo.InvariantCulture), CancellationToken.None);
         return 0;
     }
+    // Exercise the same F_SETLK on an unprivileged disposable file without claiming host identity checks.
+    if (args is ["byte" or "readonly-byte", var file])
+    {
+        using var handle = File.OpenHandle(file, FileMode.Open,
+            args[0] == "byte" ? FileAccess.ReadWrite : FileAccess.Read, FileShare.ReadWrite);
+        RecoveryLock.LockByte(handle);
+        Console.WriteLine("acquired");
+        Console.Out.Flush();
+        Console.ReadLine();
+        return 0;
+    }
     using var exclusion = new RecoveryLock(args.Single());
     Console.WriteLine("acquired");
     Console.Out.Flush();
     Console.ReadLine();
     return 0;
 }
+catch (RecoveryLockException error) { Console.WriteLine(error.Message); return 1; }
 catch (IOException) { Console.WriteLine("busy-or-unavailable"); return 1; }

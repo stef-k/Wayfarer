@@ -6,6 +6,9 @@ namespace WayfarerCtl;
 /// <summary>Read-only current/target corroboration and protected canonical plan staging.</summary>
 public sealed class UpdatePreparation(IProcessRunner runner)
 {
+    /// <summary>Optional progress for the accepting operator only.</summary>
+    internal UpdateAdmission? Admission { get; init; }
+
     public static string DirectoryFor(string root, Guid operation) => Path.Combine(root, "update-plans", operation.ToString("N"));
 
     /// <summary>No service is stopped and no application state is written while preparing authorization.</summary>
@@ -85,11 +88,15 @@ public sealed class UpdatePreparation(IProcessRunner runner)
     public async Task VerifyAsync(string root, Deployment config, ReleaseBundle bundle, CancellationToken token)
     {
         bundle.Corroborate(config);
+        Admission?.Stage = "backup";
         config.Backup!.CheckPayload();
         bundle.Corroborate(config.Backup.Source);
         BackupCompose.Check(root, config);
-        if (!await new ReleaseImagesVerifier(runner).VerifyAsync(bundle, token)) throw new IOException("Retained source images unavailable.");
+        Admission?.Stage = "image-contract";
+        if (!await new ReleaseImagesVerifier(runner) { Admission = Admission }.VerifyAsync(bundle, token)) throw new IOException("Retained source images unavailable.");
+        Admission?.Stage = "runtime";
         await VerifyRuntimeAsync(root, config, token);
+        Admission?.Stage = "bundle";
         await new Preflight(runner).BundleAsync(root, config, token);
     }
 

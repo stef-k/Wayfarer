@@ -29,7 +29,11 @@ public static class ReleaseDispatch
     }
 
     /// <summary>The stable executable is never replaced; retained children receive literal argv and inherited terminal streams.</summary>
-    public static async Task<int> RunAsync(string root, string[] args, CancellationToken token)
+    public static Task<int> RunAsync(string root, string[] args, CancellationToken token) =>
+        RunAsync(root, args, token, null);
+
+    /// <summary>Carry parent progress only until the child takes responsibility.</summary>
+    internal static async Task<int> RunAsync(string root, string[] args, CancellationToken token, UpdateAdmission? admission)
     {
         if (args.Length == 0 || args[0] == "dispatch") throw new UsageException("dispatch requires one ordinary command.");
         var resume = args is ["restore", "--resume" or "--abort", ..];
@@ -47,12 +51,13 @@ public static class ReleaseDispatch
                 ? UpdatePreparation.Load(root, args[2]).OperatorOwner
                 : (UpdateReceipt.Load(root) ?? throw new UsageException("Missing update owner.")).Plan.OperatorOwner)
             : Select(root, resume);
-        return await InvokeAsync(root, args, selected, token);
+        return await InvokeAsync(root, args, selected, token, admission);
     }
 
     /// <summary>Execute only a validated retained owner; callers never overwrite the bootstrap or installed executable.</summary>
-    private static async Task<int> InvokeAsync(string root, string[] args, ReleaseBundle selected, CancellationToken token)
+    private static async Task<int> InvokeAsync(string root, string[] args, ReleaseBundle selected, CancellationToken token, UpdateAdmission? admission = null)
     {
+        admission?.Stage = "launch";
         var executable = Path.Combine(selected.Directory, "wayfarerctl");
         var start = new ProcessStartInfo(executable) { UseShellExecute = false };
         start.ArgumentList.Add("--deployment-root");
@@ -62,8 +67,11 @@ public static class ReleaseDispatch
             if (key.StartsWith("DOTNET_", StringComparison.Ordinal) || key.StartsWith("CORECLR_", StringComparison.Ordinal) ||
                 key.StartsWith("LD_", StringComparison.Ordinal)) start.Environment.Remove(key);
         using var process = Process.Start(start) ?? throw new IOException("Retained operator did not start.");
+        admission?.Stage = "wait";
+        admission?.Authorization = "unknown";
         // Cancellation of the bootstrap does not kill an operation owner during a durable transition.
         await process.WaitForExitAsync(token);
+        admission?.Stage = "child-result";
         return process.ExitCode;
     }
 
