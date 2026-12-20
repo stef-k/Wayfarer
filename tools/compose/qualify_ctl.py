@@ -370,7 +370,7 @@ exec /usr/bin/docker "$@"
         self.cleanup_project(self.project)
         self.host('sh', '-ec', f'chown -R {os.getuid()}:{os.getgid()} {self.directory}; chmod 700 {self.directory}')
 
-    def cleanup_project(self, project):
+    def cleanup_project(self, project, **limits):
         """Reap the selected fixture's labelled helpers before releasing its disposable volumes."""
         for kind, listing, removal in [('container', ['ps', '-aq'], ['rm', '-f']),
                                        ('network', ['network', 'ls', '-q'], ['network', 'rm']),
@@ -378,9 +378,9 @@ exec /usr/bin/docker "$@"
             ids = set()
             for label in ['com.docker.compose.project=', 'wayfarer.restore-helper=', 'wayfarer.update-project=',
                           QUALIFICATION_PROXY_LABEL + '=']:
-                ids.update(run('docker', *listing, '--filter', 'label=' + label + project).stdout.split())
+                ids.update(run('docker', *listing, '--filter', 'label=' + label + project, **limits).stdout.split())
             if ids:
-                run('docker', *removal, *sorted(ids))
+                run('docker', *removal, *sorted(ids), **limits)
 
 
 def main():

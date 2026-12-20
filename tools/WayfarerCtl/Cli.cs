@@ -24,11 +24,18 @@ public sealed class Cli(IProcessRunner runner, ITerminal terminal)
     private async Task<int> TranslateAsync(string[] args, UpdateAdmission? admission, CancellationToken token)
     {
         try { return await DispatchAsync(args, admission, token); }
-        catch (System.Text.Json.JsonException) { terminal.Error("Invalid installation JSON configuration; restore the trusted non-secret identity."); return 2; }
-        catch (AcquisitionException e) { terminal.Error(e.Message + "\n" + e.NextAction); return 1; }
-        catch (UsageException e) { terminal.Error(e.Message); return 2; }
-        catch (OperationCanceledException) { terminal.Error("Cancellation requested. State retained; use status/doctor to confirm worker and operation state before retrying."); return 1; }
-        catch (Exception) { terminal.Error("Operation failed. State retained; check Docker access, protected configuration and doctor."); return 1; }
+        catch (System.Text.Json.JsonException) { return Fail("Invalid installation JSON configuration; restore the trusted non-secret identity.", 2); }
+        catch (AcquisitionException e) { return Fail(e.Message + "\n" + e.NextAction, 1); }
+        catch (UsageException e) { return Fail(e.Message, 2); }
+        catch (OperationCanceledException) { return Fail("Cancellation requested. State retained; use status/doctor to confirm worker and operation state before retrying.", 1); }
+        catch (Exception) { return Fail("Operation failed. State retained; check Docker access, protected configuration and doctor.", 1); }
+
+        int Fail(string message, int code)
+        {
+            try { terminal.Error(message); }
+            catch { /* Preserve exit status even if the terminal has disconnected. */ }
+            return code;
+        }
     }
 
     /// <summary>Gate intentional uninstall before ordinary dispatch; mutations select deployment/executable authority under host exclusion.</summary>

@@ -68,7 +68,10 @@ public sealed class RecoveryLockException : IOException
     /// <summary>Only a nonblocking byte-lock refusal can establish contention.</summary>
     public string Reason { get; }
 
+    /// <summary>Immediate native code, or zero when no syscall failure was observed.</summary>
+    public int NativeCode { get; }
+
     internal RecoveryLockException(string reason, int code = 0)
         : base($"Recovery lock {reason} code={code}. Preserve the lock and reconcile with the retained owner.")
-        => Reason = reason;
+        => (Reason, NativeCode) = (reason, code);
 }

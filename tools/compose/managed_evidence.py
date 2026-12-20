@@ -2,7 +2,6 @@
 from collections import Counter
 import json
 import os
-from pathlib import Path
 import re
 import time
 from uuid import UUID
@@ -12,7 +11,8 @@ from qualify_ctl import run
 STAGES = set("""selection launch wait child-result setup setup-lock installation docker unresolved-update
 unresolved-restore plan plan-owner executable-owner stale-inputs source backup image-contract image-inspect
 image-compare helper-create helper-start helper-wait helper-exit helper-logs helper-compare helper-cleanup
-runtime bundle receipt recovery-lock reservation archive initial-save execution""".split())
+runtime bundle receipt recovery-lock reservation archive initial-save execution revalidate fencing writers
+capacity capture capture-binding held-recovery migration activation accepted""".split())
 LOCKS = {'unobserved', 'unavailable', 'acquired', 'unsafe-parent', 'unsafe-identity', 'open-denied',
          'open-failed', 'contention', 'fcntl-failed'}
 
@@ -37,12 +37,12 @@ def outcome(result):
                                      port=int(port), code=int(code), category=category)
         match = re.fullmatch(r'Update admission role=(parent|owner) stage=([a-z-]+) '
                              r'authorization=(before-save|unconfirmed|completed|unknown) lock=([a-z-]+) '
-                             r'secondaryCleanup=(True|False) exit=(-?\d{1,10})', line)
+                             r'errno=(\d{1,5}) helperExit=(unknown|-?\d{1,10}) secondaryCleanup=(True|False) exit=(-?\d{1,10})', line)
         if match:
-            role, stage, auth, lock, cleanup, code = match.groups()
+            role, stage, auth, lock, errno, helper, cleanup, code = match.groups()
             facts['admission'].append(dict(role=role, stage=stage if stage in STAGES else 'unknown',
                 authorization=auth, lock=lock if lock in LOCKS else 'unknown', secondaryCleanup=cleanup == 'True',
-                exit=int(code)))
+                errno=int(errno), helperExit=None if helper == "unknown" else int(helper), exit=int(code)))
     return facts
 
 
@@ -259,12 +259,26 @@ def write_summary(directory, name, summary):
         stream.write(content)
 
 
+def adapter(journey):
+    """A successful Docker start is separate from the wait command and actual container exit."""
+    log = journey.host('tail', '-c', '16384', str(journey.directory / 'proxy-command.log'), timeout=8)
+    stages = []
+    for line in log.stdout.splitlines()[-256:]:
+        match = re.fullmatch(r'exitCode=(\d{1,3}) stage=(helper-start|helper-wait|docker-command|'
+                             'fixture-edge|fixture-dns|fixture-trust|initial-proxy-start|https-readiness|'
+                             'target-acknowledgement-fault)', line)
+        if match:
+            stages.append(dict(stage=match[2], exit=int(match[1])))
+    return stages
+
+
 def finish(journey, directory, name, failed):
     """Collect before removal. Neither a fallback nor cleanup can supersede an earlier failure."""
     summary = journey.summary
     summary['failed'] = failed
     try:
         summary['recovery'] = observe(lambda: recovery(journey))
+        summary['adapter'] = observe(lambda: adapter(journey))
         summary['publication'] = observe(lambda: publication(journey))
         summary['services'] = observe(lambda: docker_events(journey, 'com.docker.compose.project=' + journey.project))
         summary['helpers'] = observe(lambda: docker_events(journey, journey.helper_label))
@@ -285,3 +299,11 @@ def finish(journey, directory, name, failed):
             raise RuntimeError('Required managed observations unavailable') from None
     if not failed and summary['cleanup'] == 'failed':
         raise RuntimeError('Managed fixture cleanup failed')
+    if not failed and journey.plans:
+        facts = summary['recovery']
+        for role in ('initial', 'joined', 'forward'):
+            row = facts.get(role, {})
+            if row.get('state') != 'valid' or not row['operationMatch'] or not row['ownerMatch'] or not row['resolved']:
+                raise RuntimeError('Required terminal history unavailable')
+        if not facts['links'] or not all(all(link.values()) for link in facts['links']):
+            raise RuntimeError('Joined history differs')

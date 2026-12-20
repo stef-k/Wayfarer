@@ -21,15 +21,15 @@ public sealed class ReleaseImagesVerifier(IProcessRunner runner)
         foreach (var (repository, digest) in new[] { ("ghcr.io/stef-k/wayfarer", images.PlatformDigest),
             ("ghcr.io/stef-k/wayfarer-db", images.DatabaseDigest), ("caddy", images.CaddyDigest) })
         {
-            Admission?.Stage = "image-inspect";
+            if (available) Admission?.Stage = "image-inspect";
             var result = await runner.RunAsync(["image", "inspect", repository + "@" + digest], null, token);
             if (result.Code != 0) { available = false; continue; }
+            if (available) Admission?.Stage = "image-compare";
             using var document = JsonDocument.Parse(result.Output);
             var actual = document.RootElement[0];
             if (actual.GetProperty("Os").GetString() != "linux" || actual.GetProperty("Architecture").GetString() != manifest.Platform.Split('/')[1] ||
                 !actual.GetProperty("RepoDigests").EnumerateArray().Any(value => value.GetString() == repository + "@" + digest))
                 throw new IOException("Local image digest/platform mismatch.");
-            Admission?.Stage = "image-compare";
             var labels = actual.GetProperty("Config").GetProperty("Labels");
             if (repository == "ghcr.io/stef-k/wayfarer-db")
             {
@@ -133,6 +133,8 @@ public sealed class ReleaseImagesVerifier(IProcessRunner runner)
                 var state = await runner.RunAsync(["inspect", "--format", "{{.State.Running}}", name], null, cleanup.Token);
                 if (state.Code == 0 && state.Output.Trim() == "false")
                     await containers.Required(["rm", name], cleanup.Token);
+                else
+                    Admission?.CleanupFailed = true;
                 if (primary is null) Admission?.Stage = "helper-compare";
             }
             catch when (primary is not null)

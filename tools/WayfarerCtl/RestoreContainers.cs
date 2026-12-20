@@ -14,6 +14,7 @@ public sealed class RestoreContainers(IProcessRunner runner)
         try
         {
             var project = name[..name.LastIndexOf("-restore-", StringComparison.Ordinal)];
+            Admission?.HelperExit = null;
             Admission?.Stage = "helper-create";
             await Required(["create", "--name", name, "--label", "wayfarer.restore-helper=" + project,
                 "--restart=no", "--pull=never", .. create], token);
@@ -22,6 +23,7 @@ public sealed class RestoreContainers(IProcessRunner runner)
             Admission?.Stage = "helper-wait";
             var exit = await Required(["wait", name], token);
             Admission?.Stage = "helper-exit";
+            if (int.TryParse(exit.Trim(), out var code)) Admission?.HelperExit = code;
             if (exit.Trim() != "0") throw new IOException("Restore helper failed.");
             Admission?.Stage = "helper-logs";
             return await Required(["logs", "--tail", "1", name], token);

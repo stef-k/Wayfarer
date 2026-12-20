@@ -3,7 +3,7 @@ import json
 import selectors
 import subprocess
 
-from qualify_ctl import HOST, run
+from qualify_ctl import HOST, QUALIFICATION_PROXY_LABEL, run
 from managed_evidence import outcome, recovery
 
 
@@ -35,7 +35,7 @@ def controlled_refusal(journey, digest, probe):
     owner = journey.project + '-lock-owner'
     evidence = journey.summary['controlled'] = {}
     args = ['docker', 'run', '--rm', '-i', '--name', owner, '--network', 'none',
-            '--label', 'com.docker.compose.project=' + journey.project,
+            '--label', QUALIFICATION_PROXY_LABEL + '=' + journey.project,
             '-v', str(control) + ':/control', '-v', str(probe) + ':/lock-probe:ro',
             HOST, '/lock-probe', '/control/recovery.lock']
     process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -50,7 +50,7 @@ def controlled_refusal(journey, digest, probe):
         result = journey.ctl('dispatch', 'update', '--accept-plan', digest, check=False)
         assert result.returncode == 1
         assert any(row['role'] == 'owner' and row['stage'] == 'recovery-lock'
-                   and row['lock'] == 'contention' and row['authorization'] == 'before-save'
+                   and row['lock'] == 'contention' and row['errno'] in (11, 13) and row['authorization'] == 'before-save'
                    for row in outcome(result)['admission'])
         assert process.poll() is None and snapshot(journey) == before
         evidence.update(unchanged=True, schedulingEnabled=True, joinedPreserved=True, contention=True)

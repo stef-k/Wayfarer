@@ -71,7 +71,7 @@ class ManagedIngressTests(unittest.TestCase):
                 self.assertEqual(json.loads(result['raw'])['Files'][0]['Sha256'], result['operatorSha256'])
                 self.assertEqual(json.loads(result['raw'])['Sources'], [dict(Version=prior)])
 
-    def test_failed_proxy_command_retains_exact_exit_and_stderr_without_stdin(self):
+    def test_failed_proxy_command_retains_only_stage_and_exact_exit(self):
         """The missing hosted setup failure must remain diagnosable after disposable cleanup."""
         with tempfile.TemporaryDirectory() as directory:
             journey = ManagedJourney.__new__(ManagedJourney)
@@ -90,9 +90,9 @@ class ManagedIngressTests(unittest.TestCase):
                                     text=True, capture_output=True)
             self.assertEqual(result.returncode, 42)
             log = (Path(directory) / 'proxy-command.log').read_text()
-            self.assertIn(' '.join(f'<{arg}>' for arg in command), log)
+            self.assertNotIn(journey.project, log)
             self.assertIn('exitCode=42 stage=docker-command', log)
-            self.assertIn('synthetic Docker failure', (Path(directory) / 'proxy-command.stderr').read_text())
+            self.assertNotIn('synthetic Docker failure', log)
             self.assertNotIn('protected-stdin', log)
 
     def test_initial_up_primes_stopped_proxy_before_first_execution(self):
@@ -153,7 +153,7 @@ esac
                     return subprocess.CompletedProcess(args, 0, '1700000000000000000 oom  ' + secret, secret)
                 if '--accept-plan' in args:
                     line = 'Update admission role=owner stage=helper-wait authorization=before-save '
-                    line += 'lock=unobserved secondaryCleanup=True exit=17'
+                    line += 'lock=unobserved errno=0 helperExit=unknown secondaryCleanup=True exit=17'
                     return subprocess.CompletedProcess(args, 17, secret, secret + '\n' + line)
                 return subprocess.CompletedProcess(args, 0, secret, secret)
 

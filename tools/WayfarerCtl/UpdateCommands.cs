@@ -67,6 +67,7 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         }
         try
         {
+            Admission?.Stage = "revalidate";
             Revalidate(root, receipt);
             if (options.Restore is not null) return await new RestoreCommands(runner, terminal).HandoffAsync(root, receipt, token);
             if (receipt.RestoreOperation is not null) throw new UsageException("Lifecycle ownership transferred; resume the receipted restore.");
@@ -174,32 +175,42 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         var runtime = new UpdateRuntime(runner, terminal);
         if (receipt.Phase == UpdatePhase.Authorized)
         {
-            using var recovery = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock"));
+            using var recovery = AcquireRecovery(root);
+            Admission?.Stage = "fencing";
             receipt = await runtime.FenceAsync(root, receipt, token);
             receipt = receipt.Advance(UpdatePhase.Fenced);
             receipt.Save(root);
         }
         if (receipt.Phase == UpdatePhase.Fenced || resumed && receipt.Phase == UpdatePhase.RecoveryVerified)
         {
-            using (var recovery = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock")))
+            using (var recovery = AcquireRecovery(root))
             {
+                Admission?.Stage = "writers";
                 await runtime.StopWritersAsync(root, receipt, token);
                 await runtime.StartDatabaseAsync(root, receipt, token);
                 await runtime.RequireExclusiveAsync(receipt, token);
+                Admission?.Stage = "capacity";
                 await new UpdatePreparation(runner).CapacityAsync(root, receipt.Plan.Current, token);
             }
+            Admission?.Stage = "capture";
             var capture = new BackupCommands(runner, terminal);
             if (await capture.RunAsync(root, receipt.Plan.Current, ["backup", "--quiesced"], token, updateRecovery: true) != 0 || capture.CompletedArchive is null)
                 throw new IOException("Fresh verified held recovery capture failed.");
+            Admission?.Stage = "capture-binding";
             receipt = await BindRecoveryAsync(root, UpdateReceipt.Load(root)!, capture.CompletedArchive.Value, token);
             if (receipt.Phase == UpdatePhase.Fenced) receipt = receipt.Advance(UpdatePhase.RecoveryVerified);
             receipt.Save(root);
         }
-        using var exclusion = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock"));
+        using var exclusion = AcquireRecovery(root);
+        Admission?.Stage = "reservation";
         if (File.Exists(Path.Combine(root, "recovery-control/host-operation.json"))) throw new IOException("Delegated capture requires reconciliation.");
+        Admission?.Stage = "held-recovery";
         await VerifyRecoveryAsync(receipt, token);
+        Admission?.Stage = "migration";
         receipt = await runtime.MigrateAsync(root, receipt, token);
+        Admission?.Stage = "activation";
         receipt = await new UpdateActivation(runner).ActivateAsync(root, receipt, token);
+        Admission?.Stage = "accepted";
         terminal.Write($"Update accepted: {receipt.Plan.Operation:D}; release={receipt.Plan.Target.Release!.Name}. Previous release/images and held recovery retained.");
         return 0;
     }
@@ -337,6 +348,7 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         catch (RecoveryLockException error)
         {
             Admission?.Exclusion = error.Reason;
+            Admission?.LockCode = error.NativeCode;
             throw;
         }
     }

@@ -15,12 +15,13 @@ import shlex
 import shutil
 import subprocess
 import sys
-import uuid
-from contextlib import contextmanager
-import managed_evidence as evidence
-from managed_exclusion import controlled_refusal
 import tempfile
 import time
+import uuid
+from contextlib import contextmanager
+
+import managed_evidence as evidence
+from managed_exclusion import controlled_refusal
 
 from qualify_ctl import Journey, QUALIFICATION_PROXY_LABEL, run
 from qualify import Stack, assert_tls_transition
@@ -115,19 +116,21 @@ set -eu
 fixture={directory}
 project={project}
 ca={ca}
-# Retain only proxy commands (no credential-bearing stdin) and the adapter's failing stage.
+# Retain fixed stages and outcomes only. Do not copy Docker operands or error streams.
+umask 077
+stage=
 case " $* " in
- *" create caddy "|*" create "*" caddy "|*" up "*" caddy "|*" start "*)
-  printf '<%s> ' "$@" >> "$fixture/proxy-command.log"
-  printf '\\n' >> "$fixture/proxy-command.log"
-  stage=docker-command
-  trap 'result=$?; printf "exitCode=%s stage=%s\\n" "$result" "$stage" >> "$fixture/proxy-command.log"' 0
-  exec 2>>"$fixture/proxy-command.stderr" ;;
+ *" start wayfarer-release-restore-"*) stage=helper-start ;;
+ *" wait wayfarer-release-restore-"*) stage=helper-wait ;;
+ *" create caddy "|*" create "*" caddy "|*" up "*" caddy "|*" start "*) stage=docker-command ;;
 esac
+if test -n "$stage"; then
+ trap 'result=$?; printf "exitCode=%s stage=%s\\n" "$result" "$stage" >> "$fixture/proxy-command.log" || :; exit "$result"' 0
+fi
 wait_proxy() {{
  stage=https-readiness
  count=0
- until /usr/bin/docker exec "$1" wget -O /dev/null https://wayfarer.example.org/health/ready >/dev/null 2>"$fixture/proxy-readiness.stderr"; do
+ until /usr/bin/docker exec "$1" wget -O /dev/null https://wayfarer.example.org/health/ready >/dev/null 2>/dev/null; do
   count=$((count+1)); test "$count" -lt 60; sleep 0.5
  done
 }}
@@ -210,14 +213,14 @@ esac
         failed = False
         if hasattr(self, 'helper_label'):
             try:
-                helpers = run('docker', 'ps', '-aq', '--no-trunc', '--filter', 'label=' + self.helper_label,
-                              '--filter', 'label=wayfarer.restore-helper=wayfarer-release', timeout=10).stdout.split()
+                helpers = run('docker', 'ps', '-aq', '--no-trunc', '--filter',
+                              'label=' + self.helper_label, timeout=10).stdout.split()
                 if helpers:
                     run('docker', 'rm', '-f', *helpers, timeout=60)
             except Exception:
                 failed = True
         try:
-            self.cleanup_project(self.project)
+            self.cleanup_project(self.project, timeout=60)
         except Exception:
             failed = True
         for rule in reversed(getattr(self, 'egress_rules', [])):
@@ -331,6 +334,7 @@ esac
 
     def command_outcome(self, args, started, result):
         """Discard operands and streams before propagating a command failure."""
+        finished = self.elapsed()
         if result.returncode and args[0] == 'setup':
             self.summary['failureNetwork'] = evidence.observe(lambda: evidence.listener_counts(self))
             self.summary['failurePublication'] = evidence.observe(lambda: evidence.publication(self))
@@ -339,7 +343,7 @@ esac
             command = next((arg for arg in args if arg in ('setup', '--plan', '--accept-plan', '--restore',
                             '--resume', 'start', 'status', 'doctor', 'configure')), 'other')
             commands.append(dict(command=command, startMs=int((started - self.origin) * 1000),
-                                 endMs=self.elapsed(), result=evidence.observe(lambda: evidence.outcome(result))))
+                                 endMs=finished, result=evidence.observe(lambda: evidence.outcome(result))))
 
     def authenticate(self, cookie):
         """Measure the real authenticated round trip without retaining a cookie or response."""
@@ -443,12 +447,19 @@ esac
             assert next_plan['OperatorOwner'] == plan['OperatorOwner']
             if self.probe:
                 controlled_refusal(self, next_hash, self.probe)
-            self.ctl('dispatch', 'update', '--accept-plan', next_hash)
+            result = self.ctl('dispatch', 'update', '--accept-plan', next_hash)
+            if self.probe:
+                assert any(row['role'] == 'owner' and row['stage'] == 'accepted'
+                           and row['authorization'] == 'completed' and row['lock'] == 'acquired'
+                           for row in evidence.outcome(result)['admission'])
             accepted = self.receipt('update', next_plan['Operation'])
             assert accepted['Phase'] == 9 and accepted['Plan'] == next_plan
             self.witnesses('afterForward', delayed)
             if self.probe:
-                self.summary['controlled']['acceptedPhase'] = 9
+                scheduler = run('docker', 'inspect', '--format', '{{.State.Running}}',
+                                self.project + '-backup-scheduler-1', timeout=8)
+                assert scheduler.stdout.strip() == 'true'
+                self.summary['controlled'].update(acceptedPhase=9, schedulerRunning=True)
             assert_tls_transition(before, self.ingress.tls_facts())
             assert self.curl('/Admin/Users', '-b', cookie.name, '-o', '/dev/null', '-w', '%{http_code}') == '200'
             self.authenticate(cookie.name)
