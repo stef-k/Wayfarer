@@ -106,7 +106,7 @@ public sealed partial class TripPhotoPostgresTests
         await ContextAsync(s.Visitor, root, 401, "unauthorized");
         var marker = await MobileJson(s.Visitor, new(HttpMethod.Get, Mobile));
         Assert.Equal(s.Trip.UserId, marker.GetProperty("subjectId").GetString());
-        Assert.Equal("trip", Assert.Single(marker.GetProperty("domains").EnumerateArray()).GetString());
+        Assert.Equal(new[] { "trip", "location" }, marker.GetProperty("domains").EnumerateArray().Select(d => d.GetString()));
         Assert.Empty(s.Provider.Credentials);
         s.Provider.Add();
         await s.ConnectAsync("original-key");

@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wayfarer.Models;
+using Wayfarer.Services.TimelinePhotos;
 using Wayfarer.Services.TripPhotos;
 using static Wayfarer.Services.TripPhotos.MobilePhotoProtocol;
 
@@ -24,12 +25,19 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
     };
     private MobileTripPhotos Photos => HttpContext.RequestServices.GetRequiredService<MobileTripPhotos>();
 
+    private MobileTimelinePhotos Timeline => HttpContext.RequestServices.GetRequiredService<MobileTimelinePhotos>();
+
     /// <summary>Reports only completely implemented owner domains.</summary>
     [HttpGet]
     public Task<IActionResult> Capability() =>
-        RunAsync(HttpContext, db, 5, (subject, ct) => Photos.CapabilityAsync(subject, ct));
+        RunAsync(HttpContext, db, 5, async (subjectId, ct) =>
+        {
+            var policy = await HttpContext.RequestServices.GetRequiredService<PhotoOutboundPolicy>().ReadAsync(ct);
+            return new JsonResult(new { contract = Contract, subjectId, domains = new[] { "trip", "location" },
+                enabled = policy.Options.Enabled });
+        });
 
-    /// <summary>Read one exact Trip slot without sending identifiers in the URL or contacting the provider.</summary>
+    /// <summary>Read one exact saved target without sending identifiers in the URL or contacting the provider.</summary>
     [HttpPost("list")]
     public Task<IActionResult> List() => RunAsync(HttpContext, db, 5, ListAsync);
 
@@ -44,17 +52,42 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
         var bytes = new byte[ListLimit + 1];
         var length = await Request.Body.ReadAtLeastAsync(bytes, bytes.Length, false, ct);
         if (length > ListLimit) return Error(413, "request_too_large");
-        ListQuery? query;
-        try { query = JsonSerializer.Deserialize<ListQuery>(bytes.AsSpan(0, length), Strict); }
+        Task<IActionResult>? task;
+        try { task = Dispatch(bytes.AsSpan(0, length), subject, ct); }
         catch (JsonException) { return Error(400, "invalid_request"); }
-        if (query == null || query.SubjectId.Length is 0 or > 4096) return Error(400, "invalid_request");
-        var target = query.Target;
+        return task == null ? Error(400, "invalid_request") : await task;
+    }
+
+    /// <summary>Parse the closed target shape before dispatch. Only a Location supports a cursor.</summary>
+    private Task<IActionResult>? Dispatch(ReadOnlySpan<byte> body, string subject, CancellationToken ct)
+    {
+        var query = JsonSerializer.Deserialize<ListQuery>(body, Strict);
+        if (query == null || query.SubjectId.Length is 0 or > 4096 || query.Target.ValueKind != JsonValueKind.Object)
+            return null;
+        if (query.Target.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String &&
+            kind.GetString() == "location")
+        {
+            var location = query.Target.Deserialize<MobileLocationTarget>(Strict);
+            if (location == null || location.Id <= 0 || location.Instance == Guid.Empty || location.Version == Guid.Empty)
+                return null;
+            string? cursor = null;
+            if (query.Cursor.ValueKind != JsonValueKind.Undefined)
+            {
+                if (query.Cursor.ValueKind != JsonValueKind.String || query.Cursor.GetString() is not { Length: > 0 and <= 4096 } value ||
+                    value.Any(c => c is <= ' ' or > '~')) return null;
+                cursor = value;
+            }
+            return query.SubjectId == subject ? Timeline.ListAsync(subject, location, cursor, ct)
+                : Task.FromResult<IActionResult>(Error(404, "target_unavailable"));
+        }
+        var target = query.Target.Deserialize<MobilePhotoTarget>(Strict);
+        if (target == null || query.Cursor.ValueKind != JsonValueKind.Undefined) return null;
         if (target.Id == Guid.Empty || target.Instance == Guid.Empty || target.TripId == Guid.Empty ||
-            target.TripInstance == Guid.Empty || target.Kind.Length == 0) return Error(400, "invalid_request");
+            target.TripInstance == Guid.Empty || target.Kind.Length == 0) return null;
         if (query.SubjectId != subject || target.Scope is { IsValid: false } ||
             target.Kind is "trip" or "trip-cover" && (target.Id != target.TripId || target.Instance != target.TripInstance))
-            return Error(404, "target_unavailable");
-        return await Photos.ListAsync(subject, target, ct);
+            return Task.FromResult<IActionResult>(Error(404, "target_unavailable"));
+        return Photos.ListAsync(subject, target, ct);
     }
 
     /// <summary>Ignore conditional headers and ranges. Only an explicit detail check can omit the JPEG.</summary>
@@ -71,9 +104,11 @@ public sealed class MobilePhotosController(ApplicationDbContext db) : Controller
             headers["X-Wayfarer-Photo-Size"] is not [string size] || size is not ("thumbnail" or "preview" or "detail") ||
             check && (headers[Check] is not ["1"] || size != "detail"))
             return Error(400, "invalid_request");
-        return await Photos.PreviewAsync(subject, proof, size, check, ct);
+        return Photos.References.Open(proof) is { } trip
+            ? await Photos.PreviewAsync(subject, trip, size, check, ct)
+            : await Timeline.PreviewAsync(subject, proof, size, check, ct);
     }
 
-    /// <summary>Trip galleries fit a single page. Extra keys, including cursor, are invalid.</summary>
-    private sealed record ListQuery(string SubjectId, MobilePhotoTarget Target);
+    /// <summary>Distinguish an omitted continuation from an explicit null.</summary>
+    private sealed record ListQuery(string SubjectId, JsonElement Target, JsonElement Cursor = default);
 }

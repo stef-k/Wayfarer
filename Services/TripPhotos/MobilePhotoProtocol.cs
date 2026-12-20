@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
@@ -13,6 +14,15 @@ internal static class MobilePhotoProtocol
     internal const string Context = "X-Wayfarer-Photo-Context";
     internal const string Check = "X-Wayfarer-Photo-Check";
     internal static readonly ApiWorkAdmission Previews = new(12, 4);
+
+    /// <summary>Bound the entire response, including the continuation, before final account revalidation.</summary>
+    internal static IActionResult Page(string subjectId, object target, object items, string? next)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { contract = Contract, subjectId, target, items, next },
+            JsonSerializerOptions.Web);
+        if (bytes.Length > 160 * 1024) return Error(503, "unavailable");
+        return new FileContentResult(bytes, "application/json");
+    }
 
     /// <summary>Single-code errors never carry identities, diagnostics or upstream content.</summary>
     internal static JsonResult Error(int status, string code) => new(new { code }) { StatusCode = status };

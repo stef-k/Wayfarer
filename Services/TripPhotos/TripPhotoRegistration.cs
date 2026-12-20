@@ -24,6 +24,7 @@ internal static class TripPhotoRegistration
         services.AddScoped<TimelinePhotoAuthorityReader>();
         services.AddScoped<TimelinePhotoDiscovery>();
         services.AddScoped<TimelinePhotoOwner>();
+        services.AddScoped<MobileTimelinePhotos>();
         services.AddScoped<TimelinePhotoReviewer>();
         services.AddScoped<TimelinePhotoMutations>();
         services.AddScoped<TimelinePhotoVisitor>();
