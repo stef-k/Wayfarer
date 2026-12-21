@@ -100,8 +100,8 @@ fixture records used by the verifier. Keep those records private.
   exit cannot authorize the next step. Check release request, client exit
   and scoped Docker state separately.
 - Check `journeyFailed`, `terminalVerified` and cleanup together. A failed
-  summary write produces a private `unavailable-` fallback or a restricted
-  console observation if both writes fail. A null exit leaves completion
+  summary write emits a restricted console observation and attempts a
+  private `unavailable-` fallback. A null exit leaves completion
   unknown. Truncated command output cannot qualify the operator.
 - Inspect cleanup outcomes even on failure. Preserve failed attempts. Missing
   required evidence cannot pass. A green PR still requires separately approved

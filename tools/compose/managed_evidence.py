@@ -359,10 +359,16 @@ def finish(journey, directory, name, failed, close_fixtures=None):
                         doctorObserved='exit' in summary.get('doctor', {}),
                         recoveryObserved='initial' in summary['recovery'],
                         adapterObserved=isinstance(summary['adapter'], list))
+        controlled = summary.get('controlled', {})
+        if controlled:
+            fallback.update(acquired='acquiredMs' in controlled, released='releasedMs' in controlled,
+                            releaseUncertain=controlled.get('releaseUncertain', False))
         try:
             write_summary(directory, 'unavailable-' + name, fallback)
+            retained = True
         except Exception:
-            observe(lambda: print('Managed evidence unavailable', fallback, file=sys.stderr))
+            retained = False
+        observe(lambda: print('Managed summary unavailable', fallback, 'fallbackRetained', retained, file=sys.stderr))
         if not failed and summary['cleanup'] != 'failed':
             raise RuntimeError('Required managed observations unavailable') from None
     if not failed and summary['cleanup'] == 'failed':

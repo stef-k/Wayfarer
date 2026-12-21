@@ -122,9 +122,12 @@ def controlled_refusal(journey, digest, probe):
             '--label', QUALIFICATION_PROXY_LABEL + '=' + journey.project,
             '-v', str(control) + ':/control', '-v', str(probe) + ':/lock-probe:ro',
             HOST, '/lock-probe', 'controlled', '/control/recovery.lock']
+    evidence['acquisition'] = 'launch'
     process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
+        evidence['acquisition'] = 'unconfirmed'
         acknowledge(process.stdout)
+        evidence['acquisition'] = 'confirmed'
         evidence['acquiredMs'] = journey.elapsed()
         before = snapshot(journey)
         assert before[0] == run('docker', 'exec', owner, 'stat', '-c', '%d:%i',
