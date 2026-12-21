@@ -37,12 +37,13 @@ def outcome(result):
                                      port=int(port), code=int(code), category=category)
         match = re.fullmatch(r'Update admission role=(parent|owner) stage=([a-z-]+) '
                              r'authorization=(before-save|unconfirmed|completed|unknown) lock=([a-z-]+) '
-                             r'errno=(\d{1,5}) helperExit=(unknown|-?\d{1,10}) secondaryCleanup=(True|False) exit=(-?\d{1,10})', line)
+                             r'errno=(\d{1,5}) helperExit=(unknown|-?\d{1,10}) secondaryCleanup=(True|False)'
+                             r'(?: cleanupOnly=(True|False))? exit=(-?\d{1,10})', line)
         if match and len(facts['admission']) < 4:
-            role, stage, auth, lock, errno, helper, cleanup, code = match.groups()
+            role, stage, auth, lock, errno, helper, cleanup, only, code = match.groups()
             facts['admission'].append(dict(role=role, stage=stage if stage in STAGES else 'unknown',
                 authorization=auth, lock=lock if lock in LOCKS else 'unknown', secondaryCleanup=cleanup == 'True',
-                errno=int(errno), helperExit=None if helper == "unknown" else int(helper), exit=int(code)))
+                cleanupOnly=only == 'True', errno=int(errno), helperExit=None if helper == "unknown" else int(helper), exit=int(code)))
     return facts
 
 
@@ -335,7 +336,8 @@ def finish(journey, directory, name, failed):
         except Exception:
             summary['cleanup'] = 'failed'
     valid = not journey.plans or observe(lambda: terminal(summary['recovery'], journey.plans)) is True
-    summary['journeyFailed'] = failed or not valid or summary['cleanup'] == 'failed'
+    unresolved = summary.get('helperCleanupUncertain', False)
+    summary['journeyFailed'] = failed or unresolved or not valid or summary['cleanup'] == 'failed'
     try:
         write_summary(directory, name, summary)
     except Exception:
@@ -344,5 +346,7 @@ def finish(journey, directory, name, failed):
             raise RuntimeError('Required managed observations unavailable') from None
     if not failed and summary['cleanup'] == 'failed':
         raise RuntimeError('Managed fixture cleanup failed')
+    if not failed and unresolved:
+        raise RuntimeError('Helper cleanup unconfirmed')
     if not failed and not valid:
         raise RuntimeError('Required terminal history unavailable')

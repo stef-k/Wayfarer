@@ -338,12 +338,15 @@ esac
         if result.returncode and args[0] == 'setup':
             self.summary['failureNetwork'] = evidence.observe(lambda: evidence.listener_counts(self))
             self.summary['failurePublication'] = evidence.observe(lambda: evidence.publication(self))
+        result_facts = evidence.observe(lambda: evidence.outcome(result))
+        if any(row['cleanupOnly'] or row['secondaryCleanup'] for row in result_facts.get('admission', [])):
+            self.summary['helperCleanupUncertain'] = True
         commands = self.summary['commands']
         if len(commands) < 64:
             command = next((arg for arg in args if arg in ('setup', '--plan', '--accept-plan', '--restore',
                             '--resume', 'start', 'status', 'doctor', 'configure')), 'other')
             commands.append(dict(command=command, startMs=int((started - self.origin) * 1000),
-                                 endMs=finished, result=evidence.observe(lambda: evidence.outcome(result))))
+                                 endMs=finished, result=result_facts))
 
     def authenticate(self, cookie):
         """Measure the real authenticated round trip without retaining a cookie or response."""

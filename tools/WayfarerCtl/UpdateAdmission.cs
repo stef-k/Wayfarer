@@ -6,6 +6,8 @@ internal sealed class UpdateAdmission(bool parent)
     internal string Stage { get; set; } = parent ? "selection" : "setup";
     internal string Authorization { get; set; } = "before-save";
     internal bool CleanupFailed { get; set; }
+    /// <summary>Sticky across probes even when subsequent work proceeds to acceptance.</summary>
+    internal bool CleanupOnly { get; set; }
     internal int LockCode { get; set; }
     internal int? HelperExit { get; set; }
     internal string Exclusion { get; set; } = "unobserved";
@@ -39,7 +41,7 @@ internal sealed class UpdateAdmission(bool parent)
         try
         {
             terminal.Error($"Update admission role={role} stage={Stage} authorization={Authorization} " +
-                $"lock={Exclusion} errno={LockCode} helperExit={HelperExit?.ToString() ?? "unknown"} secondaryCleanup={CleanupFailed} exit={code}");
+                $"lock={Exclusion} errno={LockCode} helperExit={HelperExit?.ToString() ?? "unknown"} secondaryCleanup={CleanupFailed} cleanupOnly={CleanupOnly} exit={code}");
             if (code != 0)
                 terminal.Error("Preserve evidence. Check status and doctor with the exact retained owner. " +
                     "Reconcile phase, possible writes and fencing before further action. A child may still be running.");

@@ -133,12 +133,19 @@ public sealed class ReleaseImagesVerifier(IProcessRunner runner)
                 var state = await runner.RunAsync(["inspect", "--format", "{{.State.Running}}", name], null, cleanup.Token);
                 if (state.Code == 0 && state.Output.Trim() == "false")
                     await containers.Required(["rm", name], cleanup.Token);
+                else if (primary is null)
+                    Admission?.CleanupOnly = true;
                 else
                     Admission?.CleanupFailed = true;
                 if (primary is null) Admission?.Stage = "helper-compare";
             }
-            catch when (primary is not null)
+            catch
             {
+                if (primary is null)
+                {
+                    Admission?.CleanupOnly = true;
+                    throw;
+                }
                 Admission?.CleanupFailed = true;
                 try { Console.Error.WriteLine("Release probe cleanup failed; original failure retained."); }
                 catch { /* Preserve primary failure. */ }

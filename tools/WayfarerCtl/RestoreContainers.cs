@@ -44,8 +44,13 @@ public sealed class RestoreContainers(IProcessRunner runner)
                     if (!retainEvidence && primary is null) await Required(["rm", name], cleanup.Token);
                 }
             }
-            catch when (primary is not null)
+            catch
             {
+                if (primary is null)
+                {
+                    Admission?.CleanupOnly = true;
+                    throw;
+                }
                 Admission?.CleanupFailed = true;
                 try { Console.Error.WriteLine("Restore helper cleanup uncertain; original failure retained."); }
                 catch { /* Preserve primary failure. */ }
