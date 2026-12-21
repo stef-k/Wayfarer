@@ -50,6 +50,16 @@ try
         Console.ReadLine();
         return 0;
     }
+    // Controlled ownership requires a complete release request. EOF is a disconnected client.
+    if (args is ["controlled", var path])
+    {
+        using var holder = new RecoveryLock(path);
+        Console.WriteLine("acquired");
+        Console.Out.Flush();
+        foreach (var expected in "release\n")
+            if (Console.In.Read() != expected) return 1;
+        return 0;
+    }
     using var exclusion = new RecoveryLock(args.Single());
     Console.WriteLine("acquired");
     Console.Out.Flush();

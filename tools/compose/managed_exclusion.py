@@ -2,7 +2,9 @@
 from datetime import datetime, timezone
 import json
 import re
+import os
 import selectors
+import time
 import subprocess
 
 from qualify_ctl import HOST, QUALIFICATION_PROXY_LABEL, run
@@ -43,6 +45,74 @@ def scheduler_refusal(journey, probe, installed):
     return journey.elapsed()
 
 
+def acknowledge(stream, timeout=10):
+    """Read exactly one short acknowledgement under a single monotonic deadline."""
+    deadline = time.monotonic() + timeout
+    expected = b'acquired\n'
+    received = b''
+    os.set_blocking(stream.fileno(), False)
+    with selectors.DefaultSelector() as selector:
+        selector.register(stream, selectors.EVENT_READ)
+        while received != expected:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining):
+                raise TimeoutError('Lock acknowledgement expired')
+            chunk = os.read(stream.fileno(), len(expected) + 1)
+            received += chunk
+            if not chunk or not expected.startswith(received):
+                raise RuntimeError('Invalid lock acknowledgement')
+
+
+def owner_stopped(journey, owner, terminate):
+    """Corroborate daemon state by exact name and fixture label even after client loss."""
+    args = ('docker', 'ps', '-a', '--no-trunc', '--filter', 'name=^/' + owner + '$',
+            '--filter', 'label=' + QUALIFICATION_PROXY_LABEL + '=' + journey.project,
+            '--format', '{{.ID}} {{.State}}')
+    state = run(*args, timeout=8).stdout.strip()
+    if not state or re.fullmatch('[a-f0-9]{64} exited', state):
+        return True
+    if terminate and re.fullmatch('[a-f0-9]{64} [a-z]+', state):
+        run('docker', 'rm', '-f', state.split()[0], timeout=8, check=False)
+        return not run(*args, timeout=8).stdout.strip()
+    return False
+
+
+def release(process, journey, owner, evidence, timeout=15):
+    """Never infer deliberate release from EOF, a dead client or a subsequent fixture sweep."""
+    try:
+        if 'acquiredMs' in evidence:
+            process.stdin.write(b'release\n')
+            process.stdin.flush()
+            evidence['releaseRequestedMs'] = journey.elapsed()
+            process.stdin.close()
+            if process.wait(timeout=timeout) == 0 and owner_stopped(journey, owner, False):
+                evidence.update(releasedMs=journey.elapsed(), clientReaped=True, ownerStopped=True)
+                return True
+    except Exception:
+        pass
+    finally:
+        process.stdout.close()
+    evidence['releaseUncertain'] = True
+    for action in (process.terminate, process.kill):
+        try:
+            if process.poll() is None:
+                action()
+            process.wait(timeout=2)
+            break
+        except Exception:
+            evidence['terminationFailed'] = True
+    evidence['clientReaped'] = process.returncode is not None
+    try:
+        process.stdin.close()
+    except OSError:
+        evidence['disconnectFailed'] = True
+    try:
+        evidence['ownerStopped'] = owner_stopped(journey, owner, True)
+    except Exception:
+        evidence['ownerStopped'] = None
+    return False
+
+
 def controlled_refusal(journey, digest, probe):
     """Hold byte zero through one explicit refusal, then require acknowledged process exit."""
     control = journey.install / 'recovery-control'
@@ -51,12 +121,10 @@ def controlled_refusal(journey, digest, probe):
     args = ['docker', 'run', '--rm', '-i', '--name', owner, '--network', 'none',
             '--label', QUALIFICATION_PROXY_LABEL + '=' + journey.project,
             '-v', str(control) + ':/control', '-v', str(probe) + ':/lock-probe:ro',
-            HOST, '/lock-probe', '/control/recovery.lock']
+            HOST, '/lock-probe', 'controlled', '/control/recovery.lock']
     process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
-        with selectors.DefaultSelector() as selector:
-            selector.register(process.stdout, selectors.EVENT_READ)
-            assert selector.select(10) and process.stdout.readline(128) == b'acquired\n'
+        acknowledge(process.stdout)
         evidence['acquiredMs'] = journey.elapsed()
         before = snapshot(journey)
         assert before[0] == run('docker', 'exec', owner, 'stat', '-c', '%d:%i',
@@ -76,12 +144,9 @@ def controlled_refusal(journey, digest, probe):
         evidence.update(unchanged=True, schedulingEnabled=True, joinedPreserved=True, contention=True)
     finally:
         try:
-            process.communicate(b'release\n', timeout=15)
-            assert process.returncode == 0
-            evidence['releasedMs'] = journey.elapsed()
+            confirmed = release(process, journey, owner, evidence)
         except Exception:
+            confirmed = False
             evidence['releaseUncertain'] = True
-            if process.poll() is None:
-                process.terminate()
-            if 'contention' in evidence:
-                raise RuntimeError('Controlled release unconfirmed') from None
+        if not confirmed and 'contention' in evidence:
+            raise RuntimeError('Controlled release unconfirmed') from None
