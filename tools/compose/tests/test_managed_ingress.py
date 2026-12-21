@@ -155,6 +155,24 @@ sys.exit(17)
         self.assertIsNone(timeout.exception.result.returncode)
         self.assertEqual('timeout', timeout.exception.result.completion)
 
+    def test_admission_at_stderr_boundary(self):
+        """Keep contiguous lines but never combine fragments separated by discarded bytes."""
+        line = ('Update admission role=owner stage=helper-wait authorization=before-save '
+                'lock=unobserved errno=0 helperExit=unknown secondaryCleanup=True exit=17')
+        # Align the second fragment with byte zero of the disjoint tail.
+        for offset, gap in ((0, 0), (40, 0), (40, 3)):
+            with self.subTest(offset=offset, gap=gap):
+                padding = qualify_ctl.STDERR_TAIL_LIMIT - len(line[offset:]) - 1 if gap else 0
+                script = (f'import sys; line={line!r}; '
+                          f'print("x"*{qualify_ctl.STREAM_LIMIT - offset}, file=sys.stderr); '
+                          f'print(line[:{offset}]+"x"*{gap}+line[{offset}:], file=sys.stderr); '
+                          f'sys.stderr.write("y"*{padding}); sys.exit(17)')
+                result = qualify_ctl.run(sys.executable, '-c', script, timeout=5, check=False)
+                facts = evidence.outcome(result)
+                self.assertEqual(17, facts['exit'])
+                self.assertTrue(facts['truncated'])
+                self.assertEqual([] if gap else ['helper-wait'], [row['stage'] for row in facts['admission']])
+
     def test_partial_holder_response_cannot_block_release(self):
         """A child waiting for release after an incomplete line cannot extend acquisition."""
         with subprocess.Popen([sys.executable, '-c', 'print("acq",end="",flush=True);input()'],

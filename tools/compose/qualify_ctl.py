@@ -48,6 +48,7 @@ def external_tls_policy(policy, tls_directory, port, loopback):
 
 
 STREAM_LIMIT = 2 * 1024 * 1024
+STDERR_TAIL_LIMIT = 64 * 1024
 
 
 class CommandUnavailable(RuntimeError):
@@ -56,6 +57,32 @@ class CommandUnavailable(RuntimeError):
     def __init__(self, result):
         super().__init__('Fixture command unavailable')
         self.result = result
+
+
+class StderrTail:
+    """Track whether overflow remains contiguous and where a disjoint tail starts."""
+
+    def __init__(self):
+        self.data = bytearray()
+        self.discarded = False
+        self.line_start = False
+
+    def append(self, overflow):
+        """Remember the boundary before evicting bytes, even on a later read failure."""
+        self.data.extend(overflow)
+        if len(self.data) > STDERR_TAIL_LIMIT:
+            self.discarded = True
+            self.line_start = self.data[-STDERR_TAIL_LIMIT - 1] == ord('\n')
+            del self.data[:-STDERR_TAIL_LIMIT]
+
+    def attach(self, prefix):
+        """Invalidate a cut prefix line and skip only an incomplete first tail line."""
+        if self.discarded:
+            prefix.extend(b'\xff\n')
+            if not self.line_start:
+                prefix.extend(self.data.partition(b'\n')[2])
+                return
+        prefix.extend(self.data)
 
 
 def drain(process, pending, buffers, deadline):
@@ -89,8 +116,7 @@ def drain(process, pending, buffers, deadline):
                 room = STREAM_LIMIT + 1 - len(buffer)
                 buffer.extend(chunk[:room])
                 if key.fileobj is process.stderr and len(chunk) > room:
-                    buffers[2].extend(chunk[room:])
-                    del buffers[2][:-65536]
+                    buffers[2].append(chunk[room:])
                 if remaining < 0:
                     return 'output-limit'
     process.wait(timeout=max(0, deadline - time.monotonic()))
@@ -101,7 +127,7 @@ def capture(args, *, data, timeout):
     """Record the client exit before forced shutdown. A killed client cannot attest to operator completion."""
     deadline = time.monotonic() + (timeout if timeout is not None else 1800)
     pending = memoryview(data.encode() if data else b'')
-    stdout, stderr, tail = bytearray(), bytearray(), bytearray()
+    stdout, stderr, tail = bytearray(), bytearray(), StderrTail()
     process = None
     status = 'launch'
     try:
@@ -126,9 +152,7 @@ def capture(args, *, data, timeout):
                 except (OSError, subprocess.TimeoutExpired):
                     status += '-cleanup-uncertain'
     truncated = max(len(stdout), len(stderr)) > STREAM_LIMIT
-    if tail:
-        # Never join partial lines across a discarded interval.
-        stderr.extend(b'\xff\n' + tail.partition(b'\n')[2])
+    tail.attach(stderr)
     try:
         text = stdout.decode()
         invalid = False
