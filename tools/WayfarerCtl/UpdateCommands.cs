@@ -7,12 +7,18 @@ namespace WayfarerCtl;
 /// <summary>Trusted-local forward update coordinator; uncertain mutation never becomes implicit rollback.</summary>
 public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
 {
+    /// <summary>Optional progress for the accepting operator only.</summary>
+    internal UpdateAdmission? Admission { get; init; }
+
     /// <summary>Serialize host operations, authorize exact plans, and preserve truthful phase on every failure.</summary>
     public async Task<int> RunAsync(string root, string[] args, CancellationToken token)
     {
         var options = UpdateOptions.Parse(args);
+        Admission?.Stage = "setup-lock";
         using var operation = Setup.Lock(root);
+        Admission?.Stage = "installation";
         UninstallReceipt.RequireActive(root);
+        Admission?.Stage = "docker";
         await new Preflight(runner).DockerAsync(token);
         if (options.Plan)
         {
@@ -29,19 +35,28 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         UpdateReceipt receipt;
         if (options.Accept is not null)
         {
+            Admission?.Stage = "unresolved-update";
             UpdateReceipt.RequireResolved(root);
+            Admission?.Stage = "unresolved-restore";
             RestoreReceipt.RequireResolved(root);
+            Admission?.Stage = "plan";
             var plan = UpdatePreparation.Load(root, options.Accept);
-            RequireOwner(root, plan);
+            Admission?.Stage = "plan-owner";
+            RequireOwner(root, plan, Admission);
+            Admission?.Stage = "stale-inputs";
             if (File.ReadAllText(Path.Combine(root, "installation.json")) != plan.OldConfiguration ||
                 File.ReadAllText(plan.Current.EnvironmentPath(root)) != plan.OldEnvironment)
                 throw new UsageException("Stale update plan.");
-            await new UpdatePreparation(runner).VerifyAsync(root, plan.Current, ReleaseStore.Select(root, plan.Current.Release!), token);
+            Admission?.Stage = "source";
+            await new UpdatePreparation(runner) { Admission = Admission }.VerifyAsync(root, plan.Current, ReleaseStore.Select(root, plan.Current.Release!), token);
+            Admission?.Stage = "receipt";
             receipt = new UpdateReceipt { Schema = plan.UpdateProtocol, Plan = plan, PlanHash = plan.Hash() };
-            using var recovery = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock"));
+            using var recovery = AcquireRecovery(root);
+            Admission?.Stage = "reservation";
             if (File.Exists(Path.Combine(root, "recovery-control/host-operation.json"))) throw new IOException("Recovery operation active.");
+            Admission?.Stage = "archive";
             ArchivePrevious(root);
-            receipt.Save(root);
+            (Admission ?? new UpdateAdmission(false)).Authorize(root, receipt);
         }
         else
         {
@@ -52,6 +67,7 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         }
         try
         {
+            Admission?.Stage = "revalidate";
             Revalidate(root, receipt);
             if (options.Restore is not null) return await new RestoreCommands(runner, terminal).HandoffAsync(root, receipt, token);
             if (receipt.RestoreOperation is not null) throw new UsageException("Lifecycle ownership transferred; resume the receipted restore.");
@@ -68,25 +84,52 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         }
         catch (Exception error)
         {
-            if (error is UsageException || error is IOException && error.TargetSite?.DeclaringType?.Namespace == "WayfarerCtl")
-                terminal.Error(error.Message);
-            receipt = UpdateReceipt.Find(root, receipt.Plan.Operation) ?? receipt;
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            try { await new UpdateRuntime(runner).StopWritersAsync(root, receipt, cleanup.Token); }
-            catch { terminal.Error("Runtime fencing uncertain; retain intent and reconcile exact Docker resources."); }
-            terminal.Error($"Update {receipt.Plan.Operation:D} incomplete; phase={receipt.Phase}; writes-possible={receipt.WritesPossible}. " +
+            return await ReportIncompleteAsync(root, receipt, error);
+        }
+    }
+
+    /// <summary>Keep the original outcome when durable evidence cannot be read. Never fence from a failed lookup.</summary>
+    internal async Task<int> ReportIncompleteAsync(string root, UpdateReceipt receipt, Exception error)
+    {
+        if (error is UsageException || error is IOException && error.TargetSite?.DeclaringType?.Namespace == "WayfarerCtl")
+            Report(error.Message);
+        UpdateReceipt? observed;
+        try { observed = UpdateReceipt.Find(root, receipt.Plan.Operation); }
+        catch
+        {
+            Report("Update evidence unavailable. Phase, possible writes and runtime fencing uncertain. " +
+                "Preserve intent and reconcile exact Docker resources with the retained owner. Old image is not rollback.");
+            return 1;
+        }
+        receipt = observed ?? receipt;
+        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try { await new UpdateRuntime(runner).StopWritersAsync(root, receipt, cleanup.Token); }
+        catch { Report("Runtime fencing uncertain; retain intent and reconcile exact Docker resources."); }
+        if (observed is null)
+            Report("Receipt missing. Phase and possible writes uncertain. Preserve evidence and reconcile with the retained owner.");
+        else
+            Report($"Update {receipt.Plan.Operation:D} incomplete; phase={receipt.Phase}; writes-possible={receipt.WritesPossible}. " +
                 (receipt.MigrationPossible ? "Use forward resume only after reconciliation, or explicit update --restore. Old image is not rollback." :
                     "Use resume or pre-migration abort after reconciliation."));
-            return 1;
+        return 1;
+
+        void Report(string message)
+        {
+            try { terminal.Error(message); }
+            catch { /* Continue the existing recovery path even if the terminal has disconnected. */ }
         }
     }
 
     /// <summary>Exact retained executable ownership survives release-pointer changes.</summary>
-    public static void RequireOwner(string root, UpdatePlan plan)
+    public static void RequireOwner(string root, UpdatePlan plan) => RequireOwner(root, plan, null);
+
+    /// <summary>Distinguish retained plan selection from actual executable comparison.</summary>
+    private static void RequireOwner(string root, UpdatePlan plan, UpdateAdmission? admission)
     {
         UpdateOptions.RequireOwner(plan);
         var bundle = ReleaseStore.Select(root, plan.OperatorOwner);
         if (!bundle.Manifest.Operator.UpdateReceiptSchemas.Contains(plan.UpdateProtocol)) throw new IOException("Unsupported update receipt owner.");
+        admission?.Stage = "executable-owner";
         ReleaseDispatch.RequireExecutable(bundle);
     }
 
@@ -132,32 +175,42 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         var runtime = new UpdateRuntime(runner, terminal);
         if (receipt.Phase == UpdatePhase.Authorized)
         {
-            using var recovery = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock"));
+            using var recovery = AcquireRecovery(root);
+            Admission?.Stage = "fencing";
             receipt = await runtime.FenceAsync(root, receipt, token);
             receipt = receipt.Advance(UpdatePhase.Fenced);
             receipt.Save(root);
         }
         if (receipt.Phase == UpdatePhase.Fenced || resumed && receipt.Phase == UpdatePhase.RecoveryVerified)
         {
-            using (var recovery = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock")))
+            using (var recovery = AcquireRecovery(root))
             {
+                Admission?.Stage = "writers";
                 await runtime.StopWritersAsync(root, receipt, token);
                 await runtime.StartDatabaseAsync(root, receipt, token);
                 await runtime.RequireExclusiveAsync(receipt, token);
+                Admission?.Stage = "capacity";
                 await new UpdatePreparation(runner).CapacityAsync(root, receipt.Plan.Current, token);
             }
+            Admission?.Stage = "capture";
             var capture = new BackupCommands(runner, terminal);
             if (await capture.RunAsync(root, receipt.Plan.Current, ["backup", "--quiesced"], token, updateRecovery: true) != 0 || capture.CompletedArchive is null)
                 throw new IOException("Fresh verified held recovery capture failed.");
+            Admission?.Stage = "capture-binding";
             receipt = await BindRecoveryAsync(root, UpdateReceipt.Load(root)!, capture.CompletedArchive.Value, token);
             if (receipt.Phase == UpdatePhase.Fenced) receipt = receipt.Advance(UpdatePhase.RecoveryVerified);
             receipt.Save(root);
         }
-        using var exclusion = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock"));
+        using var exclusion = AcquireRecovery(root);
+        Admission?.Stage = "reservation";
         if (File.Exists(Path.Combine(root, "recovery-control/host-operation.json"))) throw new IOException("Delegated capture requires reconciliation.");
+        Admission?.Stage = "held-recovery";
         await VerifyRecoveryAsync(receipt, token);
+        Admission?.Stage = "migration";
         receipt = await runtime.MigrateAsync(root, receipt, token);
+        Admission?.Stage = "activation";
         receipt = await new UpdateActivation(runner).ActivateAsync(root, receipt, token);
+        Admission?.Stage = "accepted";
         terminal.Write($"Update accepted: {receipt.Plan.Operation:D}; release={receipt.Plan.Target.Release!.Name}. Previous release/images and held recovery retained.");
         return 0;
     }
@@ -279,6 +332,25 @@ public sealed class UpdateCommands(IProcessRunner runner, ITerminal terminal)
         receipt.Advance(UpdatePhase.Aborted).Save(root);
         terminal.Write("Update aborted before migration. Original restart policies restored; held recovery retained. Use start to resume service.");
         return 0;
+    }
+
+    /// <summary>Observe only the recovery byte lock, independently of setup and host reservation.</summary>
+    private RecoveryLock AcquireRecovery(string root)
+    {
+        Admission?.Stage = "recovery-lock";
+        Admission?.Exclusion = "unavailable";
+        try
+        {
+            var recovery = new RecoveryLock(Path.Combine(root, "recovery-control/recovery.lock"));
+            Admission?.Exclusion = "acquired";
+            return recovery;
+        }
+        catch (RecoveryLockException error)
+        {
+            Admission?.Exclusion = error.Reason;
+            Admission?.LockCode = error.NativeCode;
+            throw;
+        }
     }
 
     private static void ArchivePrevious(string root)

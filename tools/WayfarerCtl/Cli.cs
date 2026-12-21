@@ -14,16 +14,32 @@ public sealed class Cli(IProcessRunner runner, ITerminal terminal)
     /// <summary>Translate failures without printing potentially secret-bearing exception/child text.</summary>
     public async Task<int> RunAsync(string[] args, CancellationToken token = default)
     {
-        try { return await DispatchAsync(args, token); }
-        catch (System.Text.Json.JsonException) { terminal.Error("Invalid installation JSON configuration; restore the trusted non-secret identity."); return 2; }
-        catch (AcquisitionException e) { terminal.Error(e.Message + "\n" + e.NextAction); return 1; }
-        catch (UsageException e) { terminal.Error(e.Message); return 2; }
-        catch (OperationCanceledException) { terminal.Error("Cancellation requested. State retained; use status/doctor to confirm worker and operation state before retrying."); return 1; }
-        catch (Exception) { terminal.Error("Operation failed. State retained; check Docker access, protected configuration and doctor."); return 1; }
+        var admission = UpdateAdmission.For(args);
+        var code = await TranslateAsync(args, admission, token);
+        admission?.Report(terminal, code);
+        return code;
+    }
+
+    /// <summary>Retain the command's established exit mapping independently of diagnostic reporting.</summary>
+    private async Task<int> TranslateAsync(string[] args, UpdateAdmission? admission, CancellationToken token)
+    {
+        try { return await DispatchAsync(args, admission, token); }
+        catch (System.Text.Json.JsonException) { return Fail("Invalid installation JSON configuration; restore the trusted non-secret identity.", 2); }
+        catch (AcquisitionException e) { return Fail(e.Message + "\n" + e.NextAction, 1); }
+        catch (UsageException e) { return Fail(e.Message, 2); }
+        catch (OperationCanceledException) { return Fail("Cancellation requested. State retained; use status/doctor to confirm worker and operation state before retrying.", 1); }
+        catch (Exception) { return Fail("Operation failed. State retained; check Docker access, protected configuration and doctor.", 1); }
+
+        int Fail(string message, int code)
+        {
+            try { terminal.Error(message); }
+            catch { /* Preserve exit status even if the terminal has disconnected. */ }
+            return code;
+        }
     }
 
     /// <summary>Gate intentional uninstall before ordinary dispatch; mutations select deployment/executable authority under host exclusion.</summary>
-    private async Task<int> DispatchAsync(string[] args, CancellationToken token)
+    private async Task<int> DispatchAsync(string[] args, UpdateAdmission? admission, CancellationToken token)
     {
         var root = "/etc/wayfarer";
         if (args is ["--deployment-root", var selected, ..])
@@ -84,11 +100,11 @@ public sealed class Cli(IProcessRunner runner, ITerminal terminal)
         if (args is ["release", "inspect" or "target" or "corroborate" or "unpack", ..])
             return await new ReleaseCommands(runner, terminal).RunAsync(root, args[1..], token);
         ProtectedFiles.RequireRoot();
-        if (args[0] == "dispatch") return await ReleaseDispatch.RunAsync(root, args[1..], token);
+        if (args[0] == "dispatch") return await ReleaseDispatch.RunAsync(root, args[1..], token, admission);
         if (args[0] == "uninstall")
             return await new UninstallCommands(runner, terminal) { ExecutablePath = ExecutablePath, PurgeCheckpoint = PurgeCheckpoint }.RunAsync(root, args[1..], token);
         if (args[0] == "release") return await new ReleaseCommands(runner, terminal).RunAsync(root, args[1..], token);
-        if (args[0] == "update") return await new UpdateCommands(runner, terminal).RunAsync(root, args[1..], token);
+        if (args[0] == "update") return await new UpdateCommands(runner, terminal) { Admission = admission }.RunAsync(root, args[1..], token);
         if (args[0] == "restore") return await new RestoreCommands(runner, terminal).RunAsync(root, args[1..], token);
         if (args[0] is "status" or "doctor" && ReportIntent(root)) return 1;
         if (args[0] is "status" or "doctor")

@@ -65,6 +65,53 @@ Retain older results only for the revision and behavior they actually tested.
 The approved Git tree covers the full tracked inventory. The normal candidate
 also records native runtime and payload input hashes for the stable rebuild.
 
+## Managed diagnostic evidence
+
+Retrieve the attempt-specific native artifacts and diagnostics on both
+architectures. Verify identity and digests before comparison. Keep each attempt
+separate. Inspect `summary.json` in the matching fresh, bridge, regression or
+Planning operations directory. The independent replacement run uses
+`controlled.json`. These restricted projections supplement the full successful
+fixture records used by the verifier. Keep those records private.
+
+- Command and authentication times are relative milliseconds. Adapter start
+  and wait results describe Docker client commands. Check helper exit separately.
+  Project and invocation event windows can omit earlier starts, exits, OOM or
+  health events. Host socket counts include family, transport, state and
+  wildcard scope at setup entry and failure. Publication, capability and
+  threshold observations cannot determine the original ARM64 causes.
+- Compare initial, joined and forward roles with active update and restore,
+  history agreement, owner, protocol, both link directions, archive and target.
+  Check phase, writes possible and terminal resolution independently. Valid
+  describes the observed fields only. Missing, unreadable, invalid, contradictory
+  and unobserved evidence must remain distinct. Markers and reservations cannot
+  prove durability or lock ownership.
+- Check the original Trip count and exact upload comparison after restore
+  and forward acceptance. Keep the ordinary journey independent. In the
+  controlled journey verify the probe held byte zero, the scheduler tick probe
+  and explicit acceptance both encountered contention, services and generation
+  stayed unchanged, then the holder exited before explicit phase 9 acceptance
+  with scheduling enabled. This does not identify a historical holder.
+- Require the selected plans and protocol throughout. The restored update
+  and accepted restore must both be at phase 8. Check `hashMatch` against
+  each printed update digest and the independently recomputed typed
+  restore digest (`joinedPlanVerified`). Require `recoveryMatch` for
+  both update histories, including the originally observed held archive,
+  name, content digest and activated backup generation. The forward update must be
+  accepted at phase 9. Check for absent active receipts, markers and host
+  reservation. The controlled snapshot requires absent forward history
+  before acceptance. A partial acknowledgement, EOF or uncertain holder
+  exit cannot authorize the next step. Check release request, client exit
+  and scoped Docker state separately.
+- Check `journeyFailed`, `terminalVerified` and cleanup together. A failed
+  summary write emits a restricted console observation and attempts a
+  private `unavailable-` fallback. A null exit leaves completion
+  unknown. Truncated command output cannot qualify the operator.
+- Inspect cleanup outcomes even on failure. Preserve failed attempts. Missing
+  required evidence cannot pass. A green PR still requires separately approved
+  official-main rehearsal of prepared 2.0.0 from published v1.9.22, with
+  independent external and acknowledged-write recovery evidence.
+
 ## Approval and regeneration
 
 The official repository owner reviews the full source, tree, workflow and

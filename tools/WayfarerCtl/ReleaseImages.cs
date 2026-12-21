@@ -5,6 +5,9 @@ namespace WayfarerCtl;
 /// <summary>Independent local image verification; metadata never causes acquisition or network/DB contact.</summary>
 public sealed class ReleaseImagesVerifier(IProcessRunner runner)
 {
+    /// <summary>Optional progress for the accepting operator only.</summary>
+    internal UpdateAdmission? Admission { get; init; }
+
     /// <summary>Missing images are unavailable; any available but contradictory identity is a hard failure.</summary>
     public async Task<bool> VerifyAsync(ReleaseBundle bundle, CancellationToken token)
     {
@@ -18,8 +21,10 @@ public sealed class ReleaseImagesVerifier(IProcessRunner runner)
         foreach (var (repository, digest) in new[] { ("ghcr.io/stef-k/wayfarer", images.PlatformDigest),
             ("ghcr.io/stef-k/wayfarer-db", images.DatabaseDigest), ("caddy", images.CaddyDigest) })
         {
+            if (available) Admission?.Stage = "image-inspect";
             var result = await runner.RunAsync(["image", "inspect", repository + "@" + digest], null, token);
             if (result.Code != 0) { available = false; continue; }
+            if (available) Admission?.Stage = "image-compare";
             using var document = JsonDocument.Parse(result.Output);
             var actual = document.RootElement[0];
             if (actual.GetProperty("Os").GetString() != "linux" || actual.GetProperty("Architecture").GetString() != manifest.Platform.Split('/')[1] ||
@@ -39,8 +44,12 @@ public sealed class ReleaseImagesVerifier(IProcessRunner runner)
                 labels.GetProperty("org.opencontainers.image.version").GetString() != images.OciVersion)
                 throw new IOException("Local application OCI identity mismatch.");
         }
-        if (!available) return false;
-        var containers = new RestoreContainers(runner);
+        if (!available)
+        {
+            Admission?.Stage = "image-inspect";
+            return false;
+        }
+        var containers = new RestoreContainers(runner) { Admission = Admission };
         var prefix = "wayfarer-release-restore-" + Guid.NewGuid().ToString("N");
         await VerifyDatabaseAsync(containers, prefix, images.DatabaseDigest, token);
         var version = await ProbeAsync(containers, prefix + "-version",
@@ -108,18 +117,39 @@ public sealed class ReleaseImagesVerifier(IProcessRunner runner)
     internal async Task<string> ProbeAsync(RestoreContainers containers, string name, string[] command, CancellationToken token)
     {
         Exception? primary = null;
-        try { return await containers.RunAsync(name, command, token); }
+        try
+        {
+            var output = await containers.RunAsync(name, command, token);
+            Admission?.Stage = "helper-compare";
+            return output;
+        }
         catch (Exception error) { primary = error; throw; }
         finally
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             try
             {
+                if (primary is null) Admission?.Stage = "helper-cleanup";
                 var state = await runner.RunAsync(["inspect", "--format", "{{.State.Running}}", name], null, cleanup.Token);
                 if (state.Code == 0 && state.Output.Trim() == "false")
                     await containers.Required(["rm", name], cleanup.Token);
+                else if (primary is null)
+                    Admission?.CleanupOnly = true;
+                else
+                    Admission?.CleanupFailed = true;
+                if (primary is null) Admission?.Stage = "helper-compare";
             }
-            catch when (primary is not null) { Console.Error.WriteLine("Release probe cleanup failed; original failure retained."); }
+            catch
+            {
+                if (primary is null)
+                {
+                    Admission?.CleanupOnly = true;
+                    throw;
+                }
+                Admission?.CleanupFailed = true;
+                try { Console.Error.WriteLine("Release probe cleanup failed; original failure retained."); }
+                catch { /* Preserve primary failure. */ }
+            }
         }
     }
 }
