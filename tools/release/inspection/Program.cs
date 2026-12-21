@@ -6,15 +6,25 @@ using WayfarerCtl;
 // Read only the acquired JSON. Never open candidate paths or invoke the recorded operator.
 using var evidence = JsonDocument.Parse(Console.OpenStandardInput());
 var record = evidence.RootElement;
-var joined = record.GetProperty("joinedRestoreReceipt").Deserialize<RestoreReceipt>()
-    ?? throw new IOException("Missing joined restore.");
+// A live fixture has no accepted forward receipt yet. Verify only the original joined
+// authorization and return a bounded refusal for malformed protected input.
+if (args is ["--joined-plan-only"])
+{
+    try
+    {
+        var plan = JoinedAuthorization(record.GetProperty("joinedRestoreReceipt")).Plan;
+        if (plan.Operation == Guid.Empty || plan.Archive == Guid.Empty || plan.SourceInstallation == Guid.Empty)
+            Environment.ExitCode = 1;
+    }
+    catch (Exception error) when (error is JsonException or IOException or InvalidOperationException or KeyNotFoundException)
+    {
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
+var joined = JoinedAuthorization(record.GetProperty("joinedRestoreReceipt"));
 var root = joined.Plan.Root;
-// RestoreReceipt.Validate also opens the local handoff. Inspect the original authorization
-// here and leave physical handoff validation to the installation's restore command.
-if (!JsonElement.DeepEquals(record.GetProperty("joinedRestoreReceipt").GetProperty("Plan"),
-        JsonSerializer.SerializeToElement(joined.Plan)) ||
-    joined.Plan.Hash() != joined.PlanHash || joined.CandidateAttempt is < 0 or > 100)
-    throw new IOException("Invalid original restore authorization.");
 joined.Plan.Target.Validate();
 var restored = JsonSerializer.Deserialize<Deployment>(joined.NewConfiguration ?? "")
     ?? throw new IOException("Missing restored configuration.");
@@ -33,4 +43,19 @@ foreach (var key in new[] { "interruptedReceipt", "restoredReceipt", "acceptedRe
     if (plan.Current.EnvironmentFile(root) != plan.OldEnvironment)
         throw new IOException("Retained deployment environment changed.");
     plan.Capacity.Validate();
+}
+
+
+// Recompute the original typed plan hash before trusting a retained restore binding.
+static RestoreReceipt JoinedAuthorization(JsonElement element)
+{
+    var joined = element.Deserialize<RestoreReceipt>()
+        ?? throw new IOException("Missing joined restore.");
+    // RestoreReceipt.Validate also opens the local handoff. Inspect the original authorization
+    // here and leave physical handoff validation to the installation's restore command.
+    if (joined.Plan is null || !JsonElement.DeepEquals(element.GetProperty("Plan"),
+            JsonSerializer.SerializeToElement(joined.Plan)) ||
+        joined.Plan.Hash() != joined.PlanHash || joined.CandidateAttempt is < 0 or > 100)
+        throw new IOException("Invalid original restore authorization.");
+    return joined;
 }

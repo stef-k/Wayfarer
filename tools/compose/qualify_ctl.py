@@ -9,10 +9,12 @@ import os
 from pathlib import Path
 import re
 import secrets
+import selectors
 import shutil
 import subprocess
 import socket
 import tempfile
+import time
 import uuid
 from urllib.parse import urlencode
 
@@ -45,11 +47,134 @@ def external_tls_policy(policy, tls_directory, port, loopback):
             routes.replace('{$WAYFARER_UPSTREAM}', f'127.0.0.1:{loopback}'))
 
 
-def run(*args, data=None, check=True):
+STREAM_LIMIT = 2 * 1024 * 1024
+STDERR_TAIL_LIMIT = 64 * 1024
+
+
+class CommandUnavailable(RuntimeError):
+    """The client could not be observed through completion. Keep only a bounded partial result."""
+
+    def __init__(self, result):
+        super().__init__('Fixture command unavailable')
+        self.result = result
+
+
+class StderrTail:
+    """Track whether overflow remains contiguous and where a disjoint tail starts."""
+
+    def __init__(self):
+        self.data = bytearray()
+        self.discarded = False
+        self.line_start = False
+
+    def append(self, overflow):
+        """Remember the boundary before evicting bytes, even on a later read failure."""
+        self.data.extend(overflow)
+        if len(self.data) > STDERR_TAIL_LIMIT:
+            self.discarded = True
+            self.line_start = self.data[-STDERR_TAIL_LIMIT - 1] == ord('\n')
+            del self.data[:-STDERR_TAIL_LIMIT]
+
+    def attach(self, prefix):
+        """Invalidate a cut prefix line and skip only an incomplete first tail line."""
+        if self.discarded:
+            prefix.extend(b'\xff\n')
+            if not self.line_start:
+                prefix.extend(self.data.partition(b'\n')[2])
+                return
+        prefix.extend(self.data)
+
+
+def drain(process, pending, buffers, deadline):
+    """Drain both pipes fairly. Retain the prefix and a small stderr tail for late operator results."""
+    remaining = 64 * 1024 * 1024
+    with selectors.DefaultSelector() as selector:
+        for index, pipe in enumerate((process.stdout, process.stderr)):
+            selector.register(pipe, selectors.EVENT_READ, index)
+        if pending:
+            selector.register(process.stdin, selectors.EVENT_WRITE)
+        while selector.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return 'timeout'
+            for key, _ in selector.select(left):
+                if key.fileobj is process.stdin:
+                    try:
+                        pending = pending[os.write(key.fd, pending[:4096]):]
+                    except BrokenPipeError:
+                        pending = b''
+                    if not pending:
+                        selector.unregister(key.fd)
+                        process.stdin.close()
+                    continue
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    selector.unregister(key.fd)
+                    continue
+                remaining -= len(chunk)
+                buffer = buffers[key.data]
+                room = STREAM_LIMIT + 1 - len(buffer)
+                buffer.extend(chunk[:room])
+                if key.fileobj is process.stderr and len(chunk) > room:
+                    buffers[2].append(chunk[room:])
+                if remaining < 0:
+                    return 'output-limit'
+    process.wait(timeout=max(0, deadline - time.monotonic()))
+    return 'completed'
+
+
+def capture(args, *, data, timeout):
+    """Record the client exit before forced shutdown. A killed client cannot attest to operator completion."""
+    deadline = time.monotonic() + (timeout if timeout is not None else 1800)
+    pending = memoryview(data.encode() if data else b'')
+    stdout, stderr, tail = bytearray(), bytearray(), StderrTail()
+    process = None
+    status = 'launch'
+    try:
+        process = subprocess.Popen(args, stdin=subprocess.PIPE if pending else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        status = 'stream'
+        status = drain(process, pending, (stdout, stderr, tail), deadline)
+    except subprocess.TimeoutExpired:
+        status = 'timeout'
+    except OSError:
+        pass
+    finally:
+        code = process.poll() if process else None
+        if process:
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                if pipe:
+                    pipe.close()
+            if code is None:
+                try:
+                    process.kill()
+                    process.wait(timeout=3)
+                except (OSError, subprocess.TimeoutExpired):
+                    status += '-cleanup-uncertain'
+    truncated = max(len(stdout), len(stderr)) > STREAM_LIMIT
+    tail.attach(stderr)
+    try:
+        text = stdout.decode()
+        invalid = False
+    except UnicodeDecodeError:
+        text = stdout.decode(errors='replace')
+        invalid = True
+    result = subprocess.CompletedProcess(args, code, text, stderr.decode(errors='replace'))
+    result.invalid_stdout = invalid
+    result.completion = status
+    result.truncated = truncated
+    if status != 'completed':
+        raise CommandUnavailable(result)
+    return result
+
+
+def run(*args, data=None, check=True, timeout=None):
     """Never echo protected stdin or the credential-bearing authentication body."""
-    result = subprocess.run(args, input=data, text=True, capture_output=True)
+    result = capture(args, data=data, timeout=timeout)
     if check and result.returncode:
-        raise RuntimeError(f'{args[0]} failed ({result.returncode}): {result.stdout[-5000:]} {result.stderr[-1000:]}')
+        raise RuntimeError(f'Fixture command failed (exit={result.returncode})')
+    if check and getattr(result, 'truncated', False):
+        raise CommandUnavailable(result)
     return result
 
 
@@ -87,7 +212,7 @@ class Journey:
             listener.bind(('127.0.0.1', 0))
             return listener.getsockname()[1]
 
-    def host(self, *args, data=None, check=True):
+    def host(self, *args, data=None, check=True, timeout=None):
         """Host-network fixture checks actual Docker listeners; socket access is test-runner-only."""
         return run('docker', 'run', '--rm', '-i', '--network', 'host',
                    '--add-host', 'wayfarer.example.org:127.0.0.1',
@@ -99,13 +224,27 @@ class Journey:
                    '-e', f'WAYFARER_TEST_FAILURE={self.directory}/failure',
                    '-v', f'{self.plugin}:/usr/libexec/docker/cli-plugins:ro',
                    '-v', f'{self.socket}:/var/run/docker.sock',
-                   '-v', f'{self.docker_volumes}:{self.docker_volumes}:ro', HOST, *args, data=data, check=check)
+                   '-v', f'{self.docker_volumes}:{self.docker_volumes}:ro', HOST, *args, data=data, check=check, timeout=timeout)
 
-    def ctl(self, *args, data=None, check=True):
+    def ctl(self, *args, data=None, check=True, timeout=None):
         """All ordinary work goes through the actual published operator executable."""
-        result = self.host('/ctl/wayfarerctl', '--deployment-root', str(self.install), *args, data=data, check=check)
+        started = time.monotonic()
+        try:
+            result = self.host('/ctl/wayfarerctl', '--deployment-root', str(self.install), *args,
+                               data=data, check=False, timeout=timeout)
+        except CommandUnavailable as error:
+            self.command_outcome(args, started, error.result)
+            raise
+        self.command_outcome(args, started, result)
+        if check and result.returncode:
+            raise RuntimeError(f'Operator command failed (exit={result.returncode})')
+        if getattr(result, 'truncated', False):
+            raise CommandUnavailable(result)
         assert self.password not in result.stdout + result.stderr
         return result
+
+    def command_outcome(self, args, started, result):
+        """Managed fixtures project fixed outcomes before a checked command fails."""
 
     def compose(self, *args):
         """Observe the installed canonical bundle and its active release/storage generation."""
@@ -358,17 +497,26 @@ exec /usr/bin/docker "$@"
         self.cleanup_project(self.project)
         self.host('sh', '-ec', f'chown -R {os.getuid()}:{os.getgid()} {self.directory}; chmod 700 {self.directory}')
 
-    def cleanup_project(self, project):
+    def cleanup_project(self, project, **limits):
         """Reap the selected fixture's labelled helpers before releasing its disposable volumes."""
+        failure = None
         for kind, listing, removal in [('container', ['ps', '-aq'], ['rm', '-f']),
                                        ('network', ['network', 'ls', '-q'], ['network', 'rm']),
                                        ('volume', ['volume', 'ls', '-q'], ['volume', 'rm'])]:
             ids = set()
             for label in ['com.docker.compose.project=', 'wayfarer.restore-helper=', 'wayfarer.update-project=',
                           QUALIFICATION_PROXY_LABEL + '=']:
-                ids.update(run('docker', *listing, '--filter', 'label=' + label + project).stdout.split())
+                try:
+                    ids.update(run('docker', *listing, '--filter', 'label=' + label + project, **limits).stdout.split())
+                except Exception as error:
+                    failure = failure or error
             if ids:
-                run('docker', *removal, *sorted(ids))
+                try:
+                    run('docker', *removal, *sorted(ids), **limits)
+                except Exception as error:
+                    failure = failure or error
+        if failure:
+            raise failure
 
 
 def main():

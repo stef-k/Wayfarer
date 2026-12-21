@@ -80,7 +80,7 @@ public sealed class ManagedHistoryUpgradePostgresTests(PostgresMigrationTestFixt
     }
 
     /// <summary>Use the existing retained-bundle/recovery authority fixtures; no live installation or Docker service is selected.</summary>
-    private static UpdateReceipt Receipt(string root, string destination, ReleaseBundle bundle)
+    internal static UpdateReceipt Receipt(string root, string destination, ReleaseBundle bundle)
     {
         var config = new Deployment { Schema = 4, Installation = Guid.NewGuid(), Release = ReleaseAuthority.From(bundle),
             Bundle = bundle.Directory, Hostname = "wayfarer.example.org", Mode = "external", Platform = NativePlatform.Current,

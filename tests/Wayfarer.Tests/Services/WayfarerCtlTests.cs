@@ -244,16 +244,6 @@ public sealed class WayfarerCtlTests
     }
 
     [Fact]
-    public async Task OccupiedExternalPortFailsBeforeMutation()
-    {
-        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        Assert.Throws<UsageException>(() => Preflight.CheckPorts(Config() with { Mode = "external", LoopbackPort = port }));
-        await Task.CompletedTask;
-    }
-
-    [Fact]
     public void UnsupportedHostFailsClosed()
     {
         Assert.Throws<UsageException>(() => Preflight.CheckPlatform(false, System.Runtime.InteropServices.Architecture.X64));

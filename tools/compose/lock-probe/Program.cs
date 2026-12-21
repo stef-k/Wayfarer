@@ -39,10 +39,32 @@ try
             .BackupAsync(DateTimeOffset.Parse(slot, System.Globalization.CultureInfo.InvariantCulture), CancellationToken.None);
         return 0;
     }
+    // Exercise the same F_SETLK on an unprivileged disposable file without claiming host identity checks.
+    if (args is ["byte" or "readonly-byte", var file])
+    {
+        using var handle = File.OpenHandle(file, FileMode.Open,
+            args[0] == "byte" ? FileAccess.ReadWrite : FileAccess.Read, FileShare.ReadWrite);
+        RecoveryLock.LockByte(handle);
+        Console.WriteLine("acquired");
+        Console.Out.Flush();
+        Console.ReadLine();
+        return 0;
+    }
+    // Controlled ownership requires a complete release request. EOF is a disconnected client.
+    if (args is ["controlled", var path])
+    {
+        using var holder = new RecoveryLock(path);
+        Console.WriteLine("acquired");
+        Console.Out.Flush();
+        foreach (var expected in "release\n")
+            if (Console.In.Read() != expected) return 1;
+        return 0;
+    }
     using var exclusion = new RecoveryLock(args.Single());
     Console.WriteLine("acquired");
     Console.Out.Flush();
     Console.ReadLine();
     return 0;
 }
+catch (RecoveryLockException error) { Console.WriteLine(error.Message); return 1; }
 catch (IOException) { Console.WriteLine("busy-or-unavailable"); return 1; }

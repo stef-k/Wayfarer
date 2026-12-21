@@ -801,6 +801,10 @@
 - Add a separate read-only AMD64 public v1.9.22 operator qualification workflow for standalone exact/latest acquisition without activation, one existing setup-resume fault, dispatched status/restart/doctor and bounded Wayfarer/DB logs with continuity, and backup discovery/disable/refusal/reconfiguration with released captures. Runtime public acceptance remains a separate post-merge run (#764).
 
 ### Fixed
+
+- Identify listener construction and bind failures during setup. Report the
+  failed update step and whether initial authorization reached durable storage.
+  Preserve the original failure when recovery evidence is unavailable (#1089).
 - Load Leaflet styling when opening Trip composition directly, keeping map tiles
   and controls inside their map instead of covering the comparison drawer (#911).
   Repair managed headed-browser socket paths, diagnostic retention and safe

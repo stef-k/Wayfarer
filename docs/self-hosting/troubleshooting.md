@@ -52,6 +52,26 @@ Typical causes are:
 Verified downloads or private preparation may remain and can be reused. Do not run
 `setup --resume` merely because a private staging directory exists.
 
+### Listener checks
+
+Exit 2 with a listener message means setup stopped at an IPv4 prerequisite.
+Earlier acquisition and verification may already have run. Managed setup probes
+wildcard TCP 80, TCP 443 and UDP 443 in order. External setup checks loopback
+TCP on the configured port. Each probe closes immediately. Docker still
+arbitrates publication at startup.
+
+- Only a bind conflict confirms an address-in-use result. Investigate overlapping
+  bindings before changing services. Include wildcard and non-listening sockets.
+  Only external installations can choose another loopback port.
+- For denial, inspect effective bind privileges, low-port threshold and host
+  policy. For resource errors, inspect descriptor limits and socket memory.
+- For unsupported sockets check host IPv4 and transport support. For unknown
+  errors retain the operation, transport, endpoint scope, port and numeric code
+  for investigation. Construction can fail before any bind.
+
+A later empty socket snapshot cannot exclude a transient conflict. Do not
+terminate a listener to clear this check.
+
 ### “Setup has started”
 
 Preserve the installation root, secrets and volumes. Correct the reported cause and
