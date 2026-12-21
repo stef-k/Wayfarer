@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 
 import managed_evidence as evidence
 from managed_exclusion import controlled_refusal
@@ -505,7 +505,9 @@ def temporary_fixture(prefix):
 
 def qualify_journey(old, target, output, promotion=False, fresh=False, probe=None):
     """Separate the positive journey and controlled holder, including their retained summaries."""
-    with temporary_fixture('wayfarer-533-caddy-') as directory, temporary_fixture('wayfarer-caddy-client-') as client:
+    with ExitStack() as fixtures:
+        directory = fixtures.enter_context(temporary_fixture('wayfarer-533-caddy-'))
+        client = fixtures.enter_context(temporary_fixture('wayfarer-caddy-client-'))
         journey = ManagedJourney(directory, old / 'wayfarerctl', '')
         journey.started, journey.origin = int(time.time()), time.monotonic()
         journey.plans, journey.probe = {}, probe
@@ -523,7 +525,7 @@ def qualify_journey(old, target, output, promotion=False, fresh=False, probe=Non
             failed = sys.exc_info()[0] is not None
             try:
                 evidence.finish(journey, output.parent / (output.stem + '-operations'),
-                                'controlled.json' if probe else 'summary.json', failed)
+                                'controlled.json' if probe else 'summary.json', failed, fixtures.close)
             except Exception:
                 if not failed:
                     raise

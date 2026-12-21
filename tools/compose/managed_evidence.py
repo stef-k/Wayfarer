@@ -319,7 +319,7 @@ def adapter(journey):
     return stages
 
 
-def finish(journey, directory, name, failed):
+def finish(journey, directory, name, failed, close_fixtures=None):
     """Collect before removal. Neither a fallback nor cleanup can supersede an earlier failure."""
     summary = journey.summary
     summary['fixture'] = getattr(journey, 'role', 'unknown')
@@ -339,6 +339,11 @@ def finish(journey, directory, name, failed):
             summary['cleanup'] = 'completed'
         except Exception:
             summary['cleanup'] = 'failed'
+        if close_fixtures:
+            try:
+                close_fixtures()
+            except Exception:
+                summary['cleanup'] = 'failed'
     valid = not journey.plans or observe(lambda: terminal(summary['recovery'], journey.plans)) is True
     summary['terminalVerified'] = valid if journey.plans else None
     unresolved = summary.get('helperCleanupUncertain', False)
@@ -357,7 +362,7 @@ def finish(journey, directory, name, failed):
         try:
             write_summary(directory, 'unavailable-' + name, fallback)
         except Exception:
-            observe(lambda: print('Managed evidence unavailable ' + json.dumps(fallback), file=sys.stderr))
+            observe(lambda: print('Managed evidence unavailable', fallback, file=sys.stderr))
         if not failed and summary['cleanup'] != 'failed':
             raise RuntimeError('Required managed observations unavailable') from None
     if not failed and summary['cleanup'] == 'failed':

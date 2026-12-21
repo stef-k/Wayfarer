@@ -92,6 +92,17 @@ fixture records used by the verifier. Keep those records private.
   and explicit acceptance both encountered contention, services and generation
   stayed unchanged, then the holder exited before explicit phase 9 acceptance
   with scheduling enabled. This does not identify a historical holder.
+- Require the selected plans and protocol throughout. The restored update
+  and accepted restore must both be at phase 8. The forward update must be
+  accepted at phase 9. Check for absent active receipts, markers and host
+  reservation. The controlled snapshot requires absent forward history
+  before acceptance. A partial acknowledgement, EOF or uncertain holder
+  exit cannot authorize the next step. Check release request, client exit
+  and scoped Docker state separately.
+- Check `journeyFailed`, `terminalVerified` and cleanup together. A failed
+  summary write produces a private `unavailable-` fallback or a restricted
+  console observation if both writes fail. A null exit leaves completion
+  unknown. Truncated command output cannot qualify the operator.
 - Inspect cleanup outcomes even on failure. Preserve failed attempts. Missing
   required evidence cannot pass. A green PR still requires separately approved
   official-main rehearsal of prepared 2.0.0 from published v1.9.22, with

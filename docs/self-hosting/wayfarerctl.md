@@ -587,8 +587,11 @@ can leave a running child. Only the owner can attest to persistence.
 | `unknown` | Child progress is uncertain to the parent. Consult the exact owner. |
 
 The stage identifies the prerequisite or execution step. Helper start, wait,
-actual exit, comparison and cleanup are distinct. A secondary cleanup flag
-indicates uncertainty about cleanup. Inspect the resource with its owner.
+actual exit, comparison and cleanup are distinct. `secondaryCleanup=True`
+records cleanup trouble after an earlier failure. `cleanupOnly=True` records
+cleanup failure or uncertainty after successful helper execution. It can
+remain set even when the update succeeds. Inspect the resource with its owner
+before further action. Neither flag permits removal of a running helper.
 The setup lock serializes host commands. Recovery exclusion protects a separate
 byte range. Only `contention` reports a conflicting kernel lock result.
 Open denial, unsafe identity, other syscall failures and a host reservation
