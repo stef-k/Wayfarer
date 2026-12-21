@@ -9,6 +9,15 @@ does not read the owner's storage directories, and does not download originals.
 Attachments belong to the lifetime of the selected Trip. They are not copied,
 exported, imported, embedded or included in mobile interchange.
 
+## Private mobile viewing
+
+A bearer owner can discover and view saved galleries and Immich covers through
+[Mobile owner photos](mobile-owner-photos.md), including private photos on a
+public Trip. Keep photo setup, selection and replacement in the Web application.
+Changing public sharing leaves private access intact. Disconnecting or switching
+provider retires affected offline copies at the next successful reconciliation.
+A temporary outage preserves previously admitted Trip copies.
+
 ## Installation settings
 
 Set `TripPhotos:Enabled` to `true` to make the owner settings and picker

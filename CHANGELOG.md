@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Let bearer clients discover and read private owner Trip photos and covers
+  through Wayfarer. Clients can confirm saved details without downloading
+  unchanged JPEGs again. Owners can also view photos attached to a selected
+  Timeline Location online, including private manual attachments without GPS.
+  Saved Visits also support online journal photos at any age. Recent polling
+  can supply Visit context. Older history selection still depends on G13.
+  Device delivery and offline Trip qualification remain with WayfarerApp (#1087).
+
 - Clone eligible public Trips with long names and complete credits. Explain
   when required credits cannot fit and recover the original result after an
   interruption. Save Recovery now lets owners acknowledge duplicate risk when

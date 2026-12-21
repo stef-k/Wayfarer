@@ -33,6 +33,13 @@ internal sealed partial class TripPhotoImmichFixture : IAsyncDisposable
     internal ConcurrentDictionary<Guid, Asset> Assets { get; } = new();
     /// <summary>Records actual TLS HTTP dispatch, not a local service call or DNS lookup.</summary>
     internal ConcurrentQueue<string> Credentials { get; } = new();
+    /// <summary>Override generated preview evidence independently of the asset metadata.</summary>
+    internal byte[]? PreviewBody { get; set; }
+    internal int PreviewStatus { get; set; } = 200;
+    internal long PreviewBytes;
+    internal long MetadataBytes;
+    internal Func<Task>? BeforeMetadata { get; set; }
+
     /// <summary>Provider failure after transport admission.</summary>
     internal bool Outage { get; set; }
     /// <summary>Pause a generated preview after the provider has received the credential.</summary>
@@ -187,7 +194,11 @@ internal sealed partial class TripPhotoImmichFixture : IAsyncDisposable
         }
         if (pieces.Length == 5)
         {
-            await context.Response.WriteAsJsonAsync(AssetBody(id, item));
+            if (BeforeMetadata is { } beforeMetadata) await beforeMetadata();
+            var metadata = JsonSerializer.SerializeToUtf8Bytes(AssetBody(id, item), JsonSerializerOptions.Web);
+            Interlocked.Add(ref MetadataBytes, metadata.Length);
+            context.Response.ContentType = "application/json";
+            await context.Response.Body.WriteAsync(metadata, context.RequestAborted);
             return;
         }
         Assert.Equal("thumbnail", pieces[5]);
@@ -197,7 +208,10 @@ internal sealed partial class TripPhotoImmichFixture : IAsyncDisposable
         if (PausePreview is { } pause) await pause();
         if (BeforePreview is { } before) await before(id, item.Changed);
         context.Response.ContentType = "image/jpeg";
-        await context.Response.Body.WriteAsync(Image(item.Changed), context.RequestAborted);
+        context.Response.StatusCode = PreviewStatus;
+        var bytes = PreviewBody ?? Image(item.Changed);
+        Interlocked.Add(ref PreviewBytes, bytes.Length);
+        await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
     }
 
     /// <summary>Immich 3.4.2 album ownership is in the first albumUsers entry, not top-level ownerId.</summary>

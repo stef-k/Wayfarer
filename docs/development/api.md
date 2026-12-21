@@ -11,7 +11,14 @@ Development exposes Swagger UI at `/swagger`. Swagger is not enabled by the norm
 Optional profile-photo owner/Group/public-Trip routes, mutation preconditions,
 cache policy and client recovery are specified in [Profile photos](profile-photos.md).
 The separate cookie-only gallery and revocable visitor routes are described in
-[Immich Trip photos](trip-photos.md).
+[Immich Trip photos](trip-photos.md). For bearer discovery, opted-in Planning,
+online Timeline and Visit photos, private gallery and cover delivery, Trip confirmation and older-server
+fallback see [Mobile owner photos](mobile-owner-photos.md).
+
+For [saved Visit photos](mobile-owner-photos.md#open-photos-for-a-saved-visit),
+send `X-Wayfarer-Photo-Context: 1` on bearer `GET /api/mobile/visits/recent`.
+Only this opt-in adds journal generations to events. The feed retains its
+300-second maximum. Older saved Visits require separate G13 selection.
 
 ## Authentication modes
 
@@ -627,6 +634,13 @@ no owner parameter. Missing/revoked credentials or an inactive account return th
 existing normalized API 401; missing and foreign detail share the same generic 404. Authority
 is checked at request time (#907); an already authorized read may finish after
 revocation/deactivation. Every success/error is `Cache-Control: no-store`.
+
+For [mobile Timeline photos](mobile-owner-photos.md#open-photos-for-a-timeline-location),
+send `X-Wayfarer-Photo-Context: 1` on detail with the required `viewerZone`.
+This opt-in requires HTTPS, one strict owner bearer and current User membership.
+A conflicting cookie fails with 401. Invalid or repeated opt-in values return 400.
+The same detail query adds root `photoInstanceId` and `photoVersion`. Revalidation
+precedes release with private, no-store caching. No provider lookup is needed.
 
 These are live browsing reads, not backup, synchronization or deletion evidence.
 One read-only repeatable-read database view covers preparation, data, counts and
@@ -2010,7 +2024,7 @@ before another attempt. No automatic replay or exactly-once guarantee exists.
 | Data | Supported backend representation and presence semantics |
 | --- | --- |
 | Complete reusable graph | `GET /api/trips/{id}`; public remains planning-redacted even for its owner. Private graph requires owner bearer. Empty graphs, nullable coordinates/endpoints/orders and alternative Segments remain valid. |
-| Coherent owned graph/planning | `GET /api/trips/{id}/planning` returns `{ trip, planning }` under owner bearer/private no-store. Planning is the complete ordered format-1 aggregate on all five target types. A read-only Repeatable Read snapshot that verifies the bearer and finds no Trip returns HTTP 404 JSON with `code: "trip_not_found"`, `tripId` equal to the requested GUID, and `Cache-Control: private, no-store`. Missing or invalid bearers and other owners receive 401, including for existing public Trips. Ordinary detail and unmatched-route 404s carry no planning absence code. |
+| Coherent owned graph/planning (without photo opt-in) | `GET /api/trips/{id}/planning` returns `{ trip, planning }` under owner bearer/private no-store. Planning is the complete ordered format-1 aggregate on all five target types. A read-only Repeatable Read snapshot that verifies the bearer and finds no Trip returns HTTP 404 JSON with `code: "trip_not_found"`, `tripId` equal to the requested GUID, and `Cache-Control: private, no-store`. Missing or invalid bearers and other owners receive 401, including for existing public Trips. Ordinary detail and unmatched-route 404s carry no planning absence code. |
 | Exact measurements | Segment `estimatedDistanceKm` nullable double; `estimatedDurationMinutes` retains its existing unit; authoritative `estimatedDurationTicks` is nullable integer ticks (10 ticks/microsecond), alongside `estimatedDurationSource` Automatic/Manual. Never round-trip through integer minutes. |
 | Complete route | `routeJson` nullable GeoJSON LineString **string**, `hasCustomRoute`, nullable From/To, ordered `waypoints` with `placeId`, contiguous `position` and nullable `routeVertexIndex`. A fallback geometry is not a stored custom route. |
 | Provenance | `routeProvider`, `routeStorageMode`, `routeMappingMode`, `routeGeneratedAt`, `routeAttribution`, `routeInstructionsJson`, `routeTransportProfileId`, `routeProviderConfigurationId`, `routeProviderConfigurationVersion`; nullable retained evidence, no credentials or execution authority. |

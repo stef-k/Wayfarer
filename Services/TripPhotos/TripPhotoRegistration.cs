@@ -24,6 +24,7 @@ internal static class TripPhotoRegistration
         services.AddScoped<TimelinePhotoAuthorityReader>();
         services.AddScoped<TimelinePhotoDiscovery>();
         services.AddScoped<TimelinePhotoOwner>();
+        services.AddScoped<MobileTimelinePhotos>();
         services.AddScoped<TimelinePhotoReviewer>();
         services.AddScoped<TimelinePhotoMutations>();
         services.AddScoped<TimelinePhotoVisitor>();
@@ -34,12 +35,14 @@ internal static class TripPhotoRegistration
         services.AddScoped<VisitPhotoPrivacy>();
         services.AddScoped<VisitPhotoDiscovery>();
         services.AddScoped<VisitPhotoOwner>();
+        services.AddScoped<MobileVisitPhotos>();
         services.AddScoped<VisitPhotoReviewer>();
         services.AddScoped<VisitPhotoCommit>();
         services.AddScoped<VisitPhotoAttempts>();
         services.AddScoped<VisitPhotoVisitor>();
         services.AddScoped<TripPhotoStore>();
         services.AddScoped<PhotoReadAuthority>();
+        services.AddScoped<MobileTripPhotos>();
         services.AddScoped<PhotoAdmission>();
         services.AddScoped(sp => new PhotoProfileService(sp.GetRequiredService<TripPhotoStore>(),
             sp.GetRequiredService<PhotoOutboundPolicy>(), sp.GetRequiredService<ImmichMediaProvider>(),

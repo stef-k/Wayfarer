@@ -103,6 +103,9 @@ internal sealed class PhotoOutboundPolicy(IOptionsMonitor<TripPhotoOptions> opti
     /// <summary>One immutable configuration generation as observed by the options monitor.</summary>
     internal sealed record Snapshot(long Revision, TripPhotoOptions Options)
     {
+        /// <summary>Process-local revisions can repeat after restart. Never reuse an earlier proof then.</summary>
+        internal Guid Generation { get; } = Guid.NewGuid();
+
         /// <summary>Requires an exact origin match on restricted installations.</summary>
         internal bool AllowsOrigin(Uri endpoint) => Options.Enabled &&
             (!Options.RestrictToListedOrigins || Grants(endpoint).Any());

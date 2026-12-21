@@ -35,3 +35,42 @@ fn jpeg_error(error: libjpeg_turbo_rs::JpegError) -> Failure {
         _ => Failure::Source,
     }
 }
+
+/// Check framing only for mobile change evidence. The decoders own marker semantics
+/// and entropy validation, but can stop successfully at the first top-level EOI.
+pub(crate) fn require_single_image(bytes: &[u8]) -> Result<()> {
+    let mut rest = bytes.strip_prefix(&[0xff, 0xd8]).ok_or(Failure::Source)?;
+    let mut in_scan = false;
+    loop {
+        if in_scan {
+            let next = rest
+                .iter()
+                .position(|&b| b == 0xff)
+                .ok_or(Failure::Source)?;
+            rest = &rest[next..];
+        }
+        // Marker prefixes may include fill bytes. Stuffed FF and restart markers
+        // stay within the current scan, including in progressive images.
+        rest = rest.strip_prefix(&[0xff]).ok_or(Failure::Source)?;
+        while let Some(tail) = rest.strip_prefix(&[0xff]) {
+            rest = tail;
+        }
+        let (&marker, payload) = rest.split_first().ok_or(Failure::Source)?;
+        match marker {
+            0x00 | 0xd0..=0xd7 if in_scan => rest = payload,
+            0xd9 if payload.is_empty() => return Ok(()),
+            0x00 | 0xd0..=0xd9 => return Err(Failure::Source),
+            0x01 => rest = payload, // Standalone TEM.
+            _ => {
+                // Length includes its own two bytes. Never scan embedded thumbnails.
+                let (size, _) = payload.split_first_chunk().ok_or(Failure::Source)?;
+                let length = u16::from_be_bytes(*size) as usize;
+                if length < 2 {
+                    return Err(Failure::Source);
+                }
+                rest = payload.get(length..).ok_or(Failure::Source)?;
+                in_scan = marker == 0xda;
+            }
+        }
+    }
+}

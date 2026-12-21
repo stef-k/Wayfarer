@@ -75,6 +75,16 @@ internal sealed class TimelinePhotoStore(ApplicationDbContext db)
                 AND (NOT {2} OR public_id IS NOT NULL) ORDER BY revision
             """, owner, location, shared).ToListAsync(ct);
 
+    /// <summary>One PostgreSQL UUID keyset page plus a single lookahead. Never load the Web gallery.</summary>
+    internal Task<List<PhotoAttachment>> PageAsync(string owner, int location, Guid after, CancellationToken ct) =>
+        db.Database.SqlQuery<PhotoAttachment>($"""
+            SELECT revision AS "Id", connection AS "ConnectionId", asset AS "AssetId", digest AS "Digest",
+                   public_id IS NOT NULL AS "Shared"
+            FROM public.timeline_photo_placements
+            WHERE owner = {owner} AND location = {location} AND revision > {after}
+            ORDER BY revision LIMIT 31
+            """).ToListAsync(ct);
+
     /// <summary>Looks up an opaque visitor URL without a cookie-based upgrade.</summary>
     internal Task<string?> PublicOwnerAsync(int location, CancellationToken ct) =>
         (from row in db.Locations.AsNoTracking() join user in db.Users.AsNoTracking() on row.UserId equals user.Id

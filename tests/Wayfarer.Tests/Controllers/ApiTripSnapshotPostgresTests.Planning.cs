@@ -83,4 +83,41 @@ public sealed partial class ApiTripSnapshotPostgresTests
         Assert.Equal(Place(trip).Id.ToString(), Assert.Single(planning.GetProperty("places").EnumerateObject()).Name);
         Assert.Equal(trip.Segments.Single().Id.ToString(), Assert.Single(planning.GetProperty("segments").EnumerateObject()).Name);
     }
+
+    /// <summary>A lookup failure and a preparation deadline cannot certify root loss or session revocation.</summary>
+    [PostgresTheory]
+    [InlineData("fault")]
+    [InlineData("timeout")]
+    [InlineData("cancel")]
+    public async Task MobilePhotoLookupFailure(string mode)
+    {
+        var trip = await SeedAsync();
+        var gate = new ReadGate(identity: true);
+        await using var db = fixture.CreateContext();
+        await using var app = await StartAsync(db, gate);
+        using var client = app.GetTestClient();
+        client.BaseAddress = new("https://wayfarer.test");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", trip.UserId);
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Photo-Context", "1");
+        using var cancel = new CancellationTokenSource();
+        var planning = $"/api/trips/{trip.Id}/planning";
+        var pending = client.GetAsync(mode == "fault" ? planning : "/api/mobile/photos/v1", cancel.Token);
+        await gate.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        if (mode == "cancel")
+        {
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+            return;
+        }
+        if (mode == "fault") gate.Release.SetException(new IOException("Simulated lookup fault"));
+        using var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, result.StatusCode);
+        Assert.True(result.Headers.CacheControl is { Private: true, NoStore: true });
+        Assert.Equal("{\"code\":\"unavailable\"}", await result.Content.ReadAsStringAsync());
+        if (mode == "fault") Assert.True(result.Headers.Contains("X-Wayfarer-Photo-Contract"));
+        using var fresh = await client.GetAsync(planning);
+        using var graph = await ReadJsonAsync(fresh);
+        var segment = Assert.Single(graph.RootElement.GetProperty("trip").GetProperty("segments").EnumerateArray());
+        Assert.False(segment.TryGetProperty("photoInstanceId", out _));
+    }
 }

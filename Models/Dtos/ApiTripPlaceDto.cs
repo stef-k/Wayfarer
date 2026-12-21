@@ -1,6 +1,6 @@
 namespace Wayfarer.Models.Dtos;
 
-public class ApiTripPlaceDto
+public class ApiTripPlaceDto : PlanningPhotoContext
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";

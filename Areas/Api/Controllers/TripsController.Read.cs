@@ -8,6 +8,7 @@ using Npgsql;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
 using Wayfarer.Services;
+using Wayfarer.Services.TripPhotos;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
@@ -41,7 +42,7 @@ public partial class TripsController
     /// <summary>Owns graph, identity, projection and cleanup on the same fresh tracked context.</summary>
     private async Task<IActionResult> ReadTripSnapshotAsync(Guid id,
         IDbContextFactory<ApplicationDbContext> contexts, JsonOptions jsonOptions, CancellationToken token,
-        bool ownerPrivate = false, bool ownerComparisons = false)
+        bool ownerPrivate = false, bool ownerComparisons = false, string? photoOwner = null)
     {
         ApplicationDbContext? read = null;
         IDbContextTransaction? transaction = null;
@@ -61,9 +62,12 @@ public partial class TripsController
                 .Include(t => t.Segments).ThenInclude(s => s.Waypoints)
                     .ThenInclude(w => w.Place).ThenInclude(p => p.Region)
                 .Include(t => t.Tags);
+            // The opted-in caller already authenticated. Filter before materializing any foreign graph.
+            if (photoOwner != null) graph = graph.Where(t => t.UserId == photoOwner);
             var trip = await graph.AsSplitQuery()
                 .FirstOrDefaultAsync(t => t.Id == id, token);
-            if (ownerPrivate || trip is { IsPublic: false })
+            if (photoOwner != null && trip == null) return MobilePhotoProtocol.Error(404, "target_unavailable");
+            if (photoOwner == null && (ownerPrivate || trip is { IsPublic: false }))
             {
                 // Binding failures must not be swallowed by the legacy lookup-exception adapter.
                 var resolver = IncomingApiTokenResolver.BindReadContext(HttpContext, read);
@@ -80,7 +84,7 @@ public partial class TripsController
 
             var dto = ownerComparisons
                 ? TripStructureOwnerSnapshot.Project(trip, read, token)
-                : ProjectFullTrip(trip, read, ownerPrivate, token);
+                : await ProjectFullTripAsync(trip, read, ownerPrivate, photoOwner != null, token);
             if (trip.IsPublic && !ownerPrivate && dto is ApiTripDto publicTrip)
             {
                 // Provider admission is current, not part of the structural Repeatable Read snapshot.
@@ -101,7 +105,7 @@ public partial class TripsController
             failed = true;
             // Required-content failures never include geometry, private children or credential bytes.
             _logger.LogError("Trip full projection failed with {ExceptionType}", exception.GetType().Name);
-            return FullReadFailure();
+            return photoOwner == null ? FullReadFailure() : MobilePhotoProtocol.Error(503, "unavailable");
         }
         catch
         {
@@ -117,9 +121,11 @@ public partial class TripsController
     }
 
     /// <summary>Preserves the private Planning shape and filters legacy cover links only on the public DTO.</summary>
-    private static object ProjectFullTrip(Trip trip, ApplicationDbContext read, bool ownerPrivate, CancellationToken token)
+    private static async Task<object> ProjectFullTripAsync(Trip trip, ApplicationDbContext read, bool ownerPrivate,
+        bool photos, CancellationToken token)
     {
         var dto = trip.ToFullApiDto(read, token);
+        if (photos) await PlanningPhotoContext.EnrichAsync(dto, trip, read, token);
         if (trip.IsPublic && !ownerPrivate)
         {
             dto.CoverImageUrl = PublicAuthoredCover(dto.CoverImageUrl);

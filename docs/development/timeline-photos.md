@@ -1,8 +1,15 @@
-# Recorded Web Timeline photos
+# Recorded Timeline photos
 
-Timeline photos use the existing optional Immich connection, four read scopes, origin authority, folder rules and normalized previews. This surface is separate from Trip photos, mobile, Groups, embeds, interchange, visits and journals.
+Timeline photos use the existing optional Immich connection, four read scopes, origin authority, folder rules and normalized previews. This surface is separate from Trip photos, Groups, embeds, interchange, visits and journals.
 
-## Private workflow
+[Mobile owner photos](mobile-owner-photos.md#open-photos-for-a-timeline-location)
+lets an owner view saved placements online through Wayfarer, including manual
+photos without GPS. Select the Location again after a correction and refresh
+its list. A previously downloaded Trip image grants no Timeline access.
+Selection, changes and sharing remain Web actions. Visitors need both public
+Location access and a currently admitted shared image, even on a warm URL.
+
+## Private Web workflow
 
 Matching starts off. On a private Day, the saved settings apply to the selected recorded-date or viewer-zone day, regardless of record filters, paging and map movement. The defaults are 100 metres and ±15 elapsed minutes. Installation options under `TripPhotos` are `TimelineMinimumMetres`, `TimelineMaximumMetres`, `TimelineMinimumMinutes`, and `TimelineMaximumMinutes`. Supported ranges are 50–5,000 metres and 1–120 minutes. An owner may also browse owned images manually, including images without matching metadata. The all-history map offers manual placement and an Open day link.
 

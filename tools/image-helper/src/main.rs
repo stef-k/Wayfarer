@@ -49,9 +49,13 @@ fn run() -> Result<(), Failure> {
     let output = if is_avatar {
         wayfarer_image::avatar(&bytes, crop)?
     } else if validate {
-        wayfarer_image::validate(&bytes, recipe.max_input)?
-            .as_bytes()
-            .to_vec()
+        if std::env::args().nth(1).as_deref() == Some("validate-complete") {
+            wayfarer_image::validate_complete(&bytes, recipe.max_input)?
+        } else {
+            wayfarer_image::validate(&bytes, recipe.max_input)?
+        }
+        .as_bytes()
+        .to_vec()
     } else {
         wayfarer_image::transform(&bytes, &recipe)?
     };
@@ -83,7 +87,12 @@ fn avatar_arguments() -> Result<Option<wayfarer_image::AvatarCrop>, Failure> {
 /// Six distinct explicit options avoid defaults and ambiguous duplicate arguments.
 fn arguments() -> Result<(Recipe, bool), Failure> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() != 13 || !matches!(args[0].as_str(), "transform" | "validate") {
+    if args.len() != 13
+        || !matches!(
+            args[0].as_str(),
+            "transform" | "validate" | "validate-complete"
+        )
+    {
         return Err(Failure::Arguments);
     }
     let mut recipe = Recipe {
@@ -134,7 +143,7 @@ fn arguments() -> Result<(Recipe, bool), Failure> {
         seen |= flag;
     }
     recipe.validate()?;
-    Ok((recipe, args[0] == "validate"))
+    Ok((recipe, args[0] != "transform"))
 }
 
 /// Numeric arguments are strict unsigned decimal values.

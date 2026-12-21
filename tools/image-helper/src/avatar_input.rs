@@ -170,7 +170,7 @@ fn png(bytes: &[u8]) -> Result<Raster> {
 }
 
 /// Existing native codec validates entropy completion; no filesystem or recovery path.
-fn strict_jpeg_completion(bytes: &[u8]) -> Result<()> {
+pub(crate) fn strict_jpeg_completion(bytes: &[u8]) -> Result<()> {
     use turbojpeg_sys as tj;
     // SAFETY: fresh native handle, checked before use, and destroyed on every branch.
     let handle = unsafe { tj::tj3Init(tj::TJINIT_TJINIT_DECOMPRESS as i32) };

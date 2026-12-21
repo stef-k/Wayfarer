@@ -1,3 +1,7 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Wayfarer.Services.TripPhotos;
+using Wayfarer.Util;
 using System;
 using System.Linq;
 using System.Threading;
@@ -58,28 +62,63 @@ public class MobileVisitsController : MobileApiController
         [FromQuery] int since = DefaultSinceSeconds,
         CancellationToken cancellationToken = default)
     {
+        if (Request.Headers.ContainsKey(MobilePhotoProtocol.Context))
+            return await RecentWithPhotosAsync(since, cancellationToken);
+
         var (caller, error) = await EnsureAuthenticatedUserAsync(cancellationToken);
         if (error != null) return error;
 
+        var visitEntities = await Recent(caller!.Id, since).ToListAsync(cancellationToken);
+        var visits = visitEntities.Select(VisitSseEventDto.FromVisitEvent).ToList();
+        return Ok(new RecentVisitsResponse { Success = true, Visits = visits });
+    }
+
+    /// <summary>Both representations use the same last-seen cutoff and ordering.</summary>
+    private IOrderedQueryable<PlaceVisitEvent> Recent(string owner, int since)
+    {
         // Clamp 'since' to valid range
         var clampedSince = Math.Clamp(since, 1, MaxSinceSeconds);
         var cutoffUtc = DateTime.UtcNow.AddSeconds(-clampedSince);
 
-        var visitEntities = await DbContext.PlaceVisitEvents
-            .Where(v => v.UserId == caller!.Id && v.LastSeenAtUtc >= cutoffUtc)
-            .OrderByDescending(v => v.LastSeenAtUtc)
-            .ToListAsync(cancellationToken);
+        return DbContext.PlaceVisitEvents.AsNoTracking()
+            .Where(v => v.UserId == owner && v.LastSeenAtUtc >= cutoffUtc)
+            .OrderByDescending(v => v.LastSeenAtUtc);
+    }
 
-        // Map to DTO using the same factory method as SSE broadcasts
-        var visits = visitEntities
-            .Select(VisitSseEventDto.FromVisitEvent)
-            .ToList();
+    private sealed record JournalContext(Guid Id, Guid JournalLifetime, Guid JournalVersion);
 
-        return Ok(new RecentVisitsResponse
+    /// <summary>Join the trigger-maintained columns in the polling query only. SSE remains unchanged.</summary>
+    private async Task<IActionResult> RecentWithPhotosAsync(int since, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "private, no-store";
+        if (Request.Headers[MobilePhotoProtocol.Context] is not ["1"]) return BadRequest();
+        var denied = Unauthorized(new { message = "Invalid or missing API token." });
+        if (!Request.IsHttps || MobilePhotoProtocol.Bearer(Request) is not { } credential) return denied;
+        var resolver = IncomingApiTokenResolver.ForRequest(HttpContext, DbContext);
+        var ip = RateLimitHelper.GetClientIpAddress(HttpContext);
+        var caller = await resolver.ResolveTokenAsync(credential, ip, ct);
+        if (caller == null || User.Identity?.IsAuthenticated == true &&
+            User.FindFirstValue(ClaimTypes.NameIdentifier) != caller.Id) return denied;
+        if (!await MobilePhotoProtocol.HasUserRoleAsync(DbContext, caller.Id, ct)) return StatusCode(403);
+
+        var contexts = DbContext.Database.SqlQuery<JournalContext>($"""
+            SELECT "Id", "JournalLifetime", "JournalVersion" FROM public."PlaceVisitEvents" WHERE "UserId" = {caller.Id}
+            """);
+        var rows = await Recent(caller.Id, since)
+            .Join(contexts, v => v.Id, c => c.Id, (visit, context) => new { visit, context })
+            .OrderByDescending(row => row.visit.LastSeenAtUtc).ToListAsync(ct);
+        var visits = rows.Select(row =>
         {
-            Success = true,
-            Visits = visits
-        });
+            var item = JsonSerializer.SerializeToNode(VisitSseEventDto.FromVisitEvent(row.visit))!.AsObject();
+            item["photoInstanceId"] = row.context.JournalLifetime;
+            item["photoVersion"] = row.context.JournalVersion;
+            return item;
+        }).ToArray();
+
+        resolver.Reset();
+        if ((await resolver.ResolveTokenAsync(credential, ip, ct))?.Id != caller.Id) return denied;
+        if (!await MobilePhotoProtocol.HasUserRoleAsync(DbContext, caller.Id, ct)) return StatusCode(403);
+        return Ok(new { success = true, visits });
     }
 }
 

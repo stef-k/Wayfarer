@@ -47,6 +47,10 @@ internal sealed partial class TripPhotoStore(ApplicationDbContext db)
     internal Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginAsync(CancellationToken ct) =>
         db.Database.BeginTransactionAsync(ct);
 
+    /// <summary>Read parent, use and profile in a single local snapshot before any network work.</summary>
+    internal Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> SnapshotAsync(CancellationToken ct) =>
+        db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+
     /// <summary>Linearizes account profile and gallery commits, including dispatch across application processes.</summary>
     internal async Task<bool> FenceAsync(string owner, CancellationToken ct)
     {

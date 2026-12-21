@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Mvc;
+using static Wayfarer.Services.TripPhotos.MobilePhotoProtocol;
+
 namespace Wayfarer.Services.TripPhotos;
 
 /// <summary>Initial candidate snapshot to recheck after provider I/O.</summary>
@@ -15,16 +18,51 @@ internal sealed record PhotoRead(Guid TripId, PhotoTrip Trip, PhotoProfile Profi
 internal sealed class PhotoReadAuthority(TripPhotoStore store, PhotoOutboundPolicy outbound)
 {
     /// <summary>A visitor request is never upgraded to an owner projection based on its cookie.</summary>
-    internal async Task<PhotoRead?> ReadAsync(Guid tripId, Guid? instance, string? owner, CancellationToken ct, PlanningPhotoScope? scope = null)
+    internal async Task<PhotoRead?> ReadAsync(Guid tripId, Guid? instance, string? owner, CancellationToken ct,
+        PlanningPhotoScope? scope = null, bool locked = false)
     {
-        var trip = await store.TripAsync(tripId, false, ct);
+        // Structural replacement takes child locks before the Trip. Unlocked reads check the owner first.
+        var target = locked && scope != null ? await store.TargetAsync(scope, true, ct) : null;
+        var trip = await store.TripAsync(tripId, locked, ct);
         if (trip == null || (owner == null ? !trip.IsPublic : trip.Owner != owner)) return null;
-        var target = scope == null ? null : await store.TargetAsync(scope, false, ct);
+        if (!locked && scope != null) target = await store.TargetAsync(scope, false, ct);
         if (scope != null && (target == null || target.TripId != tripId || target.Owner != trip.Owner)) return null;
         if (instance.HasValue && instance != (target?.Instance ?? trip.InstanceId)) return null;
         var gallery = scope != null && target != null
             ? await store.PlanningGalleryAsync(scope, target.Instance, ct) : await store.GalleryAsync(tripId, trip, ct);
         return new(tripId, trip, await store.ProfileAsync(trip.Owner, ct), gallery, await outbound.ReadAsync(ct), scope, target);
+    }
+
+    /// <summary>Take an exact local snapshot and refuse corrupt collections instead of certifying absence.</summary>
+    internal async Task<PhotoRead?> MobileSnapshotAsync(string owner, MobilePhotoTarget target, CancellationToken ct)
+    {
+        await using var tx = await store.SnapshotAsync(ct);
+        var read = await ReadAsync(target.TripId, null, owner, ct, target.Scope);
+        if (read == null) return null;
+        var photos = read.Gallery.Photos;
+        if (photos.Length > (target.Scope?.IsCover == true ? 1 : 30) ||
+            photos.Select(photo => photo.Id).Distinct().Count() != photos.Length ||
+            photos.Any(photo => photo.Id == Guid.Empty || photo.ConnectionId == Guid.Empty || string.IsNullOrEmpty(photo.Digest)))
+            throw new InvalidDataException();
+        await tx.CommitAsync(ct);
+        return read;
+    }
+
+    /// <summary>Lock child before parent and compare the exact use under owner and policy fences.</summary>
+    internal async Task<JsonResult?> MobileCurrentAsync(MobilePhotoProof proof, Func<Task<bool>> current, CancellationToken ct)
+    {
+        await using var tx = await store.BeginAsync(ct);
+        if (!await store.FenceAsync(proof.Subject, ct)) return Error(401, "unauthorized");
+        var target = proof.Target;
+        var read = await ReadAsync(target.TripId, null, proof.Subject, ct, target.Scope, locked: true);
+        using var lease = await outbound.EnterAsync(ct);
+        if (!await current()) return Error(401, "unauthorized");
+        if (read == null) return Error(404, "target_unavailable");
+        var use = read.Gallery.Photos.SingleOrDefault(item => item.Id == proof.Use);
+        if (use == null || !target.Matches(read) || lease.Policy.Generation != proof.Policy ||
+            proof != MobilePhotoProof.From(read, target, use, proof.Expires)) return Error(409, "refresh_required");
+        await tx.CommitAsync(ct);
+        return null;
     }
 
     /// <summary>Owner reads and buffered cover slots require the original gallery revision.</summary>

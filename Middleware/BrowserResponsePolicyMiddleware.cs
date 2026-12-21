@@ -46,6 +46,7 @@ public sealed class BrowserResponsePolicyMiddleware(RequestDelegate next)
             || context.Request.Path.StartsWithSegments("/User/Trip/SaveRecovery", StringComparison.OrdinalIgnoreCase);
         // Capture photo/reference routes before authentication or error re-execution.
         var privatePhoto = context.Request.Path.StartsWithSegments("/timeline-photos/owner", StringComparison.OrdinalIgnoreCase)
+            || context.Request.Path.StartsWithSegments("/api/mobile/photos/v1")
             || path.StartsWith("/api/profile-photo/", StringComparison.OrdinalIgnoreCase)
             || ((path.StartsWith("/api/groups/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/api/mobile/groups/", StringComparison.OrdinalIgnoreCase))
                 && path.Contains("/members", StringComparison.OrdinalIgnoreCase));

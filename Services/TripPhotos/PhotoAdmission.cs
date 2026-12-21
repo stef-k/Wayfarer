@@ -35,6 +35,34 @@ internal sealed class PhotoAdmission(ImmichMediaProvider provider)
         catch (PhotoProviderUnavailable) { return new(Unavailable); }
     }
 
+    /// <summary>Separate completion evidence from rendering so confirmation never invokes either operation.</summary>
+    internal Func<ReadOnlyMemory<byte>, int, CancellationToken, Task<Util.ImageTransformResult>> ValidateChange { get; init; }
+        = Util.ImageProxyHelper.Supervisor.ValidateCompleteAsync;
+
+    /// <summary>Only positive completion evidence and a second ownership check can retire a saved detail.</summary>
+    internal async Task<PhotoAssessment> MobileAsync(ImmichAccess access, PhotoAttachment use,
+        string variant, bool confirm, CancellationToken ct)
+    {
+        try
+        {
+            await provider.AssetAsync(access, use.AssetId, ct, mobile: true);
+            var (digest, raw) = await provider.RepresentationAsync(access, use.AssetId, ct, mobile: true);
+            var changed = digest != use.Digest;
+            ImmichPreview? preview = null;
+            if (changed)
+            {
+                var validation = await ValidateChange(raw,
+                    ImmichMediaProvider.MaximumPreviewBytes, ct);
+                if (validation.Status != Util.ImageTransformStatus.Success) return new(Unavailable);
+            }
+            else if (!confirm)
+                preview = await provider.NormalizeAsync(digest, raw, ct, variant);
+            await provider.AssetAsync(access, use.AssetId, ct, mobile: true);
+            return new(changed ? Changed : Available, preview);
+        }
+        catch (PhotoProviderUnavailable) { return new(Unavailable); }
+    }
+
     /// <summary>Revalidates the bytes that were already normalized for the same approved digest.</summary>
     internal async Task<bool> SamePreviewAsync(ImmichAccess access, ListingEvidence seen, CancellationToken ct)
     {

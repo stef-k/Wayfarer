@@ -29,7 +29,7 @@ internal sealed class ImmichTransport(IDbContextFactory<ApplicationDbContext> fa
 
     /// <summary>Admits, reads and bounds the provider exchange, including DNS, TLS and response body.</summary>
     internal async Task<byte[]> ReadAsync(ImmichAccess access, string route, string accept, int limit,
-        CancellationToken abort, object? body = null)
+        CancellationToken abort, object? body = null, bool requireComplete = false)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(abort);
         budget.CancelAfter(TimeSpan.FromSeconds(6));
@@ -37,7 +37,7 @@ internal sealed class ImmichTransport(IDbContextFactory<ApplicationDbContext> fa
         try
         {
             await capacity.WaitAsync(ct);
-            try { return await ReadCoreAsync(access, route, accept, limit, body, ct); }
+            try { return await ReadCoreAsync(access, route, accept, limit, body, ct, requireComplete); }
             finally { capacity.Release(); }
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or
@@ -49,7 +49,7 @@ internal sealed class ImmichTransport(IDbContextFactory<ApplicationDbContext> fa
 
     /// <summary>Uses the URI hostname for TLS and never offers a credential until post-TLS admission.</summary>
     private async Task<byte[]> ReadCoreAsync(ImmichAccess access, string route, string accept, int limit, object? body,
-        CancellationToken ct)
+        CancellationToken ct, bool requireComplete)
     {
         using var client = new HttpMessageInvoker(Handler(access));
         using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post,
@@ -65,6 +65,11 @@ internal sealed class ImmichTransport(IDbContextFactory<ApplicationDbContext> fa
         request.Headers.Add("x-api-key", access.Key);
         using var response = await client.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > limit)
+            throw new PhotoProviderUnavailable();
+        // Mobile approval requires affirmative framing, never a partial or close-delimited response.
+        if (requireComplete && (response.StatusCode != HttpStatusCode.OK ||
+            response.Content.Headers.Contains("Content-Range") ||
+            response.Content.Headers.ContentLength == null && response.Headers.TransferEncodingChunked != true))
             throw new PhotoProviderUnavailable();
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         return await BoundedBodyAsync(stream, limit, ct);
