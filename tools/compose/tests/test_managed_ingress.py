@@ -216,6 +216,19 @@ esac
             self.assertFalse(facts['links'][0]['fromUpdate'])
             self.assertFalse(facts['forward']['activeAgrees'])
 
+            # Compare a fresh final observation to the independently selected plans.
+            del files['update.json']
+            restore['FromUpdate'] = initial
+            journey.plans = copy.deepcopy(dict(initial=plan, joined=restore, forward=next_plan))
+            with patch.object(evidence, 'read', side_effect=lambda _, name:
+                    ('valid', files[name]) if name in files else ('missing', None)):
+                self.assertTrue(evidence.terminal(evidence.recovery(journey), journey.plans))
+                files[evidence.history('update', forward)].update(Phase=10, WritesPossible=False)
+                self.assertFalse(evidence.terminal(evidence.recovery(journey), journey.plans))
+                del files[evidence.history('update', forward)]
+                prior['Schema'] = plan['UpdateProtocol'] = files[evidence.history('restore', joined)]['Schema'] = 3
+                self.assertFalse(evidence.terminal(evidence.recovery(journey), journey.plans, before_forward=True))
+
     def test_both_checkpoints_reject_changed_trip_or_upload(self):
         """Fresh creation must never stand in for the original witnesses."""
         journey = ManagedJourney.__new__(ManagedJourney)

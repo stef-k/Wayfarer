@@ -80,6 +80,8 @@ def protected(journey, name):
     if not name:
         return 'unobserved', None
     limit = 2048 if name == 'host-operation.json' else 1048576
+    if name.startswith(('restore-history/', 'restore.json')):
+        limit = 262144
     script = '''
         export LC_ALL=C
         attributes() {
@@ -98,6 +100,8 @@ def protected(journey, name):
         esac
         attributes "$2"
         test ! -L "$2" && test -f "$2" && test "$info" = "$3" || exit 3
+        bytes=$(stat -c %s "$2") || exit 4
+        test "$bytes" -lt "$4" || exit 3
         head -c "$4" "$2" || exit 4
     '''
     mode = '0:1654:640:1' if name == 'host-operation.json' else '0:0:600:1'
@@ -166,13 +170,16 @@ def describe(value, kind, expected, plans):
         consistent = data['WritesPossible'] == (7 <= phase <= final)
         if expected and reference:
             consistent &= operation == reference['Operation'] and owner == reference['OperatorOwner']
+        plan_match = plan == reference if reference and (update or 'FromUpdate' in reference) else None
+        if expected and plan_match is False:
+            consistent = False
         if update:
             consistent &= schema == plan['UpdateProtocol'] and data['Resolved'] is resolved
             consistent &= not restored or (link is not None and 3 <= phase < final)
         return dict(state='valid' if consistent else 'contradictory', role=role,
                     operationMatch=operation == reference['Operation'] if reference else None,
                     ownerMatch=owner == reference['OperatorOwner'] if reference else None,
-                    planMatch=plan == reference if reference and update else None,
+                    planMatch=plan_match, linked=link is not None,
                     protocol=schema, phase=phase, writesPossible=data['WritesPossible'], resolved=resolved,
                     restoreAccepted=restored if update else None)
     except (TypeError, AttributeError, ValueError, KeyError):
@@ -225,6 +232,31 @@ def recovery(journey):
             if marker and 'phase' in result[kind] else None)
     result['reservation'] = read(journey, 'host-operation.json')[0]
     return result
+
+
+def terminal(facts, plans, *, before_forward=False):
+    """Both snapshots and completion require the selected journey, including an empty control plane."""
+    absent = ('update', 'restore', 'updateMarker', 'restoreMarker')
+    if any(facts.get(key, {}).get('state') != 'missing' for key in absent) or facts.get('reservation') != 'missing':
+        return False
+    protocol = plans['initial']['UpdateProtocol']
+    if protocol not in (2, 3) or plans['forward']['UpdateProtocol'] != protocol:
+        return False
+    expected = {'initial': 8, 'joined': 8}
+    if before_forward:
+        if facts['forward']['state'] != 'missing':
+            return False
+    else:
+        expected['forward'] = 9
+    for role, phase in expected.items():
+        row = facts[role]
+        if row.get('state') != 'valid' or row['role'] != role or row['phase'] != phase:
+            return False
+        if not (row['planMatch'] and row['operationMatch'] and row['ownerMatch'] and row['resolved']
+                and row['writesPossible'] and row['protocol'] == protocol and row['linked'] == (role != 'forward')):
+            return False
+    return (facts['initial']['restoreAccepted'] and len(facts['links']) == 1
+            and all(facts['links'][0].values()))
 
 
 def docker_events(journey, label):
@@ -287,7 +319,6 @@ def adapter(journey):
 def finish(journey, directory, name, failed):
     """Collect before removal. Neither a fallback nor cleanup can supersede an earlier failure."""
     summary = journey.summary
-    summary['journeyFailed'] = failed
     try:
         summary['recovery'] = observe(lambda: recovery(journey))
         summary['adapter'] = observe(lambda: adapter(journey))
@@ -303,6 +334,8 @@ def finish(journey, directory, name, failed):
             summary['cleanup'] = 'completed'
         except Exception:
             summary['cleanup'] = 'failed'
+    valid = not journey.plans or observe(lambda: terminal(summary['recovery'], journey.plans)) is True
+    summary['journeyFailed'] = failed or not valid or summary['cleanup'] == 'failed'
     try:
         write_summary(directory, name, summary)
     except Exception:
@@ -311,13 +344,5 @@ def finish(journey, directory, name, failed):
             raise RuntimeError('Required managed observations unavailable') from None
     if not failed and summary['cleanup'] == 'failed':
         raise RuntimeError('Managed fixture cleanup failed')
-    if not failed and journey.plans:
-        facts = summary['recovery']
-        for role in ('initial', 'joined', 'forward'):
-            row = facts.get(role, {})
-            if row.get('state') != 'valid' or not row['operationMatch'] or not row['ownerMatch'] or not row['resolved']:
-                raise RuntimeError('Required terminal history unavailable')
-        if any(facts[key]['state'] != 'missing' for key in ('update', 'restore', 'updateMarker', 'restoreMarker')):
-            raise RuntimeError('Active intent or marker remains uncertain')
-        if not facts['links'] or not all(all(link.values()) for link in facts['links']):
-            raise RuntimeError('Joined history differs')
+    if not failed and not valid:
+        raise RuntimeError('Required terminal history unavailable')

@@ -6,7 +6,7 @@ import selectors
 import subprocess
 
 from qualify_ctl import HOST, QUALIFICATION_PROXY_LABEL, run
-from managed_evidence import outcome, recovery
+from managed_evidence import outcome, recovery, terminal
 
 
 def snapshot(journey):
@@ -16,11 +16,7 @@ def snapshot(journey):
     installed = journey.host('cat', str(journey.install / 'installation.json'), timeout=8).stdout
     assert json.loads(installed)['Backup']['Enabled']
     facts = recovery(journey)
-    assert all(facts[key]['state'] == 'missing' for key in ('update', 'restore', 'forward', 'updateMarker', 'restoreMarker'))
-    assert facts['reservation'] == 'missing'
-    assert facts['initial']['restoreAccepted'] and facts['initial']['phase'] == 8
-    assert facts['joined']['phase'] == 8 and facts['links']
-    assert all(all(link.values()) for link in facts['links'])
+    assert terminal(facts, journey.plans, before_forward=True)
     services = []
     for service in ('wayfarer', 'db', 'caddy', 'backup-scheduler'):
         state = run('docker', 'inspect', '--format',
