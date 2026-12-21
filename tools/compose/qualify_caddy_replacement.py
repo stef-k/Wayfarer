@@ -21,6 +21,7 @@ import uuid
 from contextlib import contextmanager, ExitStack
 
 import managed_evidence as evidence
+from public_lifecycle_evidence import parse_plan
 from managed_exclusion import controlled_refusal
 
 from qualify_ctl import Journey, QUALIFICATION_PROXY_LABEL, run
@@ -239,16 +240,36 @@ esac
 
     def receipt(self, kind, operation=None):
         """Read product intent or its terminal archive; no test writes receipt authority."""
-        path = self.install / 'recovery-control' / (kind + '.json')
-        if operation:
-            path = self.install / 'recovery-control' / (kind + '-history') / (operation.replace('-', '') + '.json')
-        return json.loads(self.host('cat', str(path)).stdout)
+        name = evidence.history(kind, operation) if operation is not None else kind + '.json'
+        state, receipt = evidence.protected(self, name)
+        if state != 'valid':
+            raise RuntimeError('Required managed receipt unavailable')
+        return receipt
+
+    def bind_joined(self, joined):
+        """Only the production RestorePlan hash can authorize the original joined plan."""
+        inspector = Path(__file__).resolve().parents[1] / 'release/inspection'
+        self.summary['joinedPlanVerified'] = False
+        run('dotnet', 'run', '--project', str(inspector), '--', '--joined-plan-only',
+            data=json.dumps(dict(joinedRestoreReceipt=joined)), timeout=120)
+        self.plans['joined'] = evidence.Selection(joined['Plan'], joined['PlanHash'])
+        self.summary['joinedPlanVerified'] = True
+
+    def check_update(self, role, receipt):
+        """Bind the first held archive and require the selected update at each earlier observation."""
+        selected = self.plans[role]
+        if selected.held is None:
+            selected.held = evidence.recovery_identity(receipt)
+        row = evidence.describe(('valid', receipt), 'update', role, self.plans)
+        self.summary.setdefault('updateChecks', []).append(row)
+        if row['state'] != 'valid':
+            raise RuntimeError('Selected update receipt disagrees')
 
     def plan_transition(self, promotion):
         """Prepare exact owner-bound plans with the new executable, leaving the old installed operator untouched."""
         option = '--promote-planning' if promotion else '--replace-release'
         output = self.ctl('update', option, '--bundle', str(self.target), '--plan').stdout
-        return json.loads(output.splitlines()[0]), output.split('Plan SHA-256: ')[1].splitlines()[0]
+        return parse_plan(output)
 
     def verify_predecessor_refusals(self, plan, digest, source_proxy):
         """The genuine v4 binary refuses promotion without changing managed ingress."""
@@ -405,12 +426,14 @@ esac
         protocol = 3 if promotion else 2
         self.executable = self.target / 'wayfarerctl'
         plan, digest = self.plan_transition(promotion)
-        self.plans['initial'] = plan
+        self.plans['initial'] = evidence.Selection(plan, digest)
         assert plan['UpdateProtocol'] == protocol and plan['OperatorOwner'] == plan['Target']['Release']
         if promotion:
             self.verify_predecessor_refusals(plan, digest, source_proxy)
         after_target, target_proxy, floor = self.interrupt_proxy_start(digest, plan['OperatorOwner'] if promotion else None)
         interrupted = self.receipt('update')
+        self.check_update('initial', interrupted)
+        assert not interrupted['Resolved'] and interrupted.get('RestoreOperation') is None
         assert interrupted['Phase'] == 8 and interrupted['Plan']['OperatorOwner'] == plan['OperatorOwner']
         stopped = json.loads(self.host('docker', 'inspect', self.project + '-caddy-1').stdout)[0]
         assert not stopped['State']['Running'] and stopped['HostConfig']['RestartPolicy']['Name'] == 'no'
@@ -426,9 +449,11 @@ esac
         self.executable = self.target / 'wayfarerctl'
         self.ctl('dispatch', 'update', '--restore', plan['Operation'])
         restored = self.receipt('update', plan['Operation'])
+        self.check_update('initial', restored)
         assert restored['RestoreAccepted'] and restored['Plan']['OperatorOwner'] == plan['OperatorOwner']
         joined = self.receipt('restore', restored['RestoreOperation'])
-        self.plans['joined'] = joined['Plan']
+        self.bind_joined(joined)
+        assert evidence.describe(('valid', joined), 'restore', 'joined', self.plans)['state'] == 'valid'
         assert joined['Plan']['Operation'] == restored['RestoreOperation'] and joined['Plan']['FromUpdate'] == plan['Operation']
         assert joined['Phase'] == 8 and restored['Phase'] == 8
         assert joined['Schema'] == protocol and joined['Plan']['OperatorOwner'] == plan['OperatorOwner']
@@ -447,7 +472,7 @@ esac
         with tempfile.NamedTemporaryFile() as cookie:
             self.authenticate(cookie.name)
             next_plan, next_hash = self.plan_transition(promotion)
-            self.plans['forward'] = next_plan
+            self.plans['forward'] = evidence.Selection(next_plan, next_hash)
             assert next_plan['Operation'] != plan['Operation'] and next_plan['UpdateProtocol'] == protocol
             assert next_plan['OperatorOwner'] == plan['OperatorOwner']
             if self.probe:
@@ -458,6 +483,8 @@ esac
                            and row['authorization'] == 'completed' and row['lock'] == 'acquired'
                            for row in evidence.outcome(result)['admission'])
             accepted = self.receipt('update', next_plan['Operation'])
+            self.check_update('forward', accepted)
+            assert accepted.get('RestoreOperation') is None
             assert accepted['Phase'] == 9 and accepted['Plan'] == next_plan
             self.witnesses('afterForward', delayed)
             if self.probe:

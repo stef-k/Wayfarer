@@ -1,5 +1,6 @@
 """Bounded observations for disposable managed journeys. No observation authorizes mutation."""
 from collections import Counter
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -121,7 +122,7 @@ def protected(journey, name):
         if not isinstance(value, dict):
             raise ValueError()
         if name == 'host-operation.json':
-            if value['Schema'] != 1 or type(value['Quiesced']) is not bool or not all(
+            if type(value['Schema']) != int or value['Schema'] != 1 or type(value['Quiesced']) is not bool or not all(
                     isinstance(value[key], str) and value[key] for key in ('Token', 'Container')):
                 raise ValueError()
         return 'valid', value
@@ -145,6 +146,42 @@ def history(kind, operation):
         return None
 
 
+@dataclass
+class Selection:
+    """Private fixture authority. Only comparisons may enter retained observations."""
+    plan: dict
+    digest: str | None  # A discovered restore operation alone has no verified digest.
+    held: tuple | None = None
+
+
+def recovery_identity(receipt):
+    """Keep the original held archive, name and content binding for later protected rereads."""
+    return tuple(receipt.get(key) for key in ('RecoveryArchive', 'RecoveryName', 'RecoverySha256'))
+
+
+def recovery_matches(receipt, selection):
+    """RecoveryVerified through Accepted require held evidence and activation binds its generation."""
+    phase = receipt['Phase']
+    if not 2 <= phase <= 9:
+        return None
+    archive, name, digest = recovery_identity(receipt)
+    if not (isinstance(archive, str) and UUID(archive).int and str(UUID(archive)) == archive
+            and isinstance(name, str) and name and isinstance(digest, str) and re.fullmatch('[a-f0-9]{64}', digest)):
+        return False
+    if phase >= 5:
+        configuration = json.loads(receipt['NewConfiguration'], object_pairs_hook=unique)
+        if configuration['Backup']['Generation'] != receipt.get('PlanHash'):
+            return False
+    if selection is None or selection.held is None:
+        return None
+    return selection.held == (archive, name, digest)
+
+
+def same_json(left, right):
+    """Compare selected JSON without Python's boolean, integer and float coercions."""
+    return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+
+
 def describe(value, kind, expected, plans):
     """Keep local comparisons only, including terminal and restored dispositions."""
     state, data = value
@@ -154,7 +191,9 @@ def describe(value, kind, expected, plans):
         plan, phase, schema = data['Plan'], data['Phase'], data['Schema']
         update = kind == 'update'
         final = 9 if update else 8
-        operation = str(UUID(plan['Operation']))
+        operation = plan['Operation']
+        if not UUID(operation).int or str(UUID(operation)) != operation:
+            raise ValueError()
         owner = plan['OperatorOwner']
         if not isinstance(owner, dict) or not all(isinstance(owner[key], str) and owner[key]
                 for key in ('Name', 'Fingerprint', 'OperatorVersion', 'OperatorSha256')):
@@ -162,10 +201,11 @@ def describe(value, kind, expected, plans):
         if type(phase) != int or not 0 <= phase <= final + 1 or type(schema) != int or schema not in (1, 2, 3):
             raise ValueError()
         link = data.get('RestoreOperation') if update else plan.get('FromUpdate')
-        if link is not None:
-            UUID(link)
-        role = next((key for key, item in plans.items() if operation == item['Operation']), 'other')
-        reference = plans.get(expected or role, plans.get('initial'))
+        if link is not None and (not UUID(link).int or str(UUID(link)) != link):
+            raise ValueError()
+        role = next((key for key, item in plans.items() if operation == item.plan['Operation']), 'other')
+        selection = plans.get(expected or role)
+        reference = selection.plan if selection else None
         restored = data['RestoreAccepted'] if update else False
         if type(restored) != bool or type(data['WritesPossible']) != bool:
             raise ValueError()
@@ -173,16 +213,22 @@ def describe(value, kind, expected, plans):
         consistent = data['WritesPossible'] == (7 <= phase <= final)
         if expected and reference:
             consistent &= operation == reference['Operation'] and owner == reference['OperatorOwner']
-        plan_match = plan == reference if reference and (update or 'FromUpdate' in reference) else None
-        if expected and plan_match is False:
-            consistent = False
+        plan_match = hash_match = held_match = None
+        if selection and selection.digest is not None:
+            hash_match = bool(re.fullmatch('[a-f0-9]{64}', selection.digest)) and data.get('PlanHash') == selection.digest
+            plan_match = hash_match and same_json(plan, reference)
+            consistent &= plan_match
         if update:
+            held_match = recovery_matches(data, selection)
+            consistent &= held_match is not False and type(plan['UpdateProtocol']) == int
             consistent &= schema == plan['UpdateProtocol'] and data['Resolved'] is resolved
+            consistent &= data['MigrationPossible'] is (3 <= phase <= final)
             consistent &= not restored or (link is not None and 3 <= phase < final)
         return dict(state='valid' if consistent else 'contradictory', role=role,
                     operationMatch=operation == reference['Operation'] if reference else None,
                     ownerMatch=owner == reference['OperatorOwner'] if reference else None,
-                    planMatch=plan_match, linked=link is not None,
+                    planMatch=plan_match, hashMatch=hash_match, recoveryMatch=held_match,
+                    linked=link is not None,
                     protocol=schema, phase=phase, writesPossible=data['WritesPossible'], resolved=resolved,
                     restoreAccepted=restored if update else None)
     except (TypeError, AttributeError, ValueError, KeyError):
@@ -194,22 +240,24 @@ def recovery(journey):
     plans = journey.plans.copy()
     files = {kind: read(journey, kind + '.json') for kind in ('update', 'restore')}
     for role in ('initial', 'forward'):
-        files[role] = read(journey, history('update', plans.get(role, {}).get('Operation')))
+        files[role] = read(journey, history('update', plans[role].plan['Operation'] if role in plans else None))
     result = {}
     for key in ('update', 'initial', 'forward'):
         result[key] = describe(files[key], 'update', None if key == 'update' else key, plans)
     # A new active forward operation must never hide the prior join.
+    joined = plans['joined'].plan['Operation'] if 'joined' in plans else None
     for source in ('initial', 'update'):
-        if result[source].get('role') == 'initial' and files[source][1].get('RestoreOperation'):
-            plans.setdefault('joined', dict(Operation=files[source][1]['RestoreOperation'],
-                                            OperatorOwner=plans['initial']['OperatorOwner']))
-    files['joined'] = read(journey, history('restore', plans.get('joined', {}).get('Operation')))
+        if not joined and result[source].get('role') == 'initial':
+            joined = files[source][1].get('RestoreOperation')
+    if joined and 'joined' not in plans:
+        plans['joined'] = Selection(dict(Operation=joined, OperatorOwner=plans['initial'].plan['OperatorOwner']), None)
+    files['joined'] = read(journey, history('restore', joined))
     for key in ('restore', 'joined'):
         result[key] = describe(files[key], 'restore', 'joined', plans)
     for role in ('initial', 'forward', 'joined'):
         active = 'restore' if role == 'joined' else 'update'
         if result[active].get('role') == role and files[role][1]:
-            result[role]['activeAgrees'] = files[role][1] == files[active][1]
+            result[role]['activeAgrees'] = same_json(files[role][1], files[active][1])
     result['links'] = []
     for source in ('initial', 'update'):
         if result[source].get('role') != 'initial':
@@ -228,7 +276,7 @@ def recovery(journey):
                 terminal=update['RestoreAccepted'] == (restore['Phase'] == 8),
                 archive=bool(plan.get('Archive')) and plan['Archive'] == update.get('RecoveryArchive')
                         and bool(plan.get('ArchiveSha256')) and plan['ArchiveSha256'] == update.get('RecoverySha256'),
-                deployment=bool(plan.get('Target')) and plan['Target'] == update['Plan'].get('Current')))
+                deployment=bool(plan.get('Target')) and same_json(plan['Target'], update['Plan'].get('Current'))))
     for kind in ('update', 'restore'):
         state, marker = read(journey, kind + '-in-progress')
         result[kind + 'Marker'] = dict(state=state, activeMatch=marker == files[kind][1]['Plan']['Operation']
@@ -242,8 +290,15 @@ def terminal(facts, plans, *, before_forward=False):
     absent = ('update', 'restore', 'updateMarker', 'restoreMarker')
     if any(facts.get(key, {}).get('state') != 'missing' for key in absent) or facts.get('reservation') != 'missing':
         return False
-    protocol = plans['initial']['UpdateProtocol']
-    if protocol not in (2, 3) or plans['forward']['UpdateProtocol'] != protocol:
+    if not {'initial', 'joined', 'forward'} <= plans.keys():
+        return False
+    protocol = plans['initial'].plan['UpdateProtocol']
+    forward = plans['forward']
+    if (type(protocol) != int or protocol not in (2, 3) or type(forward.plan['UpdateProtocol']) != int
+            or forward.plan['UpdateProtocol'] != protocol or not re.fullmatch('[a-f0-9]{64}', forward.digest or '')
+            or forward.plan['OperatorOwner'] != plans['initial'].plan['OperatorOwner']
+            or len({item.plan['Operation'] for item in plans.values()}) != 3
+            or len({item.digest for item in plans.values()}) != 3):
         return False
     expected = {'initial': 8, 'joined': 8}
     if before_forward:
@@ -254,6 +309,8 @@ def terminal(facts, plans, *, before_forward=False):
     for role, phase in expected.items():
         row = facts[role]
         if row.get('state') != 'valid' or row['role'] != role or row['phase'] != phase:
+            return False
+        if role != 'joined' and row['recoveryMatch'] is not True:
             return False
         if not (row['planMatch'] and row['operationMatch'] and row['ownerMatch'] and row['resolved']
                 and row['writesPossible'] and row['protocol'] == protocol and row['linked'] == (role != 'forward')):

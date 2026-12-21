@@ -93,7 +93,11 @@ fixture records used by the verifier. Keep those records private.
   stayed unchanged, then the holder exited before explicit phase 9 acceptance
   with scheduling enabled. This does not identify a historical holder.
 - Require the selected plans and protocol throughout. The restored update
-  and accepted restore must both be at phase 8. The forward update must be
+  and accepted restore must both be at phase 8. Check `hashMatch` against
+  each printed update digest and the independently recomputed typed
+  restore digest (`joinedPlanVerified`). Require `recoveryMatch` for
+  both update histories, including the originally observed held archive,
+  name, content digest and activated backup generation. The forward update must be
   accepted at phase 9. Check for absent active receipts, markers and host
   reservation. The controlled snapshot requires absent forward history
   before acceptance. A partial acknowledgement, EOF or uncertain holder

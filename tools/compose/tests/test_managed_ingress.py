@@ -234,13 +234,17 @@ sys.exit(17)
         plan = dict(Operation=initial, OperatorOwner=owner, UpdateProtocol=2, Current={'deployment': True})
         next_plan = dict(plan, Operation=forward)
         restore = dict(Operation=joined, FromUpdate=initial, OperatorOwner=owner, Target=plan['Current'],
-                       Archive='archive', ArchiveSha256='digest')
+                       Archive=str(uuid4()), ArchiveSha256='d' * 64)
         prior = dict(Schema=2, Plan=plan, Phase=8, WritesPossible=True, Resolved=True, RestoreAccepted=True,
-                     RestoreOperation=joined, RecoveryArchive='archive', RecoverySha256='digest')
-        current = dict(Schema=2, Plan=next_plan, Phase=0, WritesPossible=False, Resolved=False, RestoreAccepted=False)
+                     RestoreOperation=joined, RecoveryArchive=restore['Archive'], RecoverySha256=restore['ArchiveSha256'],
+                     RecoveryName='prior', MigrationPossible=True, PlanHash='a' * 64,
+                     NewConfiguration=json.dumps(dict(Backup=dict(Generation='a' * 64))))
+        current = dict(Schema=2, Plan=next_plan, Phase=0, WritesPossible=False, Resolved=False,
+                       MigrationPossible=False, RestoreAccepted=False, PlanHash='b' * 64)
         files = {'update.json': current, evidence.history('update', initial): prior,
-                 evidence.history('restore', joined): dict(Schema=2, Plan=restore, Phase=8, WritesPossible=True)}
-        journey = Mock(plans=dict(initial=plan, forward=next_plan))
+                 evidence.history('restore', joined): dict(Schema=2, Plan=restore, Phase=8, WritesPossible=True, PlanHash='c' * 64)}
+        journey = Mock(plans=dict(initial=evidence.Selection(copy.deepcopy(plan), 'a' * 64, evidence.recovery_identity(prior)),
+                                  forward=evidence.Selection(copy.deepcopy(next_plan), 'b' * 64)))
 
         def read(_, name):
             if name == 'restore.json':
@@ -254,7 +258,10 @@ sys.exit(17)
             self.assertEqual(facts['update']['role'], 'forward')
             self.assertFalse(facts['update']['resolved'])
             self.assertEqual(facts['restore']['state'], 'unreadable')
-            files[evidence.history('update', forward)] = dict(current, Phase=9, Resolved=True, WritesPossible=True)
+            accepted = dict(current, Phase=9, Resolved=True, WritesPossible=True, MigrationPossible=True,
+                            RecoveryArchive=str(uuid4()), RecoverySha256='e' * 64, RecoveryName='forward',
+                            NewConfiguration=json.dumps(dict(Backup=dict(Generation='b' * 64))))
+            files[evidence.history('update', forward)] = accepted
             restore['FromUpdate'] = forward
             facts = evidence.recovery(journey)
             self.assertFalse(facts['links'][0]['fromUpdate'])
@@ -263,13 +270,24 @@ sys.exit(17)
             # Compare a fresh final observation to the independently selected plans.
             del files['update.json']
             restore['FromUpdate'] = initial
-            journey.plans = copy.deepcopy(dict(initial=plan, joined=restore, forward=next_plan))
+            journey.plans['joined'] = evidence.Selection(copy.deepcopy(restore), 'c' * 64)
+            journey.plans['forward'].held = evidence.recovery_identity(accepted)
+            joined_receipt = files[evidence.history('restore', joined)]
             with patch.object(evidence, 'read', side_effect=lambda _, name:
                     ('valid', files[name]) if name in files else ('missing', None)):
                 self.assertTrue(evidence.terminal(evidence.recovery(journey), journey.plans))
-                files[evidence.history('update', forward)].update(Phase=10, WritesPossible=False)
+                for receipt, key, wrong in ((accepted, 'PlanHash', prior['PlanHash']), (prior, 'PlanHash', None),
+                                            (plan, 'UpdateProtocol', 2.0), (accepted, 'RecoveryArchive', None),
+                                            (joined_receipt, 'PlanHash', accepted['PlanHash'])):
+                    with self.subTest(key=key), patch.dict(receipt, {key: wrong}):
+                        self.assertFalse(evidence.terminal(evidence.recovery(journey), journey.plans))
+                accepted.update(Phase=10, WritesPossible=False, MigrationPossible=False)
                 self.assertFalse(evidence.terminal(evidence.recovery(journey), journey.plans))
                 del files[evidence.history('update', forward)]
+                self.assertTrue(evidence.terminal(evidence.recovery(journey), journey.plans, before_forward=True))
+                del joined_receipt['PlanHash']
+                self.assertFalse(evidence.terminal(evidence.recovery(journey), journey.plans, before_forward=True))
+                joined_receipt['PlanHash'] = 'c' * 64
                 prior['Schema'] = plan['UpdateProtocol'] = files[evidence.history('restore', joined)]['Schema'] = 3
                 self.assertFalse(evidence.terminal(evidence.recovery(journey), journey.plans, before_forward=True))
 
