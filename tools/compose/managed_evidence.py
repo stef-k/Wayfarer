@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+import sys
 from uuid import UUID
 
 from qualify_ctl import run
@@ -27,11 +28,12 @@ def observe(action):
 
 def outcome(result):
     """Project complete fixed operator lines before a checked command can throw."""
-    facts = dict(exit=result.returncode, admission=[])
+    facts = dict(exit=result.returncode, admission=[], completion=getattr(result, 'completion', 'completed'),
+                 truncated=getattr(result, 'truncated', False))
     for line in result.stderr.splitlines():
         match = re.search(r'Listener (construct|bind|dispose) (TCP|UDP) IPv4 (wildcard|loopback) '
                           r'port=(\d{1,5}) code=(-?\d{1,10}) (conflict|denied|resources|unsupported|unknown)\.', line)
-        if match:
+        if match and 'listener' not in facts:
             operation, transport, scope, port, code, category = match.groups()
             facts['listener'] = dict(operation=operation, transport=transport, family=4, scope=scope,
                                      port=int(port), code=int(code), category=category)
@@ -111,7 +113,7 @@ def protected(journey, name):
     if result.returncode:
         return {2: 'missing', 3: 'invalid'}.get(result.returncode, 'unreadable'), None
     try:
-        if len(result.stdout.encode()) > limit:
+        if getattr(result, 'invalid_stdout', False) or len(result.stdout.encode()) > limit:
             raise ValueError()
         if name.endswith('-in-progress'):
             return 'valid', str(UUID(result.stdout))
@@ -320,6 +322,8 @@ def adapter(journey):
 def finish(journey, directory, name, failed):
     """Collect before removal. Neither a fallback nor cleanup can supersede an earlier failure."""
     summary = journey.summary
+    summary['fixture'] = getattr(journey, 'role', 'unknown')
+    primary = getattr(journey, 'primary', None)
     try:
         summary['recovery'] = observe(lambda: recovery(journey))
         summary['adapter'] = observe(lambda: adapter(journey))
@@ -336,12 +340,24 @@ def finish(journey, directory, name, failed):
         except Exception:
             summary['cleanup'] = 'failed'
     valid = not journey.plans or observe(lambda: terminal(summary['recovery'], journey.plans)) is True
+    summary['terminalVerified'] = valid if journey.plans else None
     unresolved = summary.get('helperCleanupUncertain', False)
     summary['journeyFailed'] = failed or unresolved or not valid or summary['cleanup'] == 'failed'
     try:
         write_summary(directory, name, summary)
     except Exception:
-        observe(lambda: write_summary(directory, 'unavailable-' + name, dict(state='unavailable', cleanup=summary['cleanup'])))
+        summary['journeyFailed'] = True
+        fallback = dict(state='unavailable', fixture=summary['fixture'], journeyFailed=True,
+                        primary=primary, cleanup=summary['cleanup'], helperFailure=summary.get('helperFailure'),
+                        terminalVerified=summary['terminalVerified'],
+                        statusObserved='exit' in summary.get('status', {}),
+                        doctorObserved='exit' in summary.get('doctor', {}),
+                        recoveryObserved='initial' in summary['recovery'],
+                        adapterObserved=isinstance(summary['adapter'], list))
+        try:
+            write_summary(directory, 'unavailable-' + name, fallback)
+        except Exception:
+            observe(lambda: print('Managed evidence unavailable ' + json.dumps(fallback), file=sys.stderr))
         if not failed and summary['cleanup'] != 'failed':
             raise RuntimeError('Required managed observations unavailable') from None
     if not failed and summary['cleanup'] == 'failed':

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import selectors
 import shutil
 import subprocess
 import socket
@@ -46,14 +47,110 @@ def external_tls_policy(policy, tls_directory, port, loopback):
             routes.replace('{$WAYFARER_UPSTREAM}', f'127.0.0.1:{loopback}'))
 
 
+STREAM_LIMIT = 2 * 1024 * 1024
+
+
+class CommandUnavailable(RuntimeError):
+    """The client could not be observed through completion. Keep only a bounded partial result."""
+
+    def __init__(self, result):
+        super().__init__('Fixture command unavailable')
+        self.result = result
+
+
+def drain(process, pending, buffers, deadline):
+    """Drain both pipes fairly. Retain the prefix and a small stderr tail for late operator results."""
+    remaining = 64 * 1024 * 1024
+    with selectors.DefaultSelector() as selector:
+        for index, pipe in enumerate((process.stdout, process.stderr)):
+            selector.register(pipe, selectors.EVENT_READ, index)
+        if pending:
+            selector.register(process.stdin, selectors.EVENT_WRITE)
+        while selector.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return 'timeout'
+            for key, _ in selector.select(left):
+                if key.fileobj is process.stdin:
+                    try:
+                        pending = pending[os.write(key.fd, pending[:4096]):]
+                    except BrokenPipeError:
+                        pending = b''
+                    if not pending:
+                        selector.unregister(key.fd)
+                        process.stdin.close()
+                    continue
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    selector.unregister(key.fd)
+                    continue
+                remaining -= len(chunk)
+                buffer = buffers[key.data]
+                room = STREAM_LIMIT + 1 - len(buffer)
+                buffer.extend(chunk[:room])
+                if key.fileobj is process.stderr and len(chunk) > room:
+                    buffers[2].extend(chunk[room:])
+                    del buffers[2][:-65536]
+                if remaining < 0:
+                    return 'output-limit'
+    process.wait(timeout=max(0, deadline - time.monotonic()))
+    return 'completed'
+
+
+def capture(args, *, data, timeout):
+    """Record the client exit before forced shutdown. A killed client cannot attest to operator completion."""
+    deadline = time.monotonic() + (timeout if timeout is not None else 1800)
+    pending = memoryview(data.encode() if data else b'')
+    stdout, stderr, tail = bytearray(), bytearray(), bytearray()
+    process = None
+    status = 'launch'
+    try:
+        process = subprocess.Popen(args, stdin=subprocess.PIPE if pending else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        status = 'stream'
+        status = drain(process, pending, (stdout, stderr, tail), deadline)
+    except subprocess.TimeoutExpired:
+        status = 'timeout'
+    except OSError:
+        pass
+    finally:
+        code = process.poll() if process else None
+        if process:
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                if pipe:
+                    pipe.close()
+            if code is None:
+                try:
+                    process.kill()
+                    process.wait(timeout=3)
+                except (OSError, subprocess.TimeoutExpired):
+                    status += '-cleanup-uncertain'
+    truncated = max(len(stdout), len(stderr)) > STREAM_LIMIT
+    if tail:
+        # Never join partial lines across a discarded interval.
+        stderr.extend(b'\xff\n' + tail.partition(b'\n')[2])
+    try:
+        text = stdout.decode()
+        invalid = False
+    except UnicodeDecodeError:
+        text = stdout.decode(errors='replace')
+        invalid = True
+    result = subprocess.CompletedProcess(args, code, text, stderr.decode(errors='replace'))
+    result.invalid_stdout = invalid
+    result.completion = status
+    result.truncated = truncated
+    if status != 'completed':
+        raise CommandUnavailable(result)
+    return result
+
+
 def run(*args, data=None, check=True, timeout=None):
     """Never echo protected stdin or the credential-bearing authentication body."""
-    try:
-        result = subprocess.run(args, input=data, text=True, capture_output=True, timeout=timeout)
-    except (OSError, UnicodeError, subprocess.TimeoutExpired):
-        raise RuntimeError('Fixture command unavailable') from None
+    result = capture(args, data=data, timeout=timeout)
     if check and result.returncode:
         raise RuntimeError(f'Fixture command failed (exit={result.returncode})')
+    if check and getattr(result, 'truncated', False):
+        raise CommandUnavailable(result)
     return result
 
 
@@ -108,11 +205,17 @@ class Journey:
     def ctl(self, *args, data=None, check=True, timeout=None):
         """All ordinary work goes through the actual published operator executable."""
         started = time.monotonic()
-        result = self.host('/ctl/wayfarerctl', '--deployment-root', str(self.install), *args,
-                           data=data, check=False, timeout=timeout)
+        try:
+            result = self.host('/ctl/wayfarerctl', '--deployment-root', str(self.install), *args,
+                               data=data, check=False, timeout=timeout)
+        except CommandUnavailable as error:
+            self.command_outcome(args, started, error.result)
+            raise
         self.command_outcome(args, started, result)
         if check and result.returncode:
             raise RuntimeError(f'Operator command failed (exit={result.returncode})')
+        if getattr(result, 'truncated', False):
+            raise CommandUnavailable(result)
         assert self.password not in result.stdout + result.stderr
         return result
 

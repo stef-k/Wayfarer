@@ -335,18 +335,20 @@ esac
     def command_outcome(self, args, started, result):
         """Discard operands and streams before propagating a command failure."""
         finished = self.elapsed()
+        command = next((arg for arg in args if arg in ('setup', '--plan', '--accept-plan', '--restore',
+                        '--resume', 'start', 'status', 'doctor', 'configure')), 'other')
+        facts = evidence.outcome(result)
+        record = dict(command=command, startMs=int((started - self.origin) * 1000), endMs=finished, result=facts)
+        if command not in ('status', 'doctor'):
+            self.primary = record
+        if any(row['cleanupOnly'] or row['secondaryCleanup'] for row in facts['admission']):
+            self.summary['helperCleanupUncertain'] = True
+            self.summary.setdefault('helperFailure', record)
+        if len(self.summary['commands']) < 64:
+            self.summary['commands'].append(record)
         if result.returncode and args[0] == 'setup':
             self.summary['failureNetwork'] = evidence.observe(lambda: evidence.listener_counts(self))
             self.summary['failurePublication'] = evidence.observe(lambda: evidence.publication(self))
-        result_facts = evidence.observe(lambda: evidence.outcome(result))
-        if any(row['cleanupOnly'] or row['secondaryCleanup'] for row in result_facts.get('admission', [])):
-            self.summary['helperCleanupUncertain'] = True
-        commands = self.summary['commands']
-        if len(commands) < 64:
-            command = next((arg for arg in args if arg in ('setup', '--plan', '--accept-plan', '--restore',
-                            '--resume', 'start', 'status', 'doctor', 'configure')), 'other')
-            commands.append(dict(command=command, startMs=int((started - self.origin) * 1000),
-                                 endMs=finished, result=result_facts))
 
     def authenticate(self, cookie):
         """Measure the real authenticated round trip without retaining a cookie or response."""
@@ -507,6 +509,8 @@ def qualify_journey(old, target, output, promotion=False, fresh=False, probe=Non
         journey = ManagedJourney(directory, old / 'wayfarerctl', '')
         journey.started, journey.origin = int(time.time()), time.monotonic()
         journey.plans, journey.probe = {}, probe
+        journey.primary = None
+        journey.role = 'fresh' if fresh else 'controlled' if probe else 'planning' if promotion else 'replacement'
         journey.summary = dict(commands=[], authentication=[], holder='unknown')
         try:
             (Path(directory) / 'destination').mkdir()
@@ -569,4 +573,4 @@ if __name__ == '__main__':
         try:
             qualify(json.loads(args.inputs.read_text()), args.pair, args.output.resolve())
         except Exception:
-            raise SystemExit('Managed qualification failed. Inspect bounded operation summaries.') from None
+            raise SystemExit('Managed qualification failed. Preserve available evidence and reconcile with the retained owner.') from None

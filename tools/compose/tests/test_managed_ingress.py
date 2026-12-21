@@ -12,6 +12,8 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import managed_evidence as evidence
+import managed_exclusion as exclusion
+import qualify_ctl
 from qualify import BUNDLE, Stack, managed_config, assert_tls_transition
 from qualify_caddy_replacement import ManagedJourney, caddy
 
@@ -134,6 +136,39 @@ esac
             self.assertIn('exec proxy wget -O /dev/null https://wayfarer.example.org/health/ready', calls)
             self.assertFalse(any(call.startswith('restart ') or ' up ' in call for call in calls))
 
+    def test_bounded_operator_streams_and_lost_completion(self):
+        """Saturate both pipes and retain the actual exit despite bad encoding and a late diagnostic."""
+        script = """
+import sys
+for _ in range(40):
+    sys.stdout.buffer.write(b'x' * 65536)
+    sys.stderr.buffer.write(b'y' * 65536)
+sys.stderr.buffer.write(b'\\xff\\nListener bind TCP IPv4 wildcard port=80 code=98 conflict.')
+sys.exit(17)
+"""
+        result = qualify_ctl.run(sys.executable, '-c', script, timeout=5, check=False)
+        self.assertEqual(17, result.returncode)
+        self.assertTrue(result.truncated)
+        self.assertEqual('conflict', evidence.outcome(result)['listener']['category'])
+        with self.assertRaises(qualify_ctl.CommandUnavailable) as timeout:
+            qualify_ctl.run(sys.executable, '-c', 'import signal; signal.pause()', timeout=.2)
+        self.assertIsNone(timeout.exception.result.returncode)
+        self.assertEqual('timeout', timeout.exception.result.completion)
+
+    def test_partial_holder_response_cannot_block_release(self):
+        """A child waiting for release after an incomplete line cannot extend acquisition."""
+        with subprocess.Popen([sys.executable, '-c', 'print("acq",end="",flush=True);input()'],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+            try:
+                with self.assertRaises(TimeoutError):
+                    exclusion.acknowledge(process.stdout, .25)
+            finally:
+                facts = {}
+                with patch.object(exclusion, 'owner_stopped', return_value=True):
+                    self.assertFalse(exclusion.release(process, Mock(), 'fixture', facts))
+                self.assertTrue(facts['clientReaped'])
+                self.assertNotIn('releasedMs', facts)
+
     def test_checked_failure_preserves_exit_and_only_private_bounded_projections(self):
         """Pass hostile streams, Docker data and malformed receipts through real collection and file writing."""
         secret = 'fixture-private-value'
@@ -163,7 +198,7 @@ esac
                 finally:
                     evidence.finish(journey, Path(directory), 'summary.json', True)
 
-            with patch('qualify_ctl.subprocess.run', side_effect=hostile):
+            with patch('qualify_ctl.capture', side_effect=hostile):
                 with self.assertRaisesRegex(RuntimeError, 'exit=17') as raised:
                     fail()
                 path = Path(directory) / 'summary.json'
@@ -180,6 +215,15 @@ esac
                 with self.assertRaisesRegex(RuntimeError, 'cleanup failed'):
                     evidence.finish(journey, Path(directory), 'other.json', False)
                 self.assertEqual(journey.cleanup.call_count, 3)
+                journey.cleanup = Mock()
+                journey.summary = dict(commands=[])
+                line = ('Update admission role=owner stage=accepted authorization=completed lock=acquired '
+                        'errno=0 helperExit=0 secondaryCleanup=False cleanupOnly=True exit=0')
+                journey.command_outcome(('update', '--accept-plan'), time.monotonic(),
+                                        subprocess.CompletedProcess([], 0, '', line))
+                with self.assertRaisesRegex(RuntimeError, 'Helper cleanup unconfirmed'):
+                    evidence.finish(journey, Path(directory), 'helper.json', False)
+                self.assertTrue(json.loads((Path(directory) / 'helper.json').read_text())['journeyFailed'])
                 retained = ''.join(item.read_text() for item in Path(directory).iterdir())
                 self.assertNotIn(secret, retained + str(raised.exception))
 
