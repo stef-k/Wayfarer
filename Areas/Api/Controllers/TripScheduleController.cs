@@ -73,13 +73,5 @@ public sealed partial class TripEditorController
             .Include(t => t.Segments).ThenInclude(s => s.Waypoints).ThenInclude(w => w.Place).ThenInclude(p => p.Region);
 
     /// <summary>Preserve ordered local identities and current TZDB diagnostics without running an assessment.</summary>
-    private static ScheduleOccurrence[] Entries(IPlanningTarget target, string kind) => Entries(target.Planning, kind);
-
-    /// <summary>Shared projection for narrow combined reads and the full viewer.</summary>
-    private static ScheduleOccurrence[] Entries(PlanningAggregate? planning, string kind)
-    {
-        if (planning == null) return [];
-        var diagnostics = PlanningValidation.Diagnostics(planning, kind).ToDictionary(d => d.EntryId);
-        return planning.Entries.Select(e => ScheduleOccurrence.Read(e, diagnostics.GetValueOrDefault(e.Id))).ToArray();
-    }
+    private static ScheduleOccurrence[] Entries(IPlanningTarget target, string kind) => ScheduleOccurrence.ReadAll(target.Planning, kind);
 }
