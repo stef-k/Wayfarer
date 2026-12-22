@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Query owned Trip activities by date, Trip and search through the private
+  mobile Schedule API. Open a specific visit against current owner data
+  and check photo availability without contacting Immich. Offline browsing
+  and paired device qualification remain with WayfarerApp (#1082).
+
 - Let bearer clients discover and read private owner Trip photos and covers
   through Wayfarer. Clients can confirm saved details without downloading
   unchanged JPEGs again. Owners can also view photos attached to a selected

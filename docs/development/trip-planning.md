@@ -449,6 +449,42 @@ recycles offscreen card groups and provides Day and the full Week agenda
 for lane overflow. A new request aborts superseded work. A private viewer
 tab compares the selected identity and saved values against a fresh owner
 snapshot before revealing it. No query or selection goes into a public URL.
+
+### Mobile coverage and pending edits
+
+Use [owner Schedule v1](mobile-owner-schedule.md) online for the visible
+period, including spillover, or an explicit range. Apply the shared
+civil rules above. Use the server's occurrence facts on pages and for
+the selected open item. Interpret all other entries in that same owner
+snapshot locally under G11-A2.
+
+For five downloads among 100 Trips, browse all 100 online. On connection
+loss label the five current account and server downloads with their last
+check. Distinguish no downloads from no matches. Browsing a sixth Trip
+does not download it. Offline, use the local reader including pending
+edits. Refresh the range on reconnect and let ordinary editing resume
+synchronization. Restart on changes of local generation or reconciliation.
+
+Suppose the owner renames downloaded Harbour to Crete locally. Another
+device adds Lunch remotely under Harbour. A complete Crete query can miss
+Lunch. Keep locally eligible Museum pending with its last check, mark this
+Trip incomplete and keep unrelated verified hits usable. Withhold final
+counts and definitive emptiness. A current qualified editor refresh for
+the same proven lifetime brings Lunch into the base. Overlay the pending
+rename before matching. Both now match Crete. Reverse search for Harbour
+drops root-only hits but retains independent label, name or journey hits
+even beyond a preview. Re-evaluate descendants and journeys after renames,
+include moves in and additions, remove moves out and deletions and recompute
+loose membership. Apply current qualified data to unaffected values.
+
+A page omission, digest or matching ID cannot prove completeness, deletion
+or successful write. Never fetch graphs to fill pending coverage or submit
+draft values from Schedule. Keep online comparison evidence separate.
+Resolve affected conflicts through #1019 editing and freshly select before
+online navigation. Never apply recovery to a replacement lifetime. Removal
+ends offline eligibility without clearing pending recovery. Retire withdrawn
+private data immediately and preserve the separate editing recovery record.
+
 ## Approved public Schedule (#1079 F4–F7)
 
 The sole #789 exception is the reader projection of an explicitly approved
