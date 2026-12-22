@@ -46,7 +46,7 @@ public static class ViewerSegmentJourneyResolver
     private const double AnchorTolerance = 0.0000001;
 
     /// <summary>Resolves authorized Segment state without repairing malformed or unloaded data.</summary>
-    public static ViewerSegmentJourney Resolve(Segment segment, Guid authorizedTripId, bool waypointsLoaded)
+    public static ViewerSegmentJourney Resolve(Segment segment, Guid authorizedTripId, bool waypointsLoaded, bool anchorsOnly = false)
     {
         if (!waypointsLoaded)
         {
@@ -78,6 +78,9 @@ public static class ViewerSegmentJourneyResolver
         {
             return Degraded(segment, orderedWaypoints.Length, "Journey details are unavailable.");
         }
+
+        // Schedule needs the same membership checks but no route serialization.
+        if (anchorsOnly) return new(segment.Id, anchors, null, orderedWaypoints.Length, 0, "ambiguous", null);
 
         var customRoute = ResolveCustomRoute(segment, orderedWaypoints, anchors);
         if (segment.RouteGeometry != null)

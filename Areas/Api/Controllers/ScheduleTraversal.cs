@@ -91,7 +91,13 @@ internal sealed class ScheduleTraversal(ApplicationDbContext db, Func<object, Ca
                 new { a.DisplayOrder, a.RegionId, a.regionName, a.regionOrder,
                     viewerMissing = !a.populated && ItineraryPresentation.IsShadowRegion(new Region { Name = a.regionName }) }), token);
 
-        await Send(db.Segments.Where(s => ids.Contains(s.TripId)).Select(s => new Segment {
+        await Send(SegmentSources(db.Segments.Where(s => ids.Contains(s.TripId))), row => Target(scope, row.Value.TripId, "segment",
+            row.Value.Id, row.Value.Title, row.Value.Planning, SegmentDetails(row.Value)), token);
+    }
+
+    /// <summary>Narrow authorized journey input shared by both transports.</summary>
+    internal static IQueryable<JourneySource> SegmentSources(IQueryable<Segment> segments) =>
+        segments.Select(s => new JourneySource(s.Trip.Name, s.Trip.TripInstanceId, new Segment {
             Id = s.Id, TripId = s.TripId, Title = s.Title, DisplayOrder = s.DisplayOrder, Planning = s.Planning,
             Mode = s.Mode, EstimatedDistanceKm = s.EstimatedDistanceKm, EstimatedDuration = s.EstimatedDuration,
             FromPlaceId = s.FromPlaceId, ToPlaceId = s.ToPlaceId,
@@ -102,9 +108,10 @@ internal sealed class ScheduleTraversal(ApplicationDbContext db, Func<object, Ca
             Waypoints = s.Waypoints.Select(w => new SegmentWaypoint { PlaceId = w.PlaceId, Position = w.Position,
                 Place = new Place { Id = w.Place.Id, Name = w.Place.Name, Region = new Region { TripId = w.Place.Region.TripId } }
             }).ToList()
-        }), s => Target(scope, s.TripId, "segment", s.Id, s.Title, s.Planning,
-            SegmentDetails(s)), token);
-    }
+        }));
+
+    /// <summary>Root metadata accompanies the lightweight Segment without loading its graph.</summary>
+    internal sealed record JourneySource(string TripName, Guid Instance, Segment Value);
 
     /// <summary>Use the viewer's ordered anchor names and preserve missing positions.</summary>
     internal static object SegmentDetails(Segment s) =>

@@ -19,20 +19,7 @@ public abstract class PlanningPhotoContext
     /// <summary>Read only local membership flags for this authorized Trip in its existing transaction.</summary>
     internal static async Task EnrichAsync(ApiTripDto dto, Trip trip, ApplicationDbContext db, CancellationToken ct)
     {
-        var slots = await db.Database.SqlQuery<Slot>($"""
-            SELECT t.kind AS "Kind", t.id AS "Id", t.instance AS "Instance",
-                coalesce(jsonb_array_length(u.photos) > 0, false) AS "Attached"
-            FROM public.planning_photo_targets t
-            LEFT JOIN public.planning_photo_uses u
-              ON (u.kind,u.target_id,u.instance_id) = (t.kind,t.id,t.instance)
-            WHERE t.trip_id = {trip.Id} AND t.owner = {trip.UserId}
-            UNION ALL
-            SELECT 'trip', {trip.Id}, {trip.TripInstanceId}, EXISTS (
-                SELECT FROM public.trip_photo_galleries
-                WHERE trip_id = {trip.Id} AND instance_id = {trip.TripInstanceId} AND subject_id = {trip.UserId}
-                    AND jsonb_array_length(photos) > 0)
-            """).ToDictionaryAsync(row => (row.Kind, row.Id), ct);
-
+        var slots = await SlotsAsync(db, trip.UserId, [trip.Id], [], ct);
         Apply(dto, "trip", trip.Id);
         foreach (var region in dto.Regions ?? [])
         {
@@ -52,8 +39,29 @@ public abstract class PlanningPhotoContext
         }
     }
 
+    /// <summary>Restrict calendar presence to represented IDs. An empty ID filter serves a full graph.</summary>
+    internal static async Task<Dictionary<(string, Guid), Slot>> SlotsAsync(ApplicationDbContext db,
+        string owner, Guid[] trips, Guid[] ids, CancellationToken ct)
+    {
+        var all = ids.Length == 0;
+        return await db.Database.SqlQuery<Slot>($"""
+            SELECT t.kind AS "Kind", t.id AS "Id", t.instance AS "Instance",
+                coalesce(jsonb_array_length(u.photos) > 0, false) AS "Attached"
+            FROM public.planning_photo_targets t
+            LEFT JOIN public.planning_photo_uses u
+              ON (u.kind,u.target_id,u.instance_id) = (t.kind,t.id,t.instance)
+            WHERE t.trip_id = ANY({trips}) AND t.owner = {owner} AND ({all} OR t.id = ANY({ids}))
+            UNION ALL
+            SELECT 'trip', r."Id", r."TripInstanceId", EXISTS (
+                SELECT FROM public.trip_photo_galleries
+                WHERE trip_id = r."Id" AND instance_id = r."TripInstanceId" AND subject_id = {owner}
+                    AND jsonb_array_length(photos) > 0)
+            FROM public."Trips" r WHERE r."Id" = ANY({trips}) AND r."UserId" = {owner} AND ({all} OR r."Id" = ANY({ids}))
+            """).ToDictionaryAsync(row => (row.Kind, row.Id), ct);
+    }
+
     /// <summary>One eligible slot, without attachment contents or provider identity.</summary>
-    private sealed record Slot(string Kind, Guid Id, Guid Instance, bool Attached);
+    internal sealed record Slot(string Kind, Guid Id, Guid Instance, bool Attached);
 }
 
 /// <summary>Both presence flags belong to this exact saved incarnation.</summary>
