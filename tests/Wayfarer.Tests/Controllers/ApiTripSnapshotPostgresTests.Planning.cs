@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
@@ -119,5 +121,38 @@ public sealed partial class ApiTripSnapshotPostgresTests
         using var graph = await ReadJsonAsync(fresh);
         var segment = Assert.Single(graph.RootElement.GetProperty("trip").GetProperty("segments").EnumerateArray());
         Assert.False(segment.TryGetProperty("photoInstanceId", out _));
+    }
+
+    /// <summary>A rename committed between root and child queries cannot split selected and graph facts.</summary>
+    [PostgresFact]
+    public async Task ScheduleOpenUsesOneSnapshotThroughChildHydration()
+    {
+        var trip = await SeedAsync(false);
+        var gate = new ReadGate();
+        await using var db = fixture.CreateContext();
+        await using var app = await StartAsync(db, gate);
+        using var reader = app.GetTestClient();
+        reader.DefaultRequestHeaders.Authorization = new("Bearer", trip.UserId);
+        const string path = "/api/trips/planning/schedule/v1/open";
+        var key = new { tripId = trip.Id, trip.TripInstanceId, type = "place", Place(trip).Id, entryId = (Guid?)null };
+        var pending = reader.PostAsJsonAsync(path, key);
+        try
+        {
+            await gate.Reached.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await db.Places.Where(p => p.Id == key.Id).ExecuteUpdateAsync(set => set.SetProperty(p => p.Name, "After"));
+        }
+        finally { gate.Release.TrySetResult(); }
+        using var before = await pending;
+        using var after = await reader.PostAsJsonAsync(path, key);
+        foreach (var (response, name) in new[] { (before, "Before"), (after, "After") })
+        {
+            using var json = await ReadJsonAsync(response);
+            Assert.Equal(name, json.RootElement.GetProperty("target").GetProperty("name").GetString());
+            Assert.Equal(name, json.RootElement.GetProperty("trip").GetProperty("regions")[0]
+                .GetProperty("places")[0].GetProperty("name").GetString());
+        }
+        Assert.Equal(System.Data.IsolationLevel.RepeatableRead, gate.Isolation);
+        Assert.Equal("on", gate.ReadOnly);
+        AssertNoWrites(gate);
     }
 }

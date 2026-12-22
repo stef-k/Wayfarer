@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -50,6 +51,18 @@ public sealed partial class TripPhotoPostgresTests
         var normal = regions.Single(r => r.GetProperty("id").GetGuid() == region.Id);
         Assert.False(regions.Single(r => r.GetProperty("id").GetGuid() == shadow.Id).TryGetProperty("photoInstanceId", out _));
         Assert.Equal(calls, s.Provider.Credentials.Count);
+        // The selected Place and owner graph share one saved use, without live provider resolution.
+        async Task<JsonElement> OpenPlace()
+        {
+            using var response = await owner.PostAsJsonAsync("/api/trips/planning/schedule/v1/open",
+                new { tripId = root, s.Trip.TripInstanceId, type = "place", place.Id, entryId = (Guid?)null });
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<JsonElement>();
+        }
+        var opened = await OpenPlace();
+        Assert.True(JsonElement.DeepEquals(normal.GetProperty("places")[0].GetProperty("photoHint"),
+            opened.GetProperty("target").GetProperty("photoHint")));
+        Assert.Equal(calls, s.Provider.Credentials.Count);
         var uses = new HashSet<Guid>();
         foreach (var (kind, id, instance) in targets)
         {
@@ -76,6 +89,11 @@ public sealed partial class TripPhotoPostgresTests
             .ExecuteUpdateAsync(q => q.SetProperty(p => p.PhotoInstanceId, replacement));
         await FetchMobile(s, owner, old, 409, "refresh_required");
         Assert.Empty(await ListMobile(s, owner, "place", place.Id, replacement));
+        var refreshed = await OpenPlace();
+        Assert.False(refreshed.GetProperty("target").TryGetProperty("photoHint", out _));
+        var current = refreshed.GetProperty("trip").GetProperty("regions").EnumerateArray()
+            .Single(r => r.GetProperty("id").GetGuid() == region.Id).GetProperty("places")[0];
+        Assert.Equal(replacement, current.GetProperty("photoInstanceId").GetGuid());
     }
 
     /// <summary>Keep ordinary and filtered reads separate from authenticated root loss and session suspension.</summary>
