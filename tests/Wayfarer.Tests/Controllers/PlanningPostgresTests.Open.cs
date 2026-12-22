@@ -25,6 +25,8 @@ public sealed partial class PlanningPostgresTests
         await using var app = await HostAsync(db);
         using var client = app.GetTestClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", trip.UserId);
+        // A namesake with the same aggregate cannot replace the selected target.
+        await db.Places.Where(p => p.RegionId == place.RegionId).ExecuteUpdateAsync(set => set.SetProperty(p => p.Name, "Museum"));
         var key = new { tripId = trip.Id, trip.TripInstanceId, type = "place", place.Id, entryId = selected.Id };
 
         async Task<JsonElement> Current(params PlanningEntry[] entries)
@@ -43,6 +45,7 @@ public sealed partial class PlanningPostgresTests
             Assert.True(PlanningCodec.Equal(plan, body.GetProperty("planning").GetProperty("places")
                 .GetProperty(place.Id.ToString()).Deserialize<PlanningAggregate>(PlanningCodec.Json)));
             var target = body.GetProperty("target");
+            Assert.Equal(place.Id, target.GetProperty("id").GetGuid());
             Assert.False(target.TryGetProperty("photoHint", out _));
             return Assert.Single(target.GetProperty("entries").EnumerateArray());
         }
@@ -55,6 +58,8 @@ public sealed partial class PlanningPostgresTests
         var changed = await Current(selected with { Label = "Gallery" });
         Assert.Equal("Gallery", changed.GetProperty("item").GetProperty("entry").GetProperty("label").GetString());
         await db.Places.Where(p => p.Id == place.Id).ExecuteUpdateAsync(set => set.SetProperty(p => p.Planning, Plan()));
+        await db.Places.Where(p => p.RegionId == place.RegionId && p.Id != place.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.Planning, new PlanningAggregate(1, new[] { selected })));
         using var missing = await client.PostAsJsonAsync(OpenPath, key);
         Assert.Equal(HttpStatusCode.Conflict, missing.StatusCode);
         Assert.Equal("{\"code\":\"selection_stale\"}", await missing.Content.ReadAsStringAsync());

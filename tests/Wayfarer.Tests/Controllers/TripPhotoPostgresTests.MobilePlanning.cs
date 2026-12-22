@@ -59,6 +59,20 @@ public sealed partial class TripPhotoPostgresTests
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadFromJsonAsync<JsonElement>();
         }
+        using var calendar = await owner.PostAsJsonAsync("/api/trips/planning/schedule/v1", new
+        {
+            from = "2027-06-01", to = "2027-06-30", tripIds = new[] { root }, includeLoose = true
+        });
+        calendar.EnsureSuccessStatusCode();
+        var page = await calendar.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("owner-photos-1", page.GetProperty("photoHints").GetString());
+        foreach (var (kind, id, instance) in targets.Where(t => !t.Item1.EndsWith("-cover", StringComparison.Ordinal)))
+        {
+            var card = page.GetProperty("targets").EnumerateArray().Single(t =>
+                t.GetProperty("type").GetString() == kind && t.GetProperty("id").GetGuid() == id);
+            Assert.Equal(new PlanningPhotoHint(instance, true, kind is "trip" or "region"),
+                card.GetProperty("photoHint").Deserialize<PlanningPhotoHint>(JsonSerializerOptions.Web));
+        }
         var opened = await OpenPlace();
         Assert.True(JsonElement.DeepEquals(normal.GetProperty("places")[0].GetProperty("photoHint"),
             opened.GetProperty("target").GetProperty("photoHint")));

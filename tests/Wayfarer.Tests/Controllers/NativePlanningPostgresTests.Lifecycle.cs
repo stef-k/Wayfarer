@@ -87,6 +87,14 @@ public sealed partial class NativePlanningPostgresTests
         Assert.Equal(HttpStatusCode.InternalServerError, lost.StatusCode);
         Assert.Equal(200, writerStatus);
         var replaced = await verify.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
+        // A physical child rebuild preserves this logical Schedule key through the retained root.
+        using var opened = await client.PostAsJsonAsync("/api/trips/planning/schedule/v1/open", new
+        {
+            tripId = trip.Id, trip.TripInstanceId, type = "place", place.Id, entryId = place.Planning!.Entries[0].Id
+        });
+        opened.EnsureSuccessStatusCode();
+        var selected = (await opened.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("target");
+        Assert.Equal(incoming.Name, selected.GetProperty("tripName").GetString());
         using var edit = await client.PatchAsJsonAsync($"/api/trips/{trip.Id}/conditional", new
         {
             expected = new { name = replaced.Name, notes = replaced.Notes },
