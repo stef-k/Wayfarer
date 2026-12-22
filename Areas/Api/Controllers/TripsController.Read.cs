@@ -53,15 +53,7 @@ public partial class TripsController
             transaction = await read.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
             await read.Database.ExecuteSqlRawAsync(
                 "SET TRANSACTION READ ONLY; SET LOCAL transaction_timeout = '30s'", token);
-            IQueryable<Trip> graph = read.Trips
-                .Include(t => t.Regions).ThenInclude(r => r.Places)
-                .Include(t => t.Regions).ThenInclude(r => r.Areas);
-            if (!ownerComparisons) graph = graph
-                .Include(t => t.Segments).ThenInclude(s => s.FromPlace).ThenInclude(p => p!.Region)
-                .Include(t => t.Segments).ThenInclude(s => s.ToPlace).ThenInclude(p => p!.Region)
-                .Include(t => t.Segments).ThenInclude(s => s.Waypoints)
-                    .ThenInclude(w => w.Place).ThenInclude(p => p.Region)
-                .Include(t => t.Tags);
+            var graph = TripReadGraph(read, ownerComparisons);
             // The opted-in caller already authenticated. Filter before materializing any foreign graph.
             if (photoOwner != null) graph = graph.Where(t => t.UserId == photoOwner);
             var trip = await graph.AsSplitQuery()
@@ -118,6 +110,21 @@ public partial class TripsController
             if (!cleaned && !failed)
                 throw new InvalidOperationException("Trip read cleanup failed.");
         }
+    }
+
+    /// <summary>Shared tracked graph for split-query snapshot reads and exact owner opening.</summary>
+    private static IQueryable<Trip> TripReadGraph(ApplicationDbContext read, bool ownerComparisons)
+    {
+        IQueryable<Trip> graph = read.Trips
+            .Include(t => t.Regions).ThenInclude(r => r.Places)
+            .Include(t => t.Regions).ThenInclude(r => r.Areas);
+        if (!ownerComparisons) graph = graph
+            .Include(t => t.Segments).ThenInclude(s => s.FromPlace).ThenInclude(p => p!.Region)
+            .Include(t => t.Segments).ThenInclude(s => s.ToPlace).ThenInclude(p => p!.Region)
+            .Include(t => t.Segments).ThenInclude(s => s.Waypoints)
+                .ThenInclude(w => w.Place).ThenInclude(p => p.Region)
+            .Include(t => t.Tags);
+        return graph;
     }
 
     /// <summary>Preserves the private Planning shape and filters legacy cover links only on the public DTO.</summary>
