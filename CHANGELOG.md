@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Update MvcFrontendKit and its build tool to 1.1.1 so both use the patched YamlDotNet parser for frontend configuration (#1092).
+
 - Let bearer clients discover and read private owner Trip photos and covers
   through Wayfarer. Clients can confirm saved details without downloading
   unchanged JPEGs again. Owners can also view photos attached to a selected
