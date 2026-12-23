@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Restore the published Trip Editor by loading lazy scripts and styles from the served Vite directory (#1093).
+
 - Update MvcFrontendKit and its build tool to 1.1.1 so both use the patched YamlDotNet parser for frontend configuration (#1092).
 
 - Let bearer clients discover and read private owner Trip photos and covers

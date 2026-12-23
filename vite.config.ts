@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // Match ViteAssets.Read for generated preloads while keeping dev modules at the server root.
+  base: command === 'build' ? '/vite/trip-editor/' : '/',
   plugins: [vue()],
   server: {
     port: 5173,
@@ -21,4 +23,4 @@ export default defineConfig({
         'ClientApps/rich-notes/visit-edit.js']
     }
   }
-});
+}));
