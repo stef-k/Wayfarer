@@ -193,7 +193,9 @@ jobs:
       - name: Validate built Trip Editor assets
         id: validate-built
         if: needs.classify.outputs.run_frontend == 'true'
-        run: npm run smoke:trip-editor:assets:built
+        run: |
+          npx playwright install --only-shell chromium
+          npm run smoke:trip-editor:assets:built
 
       # The CLI recovery test uses host pg_dump/pg_restore; the runner's default major is older.
       - name: Prepare ordinary test toolchains
