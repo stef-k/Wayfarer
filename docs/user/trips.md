@@ -452,7 +452,15 @@ Open **Trip Visit History** from your name menu to search by Trip, Place, Region
 date or open/closed status. Review arrival, departure, dwell time and contributing
 locations. You can edit or delete visits and follow their location records to
 check the evidence. Visit records keep a snapshot of the Place even if the plan
-changes later.
+changes later. Stays with the same arrival time now have a consistent order
+as you page through unchanged results.
+
+Compatible mobile clients can look up private saved Visits from any year.
+Date filters use the UTC arrival day. You can still find a stay after a
+Place moves or disappears. The saved pin may be missing. A Trip ID search
+can include older versions of a Trip. Refresh after reconnecting or editing.
+Open large omitted content on the Web. Visit photos require online access.
+Sharing a Trip leaves your private history private.
 
 If a saved Visit photo's Immich preview changes, open **All photos** or **Albums**
 in the Visit editor. Select the replacement, choose **Review placement**,
