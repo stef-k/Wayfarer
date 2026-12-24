@@ -37,7 +37,7 @@ process.on('SIGINT', () => {
 
 try {
   if (mode === 'built') {
-    runBuiltAssetSmoke(resolveBuildOutputDir(args));
+    await runBuiltAssetSmoke(resolveBuildOutputDir(args));
   } else {
     // Replace only exact smoke-owned state; failed current logs survive until the next run.
     safeRemoveDirectory(logsDir);
@@ -97,15 +97,71 @@ function resolveBuildOutputDir(args) {
 }
 
 // Validates the complete manifest-owned Trip Editor asset graph without starting runtime services.
-function runBuiltAssetSmoke(buildOutputDir) {
+async function runBuiltAssetSmoke(buildOutputDir) {
   console.log(`[built] Validating ${path.relative(rootDir, buildOutputDir) || '.'}.`);
   const manifest = readTripEditorManifest(buildOutputDir);
   const visited = new Set();
-  for (const entry of [tripEditorEntryKey, 'ClientApps/trip-editor/src/recovery/myTrips.ts', 'ClientApps/rich-notes/location-edit.js',
+  for (const entry of [tripEditorEntryKey, 'ClientApps/trip-editor/src/recovery/myTrips.ts',
+    'ClientApps/trip-editor/src/recovery/viewerSharing.ts', 'ClientApps/rich-notes/location-edit.js',
     'ClientApps/rich-notes/location-create.js', 'ClientApps/rich-notes/location-bulk.js', 'ClientApps/rich-notes/visit-edit.js']) {
     validateManifestEntry(manifest, entry, buildOutputDir, visited);
   }
-  console.log('[built] PASS: Trip Editor, My Trips recovery and the four rich Notes entries resolve to non-empty assets.');
+  await checkEditorRequests(manifest, visited, buildOutputDir);
+  console.log('[built] PASS: all seven entry graphs and the lazy Trip Editor requests resolved.');
+}
+
+// Execute the actual entry on a nested HTTPS route. Only manifest-owned files
+// exist on this origin, so even a failed preload followed by a good import counts.
+async function checkEditorRequests(manifest, visited, buildOutputDir) {
+  const origin = 'https://wayfarer.invalid';
+  const base = origin + '/vite/trip-editor/';
+  const appKey = 'ClientApps/trip-editor/src/App.vue';
+  const entry = manifest[tripEditorEntryKey];
+  expect(entry.dynamicImports).toContain(appKey);
+  const files = new Map();
+  for (const key of visited) {
+    const chunk = manifest[key];
+    for (const file of [chunk.file, ...(chunk.css ?? [])]) {
+      files.set(base + file, path.join(buildOutputDir, file));
+    }
+  }
+
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const documentUrl = origin + '/User/Trip/Edit/asset-smoke';
+    const requested = new Set();
+    const missing = new Set();
+    await page.route('**/*', route => {
+      const request = route.request();
+      const url = request.url();
+      if (url === documentUrl && request.isNavigationRequest()) {
+        return route.fulfill({ contentType: 'text/html', body:
+          `<div id="trip-editor-app"></div><script type="module" src="${base + entry.file}"></script>` });
+      }
+      // The application API and map are outside this asset-only check.
+      if (!['script', 'stylesheet'].includes(request.resourceType())) return route.abort();
+      requested.add(url);
+      if (files.has(url)) return route.fulfill({ path: files.get(url) });
+      missing.add(url);
+      return route.fulfill({ status: 404 });
+    });
+    await page.goto(documentUrl);
+    await page.locator('#trip-editor-app[data-v-app], #trip-editor-app [role="alert"]').first().waitFor({ state: 'attached' });
+    for (const url of missing) console.error(`[built] Unserved asset: ${url}`);
+    expect(missing.size, 'All editor scripts and styles must use the published paths').toBe(0);
+    await expect(page.locator('#trip-editor-app[data-v-app]')).toBeAttached();
+
+    // Require positive evidence for the lazy module and its styles as hashes change.
+    const app = manifest[appKey];
+    expect(app.css?.length).toBeGreaterThan(0);
+    for (const file of [app.file, ...app.css]) {
+      expect(requested).toContain(base + file);
+      console.log(`[built] Loaded ${base + file}`);
+    }
+  } finally {
+    await browser.close();
+  }
 }
 
 // Reads the generated Vite manifest shared by deterministic and published asset checks.
