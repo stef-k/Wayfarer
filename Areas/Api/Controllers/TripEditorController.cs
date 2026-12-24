@@ -72,6 +72,22 @@ public sealed partial class TripEditorController : ControllerBase
         _externalRoutingCapabilities = externalRoutingCapabilities;
     }
 
+    /// <summary>Read the owner graph inside the caller's repeatable-read transaction.</summary>
+    internal static Task<Trip?> ReadOwnedGraphAsync(ApplicationDbContext db, Guid tripId, string userId,
+        CancellationToken cancellationToken) =>
+        db.Trips
+            .AsNoTracking()
+            // The existing RepeatableRead snapshot keeps split collections and visit data coherent.
+            .AsSplitQuery()
+            .Include(t => t.Regions).ThenInclude(r => r.Places)
+            .Include(t => t.Regions).ThenInclude(r => r.Areas)
+            .Include(t => t.Segments).ThenInclude(s => s.TransportProfile)
+            .Include(t => t.Segments).ThenInclude(s => s.FromPlace).ThenInclude(p => p!.Region)
+            .Include(t => t.Segments).ThenInclude(s => s.ToPlace).ThenInclude(p => p!.Region)
+            .Include(t => t.Segments).ThenInclude(s => s.Waypoints.OrderBy(w => w.Position)).ThenInclude(w => w.Place).ThenInclude(p => p.Region)
+            .Include(t => t.Tags)
+            .FirstOrDefaultAsync(t => t.Id == tripId && t.UserId == userId, cancellationToken);
+
     /// <summary>
     /// Returns the read-only normalized editor state for an owned trip.
     /// </summary>
@@ -92,18 +108,7 @@ public sealed partial class TripEditorController : ControllerBase
         Response.Headers.CacheControl = "private, no-store";
         await using var snapshot = _dbContext.Database.IsRelational()
             ? await _dbContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken) : null;
-        var trip = await _dbContext.Trips
-            .AsNoTracking()
-            // The existing RepeatableRead snapshot keeps split collections and visit data coherent.
-            .AsSplitQuery()
-            .Include(t => t.Regions).ThenInclude(r => r.Places)
-            .Include(t => t.Regions).ThenInclude(r => r.Areas)
-            .Include(t => t.Segments).ThenInclude(s => s.TransportProfile)
-            .Include(t => t.Segments).ThenInclude(s => s.FromPlace).ThenInclude(p => p!.Region)
-            .Include(t => t.Segments).ThenInclude(s => s.ToPlace).ThenInclude(p => p!.Region)
-            .Include(t => t.Segments).ThenInclude(s => s.Waypoints.OrderBy(w => w.Position)).ThenInclude(w => w.Place).ThenInclude(p => p.Region)
-            .Include(t => t.Tags)
-            .FirstOrDefaultAsync(t => t.Id == tripId && t.UserId == userId, cancellationToken);
+        var trip = await ReadOwnedGraphAsync(_dbContext, tripId, userId, cancellationToken);
 
         if (trip == null)
         {

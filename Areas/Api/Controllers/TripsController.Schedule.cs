@@ -16,7 +16,7 @@ namespace Wayfarer.Areas.Api.Controllers;
 public partial class TripsController
 {
     // Match the existing private Planning request ceiling and full-reader preparation deadline.
-    private const int ScheduleRequestLimit = 262144;
+    private const int PlanningRequestLimit = 262144;
     private static readonly JsonSerializerOptions ScheduleInput = new(PlanningCodec.Json)
     {
         PropertyNameCaseInsensitive = false,
@@ -24,14 +24,14 @@ public partial class TripsController
     };
 
     /// <summary>Revalidate one typed owner selection and return current evidence for client comparison.</summary>
-    [HttpPost("planning/schedule/v1/open"), RequestSizeLimit(ScheduleRequestLimit)]
+    [HttpPost("planning/schedule/v1/open"), RequestSizeLimit(PlanningRequestLimit)]
     public Task<IActionResult> OpenSchedule([FromServices] IDbContextFactory<ApplicationDbContext> contexts,
         [FromServices] IOptions<JsonOptions> options) =>
         ScheduleReadAsync<ScheduleSelection>(contexts, (db, subject, selection, token) =>
             OpenSnapshotAsync(db, subject, options.Value, selection, token));
 
     /// <summary>Retrieve one ordinary private owner calendar page.</summary>
-    [HttpPost("planning/schedule/v1"), RequestSizeLimit(ScheduleRequestLimit)]
+    [HttpPost("planning/schedule/v1"), RequestSizeLimit(PlanningRequestLimit)]
     public Task<IActionResult> QuerySchedule([FromServices] IDbContextFactory<ApplicationDbContext> contexts) =>
         ScheduleReadAsync<ScheduleRange>(contexts, async (db, subject, range, token) =>
             File(await ScheduleCalendar.ReadAsync(db, subject, range, token), "application/json; charset=utf-8"));
@@ -49,7 +49,7 @@ public partial class TripsController
         try
         {
             var token = budget.Token;
-            var (selection, error) = await ReadScheduleAsync<T>(token);
+            var (selection, error) = await ReadPlanningBodyAsync<T>(ScheduleInput, "invalid_request", token);
             if (error != null) return error;
             if (selection == null || selection is ScheduleSelection key && !key.IsValid()
                 || selection is ScheduleRange range && !range.IsValid()) return MobilePhotoProtocol.Error(400, "invalid_request");
@@ -69,20 +69,21 @@ public partial class TripsController
         }
     }
 
-    /// <summary>Reject extra fields, duplicate keys and missing entryId, including on chunked requests.</summary>
-    private async Task<(T?, IActionResult?)> ReadScheduleAsync<T>(CancellationToken token) where T : class
+    /// <summary>Reject extra fields, duplicate keys and oversized bodies, including on chunked requests.</summary>
+    private async Task<(T?, IActionResult?)> ReadPlanningBodyAsync<T>(JsonSerializerOptions options,
+        string invalid, CancellationToken token) where T : class
     {
-        if (Request.QueryString.HasValue) return (null, MobilePhotoProtocol.Error(400, "invalid_request"));
+        if (Request.QueryString.HasValue) return (null, MobilePhotoProtocol.Error(400, invalid));
         if (!System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(Request.ContentType, out var media)
             || !string.Equals(media.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
             || media.CharSet is { } charset && !charset.Trim('"').Equals("utf-8", StringComparison.OrdinalIgnoreCase))
             return (null, MobilePhotoProtocol.Error(415, "unsupported_media_type"));
 
-        var buffer = new byte[ScheduleRequestLimit + 1];
+        var buffer = new byte[PlanningRequestLimit + 1];
         var length = await Request.Body.ReadAtLeastAsync(buffer, buffer.Length, false, token);
-        if (length > ScheduleRequestLimit) return (null, MobilePhotoProtocol.Error(413, "request_too_large"));
-        try { return (JsonSerializer.Deserialize<T>(buffer.AsSpan(0, length), ScheduleInput), null); }
-        catch (JsonException) { return (null, MobilePhotoProtocol.Error(400, "invalid_request")); }
+        if (length > PlanningRequestLimit) return (null, MobilePhotoProtocol.Error(413, "request_too_large"));
+        try { return (JsonSerializer.Deserialize<T>(buffer.AsSpan(0, length), options), null); }
+        catch (JsonException) { return (null, MobilePhotoProtocol.Error(400, invalid)); }
     }
 
     /// <summary>Resolve the bearer first inside the same snapshot used for every graph and hint query.</summary>

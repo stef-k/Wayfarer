@@ -284,6 +284,122 @@ Calculation/state matrices stay at the lower seams. Reuse unchanged accepted
 WB1/WB2 persistence, import/export and public-projection evidence at its recorded
 scope; this package does not requalify mobile, deployment or production.
 
+## Mobile owner Check plan (#1083)
+
+Use HTTPS with the current owner's bearer token and User role, even for
+a public Trip. Start with the saved version of one Trip. Keep pending edits
+visibly separate. A check never saves, contacts a provider or creates a receipt.
+
+```http
+POST /api/trips/30ec4fb2-e14c-4340-a54f-036c3ff80eab/planning/check HTTP/1.1
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{}
+```
+
+The [WB3 setup, findings and dependency rules](#optional-web-checks-wb3)
+apply. Send only the setup object. Use exact inventory keys, including the
+entry UUID for a repeated visit. An explicit `selection` narrows assessment
+while keeping all saved entries and exclusions visible.
+
+### Decode the complete assessment
+
+A successful body has the WB3 fields and values with two changes. The contract
+is `mobile-planning-check-1` and every row points into `parentWindowLists`
+instead of carrying inline `parentWindows`. This excerpt abbreviates full keys
+as T, R, P1 and P2 and omits unrelated fields.
+
+```json
+{
+  "contract": "mobile-planning-check-1",
+  "parentWindowLists": [[], ["T"], ["T", "R"]],
+  "inventory": [
+    {"key":"T","parentWindowListIndex":0},
+    {"key":"R","parentWindowListIndex":1},
+    {"key":"P1","parentWindowListIndex":2},
+    {"key":"P2","parentWindowListIndex":2}
+  ]
+}
+```
+
+Read the ordered array at each zero-based index directly. Both visits have
+the same two candidates, including any without a classified meaning. Choose
+context explicitly by key. Indices have meaning only within this reply.
+Even an empty inventory needs the table. Reject a missing table, absent or
+out-of-range index, unresolved key, incomplete body, unsupported contract or
+wrong owner or Trip. Accept only a complete HTTP 200 result for the current
+request. Show independent unknowns, exclusions and findings together.
+
+### Confirm and recheck movement
+
+With P1 releasing at 14:00 UTC and P2 known only to the month, request
+evidence first. Replace P1 and P2 with the returned keys.
+
+```json
+{"transfers":[{
+  "from":"P1","to":"P2","estimateMinutes":45,"relevant":false,
+  "allowance":"unknown","connection":"unknown",
+  "arrivalDeadline":{"precision":"dateTime","local":"2027-03-02T14:30","zone":"UTC"}
+}]}
+```
+
+Display the matching `movementEvidence` direction, locations and source.
+For a Segment use `"segmentId":"<uuid>"` in place of manual minutes and show
+the current route. Preserve the returned `setup` and its bindings. When the
+traveller confirms the displayed manual estimate and no extras, send this
+transfer in `setup.transfers`, replacing D with the displayed dependency.
+
+```json
+{"from":"P1","to":"P2","estimateMinutes":45,"dependency":"D",
+ "relevant":true,"allowance":"none","connection":"none",
+ "arrivalDeadline":{"precision":"dateTime","local":"2027-03-02T14:30","zone":"UTC"}}
+```
+
+Look for separate `findings` with `check: "movement"`. The explicit deadline
+has `result.status: "risk"` and `result.minutes: 15`. Intended arrival has
+`movement.deadline: null` and `result.status: "unknown"`. Saved End cannot
+supply either a deadline or an intended arrival. Missing time stays unknown.
+
+Changing manual minutes to 20 requires a fresh display, even if D stays
+identical. Clear confirmation and both extra treatments on changes to
+direction, source or minutes. Send the revised transfer unconfirmed.
+
+```json
+{"from":"P1","to":"P2","estimateMinutes":20,"relevant":false,
+ "allowance":"unknown","connection":"unknown",
+ "arrivalDeadline":{"precision":"dateTime","local":"2027-03-02T14:30","zone":"UTC"}}
+```
+
+Confirm again against the refreshed evidence. WB3 cannot prove what was
+displayed. If a Segment route changes between display and confirmation,
+submitting the old dependency reopens the answers. For example, the returned
+`setup.transfers[0]` can now include
+`{"dependency":"D2","relevant":false,"allowance":"unknown","connection":"unknown"}`.
+Show `invalidated` alongside `reused`. Preserve independent valid answers.
+Repeat with the latest returned setup. Another route change can reopen it again.
+
+### Handle refusal without blocking Trip use
+
+The strict UTF-8 JSON request limit is 262,144 bytes, including chunked
+requests. The 30-second budget includes preparation and fresh authority
+checks. The complete mobile success body may contain up to 4,194,304
+uncompressed UTF-8 JSON bytes inclusive. A larger result returns HTTP 503
+with only `{"code":"planning-check-too-large"}`. Explain “This optional check
+is too large. You can still use your Trip.” Do not automatically retry,
+truncate or promise that narrowing selection will help.
+
+All replies are private and no-store. HTTP 400 `planning-check-invalid`
+means correct the setup, 413 means reduce the request and 415 requires
+UTF-8 JSON. Handle 401 (credential or identity conflict) and 403 (role)
+without falling back to Web sign-in. A 404 can mean absent, foreign or
+an older server without this route. It proves neither deletion nor support.
+Respect `Retry-After` on busy responses. Other 503 failures, interrupted
+requests and invalid replies leave the check incomplete. Keep previous
+results visibly stale, discard superseded replies and keep ordinary Trip
+actions available. WayfarerApp #136 G11-D owns local setup and presentation.
+Paired and older-server qualification remains under #1060.
+
 ## Migration and qualification
 
 `20261031191725_AddPrivatePlanning` adds five nullable JSONB columns without

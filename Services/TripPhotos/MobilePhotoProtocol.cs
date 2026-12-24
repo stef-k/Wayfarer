@@ -29,7 +29,7 @@ internal static class MobilePhotoProtocol
 
     /// <summary>Refreshes the original token from storage after all waits, including before a retirement verdict.</summary>
     internal static async Task<IActionResult> RunAsync(HttpContext http, ApplicationDbContext db, int seconds,
-        Func<string, CancellationToken, Task<IActionResult>> prepare, bool planning = false, bool preview = false)
+        Func<string, CancellationToken, Task<IActionResult>> prepare, bool planning = false, bool preview = false, bool requireUser = false)
     {
         http.Response.Headers.CacheControl = "private, no-store";
         if (planning)
@@ -47,7 +47,7 @@ internal static class MobilePhotoProtocol
             var resolver = IncomingApiTokenResolver.ForRequest(http, db);
             var ip = RateLimitHelper.GetClientIpAddress(http);
             var account = await resolver.ResolveTokenAsync(credential, ip, ct);
-            if (account == null || planning && http.User.Identity?.IsAuthenticated == true &&
+            if (account == null || (planning || requireUser) && http.User.Identity?.IsAuthenticated == true &&
                 http.User.FindFirstValue(ClaimTypes.NameIdentifier) != account.Id) return Error(401, "unauthorized");
             if (!preview && http.Request.Headers.ContainsKey(Check) || !planning && http.Request.QueryString.HasValue)
                 return Error(400, "invalid_request");
@@ -60,17 +60,18 @@ internal static class MobilePhotoProtocol
                 return current?.Id == account.Id;
             }
 
+            if (requireUser && !await HasUserRoleAsync(db, account.Id, ct)) return Error(403, "forbidden");
             var status = 0;
             using var permit = preview ? Previews.TryAcquire(account.Id, out status) : null;
             if (preview && permit == null) return Busy(http, status);
             var result = await prepare(account.Id, ct);
             if (result is MobilePreview buffered) return await buffered.ReleaseAsync(http, CurrentAsync);
             if (!await CurrentAsync()) return Error(401, "unauthorized");
-            if (result is MobileUserPage page)
+            if (requireUser || result is MobileUserPage)
             {
                 if (!await HasUserRoleAsync(db, account.Id, ct)) return Error(403, "forbidden");
                 ct.ThrowIfCancellationRequested();
-                return page.Release();
+                if (result is MobileUserPage page) return page.Release();
             }
             return result;
         }

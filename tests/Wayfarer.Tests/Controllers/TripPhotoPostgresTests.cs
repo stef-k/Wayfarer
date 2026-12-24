@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Wayfarer.Models;
@@ -284,7 +285,8 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
 
     /// <summary>Binds to the guarded database and existing authenticated route fixture.</summary>
     private async Task<TripPhotoScenario> StartAsync(TimeProvider? clock = null,
-        Func<ReadOnlyMemory<byte>, int, CancellationToken, Task<Wayfarer.Util.ImageTransformResult>>? validation = null)
+        Func<ReadOnlyMemory<byte>, int, CancellationToken, Task<Wayfarer.Util.ImageTransformResult>>? validation = null,
+        params IInterceptor[] interceptors)
     {
         var user = await fixture.CreateUserAsync();
         var other = await fixture.CreateUserAsync();
@@ -294,7 +296,7 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
         db.Add(trip);
         await db.SaveChangesAsync();
         var provider = await TripPhotoImmichFixture.StartAsync();
-        var factory = new FixtureFactory(fixture);
+        var factory = new FixtureFactory(fixture, interceptors);
         // Editor icon discovery needs an asset root separate from private fixture storage.
         var webRoot = CreateTestDirectory();
         var app = await IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
@@ -325,8 +327,8 @@ public sealed partial class TripPhotoPostgresTests(PostgresImportTestFixture fix
     }
 
     /// <summary>Independent real database connections for parallel provider dispatch transactions.</summary>
-    private sealed class FixtureFactory(PostgresImportTestFixture fixture) : IDbContextFactory<ApplicationDbContext>
+    private sealed class FixtureFactory(PostgresImportTestFixture fixture, params IInterceptor[] interceptors) : IDbContextFactory<ApplicationDbContext>
     {
-        public ApplicationDbContext CreateDbContext() => fixture.CreateContext();
+        public ApplicationDbContext CreateDbContext() => fixture.CreateContext(interceptors);
     }
 }

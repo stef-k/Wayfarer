@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Let mobile Trip owners check saved plans through the private bearer API.
+  Results keep deadline risks separate from unknown arrival times and
+  reopen changed movement assumptions without editing the Trip (#1083).
+
 - Query owned Trip activities by date, Trip and search through the private
   mobile Schedule API. Open a specific visit against current owner data
   and check photo availability without contacting Immich. Offline browsing
