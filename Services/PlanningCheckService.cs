@@ -12,13 +12,24 @@ namespace Wayfarer.Services;
 public static class PlanningCheckService
 {
     /// <summary>Revalidates only affected check inputs, retaining all inventory and independent findings.</summary>
-    public static PlanningCheckResult Run(EditorTripStateDto graph, string ownerId, PlanningCheckSetup setup, DateTimeOffset now)
+    public static PlanningCheckResult Run(EditorTripStateDto graph, string ownerId, PlanningCheckSetup setup, DateTimeOffset now,
+        CancellationToken token = default, long byteLimit = long.MaxValue)
     {
         Validate(setup);
-        var items = Inventory(graph, setup.Selection);
+        var items = Inventory(graph, setup.Selection, token);
+        // Each UTF-16 code unit costs at least one JSON byte. Charge unavoidable fields
+        // before repeating names in interpretations, route descriptions and movement prose.
+        var remaining = byteLimit;
+        void Charge(long minimum)
+        {
+            token.ThrowIfCancellationRequested();
+            remaining -= minimum;
+            if (remaining < 0) throw new PlanningCheckOverflowException();
+        }
+        foreach (var item in items) Charge(item.Key.Length + item.Name.Length);
         var byKey = items.ToDictionary(i => i.Key);
         List<string> reused = [], invalidated = [];
-        var inputs = RevalidateEntries(items, setup.Entries, reused, invalidated);
+        var inputs = RevalidateEntries(byKey, setup.Entries, reused, invalidated);
         var selected = items.Where(i => i.Selected).ToArray();
         var travellerDependency = Fingerprint(selected.OrderBy(i => i.Key, StringComparer.Ordinal).Select(i => new { i.Key, i.ParentId, Kind = Effective(i, inputs).Kind }));
         var single = setup.SingleTraveller;
@@ -28,6 +39,7 @@ public static class PlanningCheckService
         List<PlanningCheckFinding> findings = [];
         foreach (var item in selected)
         {
+            token.ThrowIfCancellationRequested();
             var entry = Effective(item, inputs);
             var input = inputs.GetValueOrDefault(item.Key);
             if (entry.Kind == null)
@@ -48,7 +60,7 @@ public static class PlanningCheckService
         var incompatible = Physical(selected, inputs, setup.Incompatible, single, findings, reused, invalidated);
         List<PlanningCheckMovementEvidence> evidence = [];
         var transfers = setup.Transfers.Where(t => byKey.ContainsKey(t.From) && byKey.ContainsKey(t.To)).Select(t =>
-            Transfer(graph, t, byKey, inputs, now, findings, reused, invalidated, evidence)).ToArray();
+            Transfer(graph, t, byKey, inputs, now, findings, reused, invalidated, evidence, Charge)).ToArray();
         if (transfers.Length != setup.Transfers.Count) invalidated.Add("Movement links to deleted entries were removed.");
         if (selected.Count(i => Effective(i, inputs).Kind == "presence") > 1 && !transfers.Any(t => byKey[t.From].Selected && byKey[t.To].Selected))
             Add(findings, "movement", selected.Where(i => Effective(i, inputs).Kind == "presence").Select(i => i.Key).ToArray(), new("unknown", "Movement has no selected pair. Choose release → arrival entries; display order does not establish travel."));
@@ -60,21 +72,24 @@ public static class PlanningCheckService
             graph.SegmentsById.Values.Select(s =>
             {
                 var route = RouteSource(graph, s);
+                Charge(RouteMinimum(route));
                 return new PlanningCheckSource(s.Id, DescribeSource(route)) { Route = route };
             }).ToArray(), evidence);
     }
 
     /// <summary>Entity-owned entry keys cannot join other Trips; parent lists are candidates, never inferred constraints.</summary>
-    private static List<PlanningCheckItem> Inventory(EditorTripStateDto graph, IReadOnlyList<string>? selection)
+    private static List<PlanningCheckItem> Inventory(EditorTripStateDto graph, IReadOnlyList<string>? selection, CancellationToken token)
     {
         List<PlanningCheckItem> items = [];
+        var included = selection?.ToHashSet(StringComparer.Ordinal);
         void Append(string kind, Guid id, Guid parent, string name, PlanningAggregate? aggregate, object? location)
         {
             foreach (var entry in aggregate?.Entries ?? [])
             {
+                token.ThrowIfCancellationRequested();
                 var key = $"{kind}/{id}/{entry.Id}";
                 var dependency = Fingerprint(new { EntityKind = kind, id, parent, entry.When.Form, Meaning = entry.Kind, entry.AllocationMinutes, location, Rules = DateTimeZoneProviders.Tzdb.VersionId });
-                items.Add(new(key, kind, id, parent, name, entry, selection == null || selection.Contains(key), [], dependency));
+                items.Add(new(key, kind, id, parent, name, entry, included == null || included.Contains(key), [], dependency));
             }
         }
         Append("trip", graph.TripId, graph.TripId, graph.Metadata.Name, graph.Metadata.Planning, null);
@@ -82,21 +97,37 @@ public static class PlanningCheckService
         foreach (var p in graph.PlacesById.Values) Append("place", p.Id, p.RegionId, p.Name, p.Planning, p.Location);
         foreach (var a in graph.AreasById.Values) Append("area", a.Id, a.RegionId, a.Name, a.Planning, a.Geometry);
         foreach (var s in graph.SegmentsById.Values) Append("segment", s.Id, graph.TripId, $"Journey {s.Mode}", s.Planning, JourneyRoute(graph, s));
-        // Candidates include unclassified parent entries, which can be explicitly interpreted as windows.
-        return items.Select(item => item with { ParentWindows = items.Where(w => w.Key != item.Key && w.TargetId != item.TargetId &&
-            (w.Kind == "trip" || w.Kind == "region" && w.TargetId == item.ParentId)).Select(w => w.Key).ToArray() }).ToList();
+        // WB3 includes unclassified candidates in inventory order. Exclude the target
+        // even when different kinds share a UUID. Equal lists share one array, including [].
+        var tripKeys = items.Where(i => i.Kind == "trip").Select(i => i.Key).ToArray();
+        var regions = items.Where(i => i.Kind == "region").ToLookup(i => i.TargetId, i => i.Key);
+        Dictionary<(bool Trip, Guid? Region), string[]> candidates = [];
+        for (var index = 0; index < items.Count; index++)
+        {
+            var item = items[index];
+            var includeTrip = tripKeys.Length > 0 && item.TargetId != graph.TripId;
+            Guid? region = item.TargetId != item.ParentId && regions.Contains(item.ParentId) ? item.ParentId : null;
+            if (!candidates.TryGetValue((includeTrip, region), out var keys))
+            {
+                var prefix = includeTrip ? tripKeys : Array.Empty<string>();
+                keys = region.HasValue ? [.. prefix, .. regions[region.Value]] : prefix;
+                candidates.Add((includeTrip, region), keys);
+            }
+            items[index] = item with { ParentWindows = keys };
+        }
+        return items;
     }
 
     /// <summary>Bounds changes recompute containment without reasking unchanged context membership; labels do not invalidate.</summary>
-    private static Dictionary<string, PlanningCheckEntryInput> RevalidateEntries(IReadOnlyList<PlanningCheckItem> items,
+    private static Dictionary<string, PlanningCheckEntryInput> RevalidateEntries(IReadOnlyDictionary<string, PlanningCheckItem> items,
         IReadOnlyDictionary<string, PlanningCheckEntryInput> prior, List<string> reused, List<string> invalidated)
     {
         Dictionary<string, PlanningCheckEntryInput> current = [];
-        foreach (var item in items)
+        foreach (var item in items.Values)
         {
             if (!prior.TryGetValue(item.Key, out var input)) continue;
             var contextDependency = Fingerprint(new { item.Key, item.ParentId, Windows = (input.Context ?? []).Order(StringComparer.Ordinal).Select(k => {
-                var w = items.SingleOrDefault(i => i.Key == k); return new { Key = k, w?.ParentId, w?.Entry.Kind }; }) });
+                var w = items.GetValueOrDefault(k); return new { Key = k, w?.ParentId, w?.Entry.Kind }; }) });
             if (input.Dependency != null && input.Dependency != item.Dependency)
             {
                 input = input with { Kind = null, Zone = null, AllocationMinutes = null, Occurrences = null };
@@ -111,7 +142,7 @@ public static class PlanningCheckService
             { input = input with { Occurrences = null }; invalidated.Add($"{item.Name}: changed clock/zone reopened occurrence choice."); }
             current[item.Key] = input with { Dependency = item.Dependency, ContextDependency = contextDependency, OccurrenceDependency = occurrenceDependency };
         }
-        if (prior.Keys.Any(k => !items.Any(i => i.Key == k))) invalidated.Add("Inputs for removed entries were discarded.");
+        if (prior.Keys.Any(k => !items.ContainsKey(k))) invalidated.Add("Inputs for removed entries were discarded.");
         return current;
     }
 
@@ -161,7 +192,7 @@ public static class PlanningCheckService
     private static PlanningCheckTransfer Transfer(EditorTripStateDto graph, PlanningCheckTransfer transfer,
         IReadOnlyDictionary<string, PlanningCheckItem> items, IReadOnlyDictionary<string, PlanningCheckEntryInput> inputs,
         DateTimeOffset now, List<PlanningCheckFinding> findings, List<string> reused, List<string> invalidated,
-        List<PlanningCheckMovementEvidence> evidence)
+        List<PlanningCheckMovementEvidence> evidence, Action<long> charge)
     {
         var from = items[transfer.From]; var to = items[transfer.To];
         var segment = transfer.SegmentId.HasValue ? graph.SegmentsById.GetValueOrDefault(transfer.SegmentId.Value) : null;
@@ -188,11 +219,13 @@ public static class PlanningCheckService
         transfer = transfer with { Dependency = dependency, WhatIfDependency = whatIfDependency,
             WhatIfAt = transfer.WhatIfRelease != null ? transfer.WhatIfAt ?? now : null };
         var routeSource = segment == null ? null : RouteSource(graph, segment);
+        charge(from.Name.Length + (long)to.Name.Length + RouteMinimum(routeSource));
         var source = transfer.SegmentId.HasValue ? routeSource == null ? "Selected Segment unavailable" : DescribeSource(routeSource)
             : $"Check-only manual estimate: {transfer.EstimateMinutes?.ToString() ?? "Unknown"} min";
         var estimateSource = new PlanningCheckEstimate(routeSource, transfer.SegmentId.HasValue && segment == null, transfer.EstimateMinutes);
         var fromLocation = LocationSource(graph, from);
         var toLocation = LocationSource(graph, to);
+        charge(RouteMinimum(fromLocation.Route) + RouteMinimum(toLocation.Route));
         evidence.Add(new(from.Key, to.Key, transfer.SegmentId, transfer.EstimateMinutes, dependency,
             $"{DescribeLocation(fromLocation)} → {DescribeLocation(toLocation)}. {source}")
         {
@@ -220,6 +253,10 @@ public static class PlanningCheckService
                 $"Arrive by {deadline.Local} ({deadline.Precision}; {deadline.Zone ?? "zone unspecified"}) · check only", deadline);
         return transfer;
     }
+
+    /// <summary>Both the structured route and its description carry mode and known anchor labels.</summary>
+    private static long RouteMinimum(PlanningCheckRouteSource? route) => route == null ? 0 :
+        2L * (route.Mode.Length + route.Anchors.Sum(a => (long)(a?.Name.Length ?? 0)));
 
     /// <summary>Maintains the legacy English protocol description from the same facts used by the Web UI.</summary>
     private static string DescribeLocation(PlanningCheckLocation location) => location.Route != null
