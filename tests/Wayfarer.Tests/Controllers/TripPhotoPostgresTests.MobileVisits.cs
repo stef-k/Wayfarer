@@ -12,7 +12,7 @@ public sealed partial class TripPhotoPostgresTests
 {
     private const string RecentVisits = "https://wayfarer.test/api/mobile/visits/recent";
 
-    /// <summary>Stand in only for G13 selection, using the persisted owner row including trigger generations.</summary>
+    /// <summary>Compare routed discovery against the persisted owner row including trigger generations.</summary>
     private static async Task<JsonElement> SavedVisit(ApplicationDbContext db, PlaceVisitEvent visit)
     {
         var row = await new VisitPhotoStore(db).VisitAsync(visit.UserId, visit.Id, false, default);
@@ -89,7 +89,15 @@ public sealed partial class TripPhotoPostgresTests
         var target = await RecentVisit(owner, open.Id);
         Assert.True(JsonElement.DeepEquals(await SavedVisit(db, open), target));
         Assert.Equal(calls, s.Provider.Credentials.Count);
-        var historical = await SavedVisit(db, old);
+        // Select the three-year-old stay through history and carry its exact lifetime through open.
+        var page = await VisitRead(owner, new { status = "closed" });
+        var item = Assert.Single(page.GetProperty("items").EnumerateArray());
+        var detail = await VisitRead(owner, new { visitId = item.GetProperty("visitId"),
+            photoInstanceId = item.GetProperty("photoInstanceId") }, "open");
+        var historical = JsonSerializer.SerializeToElement(new { kind = "visit", id = detail.GetProperty("visitId"),
+            instance = detail.GetProperty("photoInstanceId"), version = detail.GetProperty("photoVersion") });
+        Assert.True(JsonElement.DeepEquals(await SavedVisit(db, old), historical));
+        Assert.Equal(calls, s.Provider.Credentials.Count);
         var first = Assert.Single((await StopPage(s, owner, historical)).GetProperty("items").EnumerateArray());
         var second = Assert.Single((await StopPage(s, owner, target)).GetProperty("items").EnumerateArray());
         var store = new VisitPhotoStore(db);
@@ -101,6 +109,8 @@ public sealed partial class TripPhotoPostgresTests
         await using var other = await StartAsync();
         await other.GrantUserAsync();
         using var foreign = await other.BearerAsync();
+        Assert.Empty(VisitIds(await VisitRead(foreign, new { })));
+        await VisitRead(foreign, new { visitId = old.Id }, "open", 404, "target_unavailable");
         await StopPage(other, foreign, historical, status: 404, error: "target_unavailable");
         await FetchMobile(s, foreign, first, 404, "target_unavailable");
         old.PlaceId = null;
