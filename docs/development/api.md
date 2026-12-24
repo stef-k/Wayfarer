@@ -21,6 +21,10 @@ Only this opt-in adds journal generations to events. The feed retains its
 300-second maximum. For [saved Visit history and exact selection](mobile-owner-visits.md),
 use bearer JSON `POST /api/mobile/visits/v1/history` and
 `POST /api/mobile/visits/v1/open` at any age. Both include journal generations.
+For [current owner Progress](mobile-owner-visits.md#current-trip-progress),
+send both `tripId` and `tripInstanceId` to bearer JSON
+`POST /api/mobile/visits/v1/progress`. Read full totals independently of
+history and lifetime-bound Place counts through 25,000 Places.
 
 For [mobile owner Schedule](mobile-owner-schedule.md), use bearer JSON
 `POST /api/trips/planning/schedule/v1` for one date-range page and

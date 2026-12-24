@@ -462,6 +462,15 @@ can include older versions of a Trip. Refresh after reconnecting or editing.
 Open large omitted content on the Web. Visit photos require online access.
 Sharing a Trip leaves your private history private.
 
+Compatible clients can show current Trip Progress without downloading all
+your Visits. Open and repeat stays count, but each Place counts once
+toward completion, including Places in Unassigned. Removing a Place leaves
+saved stays in history. Deleting its last Visit removes credit for a
+remaining Place. Refresh to see changes. Above 25,000 Places only totals
+are available. If your device has pending edits or an older plan, server
+totals may differ from your map. Keep your edits and check again after
+refreshing the plan.
+
 If a saved Visit photo's Immich preview changes, open **All photos** or **Albums**
 in the Visit editor. Select the replacement, choose **Review placement**,
 then **Confirm** in **Replace saved photo privately**. This retires the old public link and clears any delay or
