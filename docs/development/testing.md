@@ -68,13 +68,33 @@ references and standard font CSS from actual server publication. This focused
 integration smoke needs outbound server HTTPS to that public image. It does not
 mock the proxy or turn an unavailable origin into a product failure.
 
-Vite owns four entries under `ClientApps/rich-notes/`, the Trip Editor and the
-My Trips recovery entry. The Razor views use `ViteAssets.Read`, including
-transitive imported CSS, after the layout's global scripts. Each page loads one
-entry. Build with `npm run build`. Development also needs `npm run dev` on 5173.
-`npm run smoke:trip-editor:assets:built` checks all six entry graphs. W3 removes the retired dependency, copied distribution and layout
-loading switches. Inspect a fresh Release publish with the published asset smoke;
-see [Notes reconciliation](rich-notes.md) for inventory, ownership and transition rules.
+Vite builds seven entries under `wwwroot/vite/trip-editor` for the Trip Editor,
+My Trips recovery, viewer sharing, Location notes (create, edit and bulk edit)
+and Visit notes editing. Razor uses `ViteAssets.Read` for each entry and its
+transitive CSS. The build base must match `/vite/trip-editor/` so lazy imports
+and their preloads also use the public origin and published path.
+
+After `npm ci`, run `npm run build` and then `npm run smoke:trip-editor:assets:built`.
+The built smoke uses the project's pinned Playwright CLI to install or reuse
+the matching Chromium headless shell in the Playwright cache (honoring
+`PLAYWRIGHT_BROWSERS_PATH`). Install the browser's system libraries beforehand.
+A cold cache needs download access. To check another build, append
+`-- --build-output=/path/to/trip-editor` to the smoke command.
+
+The smoke checks all seven static and dynamic file graphs on disk. It also
+executes the editor entry in Chromium on an intercepted nested HTTPS route,
+checking actual script and stylesheet requests against the manifest without
+a database or application server.
+
+For authenticated qualification, configure the [browser prerequisites](#browser-and-playwright-evidence)
+and generate global assets with `dotnet frontend build`. Run
+`npm run smoke:trip-editor:assets:dev` without built Vite output. Check hot reload
+in a retained development tab by changing and restoring a style without reloading.
+Stop Vite on port 5173 before `npm run smoke:trip-editor:assets:published`, which
+builds and serves a fresh Release publication. Both smokes are read-only.
+Verify saves separately on a disposable shared-layout Trip, reopening in a new
+authenticated context and verifying receipt cleanup.
+See [Notes reconciliation](rich-notes.md) for inventory and ownership.
 
 W2's focused native DOM selection uses actual compiled Vue components, forms,
 feature draft owners and Vue scheduling. Only HTTP, geography and unrelated
