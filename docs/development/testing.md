@@ -74,11 +74,17 @@ and Visit notes editing. Razor uses `ViteAssets.Read` for each entry and its
 transitive CSS. The build base must match `/vite/trip-editor/` so lazy imports
 and their preloads also use the public origin and published path.
 
-After `npm ci`, run `npx playwright install --only-shell chromium`, `npm run build`
-and `npm run smoke:trip-editor:assets:built`. The smoke checks all seven static
-and dynamic file graphs on disk. It also executes the editor entry in Chromium
-on an intercepted nested HTTPS route, checking actual script and stylesheet
-requests against the manifest without a database or application server.
+After `npm ci`, run `npm run build` and then `npm run smoke:trip-editor:assets:built`.
+The built smoke uses the project's pinned Playwright CLI to install or reuse
+the matching Chromium headless shell in the Playwright cache (honoring
+`PLAYWRIGHT_BROWSERS_PATH`). Install the browser's system libraries beforehand.
+A cold cache needs download access. To check another build, append
+`-- --build-output=/path/to/trip-editor` to the smoke command.
+
+The smoke checks all seven static and dynamic file graphs on disk. It also
+executes the editor entry in Chromium on an intercepted nested HTTPS route,
+checking actual script and stylesheet requests against the manifest without
+a database or application server.
 
 For authenticated qualification, configure the [browser prerequisites](#browser-and-playwright-evidence)
 and generate global assets with `dotnet frontend build`. Run
