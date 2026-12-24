@@ -54,3 +54,10 @@ internal sealed record VisitHistory(int Page = 1, int PageSize = 20, DateOnly? F
     /// <summary>PostgreSQL text cannot represent embedded NUL.</summary>
     private static bool Label(string? value) => value == null || !string.IsNullOrWhiteSpace(value) && !value.Contains('\0');
 }
+
+/// <summary>Current credit always requires a specific Trip lifetime.</summary>
+internal sealed record VisitProgress(Guid TripId, Guid TripInstanceId) : OwnerVisitRequest
+{
+    /// <inheritdoc/>
+    protected override bool Valid => TripId != Guid.Empty && TripInstanceId != Guid.Empty;
+}

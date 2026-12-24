@@ -14,6 +14,49 @@ internal sealed class OwnerVisitReader(ApplicationDbContext db)
     private const int PreviewLimit = 1024;
     private const int FieldLimit = 256 * 1024;
     private const int ResponseLimit = 4 * 1024 * 1024;
+    private const int IndicatorLimit = 25_000;
+    private sealed record ProgressRow(int Total, int Visited, Guid? PlaceId, Guid? PlaceInstanceId, long? VisitCount);
+
+    /// <summary>One snapshot distinguishes missing roots from empty Trips. Only surviving owner links earn
+    /// credit. The outer join returns one totals row without indicators for empty and oversized Trips.</summary>
+    internal async Task<byte[]?> ProgressAsync(string subjectId, VisitProgress input, CancellationToken ct)
+    {
+        var rows = await db.Database.SqlQuery<ProgressRow>($"""
+            WITH owned AS (
+                SELECT "Id" FROM public."Trips"
+                WHERE "Id" = {input.TripId} AND "TripInstanceId" = {input.TripInstanceId} AND "UserId" = {subjectId}
+            ), counts AS (
+                SELECT p."Id" AS "PlaceId", p."PhotoInstanceId" AS "PlaceInstanceId", count(v."PlaceId") AS "VisitCount"
+                FROM owned t
+                JOIN public."Regions" r ON r."TripId" = t."Id"
+                JOIN public."Places" p ON p."RegionId" = r."Id"
+                LEFT JOIN public."PlaceVisitEvents" v ON v."PlaceId" = p."Id" AND v."UserId" = {subjectId}
+                GROUP BY p."Id", p."PhotoInstanceId"
+            ), totals AS (
+                SELECT count(*)::int AS "Total", count(*) FILTER (WHERE "VisitCount" > 0)::int AS "Visited"
+                FROM counts
+                HAVING EXISTS (SELECT FROM owned)
+            )
+            SELECT t.*, c.* FROM totals t
+            LEFT JOIN counts c ON t."Total" <= {IndicatorLimit}
+            ORDER BY c."PlaceId"
+            """).ToListAsync(ct);
+        if (rows.Count == 0) return null;
+
+        var (total, visited, _, _, _) = rows[0];
+        var complete = total <= IndicatorLimit;
+        return await EncodeAsync(new
+        {
+            contract = Contract, subjectId, input.TripId, input.TripInstanceId,
+            totalPlaces = total, visitedPlaces = visited,
+            // Match EditorTripStateMapper.BuildVisitProgress, including the division order.
+            percentVisited = total > 0 ? Math.Round((double)visited / total * 100, 1) : 0,
+            placesComplete = complete,
+            places = complete ? rows.Where(r => r.PlaceId.HasValue)
+                .Select(r => new { r.PlaceId, r.PlaceInstanceId, r.VisitCount }) : null
+        }, ct);
+    }
+
 
     private sealed record Journal(Guid Id, Guid JournalLifetime, Guid JournalVersion, Guid? JournalTripInstance);
 
@@ -153,7 +196,7 @@ internal sealed class OwnerVisitReader(ApplicationDbContext db)
     {
         using var buffer = new MemoryStream();
         await JsonSerializer.SerializeAsync(buffer, value, JsonSerializerOptions.Web, ct);
-        if (!allowOverflow && buffer.Length > ResponseLimit) throw new InvalidOperationException("History exceeds the response limit.");
+        if (!allowOverflow && buffer.Length > ResponseLimit) throw new InvalidOperationException("Visit response exceeds the response limit.");
         return buffer.ToArray();
     }
 }

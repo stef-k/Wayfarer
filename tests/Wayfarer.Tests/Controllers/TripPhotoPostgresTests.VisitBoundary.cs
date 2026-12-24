@@ -40,10 +40,13 @@ public sealed partial class TripPhotoPostgresTests
 
     /// <summary>Commit on a separate connection just before the first post-preparation lookup.</summary>
     [PostgresTheory]
-    [InlineData("role", 403)]
-    [InlineData("token", 401)]
-    [InlineData("account", 401)]
-    public async Task VisitHistoryFinalAuthority(string change, int status)
+    [InlineData("role", 403, "open")]
+    [InlineData("token", 401, "history")]
+    [InlineData("account", 401, "open")]
+    [InlineData("role", 403, "progress")]
+    [InlineData("token", 401, "progress")]
+    [InlineData("account", 401, "progress")]
+    public async Task VisitHistoryFinalAuthority(string change, int status, string action)
     {
         var barrier = new VisitRelease();
         await using var s = await StartAsync(interceptors: [barrier]);
@@ -59,8 +62,13 @@ public sealed partial class TripPhotoPostgresTests
             "token" => db.ApiTokens.Where(t => t.UserId == id).ExecuteDeleteAsync(),
             _ => db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(set => set.SetProperty(u => u.IsActive, false))
         };
-        if (change == "token") await VisitRead(owner, new { }, "history", status, "unauthorized");
-        else await VisitRead(owner, new { visitId = stay.Id }, "open", status, status == 403 ? "forbidden" : "unauthorized");
+        object body = action switch
+        {
+            "progress" => new { tripId = s.Trip.Id, s.Trip.TripInstanceId },
+            "open" => new { visitId = stay.Id },
+            _ => new { }
+        };
+        await VisitRead(owner, body, action, status, status == 403 ? "forbidden" : "unauthorized");
         Assert.Null(barrier.Withdraw);
     }
 
@@ -80,7 +88,7 @@ public sealed partial class TripPhotoPostgresTests
                 Assert.Equal(1, await Withdraw());
                 Withdraw = null;
             }
-            if (command.CommandText.Contains("JournalLifetime")) _selected = true;
+            if (command.CommandText.Contains("JournalLifetime") || command.CommandText.Contains("PlaceInstanceId")) _selected = true;
             return result;
         }
     }

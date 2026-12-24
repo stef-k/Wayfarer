@@ -80,6 +80,7 @@ public sealed partial class TripPhotoPostgresTests
         var old = await JournalVisitAsync(db, s, place.Id, PhotoTime);
         await db.Trips.Where(t => t.Id == tripId).ExecuteDeleteAsync();
         var oldScope = new { tripId, tripInstanceId = s.Trip.TripInstanceId };
+        await VisitRead(owner, oldScope, "progress", 404, "target_unavailable");
         var deleted = Assert.Single((await VisitRead(owner, oldScope)).GetProperty("items").EnumerateArray());
         Assert.Equal(old.Id, deleted.GetProperty("visitId").GetGuid());
         Assert.Equal(JsonValueKind.Null, deleted.GetProperty("placeId").ValueKind);
@@ -92,6 +93,7 @@ public sealed partial class TripPhotoPostgresTests
         db.Add(current);
         await db.SaveChangesAsync();
         Assert.NotEqual(oldScope.tripInstanceId, current.TripInstanceId);
+        await VisitRead(owner, oldScope, "progress", 404, "target_unavailable");
         // Model the recorded pair produced by migration matching even with no surviving Place.
         var matched = Unlinked(tripId, 3);
         db.Add(matched);
@@ -108,6 +110,12 @@ public sealed partial class TripPhotoPostgresTests
         Assert.Equal(JsonValueKind.Null, pair.GetProperty("items")[1].GetProperty("placeId").ValueKind);
         Assert.Empty(VisitIds(await VisitRead(owner, new { tripId, tripInstanceId = Guid.NewGuid() })));
         await VisitRead(owner, new { current.TripInstanceId }, "history", 400, "invalid_request");
+        var progress = await VisitRead(owner, new { tripId, current.TripInstanceId }, "progress");
+        Assert.Equal(1, progress.GetProperty("visitedPlaces").GetInt32());
+        var indicator = Assert.Single(progress.GetProperty("places").EnumerateArray());
+        Assert.Equal(replacement.Id, indicator.GetProperty("placeId").GetGuid());
+        Assert.Equal(replacement.PhotoInstanceId, indicator.GetProperty("placeInstanceId").GetGuid());
+        Assert.Equal(1, indicator.GetProperty("visitCount").GetInt32());
 
         PlaceVisitEvent Unlinked(Guid trip, int day) => new()
         {

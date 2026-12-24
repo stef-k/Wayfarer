@@ -9,7 +9,7 @@ using Wayfarer.Util;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
-/// <summary>Private saved history. Cookies cannot establish the owner or redirect a denied bearer.</summary>
+/// <summary>Private saved history and current Progress. Cookies cannot establish the owner or redirect a denied bearer.</summary>
 [Area("Api"), Route("api/mobile/visits/v1"), AllowAnonymous]
 public sealed class OwnerVisitsController(ApplicationDbContext db) : ControllerBase
 {
@@ -22,6 +22,10 @@ public sealed class OwnerVisitsController(ApplicationDbContext db) : ControllerB
     /// <summary>Resolve one saved stay independently of filters or current Trip membership.</summary>
     [HttpPost("open"), RequestSizeLimit(RequestLimit)]
     public Task<IActionResult> Open() => ReadAsync<VisitSelection>(new OwnerVisitReader(db).OpenAsync);
+
+    /// <summary>Count surviving stays against the exact current owned Trip.</summary>
+    [HttpPost("progress"), RequestSizeLimit(RequestLimit)]
+    public Task<IActionResult> Progress() => ReadAsync<VisitProgress>(new OwnerVisitReader(db).ProgressAsync);
 
     /// <summary>Even refusals identify the supported contract for older-server detection.</summary>
     internal static JsonResult Error(int status, string code) =>
