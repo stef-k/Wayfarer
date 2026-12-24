@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using Wayfarer.Models;
 using Wayfarer.Parsers;
+using Wayfarer.Services;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
@@ -54,58 +55,19 @@ public class VisitController : BaseApiController
 
         try
         {
-            var query = _dbContext.PlaceVisitEvents
-                .Where(v => v.UserId == userId)
-                .AsQueryable();
-
-            // Apply filters
-            if (!string.IsNullOrEmpty(fromDate) && DateTime.TryParse(fromDate, out var fromDateTime))
-            {
-                var fromUtc = DateTime.SpecifyKind(fromDateTime.Date, DateTimeKind.Utc);
-                query = query.Where(v => v.ArrivedAtUtc >= fromUtc);
-            }
-
-            if (!string.IsNullOrEmpty(toDate) && DateTime.TryParse(toDate, out var toDateTime))
-            {
-                var toUtc = DateTime.SpecifyKind(toDateTime.Date.AddDays(1), DateTimeKind.Utc);
-                query = query.Where(v => v.ArrivedAtUtc < toUtc);
-            }
-
-            if (tripId.HasValue)
-            {
-                query = query.Where(v => v.TripIdSnapshot == tripId.Value);
-            }
-
-            if (!string.IsNullOrEmpty(status))
-            {
-                if (status.Equals("open", StringComparison.OrdinalIgnoreCase))
-                {
-                    query = query.Where(v => v.EndedAtUtc == null);
-                }
-                else if (status.Equals("closed", StringComparison.OrdinalIgnoreCase))
-                {
-                    query = query.Where(v => v.EndedAtUtc != null);
-                }
-            }
-
-            if (!string.IsNullOrEmpty(placeName))
-            {
-                var loweredPlaceName = placeName.ToLower();
-                query = query.Where(v => v.PlaceNameSnapshot != null && v.PlaceNameSnapshot.ToLower().Contains(loweredPlaceName));
-            }
-
-            if (!string.IsNullOrEmpty(regionName))
-            {
-                var loweredRegionName = regionName.ToLower();
-                query = query.Where(v => v.RegionNameSnapshot != null && v.RegionNameSnapshot.ToLower().Contains(loweredRegionName));
-            }
+            // Keep the Web date parser separate from strict mobile input.
+            DateTime? fromUtc = DateTime.TryParse(fromDate, out var from)
+                ? DateTime.SpecifyKind(from.Date, DateTimeKind.Utc) : null;
+            DateTime? untilUtc = DateTime.TryParse(toDate, out var to)
+                ? DateTime.SpecifyKind(to.Date.AddDays(1), DateTimeKind.Utc) : null;
+            var query = SavedVisitSearch.Search(_dbContext, userId, fromUtc, untilUtc, tripId, status, placeName, regionName);
 
             // Get total count before pagination
             var totalItems = await query.CountAsync();
 
             // Apply ordering and pagination - fetch entities first
             var visitEntities = await query
-                .OrderByDescending(v => v.ArrivedAtUtc)
+                .NewestFirst()
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync();
