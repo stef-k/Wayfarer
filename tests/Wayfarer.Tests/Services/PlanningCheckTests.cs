@@ -14,6 +14,17 @@ public sealed class PlanningCheckTests
 {
     private static readonly DateTimeOffset Now = new(2027, 3, 2, 9, 0, 0, TimeSpan.Zero);
 
+    /// <summary>Quotes count too. The next byte must fail before any response is released.</summary>
+    [Fact]
+    public async Task MobileCheckIncludesExactlyFourMiB()
+    {
+        var body = new string('a', 4194304 - 2);
+        var bytes = await MobilePlanningCheck.SerializeAsync(body, JsonSerializerOptions.Web, default);
+        Assert.Equal(4194304, bytes.Length);
+        await Assert.ThrowsAsync<PlanningCheckOverflowException>(() =>
+            MobilePlanningCheck.SerializeAsync(body + "a", JsonSerializerOptions.Web, default));
+    }
+
     /// <summary>Alice's saved intentions and an unrelated rough date need no permanent assessment mode.</summary>
     private static EditorTripStateDto Graph()
     {
