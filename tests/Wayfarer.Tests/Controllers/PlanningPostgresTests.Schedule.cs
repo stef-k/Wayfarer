@@ -136,5 +136,21 @@ public sealed partial class PlanningPostgresTests
         Assert.Equal(1, retained[shadow.Id].GetProperty("entries").GetArrayLength());
         Assert.True(retained[shadow.Id].GetProperty("viewerMissing").GetBoolean());
         Assert.True(retained[areaId].GetProperty("viewerMissing").GetBoolean());
+
+        owner.DefaultRequestHeaders.Authorization = new("Bearer", trip.UserId);
+        using var calendar = await owner.PostAsJsonAsync(CalendarPath, new { from = "2027-03-01",
+            to = "2027-03-31", tripIds = new[] { trip.Id }, includeLoose = true });
+        calendar.EnsureSuccessStatusCode();
+        var page = await calendar.Content.ReadFromJsonAsync<JsonElement>();
+        var hidden = page.GetProperty("targets").EnumerateArray().Where(t =>
+            t.GetProperty("details").TryGetProperty("viewerMissing", out var missing) && missing.GetBoolean()).ToArray();
+        Assert.Equal(2, hidden.Length);
+        foreach (var card in hidden)
+        {
+            using var refused = await owner.PostAsJsonAsync(OpenPath, new { tripId = trip.Id, trip.TripInstanceId,
+                type = card.GetProperty("type"), id = card.GetProperty("id"),
+                entryId = card.GetProperty("id").GetGuid() == shadow.Id ? shadow.Planning.Entries.Single().Id : (Guid?)null });
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        }
     }
 }

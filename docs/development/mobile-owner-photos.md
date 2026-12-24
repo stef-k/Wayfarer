@@ -41,7 +41,9 @@ Roll out server support first. [WayfarerApp #164](https://github.com/stef-k/Wayf
 owns protected downloads and browsing storage. [#1060](https://github.com/stef-k/Wayfarer/issues/1060)
 requires paired Android and iOS checks at pinned revisions, including offline
 restart, storage pressure, account changes, interrupted refresh and late replies.
-Schedule endpoints belong to #1082. Device qualification remains open.
+[Schedule pages and exact open](mobile-owner-schedule.md) negotiate
+`photoHints` separately on each read. A missing marker leaves attachment
+state unknown. Reconcile downloads only through full owner discovery. Device qualification remains open.
 Historical Visit selection also needs G13. Public acquisition remains separate.
 
 ## Establish Trip membership

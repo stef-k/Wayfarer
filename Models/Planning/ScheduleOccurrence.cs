@@ -53,4 +53,12 @@ public sealed record ScheduleOccurrence(PlanningEntry Entry, bool Continuous, Pl
         catch (ArgumentOutOfRangeException) { return null; }
         catch (OverflowException) { return null; }
     }
+
+    /// <summary>Shared projection for narrow combined reads and the full viewer.</summary>
+    internal static ScheduleOccurrence[] ReadAll(PlanningAggregate? planning, string kind)
+    {
+        if (planning == null) return [];
+        var diagnostics = PlanningValidation.Diagnostics(planning, kind).ToDictionary(d => d.EntryId);
+        return planning.Entries.Select(e => ScheduleOccurrence.Read(e, diagnostics.GetValueOrDefault(e.Id))).ToArray();
+    }
 }

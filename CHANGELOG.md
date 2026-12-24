@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Query owned Trip activities by date, Trip and search through the private
+  mobile Schedule API. Open a specific visit against current owner data
+  and check photo availability without contacting Immich. Offline browsing
+  and paired device qualification remain with WayfarerApp (#1082).
+
 - Restore the published Trip Editor by loading lazy scripts and styles from the served Vite directory (#1093).
 
 - Update MvcFrontendKit and its build tool to 1.1.1 so both use the patched YamlDotNet parser for frontend configuration (#1092).

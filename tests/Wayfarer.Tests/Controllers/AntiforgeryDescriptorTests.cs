@@ -143,7 +143,7 @@ public sealed class AntiforgeryDescriptorTests : TestBase
     private const string QueryActions = """
         Api.MobilePhotos.List
         Api.Groups.Latest Api.Groups.Query Api.Location.GetUserLocations Api.Visit.GetLocationCounts
-        Api.TripEditor.MySchedule
+        Api.TripEditor.MySchedule Api.Trips.OpenSchedule Api.Trips.QuerySchedule
         Public.UsersTimeline.GetPublicTimeline
         """;
 

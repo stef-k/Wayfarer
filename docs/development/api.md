@@ -20,6 +20,11 @@ send `X-Wayfarer-Photo-Context: 1` on bearer `GET /api/mobile/visits/recent`.
 Only this opt-in adds journal generations to events. The feed retains its
 300-second maximum. Older saved Visits require separate G13 selection.
 
+For [mobile owner Schedule](mobile-owner-schedule.md), use bearer JSON
+`POST /api/trips/planning/schedule/v1` for one date-range page and
+`POST /api/trips/planning/schedule/v1/open` for a current owner graph
+and exact occurrence. The Web stream remains cookie-only.
+
 ## Authentication modes
 
 Wayfarer has three API access patterns:
