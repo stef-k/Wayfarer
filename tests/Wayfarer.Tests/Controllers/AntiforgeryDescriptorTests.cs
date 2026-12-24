@@ -141,7 +141,7 @@ public sealed class AntiforgeryDescriptorTests : TestBase
 
     // Unsafe verbs used only for queries remain deliberate, enumerated exceptions.
     private const string QueryActions = """
-        Api.MobilePhotos.List
+        Api.MobilePhotos.List Api.OwnerVisits.History Api.OwnerVisits.Open
         Api.Groups.Latest Api.Groups.Query Api.Location.GetUserLocations Api.Visit.GetLocationCounts
         Api.TripEditor.MySchedule Api.Trips.OpenSchedule Api.Trips.QuerySchedule Api.Trips.CheckPlanning
         Public.UsersTimeline.GetPublicTimeline

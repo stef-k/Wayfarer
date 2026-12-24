@@ -14,6 +14,12 @@ public sealed class ApiTokenAdmissionFilter : IAsyncActionFilter
         if (status == 0) return;
         executed.ExceptionHandled = true;
         context.HttpContext.Response.Headers.RetryAfter = "5";
+        // Owner Visit refusals must carry the contract marker even on admission saturation.
+        if (context.Controller is Wayfarer.Areas.Api.Controllers.OwnerVisitsController)
+        {
+            executed.Result = Wayfarer.Areas.Api.Controllers.OwnerVisitsController.Error(status, "busy");
+            return;
+        }
         // Preserve the single-code response for bearer photos and marked Planning reads.
         if (context.Controller is Wayfarer.Areas.Api.Controllers.MobilePhotosController ||
             context.HttpContext.Response.Headers.ContainsKey(TripPhotos.MobilePhotoProtocol.Context))
