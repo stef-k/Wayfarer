@@ -16,7 +16,6 @@ public static class PlanningCheckService
         CancellationToken token = default, long byteLimit = long.MaxValue)
     {
         Validate(setup);
-        var items = Inventory(graph, setup.Selection, token);
         // Each UTF-16 code unit costs at least one JSON byte. Charge unavoidable fields
         // before repeating names in interpretations, route descriptions and movement prose.
         var remaining = byteLimit;
@@ -26,7 +25,7 @@ public static class PlanningCheckService
             remaining -= minimum;
             if (remaining < 0) throw new PlanningCheckOverflowException();
         }
-        foreach (var item in items) Charge(item.Key.Length + item.Name.Length);
+        var items = Inventory(graph, setup.Selection, Charge);
         var byKey = items.ToDictionary(i => i.Key);
         List<string> reused = [], invalidated = [];
         var inputs = RevalidateEntries(byKey, setup.Entries, reused, invalidated);
@@ -57,7 +56,7 @@ public static class PlanningCheckService
                     : PlanningComparisons.Containment(PlanningIntervals.Resolve(entry, input?.Zone), windows.Select(w => PlanningIntervals.Resolve(Effective(w!, inputs), inputs.GetValueOrDefault(w!.Key)?.Zone)).ToArray());
             Add(findings, "context", new[] { item.Key }.Concat(context).ToArray(), comparison);
         }
-        var incompatible = Physical(selected, inputs, setup.Incompatible, single, findings, reused, invalidated);
+        var incompatible = Physical(selected, inputs, setup.Incompatible, single, findings, reused, invalidated, token);
         List<PlanningCheckMovementEvidence> evidence = [];
         var transfers = setup.Transfers.Where(t => byKey.ContainsKey(t.From) && byKey.ContainsKey(t.To)).Select(t =>
             Transfer(graph, t, byKey, inputs, now, findings, reused, invalidated, evidence, Charge)).ToArray();
@@ -78,7 +77,7 @@ public static class PlanningCheckService
     }
 
     /// <summary>Entity-owned entry keys cannot join other Trips; parent lists are candidates, never inferred constraints.</summary>
-    private static List<PlanningCheckItem> Inventory(EditorTripStateDto graph, IReadOnlyList<string>? selection, CancellationToken token)
+    private static List<PlanningCheckItem> Inventory(EditorTripStateDto graph, IReadOnlyList<string>? selection, Action<long> charge)
     {
         List<PlanningCheckItem> items = [];
         var included = selection?.ToHashSet(StringComparer.Ordinal);
@@ -86,8 +85,8 @@ public static class PlanningCheckService
         {
             foreach (var entry in aggregate?.Entries ?? [])
             {
-                token.ThrowIfCancellationRequested();
                 var key = $"{kind}/{id}/{entry.Id}";
+                charge(key.Length + (long)name.Length);
                 var dependency = Fingerprint(new { EntityKind = kind, id, parent, entry.When.Form, Meaning = entry.Kind, entry.AllocationMinutes, location, Rules = DateTimeZoneProviders.Tzdb.VersionId });
                 items.Add(new(key, kind, id, parent, name, entry, included == null || included.Contains(key), [], dependency));
             }
@@ -111,6 +110,8 @@ public static class PlanningCheckService
             {
                 var prefix = includeTrip ? tripKeys : Array.Empty<string>();
                 keys = region.HasValue ? [.. prefix, .. regions[region.Value]] : prefix;
+                // Only the first use serializes these keys in the shared table.
+                charge(keys.Sum(key => (long)key.Length));
                 candidates.Add((includeTrip, region), keys);
             }
             items[index] = item with { ParentWindows = keys };
@@ -161,7 +162,8 @@ public static class PlanningCheckService
 
     /// <summary>Joint occupation is bounded; overflow is visible Unknown, never silently certified.</summary>
     private static Dictionary<string, string?> Physical(PlanningCheckItem[] selected, IReadOnlyDictionary<string, PlanningCheckEntryInput> inputs,
-        IReadOnlyDictionary<string, string?> prior, bool single, List<PlanningCheckFinding> findings, List<string> reused, List<string> invalidated)
+        IReadOnlyDictionary<string, string?> prior, bool single, List<PlanningCheckFinding> findings, List<string> reused, List<string> invalidated,
+        CancellationToken token)
     {
         Dictionary<string, string?> current = [];
         // Both pair identity and dependency use stable entry order, independent of display enumeration.
@@ -172,6 +174,7 @@ public static class PlanningCheckService
         {
             for (var b = a + 1; b < presence.Length && count < 2048; b++)
             {
+                token.ThrowIfCancellationRequested();
                 count++;
                 var first = presence[a]; var second = presence[b];
                 var key = string.Join('|', first.Key, second.Key);
