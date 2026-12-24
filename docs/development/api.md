@@ -1188,6 +1188,17 @@ stored End never becomes a deadline. No planning mutation/export schema changes.
 See [check request/response, bounds and reuse](trip-planning.md#optional-web-checks-wb3).
 Public full Trip reads retain their reusable audience.
 
+### Mobile Check plan
+
+`POST /api/trips/{tripId}/planning/check` requires HTTPS, a valid owner bearer
+and the User role. Send `{}` as `application/json` to assess the current saved
+Trip. Use WB3 setup for a repeat check (256 KiB maximum). A complete 200
+`mobile-planning-check-1` response uses shared `parentWindowLists` and required
+zero-based `inventory[].parentWindowListIndex`. The uncompressed JSON limit
+is 4 MiB inclusive. HTTP 503 `planning-check-too-large` has no assessment.
+The endpoint rechecks authority before disclosure and always uses private,
+no-store responses. See [wire examples, confirmation and error handling](trip-planning.md#mobile-owner-check-plan-1083).
+
 ## Owned Trip Region and Place integrations
 
 The general Trip API supports selected **bearer-owned** plan operations used by
