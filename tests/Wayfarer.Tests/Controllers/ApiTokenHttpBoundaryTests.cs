@@ -94,6 +94,16 @@ public class ApiTokenHttpBoundaryTests : TestBase
             Assert.False(body.TryGetProperty("actionId", out _));
             Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
             Assert.Empty(db.LocationMutationOperations);
+
+            // Reuse the saturated production filter to check the separate private Visit envelope.
+            if (recovery) return;
+            using var busy = await client.PostAsync("/api/mobile/visits/v1/history", new StringContent("{}"));
+            Assert.Equal(response.StatusCode, busy.StatusCode);
+            Assert.Equal(TimeSpan.FromSeconds(5), busy.Headers.RetryAfter?.Delta);
+            Assert.True(busy.Headers.CacheControl is { Private: true, NoStore: true });
+            var error = JsonSerializer.Deserialize<JsonElement>(await busy.Content.ReadAsStringAsync());
+            Assert.Equal("owner-visits-1", error.GetProperty("contract").GetString());
+            Assert.Equal("busy", error.GetProperty("code").GetString());
         }
         finally
         {

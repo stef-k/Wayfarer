@@ -24,8 +24,11 @@ public sealed partial class TripPhotoPostgresTests
         Assert.InRange(bytes.Length, 1, 4194304);
         var json = JsonSerializer.Deserialize<JsonElement>(bytes);
         Assert.Equal("owner-visits-1", json.GetProperty("contract").GetString());
-        if (code != null) Assert.Equal(2, json.EnumerateObject().Count());
-        if (code != null) Assert.Equal(code, json.GetProperty("code").GetString());
+        if (code != null)
+        {
+            Assert.Equal(2, json.EnumerateObject().Count());
+            Assert.Equal(code, json.GetProperty("code").GetString());
+        }
         return json;
     }
 
@@ -137,7 +140,9 @@ public sealed partial class TripPhotoPostgresTests
         var selected = Assert.Single((await VisitRead(owner, filter)).GetProperty("items").EnumerateArray());
         Assert.Equal(stay.Id, selected.GetProperty("visitId").GetGuid());
         Assert.False(selected.TryGetProperty("notesHtml", out _));
-        Assert.Equal(new[] { previous.Id }, VisitIds(await VisitRead(owner, new { toDate = "2021-03-04" })));
+        var earlier = await VisitRead(owner, new { toDate = "2021-03-04" });
+        Assert.Equal(new[] { previous.Id }, VisitIds(earlier));
+        Assert.Equal("2021-03-04T23:59:59.999999Z", earlier.GetProperty("items")[0].GetProperty("arrivedAtUtc").GetString());
         Assert.Equal(new[] { stay.Id }, VisitIds(await VisitRead(owner, new { fromDate = "2021-03-05", toDate = "9999-12-31" })));
         Assert.Empty(VisitIds(await VisitRead(owner, filter with { regionName = "Crete" })));
         Assert.Empty(VisitIds(await VisitRead(owner, filter with { placeName = "M_s%" })));
