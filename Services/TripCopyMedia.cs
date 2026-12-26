@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.WebUtilities;
+using Wayfarer.Util;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 using Wayfarer.Models;
@@ -41,5 +43,48 @@ internal static class TripCopyMedia
             }
         }
         return omitted;
+    }
+
+    /// <summary>Report authored omissions independently of the presence or visibility of live photos.</summary>
+    internal static bool AuthoredCover(string? value) => !string.IsNullOrWhiteSpace(value) && !PhotoRoute(value);
+
+    /// <summary>Consume already normalized public notes. Keep safe text even when its link cannot transfer.</summary>
+    internal static string? OfflineNotes(string? notes, ref bool omitted)
+    {
+        if (string.IsNullOrEmpty(notes) || !notes.Contains('<')) return notes;
+        var body = new HtmlParser().ParseDocument(notes).Body!;
+        foreach (var image in body.QuerySelectorAll("img"))
+        {
+            omitted |= AuthoredCover(image.GetAttribute("src"));
+            image.Remove();
+        }
+        foreach (var link in body.QuerySelectorAll("a"))
+        {
+            if (string.IsNullOrWhiteSpace(link.TextContent) || RestrictedLink(link.GetAttribute("href")))
+                link.Replace(link.ChildNodes.ToArray());
+        }
+        return body.InnerHtml;
+    }
+
+    /// <summary>Never retain credential-bearing service links or links to personal photo endpoints.</summary>
+    internal static bool RestrictedLink(string? value)
+    {
+        if (value == null) return false;
+        if (!Uri.TryCreate(new Uri("https://wayfarer.invalid/"), value, out var uri)) return true;
+        if (uri.Scheme is "mailto" or "tel") return false;
+        if (uri.UserInfo.Length != 0 || PhotoRoute(value)) return true;
+        return QueryHelpers.ParseQuery(uri.Query).Keys.Any(key => key.ToLowerInvariant() is
+            "token" or "access_token" or "key" or "apikey" or "api_key" or "password" or "authorization" or "signature");
+    }
+
+    /// <summary>Also recognize prefixed deployments and non-image owner endpoints in authored links.</summary>
+    private static bool PhotoRoute(string value)
+    {
+        if (!Uri.TryCreate(new Uri("https://wayfarer.invalid/"), value, out var uri)) return false;
+        var path = Uri.UnescapeDataString(uri.AbsolutePath).ToLowerInvariant() + "/";
+        return ImageProxyHelper.IsLiveTripPhoto(uri) || path.Contains("/trip-photos/")
+            || path.Contains("/visit-photos/") || path.Contains("/timeline-photos/")
+            || path.Contains("/api/mobile/photos/") || path.Contains("/api/profile-photo/")
+            || path.Contains("/owner-photo/") || path.Contains("/members/") && path.Contains("/photo/");
     }
 }
