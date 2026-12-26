@@ -207,6 +207,7 @@ public class JobTests : TestBase
 
     #region VisitCleanupJob Tests
 
+    /// <summary>Count both stale stays, preserving their observations and leaving the recent stay open.</summary>
     [Fact]
     public async Task VisitCleanupJob_ClosesStaleOpenVisits()
     {
@@ -252,7 +253,10 @@ public class JobTests : TestBase
             PlaceNameSnapshot = "Recent Place"
         };
 
-        db.PlaceVisitEvents.AddRange(staleVisit, recentVisit);
+        var corrected = (PlaceVisitEvent)db.Entry(staleVisit).CurrentValues.ToObject();
+        corrected.Id = Guid.NewGuid();
+        corrected.ArrivedAtUtc = corrected.LastSeenAtUtc.AddMinutes(15);
+        db.PlaceVisitEvents.AddRange(staleVisit, recentVisit, corrected);
         await db.SaveChangesAsync();
 
         var settingsService = new ApplicationSettingsService(db, cache);
@@ -265,7 +269,12 @@ public class JobTests : TestBase
         // Act
         await job.Execute(context.Object);
 
-        // Assert
+        db.ChangeTracker.Clear();
+        var correctedResult = await db.PlaceVisitEvents.FindAsync(corrected.Id);
+        Assert.NotNull(correctedResult);
+        Assert.Equal(corrected.ArrivedAtUtc, correctedResult.EndedAtUtc);
+        Assert.Equal(corrected.LastSeenAtUtc, correctedResult.LastSeenAtUtc);
+        Assert.Equal("Closed 2 visits, deleted 0 candidates", jobDetail.JobDataMap["StatusMessage"]);
         var staleResult = await db.PlaceVisitEvents.FindAsync(staleVisit.Id);
         var recentResult = await db.PlaceVisitEvents.FindAsync(recentVisit.Id);
 
