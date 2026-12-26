@@ -562,6 +562,29 @@ For KML imports, reusable exports and printable PDF guides, see
 [User guide](index.md) · [Documentation home](../README.md)
 
 
+## Keep a public Trip offline
+
+On a compatible mobile app and server, open another traveller’s public Trip
+and choose **Download** before you leave. The author must allow reuse under
+CC BY 4.0 or CC0 1.0. Browsing alone saves nothing. Use **Clone** if you
+want a separate editable Trip.
+
+The download stays read-only and available to your account until you remove it.
+If the author changes the licence, makes the Trip private or deletes it, you
+can still open the saved itinerary and follow eligible saved routes. Check
+**Credits** for the author, source, licence and any earlier contributors’ terms.
+
+The copy includes the itinerary and formatted Notes. Images, private plans,
+Schedule, Visit history and personal Progress stay out. Map tiles have their
+own availability and storage rules. Missing tiles do not erase your itinerary.
+Some routes can be displayed but lack permission or information for guidance.
+
+Choose **Refresh** to request a current copy and check its terms. Reconnecting
+alone changes nothing. If an update fails or permission is withdrawn, keep
+using the previous copy. Retry later. If the server cannot confirm support,
+check for an upgrade. A different Trip at the old link needs its own download.
+Removing one download leaves the original and your other Trips alone.
+
 ## Create a version or compare Trips
 
 In **My Trips**, choose **Compare & combine / New version**. For a new version,

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Support permanent read-only public Trip downloads through a dedicated bearer
+  API. New downloads and refreshes check current permission. Saved copies retain
+  eligible routes and credits without photos or personal data. Mobile client
+  support is tracked separately in WayfarerApp #133 (#1108).
+
 - Browse saved owner Visits by UTC date, Trip, status and historical names
   through the private mobile API. Reopen a stay with its current photo context.
   Read current Trip Progress without downloading history, with per-Place
