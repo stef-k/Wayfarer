@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Browse saved owner Visits by UTC date, Trip, status and historical names
+  through the private mobile API. Reopen a stay with its current photo context.
+  Read current Trip Progress without downloading history, with per-Place
+  counts through 25,000 Places and full totals for larger Trips.
+  Web Visit search now breaks arrival-time ties consistently across pages (#1103).
+
 - Let mobile Trip owners check saved plans through the private bearer API.
   Results keep deadline risks separate from unknown arrival times and
   reopen changed movement assumptions without editing the Trip (#1083).

@@ -44,7 +44,7 @@ restart, storage pressure, account changes, interrupted refresh and late replies
 [Schedule pages and exact open](mobile-owner-schedule.md) negotiate
 `photoHints` separately on each read. A missing marker leaves attachment
 state unknown. Reconcile downloads only through full owner discovery. Device qualification remains open.
-Historical Visit selection also needs G13. Public acquisition remains separate.
+Use [saved Visit history](mobile-owner-visits.md) for historical selection. Public acquisition remains separate.
 
 ## Establish Trip membership
 
@@ -167,10 +167,10 @@ Content-Type: application/json
 Use the same item shape and preview GET shown above with this Visit's own
 reference. Trip confirmation returns 400. Only deliberate attachments count.
 Repeated stays at one Place have independent lists. Open and unlinked saved
-Visits qualify at any age. G13 must return the selected owner's exact saved
-Visit ID and both current generations together for older history, including
-after correction. Recent polling, Place identity and progress cannot supply
-that history. Backend tests select historical rows directly. Paired Android
+Visits qualify at any age. Use [exact opening](mobile-owner-visits.md#reopen-one-selection)
+to refresh the Visit ID and both generations together after corrections.
+Recent polling, Place identity and progress cannot supply that history.
+The routed backend test follows history through open to discovery. Paired Android
 and iOS history-to-photo journeys remain required under #1060.
 
 Owner access requires no publication. Show Visit Progress and Show Journal
