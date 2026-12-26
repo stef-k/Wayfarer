@@ -87,11 +87,11 @@ internal sealed class ActiveTripSelection(ApplicationDbContext db, string subjec
             return new(false, change.TripId == null ? current : await ReadAsync(token));
         }
 
-        // First activation also discards legacy hits and closes open automatic visits at their recorded last sighting.
+        // First activation also discards legacy hits and closes automatic Visits regardless of inactivity.
         await db.PlaceVisitCandidates.Where(row => row.UserId == subject).ExecuteDeleteAsync(token);
-        await db.PlaceVisitEvents.Where(row => row.UserId == subject && row.EndedAtUtc == null
-            && (row.Source == null || row.Source == "realtime")).ExecuteUpdateAsync(
-            update => update.SetProperty(row => row.EndedAtUtc, row => row.LastSeenAtUtc), token);
+        var automatic = db.PlaceVisitEvents.Where(row => row.UserId == subject
+            && (row.Source == null || row.Source == "realtime"));
+        await AutomaticVisitClosure.CloseAsync(db, automatic, token);
         await credential(token);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE public.active_trip_selections SET revision = gen_random_uuid(), started_at = clock_timestamp(),

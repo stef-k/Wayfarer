@@ -98,8 +98,15 @@ public class VisitController : BaseController
         if (!ModelState.IsValid)
             return await RedisplayAsync(model);
 
-        var visit = await _dbContext.PlaceVisitEvents
-            .FirstOrDefaultAsync(v => v.Id == model.Id && v.UserId == userId);
+        // Lock only the submitted owner's row through validation and save. If closure won the race,
+        // EF must see its precise departure so a blank submission actually writes NULL.
+        await using var transaction = _dbContext.Database.IsNpgsql()
+            ? await _dbContext.Database.BeginTransactionAsync() : null;
+        var visit = transaction == null
+            ? await _dbContext.PlaceVisitEvents.SingleOrDefaultAsync(v => v.Id == model.Id && v.UserId == userId)
+            : await _dbContext.PlaceVisitEvents.FromSqlInterpolated($"""
+                SELECT * FROM public."PlaceVisitEvents" WHERE "Id" = {model.Id} AND "UserId" = {userId} FOR UPDATE
+                """).SingleOrDefaultAsync();
 
         if (visit == null)
         {
@@ -112,6 +119,7 @@ public class VisitController : BaseController
         var end = model.EndedAtUtc is { } submittedEnd ? VisitEditTime(visit.EndedAtUtc, submittedEnd) : (DateTime?)null;
         if (end < arrival || !double.IsFinite(model.Latitude) || !double.IsFinite(model.Longitude))
         {
+            if (transaction != null) await transaction.RollbackAsync();
             ModelState.AddModelError(string.Empty, "Enter a valid Visit interval and pin.");
             return await RedisplayAsync(model);
         }
@@ -137,7 +145,8 @@ public class VisitController : BaseController
             ConstraintName: "IX_PlaceVisitEvents_UserId_PlaceId_VisitDate"
         })
         {
-            // PostgreSQL rolled back the edit and photo trigger. Do not retry the edit on a later save.
+            // Roll back the edit and photo trigger before redisplay. Never retry this draft on a later save.
+            if (transaction != null) await transaction.RollbackAsync();
             _dbContext.Entry(visit).State = EntityState.Detached;
             model.PlaceId = visit.PlaceId;
             model.TripId = visit.TripIdSnapshot;
@@ -145,6 +154,7 @@ public class VisitController : BaseController
             return await RedisplayAsync(model);
         }
 
+        if (transaction != null) await transaction.CommitAsync();
         if (corrected)
             SetAlert("Visit updated. Attached photos stay private until you review them again.", "success");
         else

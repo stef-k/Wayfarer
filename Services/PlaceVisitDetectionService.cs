@@ -353,39 +353,12 @@ public class PlaceVisitDetectionService : IPlaceVisitDetectionService
     /// <summary>Maintains inactive state independently of whether a ping has a spatial match.</summary>
     private async Task ExpireInactiveAsync(string userId, DateTime now, ApplicationSettings settings, CancellationToken token)
     {
-        await CloseStaleVisitsAsync(userId, now, settings, token);
-        await CleanupStaleCandidatesAsync(userId, now, settings, token);
-    }
-
-    /// <summary>
-    /// Closes visits that have been inactive for longer than the configured timeout.
-    /// </summary>
-    private async Task CloseStaleVisitsAsync(
-        string userId,
-        DateTime now,
-        ApplicationSettings settings,
-        CancellationToken cancellationToken)
-    {
         var cutoff = now.AddMinutes(-settings.VisitedEndVisitAfterMinutes);
-
-        var staleVisits = await _dbContext.PlaceVisitEvents
-            .Where(e => e.UserId == userId)
-            .Where(e => e.EndedAtUtc == null)
-            .Where(e => e.LastSeenAtUtc < cutoff)
-            .ToListAsync(cancellationToken);
-
-        foreach (var visit in staleVisits)
-        {
-            visit.EndedAtUtc = visit.LastSeenAtUtc;
-
-            _logger.LogDebug(
-                "Closed stale visit {VisitId} for place {PlaceId}", visit.Id, visit.PlaceId);
-        }
-
-        if (staleVisits.Count > 0)
-        {
-            await _dbContext.SaveChangesAsync(cancellationToken);
-        }
+        var stale = _dbContext.PlaceVisitEvents.Where(v => v.UserId == userId && v.LastSeenAtUtc < cutoff);
+        var closed = await AutomaticVisitClosure.CloseAsync(_dbContext, stale, token);
+        if (closed > 0)
+            _logger.LogDebug("Closed {Count} stale visits for user {UserId}", closed, userId);
+        await CleanupStaleCandidatesAsync(userId, now, settings, token);
     }
 
     /// <summary>
