@@ -124,7 +124,7 @@ public class UserVisitControllerTests : TestBase
     {
         var controller = new VisitController(
             NullLogger<BaseController>.Instance,
-            db);
+            db, TestWebMessages.Instance);
 
         var mockUrlHelper = new Mock<IUrlHelper>();
         mockUrlHelper.Setup(x => x.IsLocalUrl(It.IsAny<string>())).Returns(true);

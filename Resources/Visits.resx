@@ -138,6 +138,9 @@
   <data name="Visits.EditDenied" xml:space="preserve">
     <value>Visit not found or you don't have permission to edit it.</value>
   </data>
+  <data name="Visits.ArrivalConflict" xml:space="preserve">
+    <value>Another Visit to this Place already exists on the selected UTC date. Choose a different arrival date.</value>
+  </data>
   <data name="Visits.Saved" xml:space="preserve">
     <value>Visit updated successfully.</value>
   </data>

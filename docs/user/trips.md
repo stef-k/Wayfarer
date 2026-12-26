@@ -455,6 +455,13 @@ check the evidence. Visit records keep a snapshot of the Place even if the plan
 changes later. Stays with the same arrival time now have a consistent order
 as you page through unchanged results.
 
+You can record one Visit per linked Place for each UTC arrival date.
+If you choose a date already used by another Visit to that Place, the Web
+editor keeps your edits. Choose a different arrival date and save again.
+Both Visits and their photo sharing settings stay unchanged until you save
+a valid correction. After changing the arrival, end time or pin, review
+the edited Visit’s photos again before sharing them.
+
 Compatible mobile clients can look up private saved Visits from any year.
 Date filters use the UTC arrival day. You can still find a stay after a
 Place moves or disappears. The saved pin may be missing. A Trip ID search
