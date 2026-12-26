@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -77,7 +78,13 @@ public class ApiTokenHttpBoundaryTests : TestBase
         var permits = new List<IDisposable>();
         try
         {
-            await using var app = await IdentityRouteHost.StartAsync(db, root);
+            await using var app = await IdentityRouteHost.StartAsync(db, root,
+                services =>
+                {
+                    // The Trip reader uses a fresh context. This host omits production database and Quartz registration.
+                    services.AddDbContextFactory<ApplicationDbContext>(options => options.UseInMemoryDatabase(root));
+                    services.AddSingleton(Moq.Mock.Of<ICacheWarmupScheduler>());
+                });
             using var client = app.GetTestClient(); client.BaseAddress = new("https://wayfarer.test");
             client.DefaultRequestHeaders.Authorization = new("Bearer", "capacity-probe");
             client.DefaultRequestHeaders.Add("X-Test-Peer", "192.0.2.195");
@@ -97,6 +104,12 @@ public class ApiTokenHttpBoundaryTests : TestBase
 
             // Reuse the saturated production filter to check the separate private Visit envelope.
             if (recovery) return;
+            // Acquisition must also preserve saturation before attempting any source lookup.
+            client.DefaultRequestHeaders.Add("X-Wayfarer-Offline-Source", new string('a', 64));
+            using var offline = await client.GetAsync($"/api/trips/{Guid.NewGuid()}/offline");
+            Assert.Equal(response.StatusCode, offline.StatusCode);
+            Assert.Equal(TimeSpan.FromSeconds(5), offline.Headers.RetryAfter?.Delta);
+            Assert.True(offline.Headers.CacheControl is { Private: true, NoStore: true });
             using var busy = await client.PostAsync("/api/mobile/visits/v1/history", new StringContent("{}"));
             Assert.Equal(response.StatusCode, busy.StatusCode);
             Assert.Equal(TimeSpan.FromSeconds(5), busy.Headers.RetryAfter?.Delta);

@@ -9,9 +9,12 @@ public sealed class BrowserResponsePolicyMiddleware(RequestDelegate next)
     private static readonly object PrivateKey = new();
 
     /// <summary>Recognize the acquisition path before routing, including status-code short circuits.</summary>
-    internal static bool IsOfflineTrip(HttpContext context) =>
-        context.Request.Path.StartsWithSegments("/api/trips", out var rest)
-        && rest.Value?.TrimEnd('/').EndsWith("/offline", StringComparison.OrdinalIgnoreCase) == true;
+    internal static bool IsOfflineTrip(HttpContext context)
+    {
+        if (!context.Request.Path.StartsWithSegments("/api/trips", out var rest)) return false;
+        return rest.Value?.TrimEnd('/').Split('/') is ["", { Length: > 0 }, var operation]
+            && operation.Equals("offline", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Retains private download policy through downstream error re-execution.</summary>
     public static void RequirePrivateResponse(HttpContext context) => context.Items[PrivateKey] = true;

@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Wayfarer.Models;
+using Wayfarer.Models.Dtos;
 using Wayfarer.Services;
 using Wayfarer.Util;
 
@@ -113,19 +114,22 @@ public partial class TripsController
             return new JsonResult(new { contract = OfflineContract, subjectId, tripId, source, code = "source_unavailable" })
                 { StatusCode = 404 };
 
-        byte[] bytes;
+        ApiTripDto trip;
+        bool mediaOmitted;
         try
         {
             var graph = await TripReadGraph(db, false).AsSplitQuery().SingleAsync(t => t.Id == tripId, token);
-            var (trip, mediaOmitted) = OfflineTripProjection.Project(graph, db, token);
-            var author = active[owner].DisplayName ?? "";
-            bytes = JsonSerializer.SerializeToUtf8Bytes(
-                new { contract = OfflineContract, subjectId, source, author, mediaOmitted, trip }, json.JsonSerializerOptions);
+            (trip, mediaOmitted) = OfflineTripProjection.Project(graph, db, token);
         }
         catch (Exception error) when (error is InvalidDataException or FormatException or JsonException)
         {
             return OfflineError(422, "snapshot_unavailable");
         }
+
+        token.ThrowIfCancellationRequested();
+        var author = active[owner].DisplayName ?? "";
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(
+            new { contract = OfflineContract, subjectId, source, author, mediaOmitted, trip }, json.JsonSerializerOptions);
 
         // All eligibility rows are still locked. Confirm the transaction survived preparation before release.
         token.ThrowIfCancellationRequested();

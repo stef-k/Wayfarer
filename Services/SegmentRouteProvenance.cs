@@ -113,7 +113,11 @@ public static class SegmentMeasurementState
         ValidateValues(segment.EstimatedDistanceKm, segment.EstimatedDuration, segment.EstimatedDurationSource);
         if (segment.EstimatedDuration is { Ticks: var ticks } && ticks % 10 != 0)
             throw new InvalidOperationException("Segment duration exceeds PostgreSQL microsecond precision.");
-        SegmentRouteProvenance.Capture(segment)?.Validate(segment, offline);
+        var provenance = SegmentRouteProvenance.Capture(segment);
+        // A provider duration basis is also evidence of origin, even if the rights tuple was lost.
+        if (offline && provenance == null && (segment.ProviderAutomaticTicks != null || segment.ProviderRouteDigest != null))
+            throw new InvalidOperationException("Provider duration lacks route provenance.");
+        provenance?.Validate(segment, offline);
     }
 
     /// <summary>Checks a proposed active set before it is applied to a tracked aggregate.</summary>

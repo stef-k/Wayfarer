@@ -1,8 +1,8 @@
-using Microsoft.AspNetCore.WebUtilities;
-using Wayfarer.Util;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
+using Microsoft.AspNetCore.WebUtilities;
 using Wayfarer.Models;
+using Wayfarer.Util;
 
 namespace Wayfarer.Services;
 
@@ -45,8 +45,11 @@ internal static class TripCopyMedia
         return omitted;
     }
 
+    private static readonly Uri RelativeBase = new("https://wayfarer.invalid/");
+
     /// <summary>Report authored omissions independently of the presence or visibility of live photos.</summary>
-    internal static bool AuthoredCover(string? value) => !string.IsNullOrWhiteSpace(value) && !PhotoRoute(value);
+    internal static bool AuthoredCover(string? value) => !string.IsNullOrWhiteSpace(value)
+        && Uri.TryCreate(RelativeBase, RichNotes.CanonicalImageSource(value), out var uri) && !PhotoRoute(uri);
 
     /// <summary>Consume already normalized public notes. Keep safe text even when its link cannot transfer.</summary>
     internal static string? OfflineNotes(string? notes, ref bool omitted)
@@ -70,17 +73,17 @@ internal static class TripCopyMedia
     internal static bool RestrictedLink(string? value)
     {
         if (value == null) return false;
-        if (!Uri.TryCreate(new Uri("https://wayfarer.invalid/"), value, out var uri)) return true;
+        if (!Uri.TryCreate(RelativeBase, value, out var uri)) return true;
         if (uri.Scheme is "mailto" or "tel") return false;
-        if (uri.UserInfo.Length != 0 || PhotoRoute(value)) return true;
+        if (uri.UserInfo.Length != 0 || PhotoRoute(uri)
+            || uri.AbsolutePath.EndsWith("/Public/ProxyImage", StringComparison.OrdinalIgnoreCase)) return true;
         return QueryHelpers.ParseQuery(uri.Query).Keys.Any(key => key.ToLowerInvariant() is
             "token" or "access_token" or "key" or "apikey" or "api_key" or "password" or "authorization" or "signature");
     }
 
     /// <summary>Also recognize prefixed deployments and non-image owner endpoints in authored links.</summary>
-    private static bool PhotoRoute(string value)
+    private static bool PhotoRoute(Uri uri)
     {
-        if (!Uri.TryCreate(new Uri("https://wayfarer.invalid/"), value, out var uri)) return false;
         var path = Uri.UnescapeDataString(uri.AbsolutePath).ToLowerInvariant() + "/";
         return ImageProxyHelper.IsLiveTripPhoto(uri) || path.Contains("/trip-photos/")
             || path.Contains("/visit-photos/") || path.Contains("/timeline-photos/")
