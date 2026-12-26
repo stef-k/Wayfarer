@@ -19,6 +19,7 @@ public sealed class BrowserResponsePolicyTests
     [InlineData("/User/Groups/Map/")]
     [InlineData("/Manager/Groups/Members")]
     [InlineData("/api/profile-photo/me")]
+    [InlineData("/api/Trips/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/offline/")]
     [InlineData("/api/groups/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/members")]
     public async Task PrivateFileErrorReexecutionCannotPublishValidators(string path)
     {

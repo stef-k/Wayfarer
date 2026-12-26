@@ -27,6 +27,7 @@ internal static class OfflineTripProjection
         var omitted = TripCopyMedia.AuthoredCover(trip.CoverImageUrl);
         trip.CoverImageUrl = null;
         trip.Notes = TripCopyMedia.OfflineNotes(trip.Notes, ref omitted);
+        // The shared full reader requires and eagerly materializes all four collections, including empty ones.
         foreach (var region in trip.Regions!)
         {
             token.ThrowIfCancellationRequested();
@@ -40,10 +41,16 @@ internal static class OfflineTripProjection
                 QualifyAddress(place);
             }
             foreach (var area in region.Areas!)
+            {
+                token.ThrowIfCancellationRequested();
                 area.Notes = TripCopyMedia.OfflineNotes(area.Notes, ref omitted);
+            }
         }
         foreach (var segment in trip.Segments!)
+        {
+            token.ThrowIfCancellationRequested();
             segment.Notes = TripCopyMedia.OfflineNotes(segment.Notes, ref omitted);
+        }
         return (trip, omitted);
     }
 
