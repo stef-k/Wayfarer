@@ -81,13 +81,60 @@ internal static class TripCopyMedia
             "token" or "access_token" or "key" or "apikey" or "api_key" or "password" or "authorization" or "signature");
     }
 
-    /// <summary>Also recognize prefixed deployments and non-image owner endpoints in authored links.</summary>
+    /// <summary>Keep live-image decoding and also recognize an escaped slash inside a single MVC parameter.</summary>
     private static bool PhotoRoute(Uri uri)
     {
-        var path = Uri.UnescapeDataString(uri.AbsolutePath).ToLowerInvariant() + "/";
-        return ImageProxyHelper.IsLiveTripPhoto(uri) || path.Contains("/trip-photos/")
-            || path.Contains("/visit-photos/") || path.Contains("/timeline-photos/")
-            || path.Contains("/api/mobile/photos/") || path.Contains("/api/profile-photo/")
-            || path.Contains("/owner-photo/") || path.Contains("/members/") && path.Contains("/photo/");
+        var path = uri.AbsolutePath;
+        return MatchesPhotoPath(Uri.UnescapeDataString(path))
+            || path.Contains("%2F", StringComparison.OrdinalIgnoreCase)
+                && MatchesPhotoPath(uri.GetComponents(UriComponents.Path, UriFormat.SafeUnescaped));
     }
+
+    /// <summary>Any deployment prefix is possible, but the remaining path must be a complete photo endpoint.</summary>
+    private static bool MatchesPhotoPath(string value)
+    {
+        var path = value.ToLowerInvariant().Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (var start = 0; start < path.Length; start++)
+        {
+            var route = path.AsSpan(start);
+            if (ImageProxyHelper.IsLiveTripPhotoPath(route) || PhotoOperation(route)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Match gallery and owner routes plus the N-format versions accepted by ProfilePhotoReadsController.</summary>
+    private static bool PhotoOperation(ReadOnlySpan<string> route) => route switch
+    {
+        ["trip-photos", "settings", "connect" or "disconnect" or "rules"] => true,
+        ["trip-photos", var trip, .. var operation] => Guid.TryParse(trip, out _) && TripPhotoOperation(operation),
+        ["visit-photos", "visitor", var trip] => Guid.TryParse(trip, out _),
+        ["visit-photos", "owner", "visit" or "trip" or "suggested", var id] => Guid.TryParse(id, out _),
+        ["visit-photos", "owner", "preview" or "status"] => true,
+        ["timeline-photos", "visitor", var location] => int.TryParse(location, out _),
+        ["timeline-photos", "owner", "stop", var location] => int.TryParse(location, out _),
+        ["timeline-photos", "owner", "day" or "visibility"] => true,
+        ["visit-photos" or "timeline-photos", "owner",
+            "settings" or "catalog" or "placement" or "review" or "prepare" or "save" or "receipt"] => true,
+        ["api", "mobile", "photos", "v1"] or ["api", "mobile", "photos", "v1", "list"] => true,
+        ["api", "profile-photo", "me"] => true,
+        ["api", "profile-photo", "me", var version] => Guid.TryParseExact(version, "N", out _),
+        ["public", "trips", var trip, "owner-photo", var version] =>
+            Guid.TryParse(trip, out _) && Guid.TryParseExact(version, "N", out _),
+        ["api", "groups", var group, "members", _, "photo", var version] =>
+            Guid.TryParse(group, out _) && Guid.TryParseExact(version, "N", out _),
+        ["api", "mobile", "groups", var group, "members", _, "photo", var version] =>
+            Guid.TryParse(group, out _) && Guid.TryParseExact(version, "N", out _),
+        _ => false
+    };
+
+    /// <summary>Trip galleries and scoped planning targets have distinct discovery and editing routes.</summary>
+    private static bool TripPhotoOperation(ReadOnlySpan<string> operation) => operation switch
+    {
+        ["owner" or "cover" or "picker" or "picker-image" or "rule-preview" or "prepare" or "save" or "receipt"] => true,
+        ["visitor", var instance] => Guid.TryParse(instance, out _),
+        ["planning", "place", var place, "nearby"] => Guid.TryParse(place, out _),
+        ["planning", _, var target, "owner" or "visitor" or "picker" or "picker-image" or "prepare" or "save" or "receipt"]
+            => Guid.TryParse(target, out _),
+        _ => false
+    };
 }
