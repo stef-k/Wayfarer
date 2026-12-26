@@ -46,7 +46,7 @@ public class PlaceVisitEvent
 
     /// <summary>
     /// UTC timestamp when the visit ended. Null while the visit is still "open".
-    /// Set to LastSeenAtUtc when no pings received within the configured timeout.
+    /// Automatic closure uses the later of the saved arrival and last observation.
     /// </summary>
     public DateTime? EndedAtUtc { get; set; }
 

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Quartz;
 using Wayfarer.Models;
 using Wayfarer.Parsers;
+using Wayfarer.Services;
 
 namespace Wayfarer.Jobs;
 
@@ -81,36 +82,12 @@ public class VisitCleanupJob : IJob
         }
     }
 
-    /// <summary>
-    /// Close all open visits that have been inactive beyond the threshold.
-    /// Sets EndedAtUtc = LastSeenAtUtc for stale visits.
-    /// </summary>
-    /// <returns>Number of visits closed.</returns>
-    private async Task<int> CloseStaleVisitsAsync(DateTime now, ApplicationSettings settings, CancellationToken cancellationToken)
+    /// <summary>Close inactive Visits across owners and report only rows actually closed.</summary>
+    private Task<int> CloseStaleVisitsAsync(DateTime now, ApplicationSettings settings, CancellationToken cancellationToken)
     {
         var cutoff = now.AddMinutes(-settings.VisitedEndVisitAfterMinutes);
-
-        var staleVisits = await _dbContext.PlaceVisitEvents
-            .Where(v => v.EndedAtUtc == null)
-            .Where(v => v.LastSeenAtUtc < cutoff)
-            .ToListAsync(cancellationToken);
-
-        foreach (var visit in staleVisits)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            visit.EndedAtUtc = visit.LastSeenAtUtc;
-
-            _logger.LogDebug(
-                "Closed stale visit {VisitId} for place {PlaceId}", visit.Id, visit.PlaceId);
-        }
-
-        if (staleVisits.Count > 0)
-        {
-            await _dbContext.SaveChangesAsync(cancellationToken);
-        }
-
-        return staleVisits.Count;
+        var stale = _dbContext.PlaceVisitEvents.Where(v => v.LastSeenAtUtc < cutoff);
+        return AutomaticVisitClosure.CloseAsync(_dbContext, stale, cancellationToken);
     }
 
     /// <summary>

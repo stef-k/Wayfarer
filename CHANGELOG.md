@@ -829,6 +829,9 @@
 
 ### Fixed
 
+- Prevent automatic departure before a corrected Visit arrival. Visits with
+  an earlier last observation now close at arrival, so you can still edit
+  Notes. Saving a blank departure after closure reopens the Visit (#1105).
 - Keep Web Visit edits when another Visit to the same Place already uses
   the selected UTC arrival date. Choose a different date and save again (#1102).
 - Identify listener construction and bind failures during setup. Report the

@@ -55,15 +55,32 @@ public sealed partial class TripMetadataConditionalPostgresTests
         await SendCapture(phone, DateTime.UtcNow);
         var original = await db.PlaceVisitEvents.AsNoTracking().SingleAsync(row => row.UserId == a.UserId);
         Assert.Equal(placeB.Id, original.PlaceId);
+        // A legacy open Visit at A is eligible too, even with no inactivity or outgoing Trip match.
+        var corrected = (PlaceVisitEvent)db.Entry(original).CurrentValues.ToObject();
+        corrected.Id = Guid.NewGuid();
+        corrected.PlaceId = placeA.Id;
+        corrected.TripIdSnapshot = a.Id;
+        corrected.Source = null;
+        corrected.AutomaticSelectionRevision = null;
+        corrected.ArrivedAtUtc = original.LastSeenAtUtc.AddMinutes(1).AddMicroseconds(123456);
+        db.Add(corrected);
+        await db.SaveChangesAsync();
         var reactivated = await ActiveSend(phone, Active, await ActivePermit(phone, Active, switched.GetProperty("selectionAtCommit"), a));
+        var closed = await db.PlaceVisitEvents.AsNoTracking().Where(row => row.UserId == a.UserId).ToDictionaryAsync(row => row.Id);
+        Assert.Equal(2, closed.Count);
+        Assert.Equal(original.LastSeenAtUtc, closed[original.Id].EndedAtUtc);
+        Assert.Equal(original.ArrivedAtUtc, closed[original.Id].ArrivedAtUtc);
+        Assert.Equal(original.LastSeenAtUtc, closed[original.Id].LastSeenAtUtc);
+        Assert.Equal(corrected.ArrivedAtUtc, closed[corrected.Id].EndedAtUtc);
+        Assert.Equal(corrected.ArrivedAtUtc, closed[corrected.Id].ArrivedAtUtc);
+        Assert.Equal(corrected.LastSeenAtUtc, closed[corrected.Id].LastSeenAtUtc);
         await SendCapture(phone, DateTime.UtcNow);
         Assert.Equal(placeA.Id, (await db.PlaceVisitCandidates.SingleAsync(row => row.UserId == a.UserId)).PlaceId);
         await ActiveSend(phone, Active, await ActivePermit(phone, Active, reactivated.GetProperty("selectionAtCommit"), b));
         await SendCapture(phone, DateTime.UtcNow);
         var candidate = await db.PlaceVisitCandidates.AsNoTracking().SingleAsync(row => row.UserId == a.UserId);
         Assert.Equal((placeB.Id, 1), (candidate.PlaceId, candidate.ConsecutiveHits));
-        var prior = await db.PlaceVisitEvents.AsNoTracking().SingleAsync(row => row.UserId == a.UserId);
-        Assert.Equal(original.LastSeenAtUtc, prior.EndedAtUtc);
+        Assert.False(await db.PlaceVisitEvents.AnyAsync(row => row.UserId == a.UserId && row.EndedAtUtc == null));
     }
 
     /// <summary>Only a visit recorded in the selected period may extend, even if an owner reopens an older visit.</summary>

@@ -462,6 +462,13 @@ Both Visits and their photo sharing settings stay unchanged until you save
 a valid correction. After changing the arrival, end time or pin, review
 the edited Visit’s photos again before sharing them.
 
+Leave departure blank to reopen a Visit. When Wayfarer closes it automatically,
+it uses the later of your saved arrival and the last recorded observation.
+If you moved arrival past that observation, the Visit ends at arrival and
+shows zero elapsed time. The original observation stays unchanged. With
+matching enabled, you can still use **Find photos** around that instant.
+Closing a Visit never searches for photos or restores sharing.
+
 Compatible mobile clients can look up private saved Visits from any year.
 Date filters use the UTC arrival day. You can still find a stay after a
 Place moves or disappears. The saved pin may be missing. A Trip ID search
