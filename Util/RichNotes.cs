@@ -241,7 +241,8 @@ public static class RichNotes
             && element.QuerySelector("img") == null;
     }
 
-    private static string CanonicalImageSource(string value)
+    /// <summary>Unwrap legacy proxy URLs before deciding whether an image is transferable authored content.</summary>
+    internal static string CanonicalImageSource(string value)
     {
         // The DOM already decoded the attribute once; additional HTML decoding corrupts literal entities.
         var current = StripUrlBoundaryControls(value);

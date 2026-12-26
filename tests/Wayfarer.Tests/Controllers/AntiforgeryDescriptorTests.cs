@@ -252,6 +252,10 @@ public sealed class AntiforgeryDescriptorTests : TestBase
             services => services.AddSingleton(Mock.Of<ICacheWarmupScheduler>()));
         var all = app.Services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items
             .OfType<ControllerActionDescriptor>();
+        // Deliberate acquisition has its own constrained GET, separate from private Clone.
+        var offline = Assert.Single(all, action => Key(action) == "Api.Trips.GetOfflineTrip");
+        Assert.Equal("api/Trips/{id:guid}/offline", offline.AttributeRouteInfo!.Template);
+        Assert.Equal(["GET"], Methods(offline));
         var clone = Assert.Single(all, action => Key(action) == "Api.Trips.CloneTrip");
         Assert.Equal("api/Trips/{id}/clone", clone.AttributeRouteInfo!.Template);
         Assert.Equal(["POST"], Methods(clone));

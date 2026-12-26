@@ -8,7 +8,10 @@ namespace Wayfarer.Services;
 public static class TripReusePolicy
 {
     /// <summary>Only an explicit supported grant permits another user's copy/download.</summary>
-    public static bool GrantsReuse(Trip trip) => trip.IsPublic && trip.ContributionPolicy is "CC-BY-4.0" or "CC0-1.0";
+    public static bool GrantsReuse(Trip trip) => GrantsReuse(trip.IsPublic, trip.ContributionPolicy);
+
+    /// <summary>Allows a locked eligibility check before loading any authored content.</summary>
+    internal static bool GrantsReuse(bool isPublic, string? policy) => isPublic && policy is "CC-BY-4.0" or "CC0-1.0";
 
     /// <summary>Owners retain authorized export access; inactive/missing accounts never grant acquisition.</summary>
     public static bool Allows(Trip trip, string? caller, bool activeOwner, bool activeCaller) =>

@@ -8,6 +8,14 @@ public sealed class BrowserResponsePolicyMiddleware(RequestDelegate next)
     private static readonly object EmbedKey = new();
     private static readonly object PrivateKey = new();
 
+    /// <summary>Recognize the acquisition path before routing, including status-code short circuits.</summary>
+    internal static bool IsOfflineTrip(HttpContext context)
+    {
+        if (!context.Request.Path.StartsWithSegments("/api/trips", out var rest)) return false;
+        return rest.Value?.TrimEnd('/').Split('/') is ["", { Length: > 0 }, var operation]
+            && operation.Equals("offline", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Retains private download policy through downstream error re-execution.</summary>
     public static void RequirePrivateResponse(HttpContext context) => context.Items[PrivateKey] = true;
 
@@ -38,7 +46,7 @@ public sealed class BrowserResponsePolicyMiddleware(RequestDelegate next)
         var privateComposition = context.Request.Path.StartsWithSegments("/api/trip-compositions", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.StartsWithSegments("/api/trips/compositions", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.StartsWithSegments("/api/trips/versions", StringComparison.OrdinalIgnoreCase);
-        var privateSelection = context.Request.Path.StartsWithSegments("/api/trips/active", StringComparison.OrdinalIgnoreCase)
+        var privateSelection = IsOfflineTrip(context) || context.Request.Path.StartsWithSegments("/api/trips/active", StringComparison.OrdinalIgnoreCase)
             || context.Request.Path.StartsWithSegments("/api/web/trips/active", StringComparison.OrdinalIgnoreCase)
             || path.TrimEnd('/').Equals("/api/trips/search", StringComparison.OrdinalIgnoreCase);
         var privateLifecycle = context.Request.Path.StartsWithSegments("/api/trip-lifecycle", StringComparison.OrdinalIgnoreCase)
