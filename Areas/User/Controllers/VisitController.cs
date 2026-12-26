@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using Npgsql;
+using Wayfarer.Localization;
 using Wayfarer.Models;
 using Wayfarer.Models.ViewModels;
 
@@ -17,9 +19,13 @@ namespace Wayfarer.Areas.User.Controllers;
 [Authorize(Roles = "User")]
 public class VisitController : BaseController
 {
-    public VisitController(ILogger<BaseController> logger, ApplicationDbContext dbContext)
+    private readonly WebMessages _text;
+
+    /// <summary>Uses the active Web locale for validation feedback.</summary>
+    public VisitController(ILogger<BaseController> logger, ApplicationDbContext dbContext, WebMessages text)
         : base(logger, dbContext)
     {
+        _text = text;
     }
 
     /// <summary>
@@ -90,11 +96,7 @@ public class VisitController : BaseController
         if (userId == null) return Unauthorized();
 
         if (!ModelState.IsValid)
-        {
-            await PopulateDropdowns(model);
-            SetPageTitle($"Edit Visit - {model.PlaceNameSnapshot}");
-            return View(model);
-        }
+            return await RedisplayAsync(model);
 
         var visit = await _dbContext.PlaceVisitEvents
             .FirstOrDefaultAsync(v => v.Id == model.Id && v.UserId == userId);
@@ -111,8 +113,7 @@ public class VisitController : BaseController
         if (end < arrival || !double.IsFinite(model.Latitude) || !double.IsFinite(model.Longitude))
         {
             ModelState.AddModelError(string.Empty, "Enter a valid Visit interval and pin.");
-            await PopulateDropdowns(model);
-            return View(model);
+            return await RedisplayAsync(model);
         }
 
         var savedPin = visit.PlaceLocationSnapshot;
@@ -126,7 +127,23 @@ public class VisitController : BaseController
         visit.MarkerColorSnapshot = model.MarkerColorSnapshot;
         visit.NotesHtml = RichNotes.Normalize(model.NotesHtml);
 
-        await _dbContext.SaveChangesAsync();
+        try
+        {
+            await _dbContext.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: "IX_PlaceVisitEvents_UserId_PlaceId_VisitDate"
+        })
+        {
+            // PostgreSQL rolled back the edit and photo trigger. Do not retry the edit on a later save.
+            _dbContext.Entry(visit).State = EntityState.Detached;
+            model.PlaceId = visit.PlaceId;
+            model.TripId = visit.TripIdSnapshot;
+            ModelState.AddModelError(nameof(model.ArrivedAtUtc), _text["Visits.ArrivalConflict"]);
+            return await RedisplayAsync(model);
+        }
 
         if (corrected)
             SetAlert("Visit updated. Attached photos stay private until you review them again.", "success");
@@ -142,6 +159,16 @@ public class VisitController : BaseController
         }
 
         return RedirectToAction("Edit", new { id = model.Id, returnUrl = safeReturnUrl });
+    }
+
+    /// <summary>Restore editor choices and keep both Cancel and the posted hidden field local.</summary>
+    private async Task<IActionResult> RedisplayAsync(VisitEditViewModel model)
+    {
+        model.ReturnUrl = GetSafeReturnUrl(model.ReturnUrl);
+        ModelState.Remove(nameof(model.ReturnUrl));
+        await PopulateDropdowns(model);
+        SetPageTitle($"Edit Visit - {model.PlaceNameSnapshot}");
+        return View(model);
     }
 
     /// <summary>Preserves the original seconds and fractions when the displayed minute was submitted unchanged.</summary>

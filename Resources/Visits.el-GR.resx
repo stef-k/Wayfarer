@@ -138,6 +138,9 @@
   <data name="Visits.EditDenied" xml:space="preserve">
     <value>Η επίσκεψη δεν βρέθηκε ή δεν έχετε δικαίωμα επεξεργασίας.</value>
   </data>
+  <data name="Visits.ArrivalConflict" xml:space="preserve">
+    <value>Υπάρχει ήδη άλλη επίσκεψη σε αυτή την τοποθεσία την επιλεγμένη ημερομηνία (UTC). Επιλέξτε διαφορετική ημερομηνία άφιξης.</value>
+  </data>
   <data name="Visits.Saved" xml:space="preserve">
     <value>Η επίσκεψη ενημερώθηκε.</value>
   </data>

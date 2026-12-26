@@ -36,7 +36,7 @@ public sealed partial class TripPhotoPostgresTests
         var form = new Dictionary<string, string>
         {
             ["Id"] = later.Id.ToString(), ["ReturnUrl"] = "/User/Visit", ["saveAction"] = "return",
-            ["ArrivedAtUtc"] = "2026-10-29T12:00", ["EndedAtUtc"] = "",
+            ["ArrivedAtUtc"] = $"{first.ArrivedAtUtc:yyyy-MM-dd}T12:00", ["EndedAtUtc"] = "",
             ["Latitude"] = "35.31", ["Longitude"] = "25.17",
             ["IconNameSnapshot"] = "camera", ["MarkerColorSnapshot"] = "bg-green",
             ["NotesHtml"] = "<p>Museum draft</p>"
@@ -54,12 +54,13 @@ public sealed partial class TripPhotoPostgresTests
         Assert.Equal(original, await SnapshotAsync(first.Id));
         Assert.Equal(target, await SnapshotAsync(later.Id));
 
-        form["ArrivedAtUtc"] = "2026-10-30T12:00";
+        form["ArrivedAtUtc"] = $"{later.ArrivedAtUtc:yyyy-MM-dd}T12:00";
         using var saved = await scenario.OwnerClient.PostAsync("/User/Visit/Edit", new FormUrlEncodedContent(form));
         Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
         Assert.Equal("/User/Visit", saved.Headers.Location?.OriginalString);
         Assert.Equal(original, await SnapshotAsync(first.Id));
-        Assert.Null((await SnapshotAsync(later.Id)).Photo.PublicId);
+        Assert.True((await SnapshotAsync(later.Id)).Photo is
+            { KeepPrivate: true, PublicId: null, Verified: null, DelayApproval: null, AreaApproval: null });
         var updated = await db.PlaceVisitEvents.AsNoTracking().SingleAsync(v => v.Id == later.Id);
         Assert.Equal(later.ArrivedAtUtc.Date.AddHours(12), updated.ArrivedAtUtc);
         Assert.Null(updated.EndedAtUtc);

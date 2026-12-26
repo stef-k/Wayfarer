@@ -829,6 +829,8 @@
 
 ### Fixed
 
+- Keep Web Visit edits when another Visit to the same Place already uses
+  the selected UTC arrival date. Choose a different date and save again (#1102).
 - Identify listener construction and bind failures during setup. Report the
   failed update step and whether initial authorization reached durable storage.
   Preserve the original failure when recovery evidence is unavailable (#1089).
