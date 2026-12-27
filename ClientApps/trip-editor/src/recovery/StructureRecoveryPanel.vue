@@ -3,7 +3,7 @@ import NotesComparison from './NotesComparison.vue';
 import { affected } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { available, reviewStructure } from './structureReview';
 import { computed, inject, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import { message } from '../../../../wwwroot/js/localization/messages.js';
+import { message, plural } from '../../../../wwwroot/js/localization/messages.js';
 import { readCustody, type Custody } from './custody';
 import { metadataWorkspaceError, receiptStatus } from './recoverMetadata';
 import { discardStructure, emptyStructure, observeStructure, settleStructure, targetRow } from './structureCustody';
@@ -134,7 +134,11 @@ async function act(key: string, save: boolean): Promise<void> {
   if (!row.value || !before || busy.value || !token) return;
   busy.value = true;
   try {
-    await reviewStructure(row.value, key, before, props.endpoint, current, save, token, async () =>
+    await reviewStructure(row.value, key, before, props.endpoint, current, save, token, async routes =>
+      routes !== undefined ? window.confirm(message('Editor.ReviewPlaceSaveDetail',
+        'Review the current dependency base for {0}. {1} Changed coordinates clear retained enrichment; Address changes only when explicitly edited. Your authored values remain as submitted.',
+        before.placesById[row.value!.structure!.drafts[key].route.target.id].name,
+        plural('Editor.ReviewPlaceAffectedRoutes', routes, 'This save affects {0} route.', 'This save affects {0} routes.'))) :
       window.confirm(message('Editor.ReviewClearRoute', 'Saving will clear the current route. Continue?')));
     if (!current()) return;
     busy.value = false;

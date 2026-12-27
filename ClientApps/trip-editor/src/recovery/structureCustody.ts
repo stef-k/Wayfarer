@@ -8,7 +8,7 @@ import { planningContract, segmentContract, type StructureRoute } from './struct
 import { object } from './receiptStructureResults';
 import type { EditorTripState } from '../types';
 
-export type StructureDraft = { replacementBase?: string; authoredRevision?: number; adopted?: boolean; destination?: string; route: StructureRoute; localId?: string; payload: object; generation: number; review?: boolean };
+export type StructureDraft = { comparison?: string; replacementBase?: string; authoredRevision?: number; adopted?: boolean; destination?: string; route: StructureRoute; localId?: string; payload: object; generation: number; review?: boolean };
 export type StructureDraftVersion = { key: string; generation: number };
 export type StructureAttempt = StructureDispatch & { key: string; generation: number; footprint: Footprint };
 export type DependentReservation = { version?: 3 | 4; id: string; path: string; method: string; footprint: Footprint };

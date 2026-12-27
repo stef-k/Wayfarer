@@ -14,7 +14,8 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   export { acceptDispatchVersion, structureRoute } from '../recovery/structureRoutes';
   export { recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot } from '../recovery/planningCustody';
   export { readCustody, saveDraft, heldFields, authorize, remember, reconcile } from '../recovery/custody';
-  export { releaseUnsentStructure } from '../recovery/structureCustody';
+  export { approved, reviewStructure } from '../recovery/structureReview';
+  export { persistStructure, releaseUnsentStructure } from '../recovery/structureCustody';
   export { touchPlanning } from '../recovery/planningOverlap';`, loader: 'ts',
   resolveDir: 'ClientApps/trip-editor/src/planning' }, bundle: true, write: false, format: 'esm', platform: 'node', external: ['vue'],
   plugins: [{ name: 'planning-components', setup(builder) {
@@ -30,7 +31,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
 const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
-  readCustody, saveDraft, heldFields, authorize, remember, reconcile,
+  approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile,
   recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
@@ -350,4 +351,25 @@ test('a mixed publication excludes sharing and root Apply in both tabs until its
   assert.deepEqual(heldFields(db.legacy(account, trip)), ['notesHtml']);
   await settleLifecycle(apply);
   await authorize(await readCustody(account, trip), ['notesHtml']);
+});
+
+test('Segment comparison survives newly protected tokens but expires on a changed saved route', async () => {
+  newFixture();
+  const graph = JSON.parse(JSON.stringify(graphWith().value));
+  graph.segmentsById = { [place]: { id: place, title: 'Port', originalRouteToken: 'first', waypointPlaceIds: [],
+    originalValues: { notesHtml: null }, route: null } };
+  graph.segmentReceiptOriginals = { anchors: [], durations: { [place]: { durationToken: 'first', estimatedDurationTicks: null } } };
+  const route = structureRoute(endpoint, trip, 'segment-save', { type: 'segment', id: place });
+  const { row, key } = await persistStructure({ account, tripId: trip }, route, { value: {
+    contract: 'segment-route-notes-1', waypointPlaceIds: [], durationChange: { kind: 'setManual', minutes: 45 },
+    expected: { notesHtml: 'Old' }, changes: { notesHtml: 'Ferry' } } });
+  const current = structuredClone(graph);
+  current.segmentsById[place].originalRouteToken = current.segmentReceiptOriginals.durations[place].durationToken = 'second';
+  globalThis.readPlanningOwner = () => current;
+  await reviewStructure(row, key, graph, endpoint, () => true, false);
+  const draft = (await readCustody(account, trip)).structure.drafts[key];
+  assert.equal(approved(graph, draft), true);
+  assert.equal(draft.payload.value.originalRouteToken, 'second');
+  graph.segmentsById[place].route = { type: 'LineString', coordinates: [[11, 12], [13, 14]] };
+  assert.equal(approved(graph, draft), false);
 });

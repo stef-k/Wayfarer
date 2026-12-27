@@ -22,7 +22,10 @@ export function proposedFields(draft: StructureDraft): Fields {
   if (changes) return changes;
   if (!value) return {};
   return { ...(value.changes ?? { notesHtml: value.notesHtml }), mode: value.mode,
-    route: value.route?.coordinates, duration: value.durationChange?.kind === 'setManual' ? value.durationChange.minutes : value.estimatedDurationMinutes };
+    fromPlaceId: value.fromPlaceId, waypointPlaceIds: value.waypointPlaceIds, toPlaceId: value.toPlaceId,
+    route: value.route?.coordinates, estimatedDistanceKm: value.estimatedDistanceKm,
+    duration: value.durationChange?.kind === 'resetAutomatic' ? 'resetAutomatic' :
+      value.durationChange?.kind === 'setManual' ? value.durationChange.minutes : value.estimatedDurationMinutes };
 }
 
 /** Refresh only explicitly submitted originals, preserving clear versus omitted. */
@@ -40,7 +43,7 @@ function segmentIntent(graph: EditorTripState, id: string, endpoint: string, val
   const originals = segmentDraftOriginals(graph, id);
   const updated = { ...value, originalRouteToken: saved.originalRouteToken,
     expected: scalarExpected(saved.originalValues, value.expected) };
-  return aggregateSegmentPlan(endpoint, graph.tripId, id, updated, originals.anchors(updated), undefined,
+  return aggregateSegmentPlan(endpoint, graph.tripId, id, updated, originals.anchors(updated, graph.segmentReceiptOriginals), undefined,
     originals.duration, '').payload;
 }
 
@@ -61,7 +64,29 @@ function compare(graph: EditorTripState, endpoint: string, draft: StructureDraft
   } else {
     payload = { expected: scalarExpected(entity.originalValues as Fields, intent.expected), changes: intent.changes };
   }
-  return { payload, replacementBase: graph.replacementBase, destination: destinationLabel(graph, target) };
+  const destination = destinationLabel(graph, target);
+  // Protected route and duration tokens are randomized per read. Compare the actual facts,
+  // then submit the exact adopted tokens so the server still checks hidden dependencies.
+  const comparison = JSON.stringify({ payload, destination, base: graph.replacementBase,
+    segments: relatedSegments(graph, draft), duration: graph.segmentReceiptOriginals?.durations[target.id] },
+    (key, value) => ['aggregateConcurrencyToken', 'originalRouteToken', 'durationToken', 'externalRouting'].includes(key) ? undefined : value);
+  return { payload, replacementBase: graph.replacementBase, destination, comparison };
+}
+
+/** Bind saved routes that can be affected by changing this Place or Segment. */
+export function relatedSegments(graph: EditorTripState, draft: StructureDraft) {
+  const { kind, target } = draft.route;
+  if (kind === 'segment-save') return [graph.segmentsById[target.id]];
+  if (kind !== 'place-save') return [];
+  return Object.values(graph.segmentsById).filter(segment =>
+    [segment.fromPlaceId, segment.toPlaceId, ...segment.waypointPlaceIds].includes(target.id));
+}
+
+/** Hide obsolete approval immediately when the displayed owner facts have changed. */
+export function approved(graph: EditorTripState, draft: StructureDraft): boolean {
+  if (!draft.adopted || draft.review) return false;
+  try { return compare(graph, '', draft).comparison === draft.comparison; }
+  catch { return false; }
 }
 
 /** No comparison is actionable while another invocation can still affect it. */
@@ -73,14 +98,14 @@ export function available(row: Custody, draft: StructureDraft): boolean {
 
 /** Read-only graph qualification and the same conditional local transaction serve both gestures. */
 export async function reviewStructure(view: Custody, key: string, shown: EditorTripState, endpoint: string,
-  current: () => boolean, save: boolean, token: string, confirmClear: () => Promise<boolean>): Promise<void> {
+  current: () => boolean, save: boolean, token: string, confirmClear: (placeRoutes?: number) => Promise<boolean>): Promise<void> {
   const draft = view.structure?.drafts[key];
   if (!draft || !available(view, draft)) throw new CustodyRefusal('held');
   const route = structureRoute(endpoint, view.tripId, draft.route.kind, draft.route.target);
   const prior = compare(shown, endpoint, draft);
   const owner = await readStructureOwner(endpoint, view.account, view.tripId, route.kind.startsWith('segment-'));
   const latest = compare(owner, endpoint, draft);
-  if (JSON.stringify(prior) !== JSON.stringify(latest)) throw new CustodyRefusal('stale');
+  if (prior.comparison !== latest.comparison) throw new CustodyRefusal('stale');
   await access(view.account, view.tripId, row => {
     requireGeneration(row, view.generation);
     const stored = row.structure?.drafts[key];
@@ -93,14 +118,13 @@ export async function reviewStructure(view: Custody, key: string, shown: EditorT
     return { next: row, value: undefined };
   });
   if (!save) return;
-  if (!draft.adopted || draft.review || draft.replacementBase !== latest.replacementBase ||
-      draft.destination !== latest.destination || JSON.stringify(draft.payload) !== JSON.stringify(latest.payload))
-    throw new CustodyRefusal('review');
-  let payload = latest.payload;
+  if (!draft.adopted || draft.review || draft.comparison !== latest.comparison) throw new CustodyRefusal('review');
+  let payload = draft.payload;
   let clearHeader: string | undefined;
   if (route.kind === 'place-save') {
     const prepared = await preparePlaceStructure(endpoint, 'places/' + route.target.id, token, payload as PlaceStructureRequest);
     validatePlaceStructurePreview(prepared, view.tripId, route.target.id, 'web-update');
+    if (!current() || !await confirmClear(prepared.affectedSegmentIds.length)) return;
     payload = { ...payload, conditionToken: prepared.conditionToken, reviewed: true };
   } else if (route.kind === 'segment-save') {
     const consent = await confirmSegmentRoute(endpoint, token, { route, payload }, owner, current, confirmClear);

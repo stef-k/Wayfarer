@@ -5044,4 +5044,7 @@
   <data name="Editor.ReorderPlan" xml:space="preserve">
     <value>Άλλαξε η σειρά των καταχωρίσεων</value>
   </data>
+  <data name="Editor.ReviewVia" xml:space="preserve">
+    <value>Μέσω</value>
+  </data>
 </root>

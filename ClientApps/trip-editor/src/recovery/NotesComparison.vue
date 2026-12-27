@@ -5,13 +5,15 @@ import { replaced, validBase } from '../../../../wwwroot/js/Areas/User/Trip/trip
 import type { EditorTripState } from '../types';
 import { targetRow, type StructureDraft } from './structureCustody';
 import { destinationLabel } from './destinationLabel';
-import { proposedFields } from './structureReview';
+import { approved, proposedFields, relatedSegments } from './structureReview';
 
 const props = defineProps<{ graph: EditorTripState; draft: StructureDraft; blocked: boolean }>();
 defineEmits<{ review: [save: boolean] }>();
 const target = computed(() => props.draft.route.target);
 const entity = computed(() => targetRow(props.graph, target.value.type, target.value.id));
 const labels: Record<string, string> = {
+  fromPlaceId: message('Editor.FromPlace', 'From'), toPlaceId: message('Editor.ToPlace', 'To'),
+  waypointPlaceIds: message('Editor.ReviewVia', 'Via'), estimatedDistanceKm: message('Editor.EstimatedDistanceKm', 'Estimated distance (km)'),
   notesHtml: message('Shell.Notes', 'Notes'), name: message('Editor.Name', 'Name'),
   title: message('Editor.CompositionSegmentTitle', 'Segment title'), center: message('Editor.ReceiptMapCenter', 'Map center'),
   coverImage: message('Editor.CoverImageURL', 'Cover Image URL'), address: message('Editor.Address', 'Address'),
@@ -24,6 +26,9 @@ const labels: Record<string, string> = {
 
 /** Use text only. Never fetch images, execute HTML, or expose a retained token. */
 function display(field: string, value: unknown): string {
+  if (value === 'resetAutomatic' && field === 'duration') return message('Editor.UseAutomaticEstimate', 'Use automatic estimate');
+  if (['fromPlaceId', 'toPlaceId', 'waypointPlaceIds'].includes(field) && typeof value === 'string')
+    return destinationLabel(props.graph, { type: 'place', id: value });
   if (field === 'regionId' && typeof value === 'string') return props.graph.regionsById[value]?.name ?? '—';
   if (field === 'notesHtml' && typeof value === 'string') {
     const template = document.createElement('template');
@@ -62,7 +67,12 @@ const fields = computed(() => {
       <div>{{ message('Editor.AfterSaving', 'After saving') }} · {{ field.after }}</div>
     </section>
     <p v-if="draft.route.kind === 'place-save'">{{ message('Editor.ReviewRouteEffects', 'A change of location can affect saved routes and clear location details.') }}</p>
-    <button v-if="!draft.adopted || draft.review" type="button" class="btn btn-outline-primary btn-sm me-1" :disabled="blocked" @click="$emit('review', false)">
+    <ul v-if="draft.route.kind === 'place-save'">
+      <li v-for="segment in relatedSegments(graph, draft)" :key="segment.id">
+        {{ segment.title }} · {{ display('fromPlaceId', segment.fromPlaceId) }} → {{ display('toPlaceId', segment.toPlaceId) }}
+      </li>
+    </ul>
+    <button v-if="!approved(graph, draft)" type="button" class="btn btn-outline-primary btn-sm me-1" :disabled="blocked" @click="$emit('review', false)">
       {{ message('Editor.UseComparison', 'Use this comparison') }}
     </button>
     <button v-else type="button" class="btn btn-primary btn-sm me-1" :disabled="blocked" @click="$emit('review', true)">
