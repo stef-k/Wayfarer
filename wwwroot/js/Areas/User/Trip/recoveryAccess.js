@@ -14,7 +14,7 @@ export async function signedInHere(account) {
 }
 
 /** Each visit owns its callbacks. Hiding or changing accounts immediately withdraws the previous presentation. */
-export function guardRecovery(root, account, reveal, withdraw = () => {}, qualify = async () => true, unavailable = () => {}) {
+export function guardRecovery(root, account, reveal, withdraw = () => {}, qualify = async _current => true, unavailable = () => {}) {
     let visit = 0;
     const hide = () => {
         visit++;
@@ -28,7 +28,8 @@ export function guardRecovery(root, account, reveal, withdraw = () => {}, qualif
         const current = visit;
         if (document.hidden || !account) return;
         try {
-            if (!await signedInHere(account) || !await qualify() || current !== visit || !root.isConnected) return;
+            const active = () => current === visit && root.isConnected;
+            if (!await signedInHere(account) || !active() || !await qualify(active) || !active()) return;
             root.dataset.recoveryVisit = String(current);
             root.inert = false;
             root.hidden = false;

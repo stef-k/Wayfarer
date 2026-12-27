@@ -13,7 +13,8 @@ export async function readStructureOwner(endpoint: string, account: string, trip
   const reply = await fetch(endpoint, { credentials: 'same-origin', cache: 'no-store', headers: { ...replacementHeaders, Accept: 'application/json' } });
   if (reply.redirected || [401, 403, 404].includes(reply.status)) throw new StructureOwnerUnavailable();
   const version = reply.headers.get(dispatchHeader);
-  if (!reply.ok || version !== dispatchVersion && (requireSegment || version !== '3'))
+  if (!reply.ok || !reply.headers.get('Content-Type')?.includes('application/json') ||
+      version !== dispatchVersion && (requireSegment || version !== '3'))
     throw new Error('Current Trip values are unavailable');
   const raw = await reply.text();
   rejectDuplicateMembers(raw, false);

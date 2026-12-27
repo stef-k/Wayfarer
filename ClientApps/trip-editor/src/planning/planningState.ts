@@ -246,8 +246,21 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
     }
   };
   /** Authoritative deletion keeps authored intent reachable; it never settles an in-flight or unknown attempt. */
-  const reconcileDeleted = (ids: { regions: string[]; places: string[]; areas: string[]; segments: string[] }): void => {
-    // Deleted identities stay absent for this mounted session, even after their recovery draft is discarded.
+  const reconcileDeleted = (ids: { regions: string[]; places: string[]; areas: string[]; segments: string[] }, graph?: EditorTripState): void => {
+    // Only a fresh authorized graph can readmit a previously missing identity.
+    if (graph) {
+      for (const key of deletedTargets) {
+        const [type, id] = key.split('/') as [Target['type'], string];
+        if (!ownerPlanningBase(graph, { type, id })) continue;
+        deletedTargets.delete(key);
+        const draft = drafts[key];
+        if (draft?.deleted) {
+          draft.deleted = false;
+          draft.needsReview = true;
+          queues.delete(draft);
+        }
+      }
+    }
     for (const [kind, values] of [['region', ids.regions], ['place', ids.places], ['area', ids.areas], ['segment', ids.segments]] as const) {
       for (const id of values) deletedTargets.add(`${kind}/${id}`);
     }

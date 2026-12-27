@@ -4,6 +4,7 @@ import { registerLanguageDraft } from '../../../wwwroot/js/localization/language
 import { describeMapWork } from './map/mapWorkDescription';
 import { metadataWorkspaceError } from './recovery/recoverMetadata';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { resumeGraph } from './recovery/editorResume';
 import { providePlanningWorkspace } from './planning/planningState';
 import { EditorMutationHttpError, loadEditorState } from './api/tripEditorApi';
 import { editorModeText } from './components/editorFeedbackText';
@@ -152,6 +153,41 @@ onMounted(async () => {
     isLoading.value = false;
   }
 });
+
+/// Qualify this exact visit and remove obsolete UI and map owners before the root becomes visible.
+async function resume(visit: () => boolean): Promise<boolean> {
+  const before = state.value;
+  const current = () => visit() && state.value === before;
+  if (!before) return false;
+  const refreshed = await resumeGraph(before, props.config.editorEndpoint, editorSurface, current);
+  if (!refreshed || !current()) return false;
+  const { graph, removed } = refreshed;
+  if (before === graph) return true;
+  planningWorkspace.reconcileDeleted(removed, graph);
+  navigationStatus.value = null;
+  withdrawMissingSelection(graph);
+  state.value = graph;
+  await nextTick();
+  mapAdapter?.render(graph, hiddenSegmentIds.value, selectedPlaceId.value);
+  return visit();
+}
+defineExpose({ resume });
+
+/** Both local deletion and owner resumption must retire the adapter's independent draft layers. */
+function withdrawMissingSelection(graph: EditorTripState): void {
+  if (selectedPlaceId.value && !graph.placesById[selectedPlaceId.value]) {
+    selectedPlaceId.value = null;
+    navigationStatus.value = null;
+  }
+  if (activePlaceDraftPreview.value?.placeId && !graph.placesById[activePlaceDraftPreview.value.placeId])
+    applyPlaceDraftPreview(null);
+  if (activeSegmentKey.value?.kind === 'persisted' && !graph.segmentsById[activeSegmentKey.value.id]) {
+    activeSegmentKey.value = null;
+    activeSegmentDraft.value = null;
+    mapAdapter?.setSegmentDraftPreview(graph, null);
+    mapAdapter?.setSegmentPresentation(graph, null, null);
+  }
+}
 
 onUnmounted(() => {
   unregisterLanguageDraft();
@@ -370,13 +406,8 @@ const handleSearchAddOpened = (requestId: number): void => {
 
 /// Applies active place draft icon/color to the selected marker preview without saving it.
 const applyPlaceDraftPreview = (preview: PlaceDraftMarkerPreview | null): void => {
-  if (!state.value) {
-    activePlaceDraftPreview.value = preview;
-    return;
-  }
-
   activePlaceDraftPreview.value = preview;
-  mapAdapter?.setPlaceDraftPreview(state.value, preview);
+  if (state.value) mapAdapter?.setPlaceDraftPreview(state.value, preview);
 };
 
 /// Applies segment form ownership through the segment-specific map preview contract.
@@ -425,10 +456,6 @@ const applyMutation = (result: EditorMutationResult<unknown>): void => {
   result.deletedIds.segments.forEach(id => {
     delete next.segmentsById[id];
     hiddenSegmentIds.value.delete(id);
-    if (activeSegmentKey.value?.kind === 'persisted' && activeSegmentKey.value.id === id) {
-      activeSegmentKey.value = null;
-      activeSegmentDraft.value = null;
-    }
   });
   result.deletedIds.tags.forEach(slug => {
     delete next.tagsBySlug[slug];
@@ -472,14 +499,7 @@ const applyMutation = (result: EditorMutationResult<unknown>): void => {
     next.areaOrderByRegionId[regionId] = next.areaOrderByRegionId[regionId].filter(id => next.areasById[id]);
   });
 
-  if (selectedPlaceId.value && !next.placesById[selectedPlaceId.value]) {
-    selectedPlaceId.value = null;
-    navigationStatus.value = null;
-  }
-  if (activePlaceDraftPreview.value?.placeId && !next.placesById[activePlaceDraftPreview.value.placeId]) {
-    activePlaceDraftPreview.value = null;
-  }
-
+  withdrawMissingSelection(next);
   state.value = next;
   mapAdapter?.render(next, hiddenSegmentIds.value, selectedPlaceId.value);
 };

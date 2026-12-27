@@ -2,7 +2,7 @@ import { affected, validBase } from '../../../../wwwroot/js/Areas/User/Trip/trip
 import { access, CustodyRefusal, readCustody, requireGeneration, type Custody } from './custody';
 import type { Evidence, TerminalState } from './receiptApi';
 import { lookupStructure, type StructureDispatch } from './receiptStructure';
-import { footprintsOverlap, structureFootprint, type Footprint } from './structureFootprint';
+import { dependentFootprint, footprintsOverlap, structureFootprint, type Footprint } from './structureFootprint';
 import { planningOverlap, planningReviewHeld, touchPlanning } from './planningOverlap';
 import { planningContract, segmentContract, type StructureRoute } from './structureRoutes';
 import { object } from './receiptStructureResults';
@@ -194,20 +194,41 @@ export async function observeStructure(row: Custody, endpoint: string): Promise<
   return row;
 }
 
+/** Latch absence and changed replacement evidence independently of operation recovery. */
+function requireStructureReview(row: Custody, graph: EditorTripState): void {
+  for (const draft of Object.values(row.structure?.drafts ?? {})) {
+    if (!draft.review && affected(draft.route.kind, draft.payload) &&
+        (!validBase(graph.replacementBase) || draft.replacementBase !== graph.replacementBase ||
+          !targetRow(graph, draft.route.target.type, draft.route.target.id))) {
+      draft.review = true;
+      row.generation++;
+    }
+  }
+}
+
+/** A qualified omission holds the original proposals without settling any historical attempt. */
+export function observeMissingTargets(account: string, graph: EditorTripState, current: () => boolean): Promise<void> {
+  return access(account, graph.tripId, row => {
+    if (!current() || graph.ownerId !== account) throw new CustodyRefusal('stale');
+    requireStructureReview(row, graph);
+    for (const draft of Object.values(row.planning?.drafts ?? {})) {
+      const { type, id } = draft.target;
+      if (draft.review || type === 'trip' || targetRow(graph, type, id)) continue;
+      draft.review = true;
+      row.generation++;
+      touchPlanning(row, dependentFootprint(draft.target, true));
+    }
+    return { next: row, value: undefined };
+  });
+}
+
 /** Reconciles only known history and only clears submitted generations still current after the owner read. */
 export function settleStructure(view: Custody, graph: EditorTripState, scopeCurrent: () => boolean): Promise<Custody> {
   return access(view.account, view.tripId, row => {
     requireGeneration(row, view.generation);
     if (!scopeCurrent() || graph.ownerId !== row.account || graph.tripId !== row.tripId) throw new CustodyRefusal('stale');
     const custody = state(row);
-    for (const draft of Object.values(custody.drafts)) {
-      if (!draft.review && affected(draft.route.kind, draft.payload) &&
-          (!validBase(graph.replacementBase) || draft.replacementBase !== graph.replacementBase ||
-            !targetRow(graph, draft.route.target.type, draft.route.target.id))) {
-        draft.review = true;
-        row.generation++;
-      }
-    }
+    requireStructureReview(row, graph);
     custody.attempts = custody.attempts.filter(attempt => {
       const id = attempt.permit.operationId;
       const result = view.structure?.outcomes[id];

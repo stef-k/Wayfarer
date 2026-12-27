@@ -23,6 +23,9 @@ const loadFailed = (element: HTMLElement): void => {
   element.replaceChildren(message, link);
 };
 
+// The selected Vue workspace owns its graph, map and unsaved controls throughout the visit.
+let resumeEditor: ((current: () => boolean) => Promise<boolean>) | undefined;
+
 /** Keep mounted form input while independently qualifying private material after a page return. */
 function mountWorkspace(): void {
   if (compositionElement) {
@@ -55,30 +58,32 @@ function mountWorkspace(): void {
     };
 
     // Load only the selected workspace. Shared Vue/Leaflet/editor code remains a common Vite chunk.
-    void import('./App.vue').then(({ default: App }) => createApp(App, { config })
-      .provide(metadataAccount, mountElement.dataset.accountId ?? '').provide(metadataWorkspaceError, ref(null)).mount(mountElement)).catch(() => loadFailed(mountElement));
+    void import('./App.vue').then(({ default: App }) => {
+      const editor = createApp(App, { config }).provide(metadataAccount, mountElement.dataset.accountId ?? '')
+        .provide(metadataWorkspaceError, ref(null)).mount(mountElement) as InstanceType<typeof App>;
+      resumeEditor = editor.resume;
+    }).catch(() => loadFailed(mountElement));
   }
 }
 
 const workspace = compositionElement ?? mountElement;
 if (workspace) {
+  const account = workspace.dataset.accountId;
+  const trip = workspace.dataset.tripId;
   let started = false;
   const fallback = document.createElement('p');
   fallback.setAttribute('role', 'status');
   workspace.after(fallback);
-  guardRecovery(workspace, workspace.dataset.accountId, () => {
+  guardRecovery(workspace, account, () => {
     fallback.replaceChildren();
     if (!started) mountWorkspace();
     else if (compositionElement) window.dispatchEvent(new Event('trip-recovery-resume'));
     started = true;
-  }, () => window.dispatchEvent(new Event('trip-recovery-withdraw')), async () => {
-    // Composition owners republish the returned graph themselves after identity verification.
+  }, () => window.dispatchEvent(new Event('trip-recovery-withdraw')), async current => {
+    const active = () => current() && workspace.dataset.accountId === account && workspace.dataset.tripId === trip;
+    if (!active()) return false;
     if (!started || compositionElement) return true;
-    const { editorEndpoint, compositionId } = workspace.dataset;
-    const url = workspace.dataset.previewEndpoint ?? editorEndpoint ?? (compositionId ? '/api/trip-compositions/' + encodeURIComponent(compositionId) : undefined);
-    if (!url) return true;
-    const reply = await fetch(url, { headers: { 'X-Wayfarer-Trip-Replacement': '1' }, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
-    return reply.ok && !reply.redirected && reply.headers.get('Content-Type')?.includes('application/json') === true;
+    return !!resumeEditor && resumeEditor(active);
   }, () => {
     const link = document.createElement('a');
     link.href = new URL('User/Trip', new URL(document.documentElement.dataset.applicationRoot ?? '/', location.origin)).href;
