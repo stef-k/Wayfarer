@@ -35,7 +35,8 @@ internal static class PlanningIngressPolicy
         };
         var segment = mode == Closed ? "" :
             "            not path_regexp protected_segment_create (?i)^/api/trips/[^/]+/editor/segments/receipt/?$\n";
-        var methods = mode == Capable ? "PATCH" : "POST PUT PATCH DELETE";
+        // Preserve the capable policy. Recovered writers may also accept mixed-case HTTP verbs.
+        var mutations = mode == Capable ? "method POST PUT PATCH DELETE" : MethodExpression("POST|PUT|PATCH|DELETE");
         var advisory = mode == Closed ? "" : """
                     @advisory {
                         method POST
@@ -58,15 +59,15 @@ internal static class PlanningIngressPolicy
             {{advisory.Replace("UPSTREAM", upstream).Replace("SIGNAL", ingress)}}
             {{(mode == Capable ? "" : RecoveryWrites())}}
                     @segment {
-                        method POST PUT PATCH DELETE
+                        {{mutations}}
                         path_regexp legacy_segments (?i)^/+api/+trips/+[^/]+/+editor/+segments(/[^/]+(/conditional)?)?/?$
             {{segment}}        }
                     @planning {
-                        method {{methods}}
+                        {{(mode == Capable ? "method PATCH" : mutations)}}
                         path_regexp legacy_planning (?i)^/+api/+trips/+[^/]+/+editor/+planning(/|$)
             {{qualifiedPatch}}        }
                     @lifecycle {
-                        method POST
+                        {{(mode == Capable ? "method POST" : MethodExpression("POST"))}}
                         path_regexp legacy_web_lifecycle (?i)^/+(user/+trip/+(create|delete|clone|import|toggleshareprogress)(/+[^/]+)?|api/+trip-compositions(/+(versions|copy|[^/]+/+(actions|finish)))?{{unavailableLifecycle}})/*$
                     }
                     handle @segment {
@@ -113,10 +114,15 @@ internal static class PlanningIngressPolicy
         const string post = trips + "(native/+import|compositions/+[^/]+/+actions|copy)|" +
             "api/+trip-lifecycle/+bearer/+(compose-apply|copy|kml-import)/+(write|operations)|" + issue;
 
-        return Fence("PUT", put, trips + "active|" + trip + "editor/+regions/+order")
+        const string segmentOrder = "editor/+segments/+order/+receipt";
+        return Fence("PUT", put, trips + "active|" + trip + "(editor/+regions/+order|" + segmentOrder + ")")
             + Fence("PATCH", patch)
-            + Fence("POST", post, trip + "conditional/+(regions|segments)/+order/+receipt/+operations");
+            + Fence("POST", post, trip + "(conditional/+(regions|segments)/+order/+receipt|" + segmentOrder + ")/+operations");
     }
+
+    /// <summary>Match the routed method without relying on a proxy normalizing it first.</summary>
+    private static string MethodExpression(string verbs) =>
+        $"expression `{{http.request.method}}.matches('(?i)^({verbs})$')`";
 
     /// <summary>Use the same private response as the permanent closures, leaving GET history routable.</summary>
     private static string Fence(string method, string routes, string? except = null)
@@ -125,7 +131,7 @@ internal static class PlanningIngressPolicy
         var exemption = except is null ? "" : $"            not path_regexp {name}_safe (?i)^/+({except})/*$\n";
         return $$"""
                     @{{name}} {
-                        method {{method}}
+                        {{MethodExpression(method)}}
                         path_regexp {{name}} (?i)^/+({{routes}})/*$
             {{exemption}}        }
                     handle @{{name}} {

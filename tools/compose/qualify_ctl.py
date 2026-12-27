@@ -29,6 +29,8 @@ def release_ingress_floor(manifest):
     """Use the same compiled version and migration boundaries as the setup operator."""
     application = manifest['Application']
     if tuple(map(int, application['CompiledVersion'].split('.'))) >= (1, 9, 24):
+        if not {'20261129120000_SegmentProviderDurationBasis', '20261227092853_TripReplacement'}.issubset(application['Migrations']):
+            raise ValueError('Missing Trip replacement capability')
         return 5
     if '20261129120000_SegmentProviderDurationBasis' in application['Migrations']:
         return 4

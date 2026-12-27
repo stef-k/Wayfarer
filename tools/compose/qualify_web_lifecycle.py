@@ -138,6 +138,11 @@ def fallback_refusals(journey):
         body, status, cache = response.rsplit('\n', 2)
         rows.append(dict(method=method, path=path, status=int(status), cache=cache, body=json.loads(body)))
     native_evidence.fallback_refusals(rows)
+    # The static order route shares the Segment item prefix, but never changes Notes.
+    order = '/api/trips/00000000-0000-0000-0000-000000000000/editor/segments/order/receipt'
+    for method, path in [('PUT', order), ('POST', order + '/operations')]:
+        status, _ = request_status(journey, path, '-X', method)
+        assert status in (302, 400, 401, 403, 404, 405), (path, status)
     return rows
 
 

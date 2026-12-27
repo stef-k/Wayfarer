@@ -341,7 +341,7 @@ def fallback_routes():
     zero = str(UUID(int=0))
     trip = '/api/trips/' + zero
     return [('PUT', trip), ('PUT', f'{trip}/editor/places/{zero}/receipt'),
-            ('PATCH', trip + '/conditional'), ('PATCH', f'{trip}/planning/place/{zero}/receipt'),
+            ('pAtCh', trip + '/conditional'), ('PATCH', f'{trip}/planning/place/{zero}/receipt'),
             ('POST', trip + '/editor/metadata/conditional/operations'),
             ('POST', '/api/trips/native/import'), ('POST', f'/api/trips/compositions/{zero}/actions'),
             ('POST', '/api/trip-lifecycle/bearer/copy/operations')]

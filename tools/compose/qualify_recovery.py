@@ -510,7 +510,10 @@ class RecoveryJourney(Journey):
         for suffix in ['', '.sha256', '.restore-hold']:
             self.host('test', '-f', str(self.directory / 'destination' / (emergency + suffix)))
         print('PASS emergency archive and checksum survive a later retention=1 capture', flush=True)
+        # Move the existing test listener to the new host without a second writable upstream.
+        self.ctl('stop')
         self.clean_root_restore(plan)
+        self.ctl('start')
 
     def clean_root_restore(self, plan):
         """Disaster restore uses a new local UUID/secrets without any setup stages or backup policy."""
@@ -524,7 +527,7 @@ class RecoveryJourney(Journey):
         options = ['restore', '--new-install', '--archive', archive, '--source-installation', plan['SourceInstallation'],
             '--bundle', str(self.release_bundle), '--hostname', 'wayfarer.example.org', '--app-digest', self.digest,
             '--db-digest', database, '--mode', 'external', '--project', project, '--edge-prefix', '172.30.70',
-            '--loopback-port', str(self.free_port()), '--restore-payload', str(self.payload / 'wayfarer-recovery'),
+            '--loopback-port', str(self.loopback), '--restore-payload', str(self.payload / 'wayfarer-recovery'),
             '--capture-payload', str(self.payload / 'wayfarer-recovery'), '--target-evidence', str(evidence)]
         def ctl(*args):
             return self.host('/ctl/wayfarerctl', '--deployment-root', str(target), *args)
