@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
-import { adoptedDraft } from '../components/metadataDraft';
-import { adoptBases, CustodyRefusal, heldFields, knownHistory, listCustody, type SettingsField } from './custody';
-import { receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
+import { saveDraft, CustodyRefusal, heldFields, knownHistory, listCustody, type SettingsField } from './custody';
+import { adoptMetadata, receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
 import { custodyMessage } from './useMetadataCustody';
 import ReceiptComparison from './ReceiptComparison.vue';
 import StructureRecoveryPanel from './StructureRecoveryPanel.vue';
@@ -87,11 +86,23 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
   const value = entry.row.fields[field];
   if (!value || !entry.current || !entries.value.includes(entry)) return;
   try {
-    const row = await adoptBases(entry.row, { [field]: adoptedDraft(field, value, entry.current) });
+    const row = await adoptMetadata(entry.row, entry.current, endpoint(entry.row.tripId), field,
+      () => mounted && opened.value === entry.row.tripId && entries.value.includes(entry));
     entries.value = entries.value.map(prior => prior === entry ? { ...entry, row } : prior);
   } catch (failure) {
     error.value = custodyMessage(failure instanceof CustodyRefusal ? failure.reason : 'storage');
   }
+}
+
+/** Discard only the opened Notes generation, retaining immutable attempts and sibling input. */
+async function discardNotes(entry: Recovery): Promise<void> {
+  if (!entries.value.includes(entry) || opened.value !== entry.row.tripId) return;
+  const { notesHtml, ...rest } = entry.row.fields;
+  if (!notesHtml) return;
+  try {
+    await saveDraft(entry.row, rest, entry.current ?? undefined);
+    await refresh();
+  } catch { error.value = custodyMessage('stale'); }
 }
 </script>
 
@@ -110,14 +121,15 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
       <p v-if="entry.row.fields.notesHtml" class="mb-1">
         {{ localize('Editor.ReceiptDraftNotes', 'Retained Notes draft') }}
       </p>
-      <pre v-if="entry.current && entry.row.fields.notesHtml" class="text-wrap text-break">{{ entry.row.fields.notesHtml.desired.notesHtml }}</pre>
+      <button v-if="entry.row.fields.notesHtml" class="btn btn-link btn-sm" type="button" :disabled="!!busy"
+        @click="discardNotes(entry)">{{ localize('Editor.DiscardNotesOnly', 'Discard only this Notes draft') }}</button>
       <p v-if="entry.row.fields.tags">{{ localize('Editor.Tags', 'Tags') }} · {{ entry.row.fields.tags.desired.tags?.join(', ') }}</p>
       <p v-if="entry.row.fields.shareProgressEnabled">
         {{ localize('Editor.ShareProgress', 'Share progress') }} ·
         {{ entry.row.fields.shareProgressEnabled.desired.shareProgressEnabled ? localize('Editor.Enabled', 'Enabled') : localize('Editor.Disabled', 'Disabled') }}
       </p>
       <p v-for="state in new Set([...entry.settled ?? [], ...knownHistory(entry.row)])" :key="state" role="status">{{ receiptStatus(state) }}</p>
-      <ReceiptComparison v-if="entry.current" :current="entry.current" :fields="entry.row.review"
+      <ReceiptComparison v-if="entry.current" :current="entry.current" :drafts="entry.row.fields" :fields="entry.row.review"
         :disabled="!!busy" @adopt="field => adopt(entry, field)" />
       <StructureRecoveryPanel :account="account" :trip-id="entry.row.tripId" :endpoint="endpoint(entry.row.tripId)" standalone />
       <PlanningRecoveryPanel :account="account" :trip-id="entry.row.tripId" :endpoint="endpoint(entry.row.tripId)" standalone />

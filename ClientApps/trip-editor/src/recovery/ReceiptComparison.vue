@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import type { EditorTripMetadata } from '../types';
-import { ownerOriginal, type SettingsField } from './custody';
+import { computed } from 'vue';
+import { replaced, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
+import { toMetadataDraft, type MetadataDraft } from '../components/metadataDraft';
+import { type DraftEntries, type SettingsField } from './custody';
 
-defineProps<{ current: EditorTripMetadata; fields: SettingsField[]; disabled?: boolean }>();
+const props = defineProps<{ drafts: DraftEntries; current: EditorTripMetadata; fields: SettingsField[]; disabled?: boolean }>();
 defineEmits<{ adopt: [field: SettingsField] }>();
 
 /** Localizes labels for fields that may require explicit comparison-base adoption. */
@@ -22,26 +25,49 @@ const label = (field: SettingsField): string => {
   }
 };
 
-/** Shows the exact published value as text, keeping null distinct from Clear. */
-function valueText(current: EditorTripMetadata, field: SettingsField): string {
-  const value = field === 'tags' ? current.tags?.map(tag => tag.name)
-    : field === 'isPublic' ? { isPublic: current.isPublic, contributionPolicy: current.contributionPolicy }
-    : ownerOriginal(current, field);
-  if (value === null) return localize('Editor.ReceiptNull', 'Not set');
-  if (value === '') return localize('Editor.ReceiptEmpty', 'Empty');
-  return typeof value === 'string' ? value : JSON.stringify(value) ?? '';
+const settings = (key: string) => !['tags', 'shareProgressEnabled'].includes(key);
+const group = computed(() => props.drafts.notesHtml ? (Object.keys(props.drafts) as SettingsField[]).filter(settings) : []);
+const review = computed(() => props.fields.find(field => group.value.includes(field)));
+
+/** Present human-readable owner values and proposed values without injecting untrusted rich text. */
+function display(field: SettingsField, input: Partial<MetadataDraft>): string {
+  const value = field === 'center' ? [input.centerLatitude, input.centerLongitude].join(', ')
+    : field === 'coverImage' ? input.coverImageRawUrl : input[field];
+  if (value == null) return localize('Editor.ReceiptNull', 'Not set');
+  const empty = localize('Editor.ReceiptEmpty', 'Empty');
+  if (field === 'notesHtml') {
+    const template = document.createElement('template');
+    template.innerHTML = String(value);
+    return template.content.textContent || empty;
+  }
+  if (typeof value === 'boolean') return value ? localize('Editor.Enabled', 'Enabled') : localize('Editor.Disabled', 'Disabled');
+  if (Array.isArray(value)) return value.map(item => typeof item === 'string' ? item :
+    Object.values(item).filter(Boolean).join(' · ')).join('\n') || empty;
+  return String(value) || empty;
 }
+
+const owner = computed(() => ({ ...toMetadataDraft(props.current), tags: props.current.tags?.map(tag => tag.name) }));
 </script>
 
 <template>
-  <section v-if="fields.length" role="status" class="trip-editor-form-warning">
-    <p>{{ localize('Editor.ReceiptReview', 'Review the current Trip value and explicitly use it as the comparison base.') }}</p>
-    <div v-for="field in fields" :key="field">
+  <section v-if="fields.length || group.length" role="status" class="trip-editor-form-warning">
+    <strong>{{ current.name }}</strong>
+    <p v-if="replaced(drafts.notesHtml?.replacementBase, current.replacementBase)">
+      {{ localize('Editor.ReplacedTrip', 'This Trip was replaced. Review the current destination before saving.') }}
+    </p>
+    <div v-for="field in new Set([...group, ...fields])" :key="field">
       <strong>{{ localize('Editor.ReceiptCurrent', 'Current {0}', label(field)) }}</strong>
-      <pre class="text-wrap text-break">{{ valueText(current, field) }}</pre>
-      <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="disabled" @click="$emit('adopt', field)">
+      <pre class="text-wrap text-break">{{ display(field, owner) }}</pre>
+      <strong>{{ localize('Editor.AfterSaving', 'After saving') }}</strong>
+      <pre class="text-wrap text-break">{{ display(field, drafts[field]?.desired ?? {}) }}</pre>
+      <button v-if="!group.includes(field)" type="button" class="btn btn-outline-secondary btn-sm"
+        :disabled="disabled" @click="$emit('adopt', field)">
         {{ localize('Editor.ReceiptAdopt', 'Use current {0} as comparison base', label(field)) }}
       </button>
     </div>
+    <button v-if="review" type="button" class="btn btn-outline-secondary btn-sm"
+      :disabled="disabled || !validBase(current.replacementBase)" @click="$emit('adopt', review)">
+      {{ localize('Editor.UseComparison', 'Use this comparison') }}
+    </button>
   </section>
 </template>

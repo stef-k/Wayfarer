@@ -5027,4 +5027,7 @@
   <data name="Editor.ReviewRouteEffects" xml:space="preserve">
     <value>A change of location can affect saved routes and clear location details.</value>
   </data>
+  <data name="Editor.DiscardNotesOnly" xml:space="preserve">
+    <value>Discard only this Notes draft</value>
+  </data>
 </root>

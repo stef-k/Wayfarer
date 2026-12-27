@@ -314,7 +314,7 @@ const creditErrors = computed(() => fieldErrors('credits'));
           {{ custody.stale.value ? localize('Editor.ReceiptReopen', 'Reopen latest draft') : localize('Editor.ReceiptRecover', 'Recover Trip save') }}
         </button>
       </div>
-      <ReceiptComparison v-if="custody.comparison.value" :current="custody.comparison.value" :fields="custody.review.value"
+      <ReceiptComparison v-if="custody.comparison.value && custody.review.value.length" :current="custody.comparison.value" :drafts="custody.drafts.value" :fields="custody.review.value"
         :disabled="isSaving || custody.busy.value || custody.stale.value" @adopt="custody.adopt" />
       <p v-for="status in new Set(custody.historicalStatus.value)" :key="status" role="status">{{ status }}</p>
       <form id="trip-editor-metadata-form" class="trip-editor-metadata" :inert="!custody.editable.value || custody.stale.value || custody.editingBlocked.value" @submit.prevent="save(false)">

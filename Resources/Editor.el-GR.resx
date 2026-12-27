@@ -5026,4 +5026,7 @@
   <data name="Editor.ReviewRouteEffects" xml:space="preserve">
     <value>Η αλλαγή της τοποθεσίας μπορεί να επηρεάσει αποθηκευμένες διαδρομές και να διαγράψει στοιχεία τοποθεσίας.</value>
   </data>
+  <data name="Editor.DiscardNotesOnly" xml:space="preserve">
+    <value>Απόρριψη μόνο αυτού του προσχεδίου σημειώσεων</value>
+  </data>
 </root>

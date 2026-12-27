@@ -1,12 +1,12 @@
 import { computed, inject, nextTick, ref, shallowRef, watch } from 'vue';
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import { EditorValidationError } from '../api/tripEditorApi';
-import { adoptedDraft, type createMetadataDraftState } from '../components/metadataDraft';
+import { type createMetadataDraftState } from '../components/metadataDraft';
 import type { EditorTag, EditorTripMetadata } from '../types';
-import { adoptBases, authorize, matchesBase, ownerOriginal, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
+import { authorize, matchesBase, ownerOriginal, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
 import { freezeRequest, issuePermit, readOwnerMetadata, sendAttempt, type Evidence } from './receiptApi';
 import type { WebOperation } from './receiptV2';
-import { metadataAccount, metadataWorkspaceError, receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
+import { adoptMetadata, metadataAccount, metadataWorkspaceError, receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
 
 type CapturedSave = { generation: number; branches: { kind: WebOperation; fields: SettingsField[]; body: string }[] };
 
@@ -258,15 +258,17 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     try {
       await ready();
       if (!comparison.value || !row.value?.fields[field]) return;
-      const value = adoptedDraft(field, row.value.fields[field], comparison.value);
-      project(await adoptBases(row.value, { [field]: value }), comparison.value);
+      const view = row.value;
+      const owner = comparison.value;
+      project(await adoptMetadata(view, owner, props.editorEndpoint, field,
+        () => row.value === view && owner === comparison.value), owner);
       feedback.value = '';
     } catch (error) { report(error); }
     finally { editingBlocked.value = false; }
   }
 
   return { ready: computed(() => row.value !== null && !unavailable.value), editable: computed(() => row.value !== null),
-    hold, review, busy, stale, feedback, comparison, historicalStatus, editingBlocked, recover, captureSave, submit, discard, adopt, persist };
+    drafts: computed(() => row.value?.fields ?? {}), hold, review, busy, stale, feedback, comparison, historicalStatus, editingBlocked, recover, captureSave, submit, discard, adopt, persist };
 }
 
 /** Shared localized action feedback for the Editor and My Trips. */
