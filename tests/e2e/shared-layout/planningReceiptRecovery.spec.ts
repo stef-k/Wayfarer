@@ -98,7 +98,8 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
   const panel = page.getByRole('region', { name: 'Planning recovery', exact: true });
   await panel.getByRole('button', { name: 'Check server', exact: true }).click();
   await expect(panel.getByText('The earlier Trip save was confirmed.', { exact: false })).toBeVisible();
-  await expect(panel.getByRole('textbox')).toHaveValue(/Authored C/);
+  await expect(panel.getByRole('textbox')).toHaveValue(/Date 1 · Authored C/);
+  await expect(panel.getByRole('textbox')).not.toHaveValue(/[{[]/);
   await expect(panel.getByRole('textbox')).not.toHaveValue(/Committed B/);
   const comparison = panel.locator('[data-planning-comparison]');
   await expect(comparison).toContainText('Committed B');

@@ -5030,4 +5030,19 @@
   <data name="Editor.DiscardNotesOnly" xml:space="preserve">
     <value>Discard only this Notes draft</value>
   </data>
+  <data name="Editor.RemovedValue" xml:space="preserve">
+    <value>Value removed</value>
+  </data>
+  <data name="Editor.OffsetSeconds" xml:space="preserve">
+    <value>UTC offset in seconds {0}</value>
+  </data>
+  <data name="Editor.KnownTime" xml:space="preserve">
+    <value>Known time</value>
+  </data>
+  <data name="Editor.ClearPlan" xml:space="preserve">
+    <value>Remove all entries</value>
+  </data>
+  <data name="Editor.ReorderPlan" xml:space="preserve">
+    <value>Entry order changed</value>
+  </data>
 </root>

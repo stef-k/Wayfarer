@@ -153,15 +153,15 @@ onUnmounted(() => {
       <strong>{{ message('Editor.PlanningRecovery', 'Planning recovery') }}</strong>
       <PlanningAuthoredChanges v-if="row?.planning?.drafts[key] || planningAttempts(row!, key).length"
         :changes="(row?.planning?.drafts[key] ?? planningAttempts(row!, key).at(-1))?.authored" />
-      <button type="button" :disabled="busy" @click="check(target)">{{ message('Editor.StructureCheckServer', 'Check server') }}</button>
-      <button v-if="row?.planning?.drafts[key]" type="button" :disabled="busy" @click="discard(target)">{{ message('Editor.PlanningDiscardDraft', 'Discard this draft') }}</button>
+      <button class="btn btn-outline-primary btn-sm me-2" type="button" :disabled="busy" @click="check(target)">{{ message('Editor.StructureCheckServer', 'Check server') }}</button>
+      <button v-if="row?.planning?.drafts[key]" type="button" class="btn btn-outline-danger btn-sm" :disabled="busy" @click="discard(target)">{{ message('Editor.PlanningDiscardDraft', 'Discard this draft') }}</button>
       <div v-if="comparison?.key === key">
         <p v-if="replaced(row?.planning?.drafts[key]?.replacementBase, comparison.values.replacementBase)">
           {{ message('Editor.ReplacedTrip', 'This Trip was replaced. Review the current destination before saving.') }}
         </p>
         <PlanningEffect v-if="row?.planning?.drafts[key]" :destination="comparison.values.destination"
           :current="comparison.values.base.planning?.entries ?? []" :proposed="row.planning.drafts[key].request.value?.entries ?? []" />
-        <button v-if="row?.planning?.drafts[key]?.review" type="button" @click="adopt(target)">{{ message('Editor.UseComparison', 'Use this comparison') }}</button>
+        <button v-if="row?.planning?.drafts[key]?.review" type="button" class="btn btn-primary btn-sm" @click="adopt(target)">{{ message('Editor.UseComparison', 'Use this comparison') }}</button>
         <button v-else-if="row?.planning?.drafts[key]" type="button" class="btn btn-primary btn-sm" :disabled="busy" @click="save(target)">
           {{ message('Editor.ReviewSave', 'Save') }}
         </button>

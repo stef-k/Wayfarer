@@ -5029,4 +5029,19 @@
   <data name="Editor.DiscardNotesOnly" xml:space="preserve">
     <value>Απόρριψη μόνο αυτού του προσχεδίου σημειώσεων</value>
   </data>
+  <data name="Editor.RemovedValue" xml:space="preserve">
+    <value>Η τιμή αφαιρέθηκε</value>
+  </data>
+  <data name="Editor.OffsetSeconds" xml:space="preserve">
+    <value>Διαφορά από UTC σε δευτερόλεπτα {0}</value>
+  </data>
+  <data name="Editor.KnownTime" xml:space="preserve">
+    <value>Γνωστή ώρα</value>
+  </data>
+  <data name="Editor.ClearPlan" xml:space="preserve">
+    <value>Αφαίρεση όλων των καταχωρίσεων</value>
+  </data>
+  <data name="Editor.ReorderPlan" xml:space="preserve">
+    <value>Άλλαξε η σειρά των καταχωρίσεων</value>
+  </data>
 </root>
