@@ -222,7 +222,10 @@ test('Clone completion compares all UTC fractional digits on write and lookup', 
     await assert.rejects(sendRetainedLifecycle(attempt, 'token', async () =>
       reply({ ...identity, ...refusal, completedAtUtc }, 400)), { code: 'unknown' });
   }
-  const earlier = { ...identity, ...refusal, receiptRetainUntilUtc: '2026-01-01T00:00:00.123458Z' };
+  // Keep the earlier completion valid at the exact retention boundary, down to a wire tick.
+  const earlier = { ...identity, ...refusal, receiptRetainUntilUtc: '2026-01-31T00:00:00.123457Z' };
+  const short = { ...earlier, receiptRetainUntilUtc: '2026-01-31T00:00:00.1234569Z' };
+  await assert.rejects(lookupLifecycle(attempt.permit, async () => reply(short)), { code: 'unknown' });
   assert.deepEqual(await lookupLifecycle(attempt.permit, async () => reply(earlier)), earlier);
   assert.deepEqual(await sendRetainedLifecycle(attempt, 'token', async () => reply(valid)), valid.result);
   await pendingClone();

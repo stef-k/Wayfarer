@@ -71,7 +71,12 @@ const instant = value => value.slice(0, 19) + value.slice(20, -1).padEnd(7, '0')
 function completed({ completedAtUtc, executeBeforeUtc, receiptRetainUntilUtc }) {
     if (!utc(completedAtUtc) || !utc(receiptRetainUntilUtc)) return false;
     const deadline = instant(executeBeforeUtc);
-    return instant(completedAtUtc) < deadline && deadline < instant(receiptRetainUntilUtc);
+    if (instant(completedAtUtc) >= deadline) return false;
+    // The ledger retains receipts for at least 30 days after the deadline. Date.parse
+    // drops sub-millisecond digits, so compare those separately at the boundary.
+    const elapsed = Date.parse(receiptRetainUntilUtc) - Date.parse(executeBeforeUtc);
+    const minimum = 30 * 86400000;
+    return elapsed > minimum || elapsed === minimum && instant(receiptRetainUntilUtc).slice(-4) >= deadline.slice(-4);
 }
 
 // Format 1 shares the common lifecycle identity checks in evidenceFor.
