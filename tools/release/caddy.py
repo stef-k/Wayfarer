@@ -9,6 +9,7 @@ import tarfile
 import image
 import version
 
+REPLACEMENT = '20261227092853_TripReplacement'
 POLICY = json.loads(Path(__file__).with_name('caddy-replacement.json').read_text())
 
 
@@ -83,11 +84,15 @@ def selection(source, fingerprint, target):
     """Mirror UpdateOptions selection only after enforcing the shared release boundary."""
     import public_bundle
     public_bundle.boundary(source, fingerprint, target)
+    basis = '20261129120000_SegmentProviderDurationBasis'
+    for release in (source, target):
+        if version.parse_semver(release['Version']) >= (1, 9, 24):
+            if not {basis, REPLACEMENT}.issubset(release['Application']['Migrations']):
+                raise version.ValidationError('Trip replacement migration capability missing')
     if source['Images']['CaddyDigest'] != target['Images']['CaddyDigest']:
         return 'replacement', 2
     if version.parse_semver(source['Version']) < (1, 9, 24) <= version.parse_semver(target['Version']):
         return 'planning', 3
-    basis = '20261129120000_SegmentProviderDurationBasis'
     if basis in target['Application']['Migrations'] and basis not in source['Application']['Migrations']:
         return 'segment', 3
     return 'ordinary', 1

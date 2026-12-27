@@ -123,4 +123,41 @@ def fresh_create(journey):
     """Exercise one authenticated protected write after the fresh operator setup."""
     with tempfile.NamedTemporaryFile() as cookie:
         token = form_session(journey, cookie.name, grant_user=True)
-        return protected_create(journey, cookie.name, token)
+        create = protected_create(journey, cookie.name, token)
+        result = protected_notes(journey, cookie.name, token, create['tripId'])
+        native_evidence.check_replacement(result, create)
+        return dict(create=create, replacement=result)
+
+
+def fallback_refusals(journey):
+    """Observe the recovered listener before forward repair, including the response cache policy."""
+    rows = []
+    for method, path in native_evidence.fallback_routes():
+        response = journey.curl(path, '--no-fail', '-X', method, '-H', 'X-Wayfarer-Verified-Trip-Ingress: 6',
+                                '-w', '\n%{http_code}\n%header{cache-control}')
+        body, status, cache = response.rsplit('\n', 2)
+        rows.append(dict(method=method, path=path, status=int(status), cache=cache, body=json.loads(body)))
+    native_evidence.fallback_refusals(rows)
+    return rows
+
+
+def protected_notes(journey, cookie, token, trip):
+    """Prove opt-in, marked execution and persisted readback without retaining cookie or proof."""
+    path = f'/api/trips/{trip}/editor/metadata/conditional'
+    read = ('-b', cookie, '-H', 'X-Wayfarer-Trip-Replacement: 1')
+    start = json.loads(journey.curl(path, *read))
+    contract = 'trip-metadata-receipt-1'
+    body = json.dumps(dict(receiptContract=contract, replacementBase=start['replacementBase'],
+                           expected=dict(notesHtml=start['metadata']['originalValues']['notesHtml']),
+                           changes=dict(notesHtml='Gate')))
+    digest = native_evidence.frame_digest([contract, 'metadata', 'web', start['subjectId'], trip, body])
+    auth = ('-b', cookie, '-H', 'RequestVerificationToken: ' + token, '-H', 'Content-Type: application/json')
+    request = dict(contract=contract, requestDigest=digest, replacementCheck=1)
+    permit = json.loads(journey.curl(path + '/operations', *auth, '--data-binary', json.dumps(request)))
+    assert all(permit[key] == value for key, value in request.items())
+    proof = ('-H', 'X-Wayfarer-Trip-Attempt: ' + permit['proof'])
+    saved = json.loads(journey.curl(path, *auth, *proof, '-X', 'PATCH', '--data-binary', body))
+    after = json.loads(journey.curl(path, *read))
+    assert saved['operationId'] == permit['operationId'] and after['replacementBase'] == start['replacementBase']
+    return dict(tripId=trip, replacementCheck=permit['replacementCheck'], state=saved['state'],
+                replacementBase=after['replacementBase'], notesHtml=after['metadata']['originalValues']['notesHtml'])

@@ -8,7 +8,7 @@ import zipfile
 
 import hosted
 import version
-from native_evidence import check, operations, authority, manifest_of, installations, refusals, create_permit_input, frame_digest, CONTRACT
+from native_evidence import check, operations, authority, manifest_of, installations, refusals, fallback_refusals, create_permit_input, frame_digest, CONTRACT
 
 
 def fenced(event, installation, operation):
@@ -194,6 +194,7 @@ def external(proof, reference):
         if operation == proof['acceptedOperation']:
             check(previous < retry < instant(event['writerStarted']), 'retry outside restored/forward exposure')
         if mode == 'closed':
+            fallback_refusals(probe['fallbackWrites'])
             check(probe['protected'] == dict(path='/api/trip-lifecycle/web/trip-create/operations', status=409,
                                              body=dict(status=409, code='trip-write-upgrade-required')),
                   'restored writer exposed')

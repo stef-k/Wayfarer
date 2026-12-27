@@ -405,7 +405,7 @@ esac
         self.setup_bundle(self.target)
         installed = json.loads(self.host('cat', str(self.install / 'installation.json')).stdout)
         floor = self.verify_planning_mode('planning', installed['Release'])
-        return dict(create=lifecycle.fresh_create(self), floor=floor, proxy=self.proxy_facts(),
+        return dict(**lifecycle.fresh_create(self), floor=floor, proxy=self.proxy_facts(),
                     refusedPaths=lifecycle.proxy_refusals(self))
 
     def transition(self, promotion=False, delayed_cookie=None):
@@ -466,6 +466,9 @@ esac
         elif delayed:
             floor = self.verify_planning_mode('closed', plan['OperatorOwner'])
             delayed_result = lifecycle.restored_delete(self, delayed)
+        replacement = caddy.REPLACEMENT in plan['TargetMigrations']
+        if replacement:
+            fallback = lifecycle.fallback_refusals(self)
         self.witnesses('afterRestore', delayed)
         self.ctl('dispatch', 'restore', '--resume', joined['Plan']['Operation'])
         self.ctl('dispatch', 'start')
@@ -503,6 +506,8 @@ esac
                     interruptedReceipt=interrupted, restoredReceipt=restored, joinedRestoreReceipt=joined, acceptedReceipt=accepted,
                     activeHistory=active_history(self), tls=before, sourceProxy=source_proxy,
                     targetProxy=target_proxy, recoveredProxy=recovered_proxy, acceptedProxy=accepted_proxy, result='passed')
+        if replacement:
+            receipt.update(fallbackWrites=fallback, **lifecycle.fresh_create(self))
         if promotion:
             assert self.verify_planning_mode('planning', plan['OperatorOwner']) == floor
             receipt.update(tripDispatchFloor=floor, observedModes=['planning', 'segment-only', 'planning'],
@@ -510,7 +515,7 @@ esac
         else:
             receipt.update(sourceCaddy=caddy.POLICY['sourceCaddy'], targetCaddy=caddy.POLICY['targetCaddy'],
                            tlsStateReadable=['2.11.4', '2.11.7'], tripDispatchFloor=floor,
-                           delayedDelete=delayed_result, create=lifecycle.fresh_create(self),
+                           delayedDelete=delayed_result,
                            refusedPaths=lifecycle.proxy_refusals(self))
         return receipt
 

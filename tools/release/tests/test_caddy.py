@@ -96,6 +96,15 @@ def test_same_proxy_progression(before, after, kind):
     source['Images']['CaddyDigest'] = target['Images']['CaddyDigest']
     source['Files'] = target['Files']
     source['Application'] = target['Application'] = dict(Migrations=[basis], TerminalMigration=basis)
+    if version.parse_semver(after) >= (1, 9, 24):
+        with pytest.raises(version.ValidationError, match='Trip replacement'):
+            caddy.transition(source, fingerprint, target)
+        replacement = '20261227092853_TripReplacement'
+        target['Application'] = dict(Migrations=[basis, replacement], TerminalMigration=replacement)
+        if kind == 'ordinary':
+            with pytest.raises(version.ValidationError, match='Trip replacement'):
+                caddy.transition(source, fingerprint, target)
+            source['Application'] = target['Application']
     assert caddy.transition(source, fingerprint, target) == (kind, 3 if kind == 'planning' else 1)
     if before == '1.9.21':
         initial = '20260101000000_Initial'

@@ -285,6 +285,9 @@ def managed(record, platform, revision, number, predecessor, protocol=2):
     name = predecessor['tag'] or f"candidate-v{old['version']}-{old['revision']}"
     operations(record, authority(old, name), owner, boundary, protocol)
     retained_floor(record['tripDispatchFloor'], owner)
+    if revision != PLANNING_TARGET:
+        fallback_refusals(record['fallbackWrites'])
+        check_replacement(record['replacement'], record['create'])
     if protocol == 3:
         check(record['observedModes'] == ['planning', 'segment-only', 'planning']
               and record['predecessorRefused'] == ['plan', 'dispatch-plan', 'accept', 'resume', 'restore'],
@@ -333,6 +336,33 @@ def refusals(rows):
                    for path in refusal_routes(trip)], 'refusal routes and outcomes')
 
 
+def fallback_routes():
+    """Probe affected families with impossible IDs through each recovered listener."""
+    zero = str(UUID(int=0))
+    trip = '/api/trips/' + zero
+    return [('PUT', trip), ('PUT', f'{trip}/editor/places/{zero}/receipt'),
+            ('PATCH', trip + '/conditional'), ('PATCH', f'{trip}/planning/place/{zero}/receipt'),
+            ('POST', trip + '/editor/metadata/conditional/operations'),
+            ('POST', '/api/trips/native/import'), ('POST', f'/api/trips/compositions/{zero}/actions'),
+            ('POST', '/api/trip-lifecycle/bearer/copy/operations')]
+
+
+def fallback_refusals(rows):
+    """Require private upgrade refusals even for bearer and mixed writes."""
+    check(rows == [dict(method=method, path=path, status=409, cache='private, no-store',
+                        body=dict(status=409, code='trip-write-upgrade-required'))
+                   for method, path in fallback_routes()], 'Trip replacement fallback')
+
+
+def check_replacement(result, create):
+    """Bind the marked Notes operation and persisted readback to this journey's new Trip."""
+    scope, marker = result['replacementBase'].rsplit('.', 1)
+    check(result['tripId'] == create['tripId'] and result['replacementCheck'] == 1
+          and result['state'] == 'applied' and result['notesHtml'] == 'Gate'
+          and re.fullmatch(r'r1[.][0-9a-f]{64}', scope) and UUID(marker).int and str(UUID(marker)) == marker,
+          'protected Notes')
+
+
 def retained_floor(files, owner):
     """Compare the protected on-disk Planning authority to the exercised executable."""
     marker, retained = files['trip-dispatch-minimum'], files['trip-dispatch-planning-owner.json']
@@ -371,4 +401,5 @@ def lifecycle(record, source, target):
           'fresh write reused')
     for journey in (record, record['fresh']):
         check_create(journey['create'])
+        check_replacement(journey['replacement'], journey['create'])
         refusals(journey['refusedPaths'])
