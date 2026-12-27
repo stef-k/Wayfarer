@@ -1,4 +1,4 @@
-import { keepExcludedCopy, revisions, settleSelection, submittedSelection } from './selectionSettlement.js';
+import { keepExcludedCopy, retireSelection, revisions, settleSelection, submittedSelection } from './selectionSettlement.js';
 /** Older affected operations can be checked but never replayed to learn their outcome. */
 export const affectedSelection = attempt => ['copy', 'compose-apply'].includes(attempt.permit.kind) &&
     !!attempt.input && affected(attempt.permit.kind, JSON.parse(attempt.input.body));
@@ -26,6 +26,11 @@ function scopeRevision(row, effects) {
     const changed = Object.entries(row?.planning?.revisions ?? {})
         .filter(([key]) => planningEffectsOverlap(effects, [key])).sort();
     return JSON.stringify([row?.generation ?? 0, changed]);
+}
+
+/** Approval spans unrelated edits. Dispatch still compares the complete generation captured at staging. */
+export function selectedRevisions(stamp) {
+    return Object.entries(stamp).map(([id, revision]) => [id, JSON.parse(revision)[1]]);
 }
 
 /** Makes a transient reservation visible to comparisons that began before it was acquired. */
@@ -114,8 +119,8 @@ export const settleLifecycle = (attempt, evidence = null) => custodyTransaction(
         attempts.set(operationId, { ...stored, evidence });
     else attempts.set(operationId, { account, operationId, permit, resultTripId, evidence, submission: stored.submission });
     if (draft && evidence?.state === 'retired') {
-        draft.retired = true;
-        draft.generation = crypto.randomUUID();
+        retireSelection(draft, stored);
+        for (const other of draft.alternatives ?? []) retireSelection(other, stored);
     }
     if (draft && permit.kind !== 'compose-finish' && stored.retireDraft && evidence?.result && draft.generation === stored.generation)
         views.set(stored.draftSlot, { ...draft, settled: true, body: '' });

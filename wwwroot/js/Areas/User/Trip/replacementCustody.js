@@ -1,3 +1,4 @@
+import { revisions } from './selectionSettlement.js';
 import { affected, selectionEffects } from './tripReplacement.js';
 
 /** The account in a wire permit stays a string. Only the IndexedDB boundary uses a compound key. */
@@ -223,6 +224,10 @@ export function workingSet(account, previous, old) {
             (prior.alternatives ??= []).push(view);
             prior.generation = crypto.randomUUID();
         } else if (!prior) views.set(view.slot, view);
+    }
+    // Assign an identity to surviving earlier choices without changing the historical view generation.
+    for (const view of views.values()) {
+        if (privateSlot(view.slot) && view.body) view.revisions ??= revisions(undefined, view.body);
     }
     trips.forEach(syncReviews);
     return { trips, attempts, views };

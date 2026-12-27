@@ -114,6 +114,23 @@ function settleEarlier(row, attempt, parsed) {
     return changed;
 }
 
+/** Retirement attaches to the affected inspector, even if another choice is now open. */
+export function retireSelection(row, attempt) {
+    if (!row?.body) return;
+    const { choices, saved } = readSelection(row.body);
+    const members = attempt.submission?.members ?? selectedMembers(JSON.parse(attempt.input.body));
+    for (const [key, review] of Object.entries(choices)) {
+        if (!review || attempt.submission && key !== attempt.submission.key) continue;
+        const items = review.items.flatMap(item => [item, ...item.children ?? []]);
+        if (items.some(item => members.some(member => member.kind === item.kind && member.sourceId === item.sourceId))) {
+            review.inspection ??= 'retired';
+            delete review.approval;
+        }
+    }
+    row.body = JSON.stringify(saved);
+    row.generation = crypto.randomUUID();
+}
+
 /** The live and historical success paths share this single compare-and-update in IndexedDB. */
 export function settleSelection(row, attempt) {
     if (!row?.body || !['copy', 'compose-apply'].includes(attempt.permit.kind)) return;

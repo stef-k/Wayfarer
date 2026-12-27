@@ -60,7 +60,8 @@ export function openSelection(account: string, link: Link, current: () => boolea
     const { alternatives = [], ...previous } = view;
     const keep = alternatives.filter(item => item !== chosen);
     if (destination(previous.body)) keep.push(previous);
-    views.set(link.slot, { ...chosen, generation: crypto.randomUUID(), alternatives: keep });
+    views.set(link.slot, { ...chosen, generation: crypto.randomUUID(), alternatives: keep,
+      revisions: revisions(chosen, chosen.body) });
   });
 }
 

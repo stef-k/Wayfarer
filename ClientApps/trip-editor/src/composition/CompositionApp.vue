@@ -229,7 +229,7 @@ async function apply(): Promise<void> {
       state.workspace = current;
       if (selectedReuse(frozen).length && (!validBase(frozen.replacementBase) || current.replacementBase !== frozen.replacementBase))
         throw new Error(tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.'));
-      if (reviewed) requireSelection(reviewed, await selectionRevision(retainedView.identity, account, current, retained, true));
+      if (reviewed) requireSelection(reviewed, await selectionRevision(retainedView.identity, account, current, retained, true, !!retained.approval));
       return api.prepare(current, frozen, message => confirm({
         title: tr('Editor.CompositionReviewConsequencesInC', 'Review consequences in C'), message,
         confirmLabel: tr('Editor.CompositionApplyReviewedAction', 'Apply reviewed action'),
@@ -463,7 +463,9 @@ function openExcluded(index: number): void {
             </details>
           </template>
           <div v-if="draft" :aria-busy="state.pending">
-            <p v-if="draft.inspection" role="status">{{ draft.inspection === 'uncertain'
+            <p v-if="draft.inspection" role="status">{{ draft.inspection === 'retired'
+        ? tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.')
+        : draft.inspection === 'uncertain'
               ? tr('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.')
               : tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.') }}</p>
             <p>{{ tr('Editor.CompositionTheseReviewChoicesAreLocalUntil', 'These review choices are local until Apply. All earlier successful actions are already saved in C.') }}</p>

@@ -1,3 +1,4 @@
+import { affected } from './tripReplacement.js';
 import { emptyTrip } from './replacementCustody.js';
 
 /** The preceding Web writers issued through absolute /api paths. An unsent string-account
@@ -25,6 +26,13 @@ export function withholdUnknown(tx, account, old) {
             keep({ tripId: row.tripId, fields, review: row.review, generation: row.generation });
             for (const key of Object.keys(fields)) delete row.fields[key];
             row.review = row.review.filter(key => row.fields[key]);
+            row.generation++;
+        }
+        for (const [key, draft] of Object.entries(row.structure?.drafts ?? {})) {
+            if (!affected(draft.route.kind, draft.payload) || row.structure.attempts.some(a =>
+                a.key === key && a.generation === draft.generation && a.permit?.proof)) continue;
+            keep({ tripId: row.tripId, structure: { key, draft } });
+            delete row.structure.drafts[key];
             row.generation++;
         }
         for (const [key, draft] of Object.entries(row.planning?.drafts ?? {})) {

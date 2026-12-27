@@ -356,7 +356,10 @@ test('Copy exclusion has no usable proof and exact retirement cannot release ano
     ] }) };
   const permit = permitFor('copy', scope);
   const scopes = [[trip, ['place/' + instance]]];
-  const attempt = { account, operationId: permit.operationId, input, permit, scopes, slot,
+  const draftSlot = 'copy/' + scope.join('/');
+  const block = { baseline: { graph: { id: trip } }, ...JSON.parse(input.body) };
+  const generation = await persistLifecycleDraft(account, draftSlot, undefined, JSON.stringify({ view: { block } }));
+  const attempt = { account, operationId: permit.operationId, input, permit, scopes, slot, draftSlot, generation,
     resultTripId: trip, scopeGenerations: await captureLifecycleScopes(account, scopes) };
   await reserveLifecycle(attempt, () => true);
   const projection = db.attempts().find(item => item.account === account);
@@ -375,6 +378,9 @@ test('Copy exclusion has no usable proof and exact retirement cannot release ano
   await assert.rejects(lookupLifecycle(permit, async () => reply(retired, 409)), { code: 'unknown' });
   const verified = await lookupLifecycle(permit, async () => reply(retired));
   await settleLifecycle(attempt, verified);
+  const retained = await readLifecycleDraft(account, draftSlot);
+  assert.equal(JSON.parse(retained.body).view.block.inspection, 'retired');
+  next.generation = retained.generation;
   next.scopeGenerations = await captureLifecycleScopes(account, scopes);
   await reserveLifecycle(next, () => true);
   await settleLifecycle(attempt, verified);

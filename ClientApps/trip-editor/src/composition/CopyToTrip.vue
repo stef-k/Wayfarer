@@ -126,6 +126,7 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
     return;
   }
   const attempt = ++generation;
+  let qualified = false;
   loading.value = true; error.value = '';
   try {
     const value = await api.request<CopyPreview>(`/api/trip-compositions/copy-preview?${new URLSearchParams({ sourceTripId: source, destinationTripId: destination })}`);
@@ -141,6 +142,7 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
     const workspace: Workspace = { replacementBase: value.replacementBase, compositionId: 'copy', tripId: value.tripId, sourceA: value.source, sourceB: value.source, current: value.current, mappings: [] };
     if (!await next.read(async () => workspace)) throw new Error(next.state.error);
     if (!isCurrent() || attempt !== generation) { next.dispose(); return; }
+    qualified = true;
     if (reviewState() !== confirmed) {
       next.dispose();
       throw new Error(tr('Editor.CompositionCopyChoicesChangedWhileThePreview', 'Copy choices changed while the preview loaded. They remain in the previous context. Preview again to confirm replacement.'));
@@ -179,7 +181,7 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
   } catch (e) {
     if (!disposed && attempt === generation) {
       // A refused switch says nothing about the previous pair. A failed refresh withdraws it.
-      if ((same || restoring) && (reviewState() === confirmed || e instanceof CompositionError)) withdraw();
+      if ((same || restoring) && (!qualified || reviewState() === confirmed)) withdraw();
       error.value = e instanceof Error ? e.message : tr('Editor.CompositionPreviewUnavailable', 'Preview unavailable.');
     }
   }
@@ -228,7 +230,10 @@ function select(selection: Selection): void {
   state.value.view.selection = selection;
   if (!selected.value) {
     // A scope-off child remains the same owner when selected independently, then folds back without replacement.
-    const cached = draft.value.items.flatMap(c => c.children).find(c => c.kind === selection.kind && c.sourceId === selection.id);
+    const parent = draft.value.items.find(item => item.children.some(child =>
+      child.kind === selection.kind && child.sourceId === selection.id));
+    const cached = parent?.children.find(c => c.kind === selection.kind && c.sourceId === selection.id);
+    if (parent && cached) parent.children = parent.children.filter(child => child !== cached);
     draft.value.items.push(cached ?? newChoice(state.value.workspace, 'b', selection.kind, selection.id));
   }
 }
@@ -270,7 +275,7 @@ async function apply(): Promise<void> {
           const fresh = { ...workspace, current: latest.current, replacementBase: latest.replacementBase };
           owned.validateWorkspace(fresh);
           owned.observe(fresh);
-          requireSelection(reviewed, await selectionRevision(retainedView.identity, account, fresh, submittedDraft, true));
+          requireSelection(reviewed, await selectionRevision(retainedView.identity, account, fresh, submittedDraft, true, !!submittedDraft.approval));
           const owner = await api.editorState(tripId);
           if (!validBase(frozen.replacementBase) || owner.replacementBase !== frozen.replacementBase ||
               owner.ownerId !== account || owner.tripId !== tripId) throw changedSelection();
@@ -372,7 +377,9 @@ function openExcluded(index: number): void {
       <p v-if="state.pending">{{ tr('Editor.CompositionSavingTheSubmittedChoices', 'Saving the submitted choices…') }}</p><p v-if="preview && !pairMatches">{{ tr('Editor.CompositionTripSelectionChangedPreviewTheSelected', 'Trip selection changed. Preview the selected pair before applying choices.') }}</p></div>
     <p v-if="!state.workspace && (error || state.error)">{{ tr('Editor.ComparisonUnavailable', 'The comparison is unavailable. Recover your own Notes in My Trips.') }}</p>
     <template v-if="preview && state.workspace && draft">
-      <p v-if="draft.inspection" role="status">{{ draft.inspection === 'uncertain'
+      <p v-if="draft.inspection" role="status">{{ draft.inspection === 'retired'
+        ? tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.')
+        : draft.inspection === 'uncertain'
         ? tr('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.')
         : tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.') }}</p>
       <h2>{{ tr('Editor.CompositionDestination0', 'Destination · {0}', state.workspace.current.graph.name) }}</h2><p>{{ state.workspace.current.graph.isPublic ? tr('Editor.CompositionPublicSavedContentUpdatesThisTrip', 'Public · saved content updates this Trip') : tr('Editor.TripPrivate', 'Private') }} · <a :href="editUrl">{{ tr('Editor.CompositionEditInspectDestinationTrip', 'Edit / inspect destination Trip') }}</a></p>

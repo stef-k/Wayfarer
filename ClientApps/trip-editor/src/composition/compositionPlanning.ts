@@ -1,4 +1,4 @@
-import { captureLifecycleScopes } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
+import { captureLifecycleScopes, selectedRevisions } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 import { selectedReuse, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message } from '../../../../wwwroot/js/localization/messages.js';
 import { buildAction, copy, fieldValue, find, parentId, reviewAgainstCurrent } from './compositionModel';
@@ -38,7 +38,7 @@ function destinationPlanning(item: ActionItem): string[] {
 }
 
 /** Bind only effective destination choices, including selected children and their parents. */
-export async function selectionRevision(identity: () => Promise<unknown>, account: string, workspace: Workspace, draft: ReviewDraft, refreshing = false) {
+export async function selectionRevision(identity: () => Promise<unknown>, account: string, workspace: Workspace, draft: ReviewDraft, refreshing = false, bindContext = refreshing || !!draft.approval) {
   const local = copy(draft);
   if (refreshing) reviewAgainstCurrent(workspace, local);
   const action = buildAction(workspace, local);
@@ -48,7 +48,8 @@ export async function selectionRevision(identity: () => Promise<unknown>, accoun
   const scopes = compositionPlanningScopes(workspace.tripId, action, source);
   const stamp = await captureLifecycleScopes(account, scopes).catch(() => { throw changedSelection(); });
   const revision = await identity().catch(() => { throw changedSelection(); });
-  const targets = action.items.flatMap(item => [item, ...item.children ?? []]).map(item => {
+  // Ordinary unrevised edits retain the existing field-level conflict rule.
+  const targets = !bindContext ? [] : action.items.flatMap(item => [item, ...item.children ?? []]).map(item => {
     const { destinationId: id, kind } = item;
     if (!id) return;
     const target = find(workspace.current, kind, id);
@@ -63,7 +64,8 @@ export async function selectionRevision(identity: () => Promise<unknown>, accoun
 
 /** A comparison is invalid after input, membership, overlapping operations or the destination changes. */
 export function requireSelection(before: ReviewDraft['approval'], after: ReviewDraft['approval']): void {
-  if (JSON.stringify(before) !== JSON.stringify(after)) throw changedSelection();
+  if (before?.intent !== after?.intent || before && after &&
+      JSON.stringify(selectedRevisions(before.stamp)) !== JSON.stringify(selectedRevisions(after.stamp))) throw changedSelection();
 }
 
 export function changedSelection() {
