@@ -120,7 +120,7 @@ test('Trip receipts recover from My Trips without replacing a newer Notes genera
   await expect.poll(() => notesGeneration(page, tripId)).toEqual({ desired: '<p>Newest C during owner read</p>', original: expected });
   continueRead.resolve();
   await expect(recovery.getByText('Newest C during owner read', { exact: true })).toBeVisible();
-  await expect(recovery.getByText('Fresh owner D', { exact: true })).toBeVisible();
+  await expect(recovery.locator('#trip-metadata-recovery').getByText('Fresh owner D', { exact: true })).toBeVisible();
   await expect(recovery.getByText('The earlier Trip save was confirmed.', { exact: true })).toBeVisible();
   await recovery.locator('#trip-metadata-recovery').screenshot({
     path: process.env.WAYFARER_1019_RECOVERY_SCREENSHOT || testInfo.outputPath('my-trips-recovery.png')
