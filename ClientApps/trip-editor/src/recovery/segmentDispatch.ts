@@ -63,16 +63,9 @@ export async function sendSegment<T>(endpoint: string, token: string, plan: Segm
   let clearHeader: string | undefined;
   if (!current()) return null;
   if (plan.route.kind === 'segment-save') {
-    const target = plan.route.target.id;
-    const reply = await preview(endpoint, token, target, 'route-clear', plan.payload);
-    if (!keysAre(reply, ['contract', 'tripId', 'segmentId', 'requiresConfirmation', 'confirmation']) ||
-        typeof reply.requiresConfirmation !== 'boolean' || (!reply.requiresConfirmation && reply.confirmation !== null))
-      throw new Error('Segment route preview is incomplete.');
-    if (!current()) return null;
-    if (reply.requiresConfirmation) {
-      clearHeader = consent(reply.confirmation);
-      if (!await confirmClear() || !current()) return null;
-    }
+    const confirmation = await confirmSegmentRoute(endpoint, token, plan, dispatchAuthority(endpoint), current, confirmClear);
+    if (confirmation === null) return null;
+    clearHeader = confirmation;
   }
   const result = await sendStructureMutation<T>(endpoint, token, plan.route, plan.payload, plan.localId, { current, clearHeader });
   publish(result);
@@ -128,8 +121,8 @@ export async function orderProtectedSegments<T>(endpoint: string, token: string,
 }
 
 /** Resolves preview only from the expected literal same-origin endpoint and typed target. */
-async function preview(endpoint: string, token: string, id: string, kind: 'route-clear' | 'deletion', payload: object) {
-  const scope = dispatchAuthority(endpoint);
+async function preview(endpoint: string, token: string, id: string, kind: 'route-clear' | 'deletion', payload: object,
+  scope: { tripId: string; replacementBase?: string } = dispatchAuthority(endpoint)) {
   const response = await fetch(`${endpoint}/segments/${id}/${kind}-preview`, {
     method: 'POST', cache: 'no-store', credentials: 'same-origin',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', RequestVerificationToken: token },
@@ -151,4 +144,21 @@ function consent(value: unknown): string {
       !/^[A-Za-z0-9_-]+$/u.test(value.token) || !utc(value.expiresAt) || Date.parse(value.expiresAt) <= Date.now())
     throw new Error('Segment consent is unavailable. Review current saved values.');
   return value.token;
+}
+
+/** Acquire fresh route-clear consent against the exact comparison frozen for this invocation. */
+export async function confirmSegmentRoute(endpoint: string, token: string, plan: SegmentPlan,
+  scope: { tripId: string; replacementBase?: string }, current: () => boolean, confirmClear: () => Promise<boolean>) {
+  let clearHeader: string | undefined;
+  const target = plan.route.target.id;
+  const reply = await preview(endpoint, token, target, 'route-clear', plan.payload, scope);
+  if (!keysAre(reply, ['contract', 'tripId', 'segmentId', 'requiresConfirmation', 'confirmation']) ||
+      typeof reply.requiresConfirmation !== 'boolean' || (!reply.requiresConfirmation && reply.confirmation !== null))
+    throw new Error('Segment route preview is incomplete.');
+  if (!current()) return null;
+  if (reply.requiresConfirmation) {
+    clearHeader = consent(reply.confirmation);
+    if (!await confirmClear() || !current()) return null;
+  }
+  return clearHeader;
 }

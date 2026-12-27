@@ -8,7 +8,7 @@ import { planningContract, segmentContract, type StructureRoute } from './struct
 import { object } from './receiptStructureResults';
 import type { EditorTripState } from '../types';
 
-export type StructureDraft = { replacementBase?: string; authoredRevision?: number; adopted?: boolean; route: StructureRoute; localId?: string; payload: object; generation: number; review?: boolean };
+export type StructureDraft = { replacementBase?: string; authoredRevision?: number; adopted?: boolean; destination?: string; route: StructureRoute; localId?: string; payload: object; generation: number; review?: boolean };
 export type StructureDraftVersion = { key: string; generation: number };
 export type StructureAttempt = StructureDispatch & { key: string; generation: number; footprint: Footprint };
 export type DependentReservation = { version?: 3 | 4; id: string; path: string; method: string; footprint: Footprint };
@@ -77,7 +77,7 @@ export async function readStagedStructure(scope: Scope, route: StructureRoute, p
 /** Makes the final scope, generation, overlap and exact frozen-attempt checks in one strict transaction. */
 export function reserveStructure(view: Custody, key: string, frozen: StructureDispatch, scopeCurrent: () => boolean, reviewed?: object): Promise<StructureAttempt> {
   return access(view.account, view.tripId, row => {
-    if (frozen.permit.contract !== segmentContract) requireGeneration(row, view.generation);
+    if (frozen.permit.contract !== segmentContract || affected(frozen.route.kind, JSON.parse(frozen.body))) requireGeneration(row, view.generation);
     const custody = state(row);
     const draft = custody.drafts[key];
     const { permit, route, body } = frozen;

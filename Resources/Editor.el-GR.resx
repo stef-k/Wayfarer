@@ -5008,4 +5008,22 @@
   <data name="Editor.MinutesAllocated" xml:space="preserve">
     <value>{0} λεπτά</value>
   </data>
+  <data name="Editor.ReviewCoordinates" xml:space="preserve">
+    <value>Συντεταγμένες</value>
+  </data>
+  <data name="Editor.ReviewGeocode" xml:space="preserve">
+    <value>Αναζήτηση διεύθυνσης</value>
+  </data>
+  <data name="Editor.ReviewClearRoute" xml:space="preserve">
+    <value>Η αποθήκευση θα διαγράψει την τρέχουσα διαδρομή. Συνέχεια;</value>
+  </data>
+  <data name="Editor.ReviewCheck" xml:space="preserve">
+    <value>Ελέγξτε το τρέχον ταξίδι για να δείτε το πρόχειρο.</value>
+  </data>
+  <data name="Editor.ReviewPrepared" xml:space="preserve">
+    <value>Η σύγκριση έγινε δεκτή. Αποθηκεύστε όταν είστε έτοιμοι.</value>
+  </data>
+  <data name="Editor.ReviewRouteEffects" xml:space="preserve">
+    <value>Η αλλαγή της τοποθεσίας μπορεί να επηρεάσει αποθηκευμένες διαδρομές και να διαγράψει στοιχεία τοποθεσίας.</value>
+  </data>
 </root>

@@ -5009,4 +5009,22 @@
   <data name="Editor.MinutesAllocated" xml:space="preserve">
     <value>{0} min</value>
   </data>
+  <data name="Editor.ReviewCoordinates" xml:space="preserve">
+    <value>Coordinates</value>
+  </data>
+  <data name="Editor.ReviewGeocode" xml:space="preserve">
+    <value>Look up the address</value>
+  </data>
+  <data name="Editor.ReviewClearRoute" xml:space="preserve">
+    <value>Saving will clear the current route. Continue?</value>
+  </data>
+  <data name="Editor.ReviewCheck" xml:space="preserve">
+    <value>Check the current Trip to review this draft.</value>
+  </data>
+  <data name="Editor.ReviewPrepared" xml:space="preserve">
+    <value>Comparison accepted. Save when ready.</value>
+  </data>
+  <data name="Editor.ReviewRouteEffects" xml:space="preserve">
+    <value>A change of location can affect saved routes and clear location details.</value>
+  </data>
 </root>
