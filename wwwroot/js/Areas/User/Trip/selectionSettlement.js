@@ -37,10 +37,15 @@ export function submittedSelection(row, attempt) {
     const review = choices[key];
     if (!review || !row.revisions[key] || review.baseline.graph.id !== attempt.resultTripId ||
         action.replacementBase && action.replacementBase !== review.replacementBase) throw new Error('stale');
-    const members = action.items.flatMap(item => [item, ...(item.children ?? [])])
+    const members = selectedMembers(action);
+    return { key, revision: row.revisions[key], members };
+}
+
+/** Membership comes from immutable bytes, never the active selection after navigation. */
+function selectedMembers(action) {
+    return action.items.flatMap(item => [item, ...(item.children ?? [])])
         .map(item => ({ kind: item.kind, sourceId: item.sourceId, destinationId: item.destinationId,
             decision: item.decision, fields: Object.keys(item.fields ?? {}) }));
-    return { key, revision: row.revisions[key], members };
 }
 
 /** Detach omitted child edits as independent proposals before replacing their parent's originals. */
@@ -69,19 +74,60 @@ export function separateChildren(view, review, members = []) {
     for (const item of review.items) item.children = (item.children ?? []).filter(child => !excluded.includes(child));
 }
 
-/** The live and historical success paths share this single compare-and-update in IndexedDB. */
-export function settleSelection(row, attempt) {
-    const submission = attempt.submission;
-    if (!submission || !row || row.revisions?.[submission.key] !== submission.revision) return;
-    const { view, saved, choices } = readSelection(row.body);
-    const review = choices[submission.key];
-    if (!review) return;
-    separateChildren(view, review, submission.members);
-    if (submission.key === 'block') {
+/** Release exactly one choice. Neither the other inspector nor the other block is implied. */
+function removeSelection(row, view, key) {
+    if (key === 'block') {
         view.block = null;
         view.blockMode = false;
-    } else delete view.drafts[submission.key];
-    delete row.revisions[submission.key];
+    } else delete view.drafts[key];
+    if (row.revisions) delete row.revisions[key];
+}
+
+/** Earlier clients staged the complete view with an immutable generation but no selection identity.
+ * Only that exact generation proves which inspector submitted. Later lookalikes require inspection.
+ */
+function settleEarlier(row, attempt, parsed) {
+    const { view, key, choices, saved } = parsed;
+    const action = JSON.parse(attempt.input.body);
+    const members = selectedMembers(action);
+    const destination = attempt.resultTripId ?? attempt.permit.scope[1];
+    const matches = item => members.some(member => member.kind === item.kind && member.sourceId === item.sourceId);
+    const applies = review => review?.baseline.graph.id === destination &&
+        (!action.source || review.side === action.source) &&
+        (!saved.reviewed || saved.reviewed.source === attempt.permit.scope[0]);
+    const submitted = choices[key];
+    if (row.generation === attempt.generation && attempt.generation && applies(submitted) &&
+        submitted.items.length && submitted.items.every(matches)) {
+        separateChildren(view, submitted, members);
+        removeSelection(row, view, key);
+        return true;
+    }
+    let changed = false;
+    for (const [name, review] of Object.entries(choices)) {
+        if (!applies(review) || !review.items.some(item => matches(item) || item.children?.some(matches))) continue;
+        // The entire block may contain newer choices. Do not silently repeat or split it.
+        (view.excluded ??= []).push({ ...review, approval: undefined, inspection: 'uncertain',
+            operationId: attempt.operationId, revision: crypto.randomUUID() });
+        removeSelection(row, view, name);
+        changed = true;
+    }
+    return changed;
+}
+
+/** The live and historical success paths share this single compare-and-update in IndexedDB. */
+export function settleSelection(row, attempt) {
+    if (!row?.body || !['copy', 'compose-apply'].includes(attempt.permit.kind)) return;
+    const parsed = readSelection(row.body);
+    const { view, saved, choices } = parsed;
+    const submission = attempt.submission;
+    if (!submission) {
+        if (!settleEarlier(row, attempt, parsed)) return;
+    } else {
+        const review = choices[submission.key];
+        if (!review || row.revisions?.[submission.key] !== submission.revision) return;
+        separateChildren(view, review, submission.members);
+        removeSelection(row, view, submission.key);
+    }
     row.body = JSON.stringify(saved);
     row.settledFrom = row.generation;
     row.generation = crypto.randomUUID();

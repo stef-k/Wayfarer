@@ -437,3 +437,44 @@ test('affected selections require a canonical positive echo before any write', a
     }));
   }
 });
+
+/** A v5 view can advance after a lost reply. Its newer selection cannot identify the old submission. */
+test('pre-selection Apply settles an exact view and isolates ambiguous copied siblings on later views', async () => {
+  for (const newer of [false, true]) {
+    const db = tripCustodyFixture();
+    globalThis.indexedDB = db.indexedDB;
+    const draftSlot = 'compose/' + instance;
+    const permit = permitFor('compose-apply', [instance]);
+    const generation = crypto.randomUUID();
+    const items = [{ kind: 'place', sourceId: 'P', decision: 'reuse', destinationId: 'Q',
+      fields: { notes: { operation: 'clear' } } }, { kind: 'area', sourceId: 'A', decision: 'copy' }];
+    const block = { baseline: { graph: { id: trip } }, side: 'b', items };
+    const drafts = newer ? { 'b/place/U': { ...block, items: [{ ...items[0], sourceId: 'U' }] } } : {};
+    const body = JSON.stringify({ block, blockMode: !newer, drafts, selection: { side: 'b', kind: 'place', id: 'U' } });
+    const input = { kind: permit.kind, shape: 'json', scope: permit.scope,
+      body: JSON.stringify({ compositionId: instance, source: 'b', items }) };
+    // These are the preceding writer's literal string-account rows. No per-selection revisions.
+    const opened = indexedDB.open('wayfarer-trip-metadata');
+    await new Promise(resolve => { opened.onsuccess = resolve; });
+    const tx = opened.result.transaction(['lifecycle', 'lifecycleViews'], 'readwrite');
+    tx.objectStore('lifecycleViews').put({ account, slot: draftSlot, generation: newer ? crypto.randomUUID() : generation, body });
+    tx.objectStore('lifecycle').put({ account, permit, operationId: permit.operationId, input, scopes: [], generation,
+      draftSlot, retireDraft: false, resultTripId: trip, slot: JSON.stringify([permit.kind, permit.scope]) });
+    await new Promise(resolve => { tx.oncomplete = resolve; });
+    const [attempt] = await listLifecycle(account);
+    const { proof, ...identity } = permit;
+    const success = await lookupLifecycle(permit, async () => reply({ ...identity, state: 'applied', historicalOutcome: 'applied',
+      futureEffects: false, completedAtUtc: '2099-01-01T00:00:00Z',
+      result: { outcome: 'compositionApplied', format: 1, compositionId: instance, tripId: trip } }));
+    await settleLifecycle(attempt, success);
+    const saved = JSON.parse((await readLifecycleDraft(account, draftSlot)).body);
+    assert.equal(saved.block, null);
+    assert.deepEqual(saved.drafts, drafts);
+    assert.equal(saved.excluded?.[0].inspection, newer ? 'uncertain' : undefined);
+    if (newer) assert.deepEqual(saved.excluded[0].items, items);
+    const [history] = await listLifecycle(account);
+    assert.equal(history.evidence.state, 'applied');
+    assert.equal(history.permit.proof, proof);
+    assert.equal(history.input.body, input.body);
+  }
+});

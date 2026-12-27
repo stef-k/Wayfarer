@@ -99,13 +99,20 @@ export const settleLifecycle = (attempt, evidence = null) => custodyTransaction(
             throw new LifecycleCustodyError('stale');
     }
     const { account, operationId, permit, resultTripId } = stored;
-    if (evidence) attempts.set(operationId, { account, operationId, permit, resultTripId, evidence, submission: stored.submission });
-    else attempts.delete(operationId);
+
     const draft = views.get(stored.draftSlot);
     if (evidence?.result) {
         settleSelection(draft, stored);
+        if (!stored.submission) {
+            for (const other of draft?.alternatives ?? []) settleSelection(other, stored);
+        }
         if (draft && draft.settledFrom === stored.generation) delete draft.retired;
     }
+    // Keep the original correlation and frozen evidence where membership may still be unresolved.
+    if (!evidence) attempts.delete(operationId);
+    else if (!stored.submission && ['compose-apply', 'copy'].includes(permit.kind))
+        attempts.set(operationId, { ...stored, evidence });
+    else attempts.set(operationId, { account, operationId, permit, resultTripId, evidence, submission: stored.submission });
     if (draft && evidence?.state === 'retired') {
         draft.retired = true;
         draft.generation = crypto.randomUUID();

@@ -396,7 +396,10 @@ function openExcluded(index: number): void {
 
 <template>
   <aside v-if="state.workspace && state.view.excluded?.length" class="border rounded p-2">
-    <p>{{ tr('Editor.ExcludedNotes', 'Notes left out of the last selection are still here. Review them separately.') }}</p>
+    <p v-if="state.view.excluded.some(item => item.inspection === 'uncertain')">
+      {{ tr('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.') }}
+    </p>
+    <p v-else>{{ tr('Editor.ExcludedNotes', 'Notes left out of the last selection are still here. Review them separately.') }}</p>
     <button v-for="(_, index) in state.view.excluded" :key="index" type="button" class="btn btn-outline-primary"
       :disabled="!!state.view.block?.items.length || state.pending" @click="openExcluded(index)">
       {{ tr('Editor.ReviewChanges', 'Review changes') }} {{ index + 1 }}
