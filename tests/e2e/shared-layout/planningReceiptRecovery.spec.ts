@@ -42,6 +42,7 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
   await page.getByLabel('Password').fill(password);
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')),
     page.getByRole('button', { name: 'Log in' }).click()]);
+  await page.bringToFront();
   await page.goto(`/User/Trip/Edit/${trip}`);
   const notes = page.locator('#trip-editor-metadata-form').getByRole('textbox', { name: 'Notes', exact: true });
   await notes.fill('Keep this second draft');
@@ -115,7 +116,7 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
   expect(retained.generation).toBeGreaterThan(submitted.generation);
   await panel.getByRole('button', { name: 'Use this comparison', exact: true }).click();
   await expect.poll(() => planningCustody(page, trip)).toMatchObject({
-    attempts: 0, original: { entries: [{ label: 'Committed B' }] }, desired: { entries: [{ label: 'Authored C' }] }
+    attempts: 0, original: { entries: [{ label: 'Committed B' }, { when: { form: 'at' } }] }, desired: { entries: [{ label: 'Authored C' }] }
   });
   expect(writes).toEqual([]);
   if (evidence) {
@@ -168,8 +169,10 @@ test('Retained My Trips cannot display new protected content after a session cha
     body: `import "/vite/trip-editor/${manifest[entry].file}"` }));
   await old.route('**/vite/trip-editor/assets/*', route => route.fulfill({ contentType: 'text/javascript',
     path: join(previous!, 'assets', new URL(route.request().url()).pathname.split('/').at(-1)!) }));
+  await old.bringToFront();
   await old.goto('/User/Trip');
   await expect(old.locator('#trip-metadata-recovery')).toHaveAttribute('data-v-app', '');
+  await page.bringToFront();
   await page.goto(`/User/Trip/Edit/${trip}`);
   const notes = page.locator('#trip-editor-metadata-form').getByRole('textbox', { name: 'Notes', exact: true });
   await notes.fill('Private harbour draft');

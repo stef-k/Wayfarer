@@ -147,8 +147,8 @@ public sealed partial class TripCompositionPostgresTests
     private async Task<object> Select(ApplicationDbContext db, string owner, TripConstructionResult result, string side, IReadOnlyList<TripCompositionItem> items,
         Func<CancellationToken, Task<bool>>? authority = null)
     {
-        var root = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == result.TripId);
-        var comparison = await TripReplacement.ReadAsync(db, root, true, default);
+        var root = await db.Trips.AsNoTracking().SingleOrDefaultAsync(t => t.Id == result.TripId);
+        var comparison = root == null ? null : await TripReplacement.ReadAsync(db, root, true, default);
         return await new TripCompositionService(db).ApplyAsync(owner, result.CompositionId!.Value,
             new(side, items) { ReplacementBase = comparison }, new(db, new(selectionProtection)), new(selectionProtection), new(selectionProtection, TimeProvider.System),
             new HashSet<string>(), new HashSet<string>(), authority);

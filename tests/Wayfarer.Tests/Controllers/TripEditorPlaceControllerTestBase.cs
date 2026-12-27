@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -154,6 +155,12 @@ public abstract class TripEditorPlaceControllerTestBase : TestBase
             request["placeIdsByRegion"] = regionIds.ToDictionary(r => r, r => places.Where(p => p.RegionId == r && p.Id != placeId)
                 .OrderBy(p => p.DisplayOrder == null).ThenBy(p => p.DisplayOrder).ThenBy(p => p.Id).Select(p => p.Id)
                 .Concat(r == destination ? new[] { placeId } : []).ToArray());
+        }
+        // Use the same owner comparison for preparation and final execution.
+        if (changes.ContainsKey("notesHtml") && db.Database.IsRelational())
+        {
+            var root = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == place.Region.TripId, token);
+            request["replacementBase"] = await TripReplacement.ReadAsync(db, root, true, token);
         }
         // Match the Web wire convention for nested typed originals as well as the anonymous envelope.
         var prepared = await SendJson(controller, c => c.PreparePlaceUpdate(tripId, placeId, token), JsonSerializer.Serialize(request, JsonSerializerOptions.Web));
