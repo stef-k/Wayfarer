@@ -176,11 +176,13 @@ public sealed partial class PlaceConditionalPostgresTests(PostgresImportTestFixt
     }
 
     /// <summary>Uses established routing/identity fixtures and fresh scoped database contexts; only external work is mocked.</summary>
-    private Task<WebApplication> StartAsync(ApplicationDbContext db, IInterceptor[]? interceptors = null, TimeProvider? clock = null) =>
+    private Task<WebApplication> StartAsync(ApplicationDbContext db, IInterceptor[]? interceptors = null, TimeProvider? clock = null,
+        Func<ApplicationDbContext, Wayfarer.Parsers.ReverseGeocodingService>? reverse = null) =>
         IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
             services.AddScoped(_ => fixture.CreateContext(interceptors ?? []));
             services.AddSingleton(_warmup.Object);
+            if (reverse != null) services.AddScoped(sp => reverse(sp.GetRequiredService<ApplicationDbContext>()));
             if (clock != null) services.AddScoped(sp => new LifecycleDependencyConfirmation(
                 sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), clock));
             var webRoot = CreateTestDirectory();
@@ -229,9 +231,10 @@ public sealed partial class PlaceConditionalPostgresTests(PostgresImportTestFixt
     }
 
     /// <summary>Issues the exact field permit before the fixture acquires unrelated row locks.</summary>
-    private static Task<Func<Task<HttpResponseMessage>>> PreparePlaceFieldsAsync(HttpClient client, Place place, object expected, object changes) =>
-        TripMetadataReceiptHttp.PrepareTypedAsync(client, PlaceFieldsIdentity(place), HttpMethod.Patch, $"/api/trips/{place.Region.TripId}/editor/places/{place.Id}/conditional/receipt",
-            JsonSerializer.Serialize(new { expected, changes }, JsonSerializerOptions.Web));
+    private static async Task<Func<Task<HttpResponseMessage>>> PreparePlaceFieldsAsync(HttpClient client, Place place, object expected, object changes) =>
+        await TripMetadataReceiptHttp.PrepareTypedAsync(client, PlaceFieldsIdentity(place), HttpMethod.Patch, $"/api/trips/{place.Region.TripId}/editor/places/{place.Id}/conditional/receipt",
+            JsonSerializer.Serialize(new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, place.Region.TripId, true),
+                expected, changes }, JsonSerializerOptions.Web));
 
     /// <summary>Supplies the same narrow target and adapter for issuance and dispatch.</summary>
     private static TripMetadataIdentity PlaceFieldsIdentity(Place place) =>
