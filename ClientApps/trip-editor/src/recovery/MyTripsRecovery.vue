@@ -9,9 +9,11 @@ import ReceiptComparison from './ReceiptComparison.vue';
 import StructureRecoveryPanel from './StructureRecoveryPanel.vue';
 import PlanningRecoveryPanel from './PlanningRecoveryPanel.vue';
 import { legacyRegionHoldKey } from './structureMutation';
+import { retainedLinks, openAlternative, openSelection, slots, type Link } from './retainedWork';
 import { isId } from './structureRoutes';
 
 const props = defineProps<{ account: string; editorUrl: string }>();
+const links = shallowRef<Link[]>([]);
 const entries = shallowRef<Recovery[]>([]);
 const busy = ref('');
 const legacyTrips = ref<string[]>([]);
@@ -33,7 +35,13 @@ async function refresh(): Promise<void> {
   const account = props.account;
   try {
     const rows = await listCustody(account);
+    const views = await retainedLinks(account);
     if (!mounted || account !== props.account) return;
+    links.value = views;
+    for (const { trip } of views) {
+      if (!rows.some(row => row.tripId === trip)) rows.push({ account, tripId: trip, generation: 0,
+        fields: {}, review: [], attempts: [], outcomes: {} });
+    }
     const displayed = new Map(entries.value.map(entry => [entry.row.tripId, entry]));
     entries.value = rows.map(row => {
       const prior = displayed.get(row.tripId);
@@ -50,16 +58,25 @@ async function refresh(): Promise<void> {
   }
   catch { if (mounted && account === props.account) error.value = custodyMessage('storage'); }
 }
-onMounted(() => {
-  void refresh();
+onMounted(() => { void refresh(); });
+onUnmounted(() => { mounted = false; });
 
-});
-onUnmounted(() => {
-  mounted = false;
-
-});
+/** Unsaved versions from a retained tab are opened only by a separate local gesture. */
+async function restore(entry: Recovery, choice: Link | string): Promise<void> {
+  const current = () => mounted && entries.value.includes(entry) && opened.value === entry.row.tripId;
+  try {
+    if (typeof choice === 'string') {
+      await openAlternative(entry.row, choice, current);
+      await refresh();
+    } else {
+      await openSelection(props.account, choice, current);
+      if (current()) location.assign(choice.href);
+    }
+  } catch { error.value = custodyMessage('stale'); }
+}
 watch(() => props.account, () => {
   entries.value = [];
+  links.value = [];
   busy.value = '';
   legacyTrips.value = [];
   void refresh();
@@ -119,6 +136,19 @@ async function discardNotes(entry: Recovery): Promise<void> {
         <button v-else type="button" class="btn btn-link btn-sm" @click="later">{{ localize('Editor.Later', 'Later') }}</button>
       </div>
       <template v-if="opened === entry.row.tripId">
+      <div v-for="link in links.filter(item => item.trip === entry.row.tripId)" :key="link.parked ?? link.slot">
+        <button v-if="link.parked" type="button" class="btn btn-link" @click="restore(entry, link)">
+          {{ localize('Editor.OpenOtherDraft', 'Open a draft from another window') }}
+        </button>
+        <a v-else :href="link.href">{{ link.slot.startsWith('copy/') ? localize('Editor.CompositionCopyToExistingTrip', 'Copy to existing Trip')
+          : localize('Editor.CompositionTripComparisonWorkspace', 'Trip comparison workspace') }}</a>
+      </div>
+      <div v-for="item in entry.row.alternatives" :key="item.id">
+        <p v-if="slots(entry.row, item)?.[item.key]">{{ localize('Editor.StoredOtherDraft', 'Another window saved a separate draft. Resolve this draft first to open it.') }}</p>
+        <button v-else class="btn btn-link" type="button" @click="restore(entry, item.id)">
+          {{ localize('Editor.OpenOtherDraft', 'Open a draft from another window') }}
+        </button>
+      </div>
       <p v-if="entry.row.fields.notesHtml" class="mb-1">
         {{ localize('Editor.ReceiptDraftNotes', 'Retained Notes draft') }}
       </p>

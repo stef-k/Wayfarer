@@ -23,6 +23,7 @@ const privateSlot = slot => slot.startsWith('compose/') || slot.startsWith('copy
 function mergeDrafts(row, family, current, incoming) {
     for (const [key, draft] of Object.entries(incoming)) {
         if (Object.hasOwn(current, key)) {
+            row.generation++;
             (row.alternatives ??= []).push({ family, key, draft, id: crypto.randomUUID() });
             continue;
         }
@@ -84,9 +85,16 @@ export function syncReviews(row) {
             { id: 'review-' + crypto.randomUUID(), generation: draft.generation };
         owners[key] = owner;
     }
+    for (const item of row.alternatives ?? []) {
+        if (item.family !== 'planning' || !item.draft.review) continue;
+        const id = 'alternative/' + item.id;
+        owners[id] = previous[id] ?? { id: 'review-' + crypto.randomUUID(), generation: item.draft.generation,
+            key: item.key, target: item.draft.target };
+    }
     for (const key of distinct([...Object.keys(previous), ...Object.keys(owners)])) {
         if (previous[key]?.id === owners[key]?.id) continue;
-        current.revisions['planning-' + key] = ++current.revision;
+        const effect = owners[key]?.key ?? previous[key]?.key ?? key;
+        current.revisions['planning-' + effect] = ++current.revision;
         row.generation++;
     }
     row.reviewOwners = owners;
@@ -97,8 +105,8 @@ function projectReviews(row, legacy) {
     const current = row.planning;
     if (!current) return;
     for (const [key, owner] of Object.entries(row.reviewOwners)) {
-        const { target } = current.drafts[key];
-        structure(legacy).dependents.push(dependent(owner.id, { target, effects: ['planning-' + key] }));
+        const target = owner.target ?? current.drafts[key].target;
+        structure(legacy).dependents.push(dependent(owner.id, { target, effects: ['planning-' + (owner.key ?? key)] }));
     }
     legacy.planning = { drafts: {}, outcomes: {}, revisions: current.revisions, revision: current.revision };
 }

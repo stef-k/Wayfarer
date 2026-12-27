@@ -5048,4 +5048,10 @@
   <data name="Editor.ReviewVia" xml:space="preserve">
     <value>Via</value>
   </data>
+  <data name="Editor.StoredOtherDraft" xml:space="preserve">
+    <value>Another window saved a separate draft. Resolve this draft first to open it.</value>
+  </data>
+  <data name="Editor.OpenOtherDraft" xml:space="preserve">
+    <value>Open a draft from another window</value>
+  </data>
 </root>

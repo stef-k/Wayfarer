@@ -13,7 +13,10 @@ export type DraftFields = Partial<Record<SettingsField, DraftValue>>;
 export type DraftEntry = DraftValue & { generation: number };
 export type DraftEntries = Partial<Record<SettingsField, DraftEntry>>;
 type Settlement = { submitted: Record<string, number>; evidence: Evidence & { state: TerminalState } };
+export type Alternative = { id: string; family: 'planning' | 'metadata' | 'structure'; key: string;
+  draft: { generation: number; review?: boolean } };
 export type Custody = {
+  alternatives?: Alternative[];
   account: string;
   tripId: string;
   generation: number;
@@ -89,7 +92,7 @@ export const readCustody = (account: string, tripId: string): Promise<Custody> =
 /** Reads account entries even when Trips or their graphs are unavailable. */
 export async function listCustody(account: string): Promise<Custody[]> {
   return custodyTransaction(account, ({ trips }: { trips: Map<string, Custody> }) =>
-    [...trips.values()].filter(row => row.attempts.length > 0 || Object.keys(row.fields).length > 0 ||
+    [...trips.values()].filter(row => row.alternatives?.length || row.attempts.length > 0 || Object.keys(row.fields).length > 0 ||
       !!row.planning && (Object.keys(row.planning.drafts).length > 0 || Object.values(row.planning.outcomes).some(result => result.state === 'retired')) ||
       !!row.structure && (row.structure.attempts.length > 0 || row.structure.dependents.length > 0 ||
         !!row.structure.earlierUnconfirmed?.length || Object.keys(row.structure.drafts).length > 0)));

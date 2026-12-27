@@ -1,4 +1,4 @@
-import { captureLifecycleScopes, reserveLifecycle, settleLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
+import { persistLifecycleDraft, captureLifecycleScopes, reserveLifecycle, settleLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -14,6 +14,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   export { acceptDispatchVersion, structureRoute } from '../recovery/structureRoutes';
   export { recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot } from '../recovery/planningCustody';
   export { readCustody, saveDraft, heldFields, authorize, remember, reconcile } from '../recovery/custody';
+  export { openAlternative, retainedLinks } from '../recovery/retainedWork';
   export { approved, reviewStructure } from '../recovery/structureReview';
   export { persistStructure, releaseUnsentStructure } from '../recovery/structureCustody';
   export { touchPlanning } from '../recovery/planningOverlap';`, loader: 'ts',
@@ -31,7 +32,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
 const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
-  approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile,
+  openAlternative, retainedLinks, approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile,
   recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
@@ -372,4 +373,28 @@ test('Segment comparison survives newly protected tokens but expires on a change
   assert.equal(draft.payload.value.originalRouteToken, 'second');
   graph.segmentsById[place].route = { type: 'LineString', coordinates: [[11, 12], [13, 14]] };
   assert.equal(approved(graph, draft), false);
+});
+
+test('a late legacy edit survives independently and Copy is indexed under its reviewed destination', async () => {
+  const db = newFixture();
+  const note = text => ({ desired: { notesHtml: text }, original: null, baseline: { notesHtml: '' } });
+  const first = await saveDraft(await readCustody(account, trip), { notesHtml: note('Current') }, graphWith().value);
+  db.seed({ account, tripId: trip, generation: 2, fields: { notesHtml: { ...note('Other'), generation: 2 } } });
+  const both = await readCustody(account, trip);
+  assert.equal(both.fields.notesHtml.desired.notesHtml, 'Current');
+  assert.equal(db.legacy(account, trip).fields.notesHtml, undefined);
+  const id = both.alternatives[0].id;
+  await assert.rejects(openAlternative(first, id, () => true));
+  await assert.rejects(openAlternative(both, id, () => true));
+  const free = await saveDraft(both, {});
+  await openAlternative(free, id, () => true);
+  const recovered = await readCustody(account, trip);
+  assert.equal(recovered.fields.notesHtml.desired.notesHtml, 'Other');
+  assert.equal(recovered.fields.notesHtml.replacementBase, undefined);
+  const slot = 'copy/' + parent + '/' + place;
+  await persistLifecycleDraft(account, slot, undefined, JSON.stringify({ view: {
+    block: { baseline: { graph: { id: trip } }, items: [{ decision: 'reuse' }] } } }));
+  const [link] = await retainedLinks(account);
+  assert.equal(link.trip, trip);
+  assert.equal(link.href, '/User/Trip/Copy?source=' + parent + '&destination=' + place);
 });

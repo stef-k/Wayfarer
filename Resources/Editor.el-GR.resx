@@ -5047,4 +5047,10 @@
   <data name="Editor.ReviewVia" xml:space="preserve">
     <value>Μέσω</value>
   </data>
+  <data name="Editor.StoredOtherDraft" xml:space="preserve">
+    <value>Αποθηκεύτηκε ξεχωριστό πρόχειρο σε άλλο παράθυρο. Ολοκληρώστε πρώτα αυτό το πρόχειρο για να ανοίξετε το άλλο.</value>
+  </data>
+  <data name="Editor.OpenOtherDraft" xml:space="preserve">
+    <value>Άνοιγμα πρόχειρου από άλλο παράθυρο</value>
+  </data>
 </root>
