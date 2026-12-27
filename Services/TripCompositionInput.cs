@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -5,7 +6,11 @@ namespace Wayfarer.Services;
 
 /// <summary>One reviewed atomic content/decision action. Items follow reviewed block order; dependencies precede routes.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record TripCompositionAction(string Source, IReadOnlyList<TripCompositionItem> Items);
+public sealed record TripCompositionAction(string Source, IReadOnlyList<TripCompositionItem> Items)
+{
+    /// <summary>Owner comparison on the actual destination, kept outside the selected domain fields.</summary>
+    internal string? ReplacementBase { get; init; }
+}
 
 /// <summary>Explicit copy/reuse/skip/remove choice. Source identities never confer current destination authority.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -65,16 +70,30 @@ internal static class TripCompositionInput
         return result;
     }
 
+    /// <summary>Removes only the comparison after duplicate validation, retaining the closed domain grammar.</summary>
+    private static JsonElement SelectionPayload(JsonElement request, out string? comparison)
+    {
+        if (request.ValueKind != JsonValueKind.Object) throw TripCompositionFieldValues.Invalid();
+        comparison = TripReplacement.Parse(request);
+        return comparison == null ? request : JsonSerializer.SerializeToElement(request.EnumerateObject()
+            .Where(p => p.Name != "replacementBase").ToDictionary(p => p.Name, p => p.Value));
+    }
+
+    /// <summary>Parses an Apply against the workspace destination.</summary>
     internal static TripCompositionAction Parse(JsonElement request)
     {
         Models.Dtos.PlaceStructuralRequest.RejectDuplicateMembers(request);
-        return request.Deserialize<TripCompositionAction>(TripCompositionFieldValues.Wire) ?? throw TripCompositionFieldValues.Invalid();
+        var payload = SelectionPayload(request, out var comparison);
+        var result = payload.Deserialize<TripCompositionAction>(TripCompositionFieldValues.Wire) ?? throw TripCompositionFieldValues.Invalid();
+        return result with { ReplacementBase = comparison };
     }
     /// <summary>Uses the same strict duplicate/member handling for live copy as saved comparison actions.</summary>
     internal static TripCopyRequest ParseCopy(JsonElement request)
     {
         Models.Dtos.PlaceStructuralRequest.RejectDuplicateMembers(request);
-        return request.Deserialize<TripCopyRequest>(TripCompositionFieldValues.Wire) ?? throw TripCompositionFieldValues.Invalid();
+        var payload = SelectionPayload(request, out var comparison);
+        var result = payload.Deserialize<TripCopyRequest>(TripCompositionFieldValues.Wire) ?? throw TripCompositionFieldValues.Invalid();
+        return result with { ReplacementBase = comparison };
     }
     internal static IReadOnlySet<string> Icons(IWebHostEnvironment environment)
     {

@@ -13,7 +13,11 @@ public sealed record TripCopyOriginal(string Kind, Guid Id, string Value, string
 /// <summary>A live-source copy has no workspace, retained snapshot or implicit Trip metadata adoption.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record TripCopyRequest(Guid SourceTripId, Guid DestinationTripId, string Context,
-    IReadOnlyList<TripCopyOriginal> Originals, IReadOnlyList<TripCompositionItem> Items);
+    IReadOnlyList<TripCopyOriginal> Originals, IReadOnlyList<TripCompositionItem> Items)
+{
+    /// <summary>Owner comparison on the actual destination, kept outside the selected domain fields.</summary>
+    internal string? ReplacementBase { get; init; }
+}
 
 /// <summary>Computes originals from the authorized projection only; foreign planning/media never enters hashes.</summary>
 internal static class TripCopyOriginals

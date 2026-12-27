@@ -8,13 +8,16 @@ namespace Wayfarer.Models.Dtos;
 /// <summary>Strict per-field originals and dirty intent for the paired Trip metadata operation.</summary>
 internal sealed record TripMetadataConditionalRequest(Dictionary<string, object?> Expected, Dictionary<string, object?> Changes)
 {
+    /// <summary>Original owner comparison, independent of selected fields and their originals.</summary>
+    internal string? ReplacementBase { get; init; }
+
     /// <summary>Parses only the selected fields, preserving explicit null originals and rejecting ambiguous input.</summary>
     internal static async Task<TripMetadataConditionalRequest> ReadAsync(Stream body, bool web, CancellationToken token, string? contract = null)
     {
         try
         {
             using var document = await JsonDocument.ParseAsync(body, cancellationToken: token);
-            var root = Fields(document.RootElement, contract != null ? ["expected", "changes", "receiptContract"] : ["expected", "changes"]);
+            var root = Fields(document.RootElement, contract != null ? ["expected", "changes", "receiptContract", "replacementBase"] : ["expected", "changes", "replacementBase"]);
             if (contract != null && (!root.TryGetValue("receiptContract", out var marker) || marker.ValueKind != JsonValueKind.String
                 || marker.GetString() != contract))
                 throw Invalid("receiptContract", "A matching supported receipt contract is required.");
@@ -47,7 +50,7 @@ internal sealed record TripMetadataConditionalRequest(Dictionary<string, object?
             if (parsed.Changes.Count == 0) throw Invalid("changes", "At least one effective field change is required.");
             if (contract == TripMetadataIdentity.Version && parsed.Changes.Keys.Any(field => field is not ("name" or "notes")))
                 throw Invalid("changes", "Trip save receipts support Name and Notes only.");
-            return parsed;
+            return parsed with { ReplacementBase = TripReplacement.Parse(document.RootElement) };
         }
         catch (FormatException) { throw Invalid("credits", "Check the contribution policy and complete readable credits."); }
         catch (JsonException) { throw Invalid("request", "The request must be valid JSON."); }

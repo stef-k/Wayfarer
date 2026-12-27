@@ -61,7 +61,8 @@ public sealed partial class TripEditorSegmentMutationService
     /// <summary>Prepares and validates the actual clear consequence without changing domain rows.</summary>
     internal async Task<object> PreviewRouteClearAsync(TripStructureWrite incoming, SegmentReceiptTokens tokens)
     {
-        var write = incoming with { Payload = ReadWrite(incoming.FrozenBody!, SegmentVersion) };
+        var input = ReadWrite(incoming.FrozenBody!, SegmentVersion, "segment-save");
+        var write = incoming with { Payload = input.Payload, ReplacementBase = input.ReplacementBase };
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, write.Token);
         var plan = await PrepareSaveAsync(write, tokens);
         await ValidateOrApplyAsync(plan, validateOnly: true, write.Token);

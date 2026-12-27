@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Text.Json;
 using Wayfarer.Models.Dtos.Editor;
 using Wayfarer.Services;
@@ -8,13 +9,16 @@ namespace Wayfarer.Models.Dtos;
 /// <summary>Strict Area field intent plus original parent binding; bearer selects Notes only.</summary>
 internal sealed record AreaConditionalRequest(Guid RegionId, Dictionary<string, object?> Expected, Dictionary<string, object?> Changes)
 {
+    /// <summary>Original owner comparison, independent of selected fields and their originals.</summary>
+    internal string? ReplacementBase { get; init; }
+
     /// <summary>Preserves nullable originals and rejects duplicates, unknown fields and empty effective changes.</summary>
     internal static async Task<AreaConditionalRequest> ReadAsync(Stream body, bool web, CancellationToken token, bool protectedWrite = false)
     {
         try
         {
             using var document = await JsonDocument.ParseAsync(body, cancellationToken: token);
-            var root = Fields(document.RootElement, ["expected", "changes"]);
+            var root = Fields(document.RootElement, ["expected", "changes", "replacementBase"]);
             if (!root.TryGetValue("expected", out var expected) || !root.TryGetValue("changes", out var changes))
                 throw Invalid("request", "Both expected and changes objects are required.");
             string[] allowed = web ? ["name", "notesHtml", "fillHex", "geometry"]
@@ -40,7 +44,7 @@ internal sealed record AreaConditionalRequest(Guid RegionId, Dictionary<string, 
             }
             if (originals.Keys.Except(desired.Keys).Any()) throw Invalid("expected", "Originals must correspond to requested fields.");
             if (parsed.Changes.Count == 0) throw Invalid("changes", "At least one effective field change is required.");
-            return parsed;
+            return parsed with { ReplacementBase = TripReplacement.Parse(document.RootElement) };
         }
         catch (JsonException) { throw Invalid("request", "The request must be valid JSON."); }
     }

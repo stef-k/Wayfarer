@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using static Wayfarer.Services.TripMetadataReceipts.TripMetadataIdentity;
@@ -20,6 +21,23 @@ internal static class TripReplacement
         var scope = Hash(Utf8("trip-replacement-1"), Utf8(authority.ToString("D")),
             Utf8(id.ToString("D")), Utf8(lifetime.ToString("D")));
         return $"r1.{scope["sha256:".Length..]}.{replacement:D}";
+    }
+
+    /// <summary>Only these routes accept the extension. Selection still determines enforcement.</summary>
+    internal static bool Supports(string kind) => kind is OperationKind or PlanningKind or "region-fields"
+        or "place-fields" or "area-fields" or "segment-fields" or "place-save" or "segment-save"
+        or "compose-apply" or "copy";
+
+    /// <summary>Reads the optional member after the caller has checked uniqueness. Missing is historical syntax.</summary>
+    internal static string? Parse(JsonElement root)
+    {
+        if (!root.TryGetProperty("replacementBase", out var value)) return null;
+        if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: 104 } text
+            || !text.StartsWith("r1.", StringComparison.Ordinal) || text[67] != '.'
+            || text.AsSpan(3, 64).ContainsAnyExcept("0123456789abcdef")
+            || !Guid.TryParseExact(text.AsSpan(68), "D", out var id) || id == Guid.Empty || id.ToString("D") != text[68..])
+            throw TripStructureBodies.Invalid();
+        return text;
     }
 
     /// <summary>Uses the saved root already loaded by this owner read.</summary>

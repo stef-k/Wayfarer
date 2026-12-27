@@ -11,7 +11,7 @@ internal sealed partial class TripStructureExecution
     private readonly TripStructureClaims _claims = new(db);
 
     /// <summary>Confirms one durable claim before doing provider work without an open transaction.</summary>
-    private async Task<ProviderClaim> ClaimAsync(JsonElement payload, PrepareTripPlaceProvider prepare, CancellationToken token)
+    private async Task<ProviderClaim> ClaimAsync(TripStructureInput payload, PrepareTripPlaceProvider prepare, CancellationToken token)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
         await _store.FenceAsync(Identity.SubjectId, Identity.OperationId, true, token);
@@ -75,13 +75,13 @@ internal sealed partial class TripStructureExecution
         TripMetadataOperations.RequireActiveAsync(db, Identity.SubjectId, credential, token);
 
     /// <summary>Only an explicit true for the applicable provider-bearing routes starts a claim.</summary>
-    private JsonElement? ProviderPayload(byte[] body)
+    private TripStructureInput? ProviderPayload(byte[] body)
     {
         try
         {
-            var payload = TripStructureBodies.ReadWrite(body);
+            var payload = TripStructureBodies.ReadWrite(body, Identity.Contract, Identity.Kind);
             var key = Identity.Kind == "place-create" ? "value" : "changes";
-            return payload.TryGetProperty(key, out var input) && input.ValueKind == JsonValueKind.Object
+            return payload.Payload.TryGetProperty(key, out var input) && input.ValueKind == JsonValueKind.Object
                 && input.TryGetProperty("reverseGeocode", out var selection) && selection.ValueKind == JsonValueKind.True ? payload : null;
         }
         catch (TripMetadataMutationRejected) { return null; }
@@ -94,5 +94,5 @@ internal sealed partial class TripStructureExecution
 internal sealed record TripPlaceProviderResult(Guid PlaceId, PlaceStructuralAddress Address);
 
 /// <summary>Preflights owned originals and returns provider work to start only after confirmed claim commit.</summary>
-internal delegate Task<Func<Task<TripPlaceProviderResult>>> PrepareTripPlaceProvider(JsonElement payload,
+internal delegate Task<Func<Task<TripPlaceProviderResult>>> PrepareTripPlaceProvider(TripStructureInput payload,
     Func<CancellationToken, Task> checkMeteredAuthority);

@@ -163,7 +163,7 @@ internal sealed partial class TripStructureExecution(ApplicationDbContext db, Tr
         await transaction.CreateSavepointAsync(savepoint, token);
         try
         {
-            var result = await apply(TripStructureBodies.ReadWrite(body, Identity.Contract), ReadmitAsync, providerResult);
+            var result = await apply(TripStructureBodies.ReadWrite(body, Identity.Contract, Identity.Kind), ReadmitAsync, providerResult);
             DateTime? freshness = Identity.Contract == TripMetadataIdentity.PlanningVersion ? null
                 : await db.Trips.Where(trip => trip.Id == Identity.TripId).Select(trip => trip.UpdatedAt).SingleAsync(token);
             var state = result.Applied ? "applied" : "checkedNoOp";
@@ -234,8 +234,8 @@ internal sealed record TripStructureResult(bool Applied, object Result);
 /// <summary>Bound route and parsed frozen body supplied to the current domain mutation owner.</summary>
 internal sealed record TripStructureWrite(string Subject, bool Web, Guid TripId, Guid TargetId,
     JsonElement Payload, Func<CancellationToken, Task<bool>> Readmit, CancellationToken Token, TripPlaceProviderResult? Provider = null,
-    string? ClearHeader = null, byte[]? FrozenBody = null);
+    string? ClearHeader = null, byte[]? FrozenBody = null, string? ReplacementBase = null);
 
 /// <summary>Applies a parsed typed body and any frozen provider outcome within the fenced domain transaction.</summary>
-internal delegate Task<TripStructureResult> ApplyTripStructure(JsonElement payload,
+internal delegate Task<TripStructureResult> ApplyTripStructure(TripStructureInput input,
     Func<CancellationToken, Task<bool>> readmit, TripPlaceProviderResult? provider);
