@@ -48,7 +48,7 @@ function reserveTrip(row, attempt, tripId, effects) {
     if (scopeRevision(row, effects) !== attempt.scopeGenerations[tripId]) throw new LifecycleCustodyError('stale');
     const structure = row.structure ??= { drafts: {}, attempts: [], outcomes: {}, dependents: [] };
     requireAvailable(row, effects);
-    structure.dependents.push({ id: attempt.operationId, method: 'POST', path: `/api/trip-lifecycle/web/${attempt.input.kind}/write`,
+    structure.dependents.push({ version: 5, id: attempt.operationId, method: 'POST', path: `/api/trip-lifecycle/web/${attempt.input.kind}/write`,
         footprint: { effects, target: { type: 'trip', id: tripId } } });
     touchTrip(row, effects);
     return row;

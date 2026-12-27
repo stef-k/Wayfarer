@@ -195,9 +195,11 @@ function restoreSelection(entry, trips) {
     const row = trips.get(destination) ?? emptyTrip(entry.account, destination);
     const holds = structure(row).dependents;
     const prior = holds.find(hold => hold.id === entry.operationId);
+    // Lifecycle holds have their own proof. The earlier proofless dispatch drain cannot settle them.
+    if (prior) prior.version = 5;
     if (!prior || all.some(effect => !prior.footprint.effects.includes(effect))) {
         if (prior) prior.footprint.effects = all;
-        else holds.push({ id: entry.operationId, method: 'POST', path: '/api/trip-lifecycle/web/' + entry.permit.kind + '/write',
+        else holds.push({ version: 5, id: entry.operationId, method: 'POST', path: '/api/trip-lifecycle/web/' + entry.permit.kind + '/write',
             footprint: { target: { type: 'trip', id: destination }, effects: all } });
         row.generation++;
     }
@@ -274,6 +276,8 @@ export function partitions(account, work, tombstones, privateKey, origin) {
     for (const view of work.views.values()) {
         if (origin && !privateSlot(view.slot)) { legacy.lifecycleViews.push(view); continue; }
         saved.lifecycleViews.push({ ...view, account: privateKey });
+        // A path-mounted window cannot tombstone the origin client's live view at the same slot.
+        if (!origin) continue;
         const prior = tombstones.find(value => value.slot === view.slot && value.localHold && value.settled);
         legacy.lifecycleViews.push(prior ?? { account, slot: view.slot, generation: crypto.randomUUID(),
             settled: true, body: '', localHold: true });

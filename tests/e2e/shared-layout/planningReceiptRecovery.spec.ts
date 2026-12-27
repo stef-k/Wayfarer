@@ -312,6 +312,8 @@ async function renderRecovery(page: Page, source: string, trip: string, evidence
   await expect(page.getByText('Your draft clears the Notes.', { exact: true })).toBeVisible();
   await expect(page.locator('body')).not.toContainText('Withheld inherited material');
   await expect(page.locator('body')).not.toContainText('Unconfirmed earlier note');
+  await expect(page.locator('#trip-metadata-recovery')).toContainText('The Trip save is unconfirmed.');
+  await expect(page.locator('#trip-metadata-recovery')).not.toContainText('/api/trip-lifecycle/');
   await captureRecovery(page, '#trip-metadata-recovery', evidence, 'private');
   await page.goto('/User/Trip/Copy?' + new URLSearchParams({ source, destination: trip }));
   await expect(page.getByText('The comparison is unavailable.', { exact: false })).toBeVisible();

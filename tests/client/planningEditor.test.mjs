@@ -19,7 +19,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   export { openAlternative, retainedLinks, discardSelectionNote } from '../recovery/retainedWork';
   export { privateNotes } from '../recovery/privateNotes';
   export { approved, reviewStructure } from '../recovery/structureReview';
-  export { persistStructure, releaseUnsentStructure } from '../recovery/structureCustody';
+  export { persistStructure, releaseUnsentStructure, retireEarlierDispatch } from '../recovery/structureCustody';
   export { touchPlanning } from '../recovery/planningOverlap';`, loader: 'ts',
   resolveDir: 'ClientApps/trip-editor/src/planning' }, bundle: true, write: false, format: 'esm', platform: 'node', external: ['vue'],
   plugins: [{ name: 'planning-components', setup(builder) {
@@ -35,7 +35,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
 const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
-  openAlternative, retainedLinks, discardSelectionNote, privateNotes, approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile, absentMetadata, adoptBases,
+  openAlternative, retainedLinks, discardSelectionNote, privateNotes, approved, reviewStructure, persistStructure, retireEarlierDispatch, readCustody, saveDraft, heldFields, authorize, remember, reconcile, absentMetadata, adoptBases,
   recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
@@ -354,6 +354,9 @@ test('a mixed publication excludes sharing and root Apply in both tabs until its
   await assert.rejects(reserveLifecycle(apply, () => true), /stale/);
   apply.scopeGenerations = await captureLifecycleScopes(account, scopes);
   await reserveLifecycle(apply, () => true);
+  // Owner refresh may retire earlier proofless sends, never the active Apply reservation.
+  await retireEarlierDispatch({ account, tripId: trip });
+  assert.equal((await readCustody(account, trip)).structure.earlierUnconfirmed?.length ?? 0, 0);
   await assert.rejects(authorize(await readCustody(account, trip), ['notesHtml']), { reason: 'held' });
   const keys = ['notesHtml', 'tags', 'coverImage', 'center', 'zoom'];
   assert.deepEqual(new Set(heldFields(db.legacy(account, trip))), new Set(keys));

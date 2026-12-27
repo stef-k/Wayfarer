@@ -267,7 +267,10 @@ onUnmounted(() => {
         </dl>
       </details>
     </div>
-    <p v-if="custody.dependents.length" class="mb-1">
+    <p v-if="custody.dependents.some(item => item.version === 5 && item.method === 'POST')" class="mb-1">
+      {{ message('Editor.LifecycleUnconfirmed', 'The Trip save is unconfirmed. Use Save Recovery to check its outcome.') }}
+    </p>
+    <p v-if="custody.dependents.some(item => item.version !== 5)" class="mb-1">
       {{ message('Editor.StructureDependentHeld', 'An earlier Planning or Segment save is still unconfirmed.') }}
     </p>
     <p v-for="entry in custody.earlierUnconfirmed" :key="entry.id" class="mb-1">
