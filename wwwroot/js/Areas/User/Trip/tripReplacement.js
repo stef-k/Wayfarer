@@ -44,6 +44,10 @@ export function consumeCapability(raw, value) {
     throw new Error('unsupported');
 }
 
+/** Map each selected Trip field to the existing metadata submission keys. */
+const rootEffects = { name: ['name'], notes: ['notesHtml'], tags: ['tags'],
+    cover: ['coverImage'], viewport: ['center', 'zoom'] };
+
 /** Include structural siblings of the affected selection and the wider Segment owner. */
 export function selectionEffects(action) {
     const effects = new Set();
@@ -60,8 +64,10 @@ export function selectionEffects(action) {
         if (!id) continue;
         if (item.fields?.planning && item.fields.planning.operation !== 'keep') effects.add('planning-' + item.kind + '/' + id);
         if (item.kind === 'trip') {
-            if (item.fields?.notes && item.fields.notes.operation !== 'keep') effects.add('metadata/notesHtml');
-            if (item.fields?.name && item.fields.name.operation !== 'keep') effects.add('metadata/name');
+            for (const [field, keys] of Object.entries(rootEffects)) {
+                if (item.fields?.[field] && item.fields[field].operation !== 'keep')
+                    keys.forEach(key => effects.add('metadata/' + key));
+            }
         } else effects.add(item.kind + '/' + id);
     }
     return [...effects];

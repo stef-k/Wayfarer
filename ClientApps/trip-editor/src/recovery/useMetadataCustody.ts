@@ -4,8 +4,8 @@ import { message as localize } from '../../../../wwwroot/js/localization/message
 import { EditorValidationError } from '../api/tripEditorApi';
 import { type createMetadataDraftState } from '../components/metadataDraft';
 import type { EditorTag, EditorTripMetadata } from '../types';
-import { authorize, matchesBase, ownerOriginal, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
-import { freezeRequest, issuePermit, readOwnerMetadata, sendAttempt, type Evidence } from './receiptApi';
+import { absentMetadata, authorize, matchesBase, ownerOriginal, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
+import { OwnerScopeUnavailable, freezeRequest, issuePermit, readOwnerMetadata, sendAttempt, type Evidence } from './receiptApi';
 import type { WebOperation } from './receiptV2';
 import { adoptMetadata } from './adoptMetadata';
 import { metadataAccount, metadataWorkspaceError, receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
@@ -123,7 +123,7 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     if (fields) await persistDraft();
 
     const history = knownHistory(latest);
-    historicalStatus.value = [...recovered.settled ?? [], ...history].map(receiptStatus);
+    historicalStatus.value = [...new Set([...recovered.settled ?? [], ...history])].map(receiptStatus);
     if (stale.value || unavailable.value) return { ...recovered, current: null };
     if (!current && (history.length || Object.keys(latest.fields).length && !hold.value.length))
       feedback.value = custodyMessage('owner');
@@ -197,6 +197,10 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
       if (!current()) throw new CustodyRefusal('stale');
       return await execute(view, attempt);
     } catch (error) {
+      if (error instanceof OwnerScopeUnavailable && error.missing) {
+        row.value = await absentMetadata(account, view.tripId);
+        await recover();
+      }
       if (error instanceof CustodyRefusal) {
         report(error);
         throw new Error(custodyMessage(error.reason));

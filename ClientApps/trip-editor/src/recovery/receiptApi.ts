@@ -134,14 +134,16 @@ export async function lookupAttempt(endpoint: string, attempt: Attempt): Promise
 }
 
 /** Describes verified target/session loss without retaining any owner payload. */
-export class OwnerScopeUnavailable extends Error {}
+export class OwnerScopeUnavailable extends Error {
+  constructor(readonly missing = false) { super(); }
+}
 
 /** Reads comparison values through the owner route without requiring the Trip graph. */
 export async function readOwnerMetadata(endpoint: string, account: string, tripId: string, legacy = false): Promise<EditorTripMetadata> {
   const url = `${endpoint}/metadata/conditional${legacy ? '' : `?contract=${v2Contract}`}`;
   const publish = captureMutationPublication(url);
   const reply = await fetch(url, { headers: replacementHeaders, credentials: 'same-origin', cache: 'no-store' });
-  if (reply.redirected || [401, 403, 404].includes(reply.status)) throw new OwnerScopeUnavailable();
+  if (reply.redirected || [401, 403, 404].includes(reply.status)) throw new OwnerScopeUnavailable(!reply.redirected && reply.status === 404);
   if (!reply.ok) throw new Error('Current Trip values are unavailable');
   const result = await strictObject(reply) as { replacementBase?: string; subjectId: string; metadata: EditorTripMetadata; tags?: EditorTripMetadata['tags'] };
   if (result.subjectId !== account) throw new OwnerScopeUnavailable();

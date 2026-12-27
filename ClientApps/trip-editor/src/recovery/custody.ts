@@ -8,7 +8,7 @@ import type { PlanningCustody } from './planningDraft';
 import type { StructureCustody } from './structureCustody';
 
 export type SettingsField = keyof EditorMetadataOriginalValues | 'tags' | 'shareProgressEnabled';
-export type DraftValue = { attribution?: { original?: unknown; replacementBase?: string }; replacementBase?: string; authoredRevision?: number; desired: Partial<MetadataDraft>; baseline: Partial<MetadataDraft>; original?: unknown; policyOriginal?: unknown };
+export type DraftValue = { reviewReason?: 'retired' | 'absent' | 'stale'; attribution?: { original?: unknown; replacementBase?: string }; replacementBase?: string; authoredRevision?: number; desired: Partial<MetadataDraft>; baseline: Partial<MetadataDraft>; original?: unknown; policyOriginal?: unknown };
 export type DraftFields = Partial<Record<SettingsField, DraftValue>>;
 export type DraftEntry = DraftValue & { generation: number };
 export type DraftEntries = Partial<Record<SettingsField, DraftEntry>>;
@@ -110,7 +110,7 @@ export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTr
         prior ? prior.replacementBase : current?.replacementBase;
       const fieldsOnly = { desired: value.desired, baseline: value.baseline, original: value.original, policyOriginal: value.policyOriginal };
       const entry = prior && same(fieldsOnly, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
-        ? prior : { ...fieldsOnly, ...(prior?.attribution && { attribution: prior.attribution }), replacementBase: comparison, authoredRevision: row.generation + 1, generation: row.generation + 1 };
+        ? prior : { ...fieldsOnly, reviewReason: prior?.reviewReason, ...(prior?.attribution && { attribution: prior.attribution }), replacementBase: comparison, authoredRevision: row.generation + 1, generation: row.generation + 1 };
       nextFields[asField(key)] = entry;
       modified ||= entry !== prior;
     }
@@ -147,10 +147,33 @@ export const authorize = (view: Custody, fields: string[], frozen?: { permit: Pe
   });
 
 /** Returns the validated historical dispositions whose owner comparison read is still pending. */
-export const knownHistory = (row: Custody): TerminalState[] => Object.values(row.outcomes).map(result => result.evidence.state);
+export const knownHistory = (row: Custody): TerminalState[] => {
+  const history = Object.values(row.outcomes).map(result => result.evidence.state);
+  if (Object.values(row.fields).some(field => field.reviewReason === 'retired')) history.push('retired');
+  return history;
+};
 
 const isTerminal = (evidence: Evidence): evidence is Evidence & { state: TerminalState } =>
   evidence.state === 'applied' || evidence.state === 'checkedNoOp' || evidence.state === 'terminalUnapplied' || evidence.state === 'retired';
+
+/** A qualified absence affects the retained save, even if an earlier operation is still pending. */
+export const absentMetadata = (account: string, tripId: string): Promise<Custody> =>
+  access(account, tripId, row => {
+    if (row.fields.notesHtml) requireReview(row, Object.keys(row.fields), 'absent');
+    return { next: row, value: row };
+  });
+
+/** Equality after readmission cannot resolve historical uncertainty. Separate submissions stay independent. */
+function requireReview(row: Custody, fields: string[], reason: NonNullable<DraftValue['reviewReason']>): void {
+  for (const key of fields.map(asField)) {
+    const field = row.fields[key];
+    if (!field || key === 'tags' || key === 'shareProgressEnabled' || field.reviewReason === 'retired') continue;
+    if (field.reviewReason === reason) continue;
+    field.reviewReason = reason;
+    if (!row.review.includes(key)) row.review.push(key);
+    row.generation++;
+  }
+}
 
 /** Stores only terminal disposition and captured revisions. Proof/body stay immutable until the owner read succeeds. */
 export const remember = (view: Custody, attempt: Attempt, evidence: Evidence): Promise<Custody> =>
@@ -159,6 +182,10 @@ export const remember = (view: Custody, attempt: Attempt, evidence: Evidence): P
     if (!row.outcomes[id] && row.attempts.some(candidate => candidate.permit.operationId === id) &&
         isTerminal(evidence)) {
       row.outcomes[id] = { submitted: attempt.submitted, evidence };
+      if (Object.hasOwn(attempt.submitted, 'notesHtml') && (evidence.state === 'retired' ||
+          evidence.state === 'terminalUnapplied' && evidence.code === 'mutation-base-stale')) {
+        requireReview(row, Object.keys(attempt.submitted), evidence.state === 'retired' ? 'retired' : 'stale');
+      }
       if (Object.hasOwn(attempt.submitted, 'notesHtml') && ['applied', 'checkedNoOp'].includes(evidence.state)) {
         for (const [field, generation] of Object.entries(attempt.submitted)) {
           if (row.fields[asField(field)]?.generation !== generation) continue;
@@ -206,6 +233,7 @@ export const reconcile = (view: Custody, current: EditorTripMetadata): Promise<{
 /** Flags changed owner originals only when relevant effects have settled. */
 function fieldsForReview(row: Custody, current: EditorTripMetadata, blocked: ReadonlySet<string>): SettingsField[] {
   return Object.entries(row.fields).filter(([key, entry]) => {
+    if (entry.reviewReason) return true;
     if (blocked.has(key)) return false;
     if (row.fields.notesHtml && key !== 'tags' && key !== 'shareProgressEnabled' &&
         (!validBase(current.replacementBase) || current.replacementBase !== entry.replacementBase)) return true;
@@ -231,7 +259,7 @@ export const adoptBases = (view: Custody, accepted: DraftFields, current = () =>
       const prior = row.fields[asField(key)];
       if (!prior || row.fields.notesHtml && key === 'notesHtml' && !validBase(field.replacementBase))
         throw new CustodyRefusal('review');
-      row.fields[asField(key)] = { ...field,
+      row.fields[asField(key)] = { ...field, reviewReason: undefined,
         attribution: prior.attribution ?? { original: prior.original, replacementBase: prior.replacementBase },
         authoredRevision: prior.authoredRevision ?? prior.generation,
         generation: ++row.generation };

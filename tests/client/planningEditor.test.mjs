@@ -1,3 +1,4 @@
+import { selectionEffects } from '../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { persistLifecycleDraft, captureLifecycleScopes, reserveLifecycle, settleLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -13,7 +14,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   export { default as Recovery } from '../recovery/PlanningRecoveryPanel.vue';
   export { acceptDispatchVersion, structureRoute } from '../recovery/structureRoutes';
   export { recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot } from '../recovery/planningCustody';
-  export { readCustody, saveDraft, heldFields, authorize, remember, reconcile } from '../recovery/custody';
+  export { readCustody, saveDraft, heldFields, authorize, remember, reconcile, absentMetadata, adoptBases } from '../recovery/custody';
   export { openAlternative, retainedLinks } from '../recovery/retainedWork';
   export { privateNotes } from '../recovery/privateNotes';
   export { approved, reviewStructure } from '../recovery/structureReview';
@@ -33,7 +34,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
 const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
-  openAlternative, retainedLinks, privateNotes, approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile,
+  openAlternative, retainedLinks, privateNotes, approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile, absentMetadata, adoptBases,
   recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
@@ -328,12 +329,15 @@ test('a mixed publication excludes sharing and root Apply in both tabs until its
     isPublic: { desired: { isPublic: false }, original: true, baseline: { isPublic: true } }
   };
   const row = await saveDraft(await readCustody(account, trip), fields, owner);
-  const scopes = [[trip, ['metadata/notesHtml']]];
+  const action = { items: [{ kind: 'trip', decision: 'reuse', destinationId: trip, fields: {
+    notes: { operation: 'clear' }, cover: { operation: 'clear' }, tags: { operation: 'edit' },
+    viewport: { operation: 'useSource' }, name: { operation: 'keep' }
+  } }] };
+  const scopes = [[trip, selectionEffects(action)]];
   const permit = { operationId: crypto.randomUUID(), kind: 'compose-apply', scope: [place], proof: 'private' };
   const apply = { account, operationId: permit.operationId, resultTripId: trip, scopes, permit,
     scopeGenerations: await captureLifecycleScopes(account, scopes), slot: JSON.stringify([permit.kind, permit.scope]),
-    input: { kind: permit.kind, body: JSON.stringify({ items: [{ kind: 'trip', decision: 'reuse', destinationId: trip,
-      fields: { notes: { operation: 'clear' } } }] }) } };
+    input: { kind: permit.kind, body: JSON.stringify(action) } };
   const attempt = await authorize(row, Object.keys(fields), {
     body: JSON.stringify({ replacementBase: owner.replacementBase }), permit: { operationId: crypto.randomUUID(), proof: 'secret' }
   });
@@ -350,9 +354,18 @@ test('a mixed publication excludes sharing and root Apply in both tabs until its
   apply.scopeGenerations = await captureLifecycleScopes(account, scopes);
   await reserveLifecycle(apply, () => true);
   await assert.rejects(authorize(await readCustody(account, trip), ['notesHtml']), { reason: 'held' });
-  assert.deepEqual(heldFields(db.legacy(account, trip)), ['notesHtml']);
+  const keys = ['notesHtml', 'tags', 'coverImage', 'center', 'zoom'];
+  assert.deepEqual(new Set(heldFields(db.legacy(account, trip))), new Set(keys));
+  const pending = await readCustody(account, trip);
+  await authorize(pending, ['name']);
+  await authorize(await readCustody(account, place), keys);
+  for (const key of keys.slice(1)) await assert.rejects(authorize(pending, [key]), { reason: 'held' });
   await settleLifecycle(apply);
-  await authorize(await readCustody(account, trip), ['notesHtml']);
+  const released = await readCustody(account, trip);
+  await authorize(released, keys);
+  const cover = await saveDraft(released, { coverImage: { desired: { coverImageRawUrl: 'Photo' } } });
+  await authorize(cover, ['coverImage'], { permit: { operationId: crypto.randomUUID() }, body: '{}' });
+  await assert.rejects(captureLifecycleScopes(account, scopes), /held/);
 });
 
 test('Segment comparison survives newly protected tokens but expires on a changed saved route', async () => {
@@ -403,4 +416,26 @@ test('a late legacy edit survives independently and Copy is indexed under its re
   const [link] = await retainedLinks(account);
   assert.equal(link.trip, trip);
   assert.equal(link.href, '/User/Trip/Copy?source=' + parent + '&destination=' + place);
+});
+
+/** The same originals are ordinary until qualified absence or an uncertain historical outcome. */
+test('unchanged metadata requires deliberate review after absence and verified retirement', async () => {
+  newFixture();
+  const owner = { replacementBase: graphWith().value.replacementBase, originalValues: { notesHtml: null } };
+  const fields = { notesHtml: { original: null, desired: { notesHtml: 'Ferry' }, baseline: { notesHtml: '' } } };
+  const saved = await saveDraft(await readCustody(account, trip), fields, owner);
+  await authorize((await reconcile(saved, owner)).row, ['notesHtml']);
+  const missing = await absentMetadata(account, trip);
+  const returned = (await reconcile(missing, owner)).row;
+  await assert.rejects(authorize(returned, ['notesHtml']), { reason: 'review' });
+  const adopted = await adoptBases(returned, { notesHtml: { ...fields.notesHtml, replacementBase: owner.replacementBase } });
+  const attempt = await authorize(adopted, ['notesHtml'], {
+    permit: { operationId: crypto.randomUUID() }, body: JSON.stringify({ replacementBase: owner.replacementBase })
+  });
+  const newer = await saveDraft(adopted, { notesHtml: { ...fields.notesHtml, desired: { notesHtml: 'Later ferry' } } }, owner);
+  const retired = await remember(newer, attempt, { state: 'retired', futureEffects: false });
+  const { row } = await reconcile(retired, owner);
+  assert.equal(row.fields.notesHtml.desired.notesHtml, 'Later ferry');
+  assert.equal(row.fields.notesHtml.reviewReason, 'retired');
+  await assert.rejects(authorize((await reconcile(row, owner)).row, ['notesHtml']), { reason: 'review' });
 });
