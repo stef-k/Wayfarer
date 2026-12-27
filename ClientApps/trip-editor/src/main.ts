@@ -1,3 +1,4 @@
+import { guardRecovery } from '../../../wwwroot/js/Areas/User/Trip/recoveryAccess.js';
 import { message as localize } from '../../../wwwroot/js/localization/messages.js';
 import { createApp, ref } from 'vue';
 import { enableWorkspaceLanguage } from '../../../wwwroot/js/localization/languageNavigation.js';
@@ -22,36 +23,55 @@ const loadFailed = (element: HTMLElement): void => {
   element.replaceChildren(message, link);
 };
 
-if (compositionElement) {
-  // The same entry/theme and shared editors serve the selected comparison layout.
-  const token = document.querySelector<HTMLInputElement>('#trip-editor-antiforgery input')?.value ?? '';
-  const account = compositionElement.dataset.accountId ?? '';
-  if (compositionElement.dataset.copy) {
-    void import('./composition/CopyToTrip.vue').then(({ default: CopyToTrip }) => createApp(CopyToTrip,
-      { account, token, source: compositionElement.dataset.source ?? '', destination: compositionElement.dataset.destination ?? '' }).mount(compositionElement))
-      .then(enableWorkspaceLanguage)
-      .catch(() => { loadFailed(compositionElement); enableWorkspaceLanguage(); });
+/** Keep mounted form input while independently qualifying private material after a page return. */
+function mountWorkspace(): void {
+  if (compositionElement) {
+    // The same entry/theme and shared editors serve the selected comparison layout.
+    const token = document.querySelector<HTMLInputElement>('#trip-editor-antiforgery input')?.value ?? '';
+    const account = compositionElement.dataset.accountId ?? '';
+    if (compositionElement.dataset.copy) {
+      void import('./composition/CopyToTrip.vue').then(({ default: CopyToTrip }) => createApp(CopyToTrip,
+        { account, token, source: compositionElement.dataset.source ?? '', destination: compositionElement.dataset.destination ?? '' }).mount(compositionElement))
+        .then(enableWorkspaceLanguage)
+        .catch(() => { loadFailed(compositionElement); enableWorkspaceLanguage(); });
+    } else {
+      void import('./composition/CompositionApp.vue').then(({ default: CompositionApp }) => createApp(CompositionApp,
+        { account, compositionId: compositionElement.dataset.compositionId ?? '', token }).mount(compositionElement))
+        .then(enableWorkspaceLanguage)
+        .catch(() => { loadFailed(compositionElement); enableWorkspaceLanguage(); });
+    }
+  } else if (!mountElement) {
+    throw new Error('Trip Editor mount element was not found.');
   } else {
-    void import('./composition/CompositionApp.vue').then(({ default: CompositionApp }) => createApp(CompositionApp,
-      { account, compositionId: compositionElement.dataset.compositionId ?? '', token }).mount(compositionElement))
-      .then(enableWorkspaceLanguage)
-      .catch(() => { loadFailed(compositionElement); enableWorkspaceLanguage(); });
+
+    const tokenInput = document.querySelector<HTMLInputElement>('#trip-editor-antiforgery input[name="__RequestVerificationToken"]');
+    const config: BootstrapConfig = {
+      tripId: mountElement.dataset.tripId ?? '',
+      tripName: mountElement.dataset.tripName ?? '',
+      editorEndpoint: mountElement.dataset.editorEndpoint ?? '',
+      tripIndexUrl: mountElement.dataset.tripIndexUrl ?? '/User/Trip/Index',
+      tilesUrl: mountElement.dataset.tilesUrl ?? '/Public/tiles/{z}/{x}/{y}.png',
+      antiforgeryToken: tokenInput?.value ?? ''
+    };
+
+    // Load only the selected workspace. Shared Vue/Leaflet/editor code remains a common Vite chunk.
+    void import('./App.vue').then(({ default: App }) => createApp(App, { config })
+      .provide(metadataAccount, mountElement.dataset.accountId ?? '').provide(metadataWorkspaceError, ref(null)).mount(mountElement)).catch(() => loadFailed(mountElement));
   }
-} else if (!mountElement) {
-  throw new Error('Trip Editor mount element was not found.');
-} else {
+}
 
-  const tokenInput = document.querySelector<HTMLInputElement>('#trip-editor-antiforgery input[name="__RequestVerificationToken"]');
-  const config: BootstrapConfig = {
-    tripId: mountElement.dataset.tripId ?? '',
-    tripName: mountElement.dataset.tripName ?? '',
-    editorEndpoint: mountElement.dataset.editorEndpoint ?? '',
-    tripIndexUrl: mountElement.dataset.tripIndexUrl ?? '/User/Trip/Index',
-    tilesUrl: mountElement.dataset.tilesUrl ?? '/Public/tiles/{z}/{x}/{y}.png',
-    antiforgeryToken: tokenInput?.value ?? ''
-  };
-
-  // Load only the selected workspace. Shared Vue/Leaflet/editor code remains a common Vite chunk.
-  void import('./App.vue').then(({ default: App }) => createApp(App, { config })
-    .provide(metadataAccount, mountElement.dataset.accountId ?? '').provide(metadataWorkspaceError, ref(null)).mount(mountElement)).catch(() => loadFailed(mountElement));
+const workspace = compositionElement ?? mountElement;
+if (workspace) {
+  let started = false;
+  guardRecovery(workspace, workspace.dataset.accountId, () => {
+    if (!started) mountWorkspace();
+    started = true;
+  }, () => window.dispatchEvent(new Event('trip-recovery-withdraw')), async () => {
+    if (!started) return true;
+    const { editorEndpoint, compositionId } = workspace.dataset;
+    const url = editorEndpoint ?? (compositionId ? '/api/trip-compositions/' + encodeURIComponent(compositionId) : undefined);
+    if (!url) return true;
+    const reply = await fetch(url, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+    return reply.ok && !reply.redirected;
+  });
 }

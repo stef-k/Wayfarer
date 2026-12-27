@@ -4954,4 +4954,58 @@
   </data>
   <data name="Editor.Schedulereview" xml:space="preserve"><value>Έλεγχος και συγχρονισμός</value></data>
   <data name="Editor.Schedulepending" xml:space="preserve"><value>Ιδιωτικές διαφορές</value></data>
+  <data name="Editor.SavedChanges" xml:space="preserve">
+    <value>Ελέγξτε τις αλλαγές του ταξιδιού σας πριν την αποθήκευση.</value>
+  </data>
+  <data name="Editor.ReviewChanged" xml:space="preserve">
+    <value>Το ταξίδι άλλαξε. Ελέγξτε τις αλλαγές σας πριν την αποθήκευση.</value>
+  </data>
+  <data name="Editor.ReplacedTrip" xml:space="preserve">
+    <value>Το ταξίδι αντικαταστάθηκε. Ελέγξτε τον τρέχοντα προορισμό πριν την αποθήκευση.</value>
+  </data>
+  <data name="Editor.ReviewChanges" xml:space="preserve">
+    <value>Ελέγξτε τις αλλαγές</value>
+  </data>
+  <data name="Editor.Later" xml:space="preserve">
+    <value>Αργότερα</value>
+  </data>
+  <data name="Editor.RetiredSelection" xml:space="preserve">
+    <value>Ίσως υπάρχει ήδη προηγούμενο αντίγραφο. Ελέγξτε τον προορισμό πριν αποθηκεύσετε ξανά.</value>
+  </data>
+  <data name="Editor.ExcludedNotes" xml:space="preserve">
+    <value>Οι σημειώσεις που δεν συμπεριλήφθηκαν στην τελευταία επιλογή παραμένουν εδώ. Ελέγξτε τες ξεχωριστά.</value>
+  </data>
+  <data name="Editor.CurrentValues" xml:space="preserve">
+    <value>Τρέχουσες τιμές</value>
+  </data>
+  <data name="Editor.AfterSaving" xml:space="preserve">
+    <value>Μετά την αποθήκευση</value>
+  </data>
+  <data name="Editor.RemovePlanning" xml:space="preserve">
+    <value>Η αποθήκευση θα αφαιρέσει αυτή την καταχώριση.</value>
+  </data>
+  <data name="Editor.AddPlanning" xml:space="preserve">
+    <value>Νέα καταχώριση</value>
+  </data>
+  <data name="Editor.EmptyPlanning" xml:space="preserve">
+    <value>Καμία καταχώριση προγραμματισμού</value>
+  </data>
+  <data name="Editor.ReviewSave" xml:space="preserve">
+    <value>Αποθήκευση</value>
+  </data>
+  <data name="Editor.UseComparison" xml:space="preserve">
+    <value>Χρήση αυτής της σύγκρισης</value>
+  </data>
+  <data name="Editor.ReviewInEditor" xml:space="preserve">
+    <value>Ελέγξτε τη διαδρομή ή τη μετακίνηση στον επεξεργαστή ταξιδιού πριν αποθηκεύσετε.</value>
+  </data>
+  <data name="Editor.ReviewUnavailable" xml:space="preserve">
+    <value>Δεν υπάρχει διαθέσιμος προορισμός. Το πρόχειρό σας παραμένει στο πρόγραμμα περιήγησης.</value>
+  </data>
+  <data name="Editor.ReviewPrivate" xml:space="preserve">
+    <value>Το πρόχειρο περιέχει παλιότερο περιεχόμενο. Ελέγξτε την πρόσβαση για να το δείτε.</value>
+  </data>
+  <data name="Editor.MinutesAllocated" xml:space="preserve">
+    <value>{0} λεπτά</value>
+  </data>
 </root>

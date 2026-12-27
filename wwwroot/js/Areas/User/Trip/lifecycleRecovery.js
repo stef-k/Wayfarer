@@ -1,3 +1,4 @@
+import { guardRecovery } from './recoveryAccess.js';
 import { affectedSelection } from './lifecycleCustody.js';
 import { message as tr } from '../../../localization/messages.js';
 import { acknowledgeRetiredClone, listLifecycle, requireLifecycleRetry, settleLifecycle } from './lifecycleCustody.js';
@@ -121,6 +122,7 @@ export function mountLifecycleRecovery(root, filter = () => true) {
     let mounted = true;
     const active = () => mounted && root.isConnected && scope.current();
     const refresh = async () => {
+        if (root.inert) return;
         const observed = ++generation;
         let unavailable = false;
         let raw;
@@ -130,7 +132,7 @@ export function mountLifecycleRecovery(root, filter = () => true) {
         if (!active() || generation !== observed) return;
         root.replaceChildren();
         if (unavailable) root.textContent = lifecycleMessage({ code: 'storage' });
-        for (const attempt of entries.filter(filter)) root.append(recoveryRow(attempt, null, scope, active, root.dataset.readOnly !== undefined));
+        for (const attempt of entries.filter(filter)) root.append(recoveryRow(attempt, null, scope, () => active() && generation === observed, root.dataset.readOnly !== undefined));
         const importer = readImportHold(raw);
         if (importer && filter(importer)) root.append(recoveryRow(importer, raw, scope, active, true));
         else if (raw && !importer && root.dataset.import !== undefined) {
@@ -139,10 +141,16 @@ export function mountLifecycleRecovery(root, filter = () => true) {
             root.append(note);
         }
     };
-    window.addEventListener('focus', refresh);
+    const guarded = !!document.documentElement?.dataset.applicationRoot;
+    const release = guarded ? guardRecovery(root, scope.account, refresh, () => {
+        generation++;
+        root.replaceChildren();
+    }) : null;
+    if (!guarded) window.addEventListener('focus', refresh);
     window.addEventListener('trip-lifecycle-change', refresh);
-    void refresh();
+    if (!guarded) void refresh();
     return () => {
+        release?.();
         mounted = false;
         ++generation;
         window.removeEventListener('focus', refresh);

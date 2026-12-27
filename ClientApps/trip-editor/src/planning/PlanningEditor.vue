@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PlanningComparison from './PlanningComparison.vue';
 import { message as localize, number } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, inject, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { EditorTarget } from '../composables/useEditorSurface';
@@ -139,8 +140,8 @@ watch(() => props.target.identity, () => { reviewError.value = null; });
     </template>
     <button v-if="draft.slot?.generation !== undefined || draft.uncertain" type="button" class="btn btn-outline-secondary btn-sm" :disabled="draft.pending" @click="review">{{ localize('Editor.StructureCheckServer', 'Check server') }}</button>
     <div v-if="draft.needsReview && draft.comparison">
-      <p>{{ localize('Editor.PlanningCurrentParent', 'Current parent · {0}', draft.comparison.base.parentId) }}</p>
-      <pre class="text-wrap">{{ JSON.stringify(draft.comparison.base.planning, null, 2) }}</pre>
+      <PlanningComparison :destination="draft.comparison.destination" :current="draft.comparison.base.planning?.entries ?? []"
+        :proposed="draft.entries" />
       <button type="button" @click="adopt">{{ localize('Editor.PlanningUseComparison', 'Use current comparison') }}</button>
     </div>
     <button v-if="draft.slot?.generation !== undefined" type="button" class="btn btn-outline-secondary btn-sm" :disabled="draft.pending" @click="discard">{{ localize('Editor.PlanningDiscardDraft', 'Discard this draft') }}</button>

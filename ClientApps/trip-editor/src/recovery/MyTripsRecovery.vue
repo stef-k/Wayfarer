@@ -16,6 +16,12 @@ const entries = shallowRef<Recovery[]>([]);
 const busy = ref('');
 const legacyTrips = ref<string[]>([]);
 const error = ref('');
+const opened = ref('');
+/** Postponing destroys displayed owner comparisons but keeps private custody intact. */
+function later(): void {
+  entries.value = entries.value.map(item => ({ ...item, current: null }));
+  opened.value = '';
+}
 
 const endpoint = (tripId: string): string => `/api/trips/${tripId}/editor`;
 const editUrl = (tripId: string): string => props.editorUrl.replace('00000000-0000-0000-0000-000000000000', tripId);
@@ -46,11 +52,11 @@ async function refresh(): Promise<void> {
 }
 onMounted(() => {
   void refresh();
-  window.addEventListener('focus', refresh);
+
 });
 onUnmounted(() => {
   mounted = false;
-  window.removeEventListener('focus', refresh);
+
 });
 watch(() => props.account, () => {
   entries.value = [];
@@ -66,7 +72,7 @@ async function recover(tripId: string): Promise<void> {
   error.value = '';
   try {
     const result = await recoverMetadata(account, tripId, endpoint(tripId));
-    if (!mounted || account !== props.account) return;
+    if (!mounted || account !== props.account || opened.value !== tripId) return;
     entries.value = entries.value.map(entry =>
       entry.row.tripId === tripId && entry.row.generation <= result.row.generation ? result : entry);
     if (!result.current && (knownHistory(result.row).length || !heldFields(result.row).length && Object.keys(result.row.fields).length))
@@ -94,11 +100,17 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
     <h3 id="trip-receipt-recovery-heading">{{ localize('Editor.ReceiptMyTrips', 'Recover Trip saves and drafts') }}</h3>
     <p v-if="error" role="status">{{ error }}</p>
     <article v-for="entry in entries" :key="entry.row.tripId" class="border rounded p-2 mb-2">
-      <strong>{{ entry.current?.name ?? entry.row.fields.name?.desired.name ?? entry.row.tripId }}</strong>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <strong>{{ entry.current?.name ?? localize('Editor.SavedChanges', 'Check your saved Trip changes before saving.') }}</strong>
+        <button v-if="opened !== entry.row.tripId" class="btn btn-outline-primary btn-sm" type="button"
+          @click="opened = entry.row.tripId; recover(entry.row.tripId)">{{ localize('Editor.ReviewChanges', 'Review changes') }}</button>
+        <button v-else type="button" class="btn btn-link btn-sm" @click="later">{{ localize('Editor.Later', 'Later') }}</button>
+      </div>
+      <template v-if="opened === entry.row.tripId">
       <p v-if="entry.row.fields.notesHtml" class="mb-1">
         {{ localize('Editor.ReceiptDraftNotes', 'Retained Notes draft') }}
       </p>
-      <pre v-if="entry.row.fields.notesHtml" class="text-wrap text-break">{{ entry.row.fields.notesHtml.desired.notesHtml }}</pre>
+      <pre v-if="entry.current && entry.row.fields.notesHtml" class="text-wrap text-break">{{ entry.row.fields.notesHtml.desired.notesHtml }}</pre>
       <p v-if="entry.row.fields.tags">{{ localize('Editor.Tags', 'Tags') }} · {{ entry.row.fields.tags.desired.tags?.join(', ') }}</p>
       <p v-if="entry.row.fields.shareProgressEnabled">
         {{ localize('Editor.ShareProgress', 'Share progress') }} ·
@@ -113,6 +125,7 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
         {{ localize('Editor.ReceiptRecover', 'Recover Trip save') }}
       </button>
       <a v-if="entry.current" :href="editUrl(entry.row.tripId)">{{ localize('Editor.EditTrip', 'Edit Trip') }}</a>
+      </template>
     </article>
     <StructureRecoveryPanel v-for="tripId in legacyTrips" :key="tripId" :account="account" :trip-id="tripId" :endpoint="endpoint(tripId)" standalone />
   </section>
