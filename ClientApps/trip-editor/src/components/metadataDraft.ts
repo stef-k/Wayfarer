@@ -100,11 +100,11 @@ type MetadataField = typeof metadataFields[number];
 const settingsFields = [...metadataFields, 'tags', 'shareProgressEnabled'] as const;
 const same = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
 
-/** Copies one logical API field, keeping a coordinate pair together. */
-function assignField(target: Partial<MetadataDraft>, source: MetadataDraft, field: SettingsField): void {
+/** Copies one logical field from a full draft or its stored projection, keeping coordinates together. */
+function assignField(target: Partial<MetadataDraft>, source: Partial<MetadataDraft>, field: SettingsField): void {
   switch (field) {
     case 'credits': target.credits = JSON.parse(JSON.stringify(source.credits)); break;
-    case 'tags': target.tags = [...source.tags]; break;
+    case 'tags': target.tags = source.tags?.slice(); break;
     case 'coverImage': target.coverImageRawUrl = source.coverImageRawUrl; break;
     case 'center': target.centerLatitude = source.centerLatitude; target.centerLongitude = source.centerLongitude; break;
     default: Object.assign(target, { [field]: source[field] });
@@ -218,8 +218,9 @@ export function createMetadataDraftState(metadata: EditorTripMetadata, tagOrder:
     const group = notesGroup(fields);
     for (const [key, value] of Object.entries(fields)) {
       const field = key as SettingsField;
-      Object.assign(draft, value.desired);
-      Object.assign(baseline, value.baseline);
+      // In-place edits must leave the adopted proposal intact for synchronous change detection.
+      assignField(draft, value.desired, field);
+      assignField(baseline, value.baseline, field);
       if (field === 'tags') tagsOriginal = value.original;
       else if (field === 'shareProgressEnabled') sharingOriginal = value.original;
       else if (value.original === undefined) delete originals[field];
