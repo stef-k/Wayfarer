@@ -18,7 +18,7 @@ export async function readCloneJson(reply) {
 }
 
 /** Require the server UTC shape and reject dates JavaScript would normalize into another day. */
-function utc(value) {
+export function utc(value) {
     if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7})?Z$/.test(value)) return false;
     const date = new Date(value);
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19);

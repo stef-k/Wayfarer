@@ -1,4 +1,4 @@
-import { openCustody } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
+import { custodyTransaction } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
 import type { EditorMetadataOriginalValues, EditorTag, EditorTripMetadata } from '../types';
 import type { MetadataDraft } from '../components/metadataDraft';
 import type { Attempt, Evidence, Permit, TerminalState } from './receiptApi';
@@ -38,31 +38,11 @@ const asField = (key: string): SettingsField => key as SettingsField;
 
 /** One IndexedDB transaction owns cross-tab generation and operation checks. */
 export async function access<T>(account: string, tripId: string, update: (row: Custody) => Change<T>, write = true): Promise<T> {
-  const db = await openCustody();
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const transaction = write
-        ? db.transaction('drafts', 'readwrite', { durability: 'strict' })
-        : db.transaction('drafts');
-      const store = transaction.objectStore('drafts');
-      let result: T;
-      const request = store.get([account, tripId]);
-      request.onsuccess = () => {
-        try {
-          const change = update(request.result ?? empty(account, tripId));
-          if (write) store.put(change.next);
-          result = change.value;
-        } catch (error) {
-          transaction.abort();
-          reject(error);
-        }
-      };
-      transaction.oncomplete = () => resolve(result);
-      transaction.onabort = () => reject(transaction.error ?? new Error('Trip draft storage aborted'));
-    });
-  } finally {
-    db.close();
-  }
+  return custodyTransaction(account, ({ trips }: { trips: Map<string, Custody> }) => {
+    const change = update(trips.get(tripId) ?? empty(account, tripId));
+    if (write) trips.set(tripId, change.next);
+    return change.value;
+  });
 }
 
 /** A stale tab cannot replace or clear another tab's generation. */
@@ -82,7 +62,8 @@ export function overlapping(fields: readonly string[]): SettingsField[] {
 
 /** Includes pending effects and terminal observations still waiting for a fresh owner read. */
 export const heldFields = (row: Custody): SettingsField[] => row.attempts.flatMap(attempt =>
-  overlapping(Object.keys(attempt.submitted)));
+  overlapping(Object.keys(attempt.submitted))).concat((row.structure?.dependents ?? [])
+    .flatMap(item => item.footprint.effects.filter(key => key.startsWith('metadata/')).map(key => asField(key.slice(9)))));
 
 /** Compares the published identity set independent of display order and names. */
 export const tagBase = (tags: EditorTag[]): { id: string; slug: string }[] =>
@@ -105,20 +86,11 @@ export const readCustody = (account: string, tripId: string): Promise<Custody> =
 
 /** Reads account entries even when Trips or their graphs are unavailable. */
 export async function listCustody(account: string): Promise<Custody[]> {
-  const db = await openCustody();
-  try {
-    return await new Promise((resolve, reject) => {
-      const query = db.transaction('drafts').objectStore('drafts').index('account').getAll(account);
-      query.onsuccess = () => resolve((query.result as Custody[]).filter(row =>
-        row.attempts.length > 0 || Object.keys(row.fields).length > 0 ||
-        !!row.planning && (Object.keys(row.planning.drafts).length > 0 || Object.keys(row.planning.outcomes).length > 0) ||
-        !!row.structure && (row.structure.attempts.length > 0 || row.structure.dependents.length > 0 || (row.structure.earlierUnconfirmed?.length ?? 0) > 0 ||
-          Object.keys(row.structure.drafts).length > 0)));
-      query.onerror = () => reject(query.error);
-    });
-  } finally {
-    db.close();
-  }
+  return custodyTransaction(account, ({ trips }: { trips: Map<string, Custody> }) =>
+    [...trips.values()].filter(row => row.attempts.length > 0 || Object.keys(row.fields).length > 0 ||
+      !!row.planning && (Object.keys(row.planning.drafts).length > 0 || Object.keys(row.planning.outcomes).length > 0) ||
+      !!row.structure && (row.structure.attempts.length > 0 || row.structure.dependents.length > 0 ||
+        !!row.structure.earlierUnconfirmed?.length || Object.keys(row.structure.drafts).length > 0)));
 }
 
 /** Commits only authored changes, giving changed fields the new durable revision. */

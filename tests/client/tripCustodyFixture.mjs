@@ -1,5 +1,9 @@
+import { workingSet } from '../../wwwroot/js/Areas/User/Trip/replacementCustody.js';
+
 /** IndexedDB fixture for mounted owners, staging writes until the entire transaction succeeds. */
 export function tripCustodyFixture() {
+  // Compound account keys use IndexedDB value equality, including the bounded view prefix.
+  globalThis.IDBKeyRange ??= { bound: lower => ({ lower }) };
   const records = new Map();
   const keyOf = key => JSON.stringify(key);
   const keyFor = (name, row) => [row.account, name === 'drafts' ? row.tripId : name === 'lifecycle' ? row.operationId : row.slot];
@@ -34,8 +38,9 @@ export function tripCustodyFixture() {
           const rows = getStore(name);
           const put = row => change(() => rows.set(keyOf(keyFor(name, row)), structuredClone(row)));
           return {
+            getAll: range => read(() => [...rows.values()].filter(row => keyOf(row.account) === keyOf(range.lower[0]))),
             get: key => read(() => rows.get(keyOf(key))),
-            index: () => ({ getAll: account => read(() => [...rows.values()].filter(row => row.account === account)) }),
+            index: () => ({ getAll: account => read(() => [...rows.values()].filter(row => keyOf(row.account) === keyOf(account))) }),
             add: put, put,
             delete: key => change(() => rows.delete(keyOf(key)))
           };
@@ -62,7 +67,13 @@ export function tripCustodyFixture() {
       return request;
     } },
     seed: row => getStore('drafts').set(keyOf([row.account, row.tripId]), structuredClone(row)),
-    read: (account, trip) => structuredClone(getStore('drafts').get(keyOf([account, trip]))),
+    legacy: (account, trip) => structuredClone(getStore('drafts').get(keyOf([account, trip]))),
+    read: (account, trip) => {
+      const partition = match => ({ lifecycle: [], lifecycleViews: [],
+        drafts: structuredClone([...getStore('drafts').values()].filter(row => row.tripId === trip && match(row.account))) });
+      return workingSet(account, partition(key => Array.isArray(key) && key[2] === account),
+        partition(key => key === account)).trips.get(trip);
+    },
     attempts: () => structuredClone([...getStore('lifecycle').values()]),
     get writes() { return writes; },
     get transactions() { return transactions; }

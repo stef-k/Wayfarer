@@ -36,15 +36,15 @@ const routes = {
 export type StructureKind = keyof typeof routes | 'planning-save';
 export type StructureRoute = { kind: StructureKind; target: Target; method: string; path: string };
 
-type EditorAuthority = { account: string; tripId: string; endpoint: string; advertised: boolean; version: string | null };
+type EditorAuthority = { replacementBase?: string; account: string; tripId: string; endpoint: string; advertised: boolean; version: string | null };
 let active: EditorAuthority | null = null;
 
 /** The owner bootstrap binds the advertised protocol to a single account and workspace. */
 export function acceptDispatchVersion(endpoint: string, account: string | undefined, tripId: string,
-  advertised: string | null): void {
+  advertised: string | null, replacementBase?: string): void {
   const mount = document.getElementById('trip-editor-app');
   active = account && isId(tripId) && mount?.dataset.accountId === account && mount.dataset.tripId === tripId
-    ? { account, tripId, endpoint, advertised: advertised === dispatchVersion || advertised === '3', version: advertised } : null;
+    ? { account, tripId, endpoint, replacementBase, advertised: advertised === dispatchVersion || advertised === '3', version: advertised } : null;
 }
 
 /** Rechecks the mounted root so a delayed attempt cannot send after a workspace change. */

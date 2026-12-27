@@ -1,3 +1,4 @@
+import { capability, consumeCapability, replacementHeaders } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import type { EditorTripMetadata, ValidationProblemDetails } from '../types';
 import { captureMutationPublication, EditorMutationHttpError, EditorValidationError } from '../api/tripEditorApi';
 import { keysAre, rejectDuplicateMembers, uuid, v2Contract, validDigests, validTags, validV2Refusal, validV2Success, validValidationErrors,
@@ -33,11 +34,12 @@ async function requestDigest(account: string, tripId: string, body: string, kind
 }
 
 /** Parses a receipt with duplicate detection appropriate to its retained version. */
-async function strictObject(response: Response, legacy = false): Promise<Record<string, unknown>> {
+async function strictObject(response: Response, legacy = false, checked = false): Promise<Record<string, unknown>> {
   const raw = await response.text();
   const parsed = JSON.parse(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid Trip receipt object');
   rejectDuplicateMembers(raw, legacy);
+  if (checked) consumeCapability(raw, parsed);
   return parsed as Record<string, unknown>;
 }
 
@@ -51,13 +53,14 @@ const writeHeaders = (token: string): Record<string, string> => ({
 
 /** Obtains a permit for an immutable body while keeping antiforgery outside the identity. */
 export async function issuePermit(endpoint: string, token: string, account: string, tripId: string, body: string, kind: WebOperation = 'metadata'): Promise<Permit> {
+  const check = capability(kind, JSON.parse(body));
   const digest = await requestDigest(account, tripId, body, kind);
   const response = await fetch(operationUrl(endpoint, tripId, kind), {
     method: 'POST', credentials: 'same-origin', headers: writeHeaders(token),
-    body: JSON.stringify({ contract: v2Contract, requestDigest: digest })
+    body: JSON.stringify({ contract: v2Contract, requestDigest: digest, ...check })
   });
-  if (!response.ok || response.redirected) throw new Error('Trip receipt issuance is unavailable');
-  const result = await strictObject(response);
+  if (response.status !== 200 || response.redirected) throw new Error('Trip receipt issuance is unavailable');
+  const result = await strictObject(response, false, !!check.replacementCheck);
   if (!keysAre(result, [...correlation, 'proof']) || result.contract !== v2Contract || result.subjectId !== account ||
       result.adapter !== 'web' || result.kind !== kind || result.tripId !== tripId || result.requestDigest !== digest ||
       typeof result.operationId !== 'string' || !uuid.test(result.operationId) || !timestamp(result.executeBeforeUtc) ||
@@ -137,12 +140,12 @@ export class OwnerScopeUnavailable extends Error {}
 export async function readOwnerMetadata(endpoint: string, account: string, tripId: string, legacy = false): Promise<EditorTripMetadata> {
   const url = `${endpoint}/metadata/conditional${legacy ? '' : `?contract=${v2Contract}`}`;
   const publish = captureMutationPublication(url);
-  const reply = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+  const reply = await fetch(url, { headers: replacementHeaders, credentials: 'same-origin', cache: 'no-store' });
   if (reply.redirected || [401, 403, 404].includes(reply.status)) throw new OwnerScopeUnavailable();
   if (!reply.ok) throw new Error('Current Trip values are unavailable');
-  const result = await reply.json() as { subjectId: string; metadata: EditorTripMetadata; tags?: EditorTripMetadata['tags'] };
+  const result = await strictObject(reply) as { replacementBase?: string; subjectId: string; metadata: EditorTripMetadata; tags?: EditorTripMetadata['tags'] };
   if (result.subjectId !== account) throw new OwnerScopeUnavailable();
-  const metadata = result.metadata;
+  const metadata = { ...result.metadata, replacementBase: result.replacementBase };
   if (metadata.id !== tripId || typeof metadata.originalValues?.name !== 'string' ||
       !(metadata.originalValues.notesHtml === null || typeof metadata.originalValues.notesHtml === 'string'))
     throw new Error('Current Trip comparison values are unavailable');

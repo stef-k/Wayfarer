@@ -1,3 +1,5 @@
+import { rejectDuplicateMembers } from '../recovery/receiptV2';
+import { replacementHeaders } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { dependentRefusal, dependentSegmentSuccess, sendDependent } from '../recovery/dependentDispatch';
 import { validSegmentOwner } from '../recovery/segmentOwner';
 import { retireEarlierDispatch } from '../recovery/structureCustody';
@@ -116,8 +118,8 @@ export class EditorSegmentConflictError extends Error {
 
 export const loadEditorState = async (endpoint: string): Promise<EditorTripState> => {
   const response = await fetch(endpoint, {
-    headers: { Accept: 'application/json' },
-    credentials: 'same-origin'
+    headers: { Accept: 'application/json', ...replacementHeaders },
+    cache: 'no-store', credentials: 'same-origin'
   });
   requireSession(response);
 
@@ -125,14 +127,17 @@ export const loadEditorState = async (endpoint: string): Promise<EditorTripState
     throw new Error(`Trip Editor API returned ${response.status}`);
   }
 
-  const graph = (await response.json()) as EditorTripState;
+  const raw = await response.text();
+  rejectDuplicateMembers(raw, false);
+  const graph = JSON.parse(raw) as EditorTripState;
+  if (graph.metadata) graph.metadata.replacementBase = graph.replacementBase;
   let version = response.headers.get(dispatchHeader);
   if (version === dispatchVersion) {
     if (!graph.ownerId || !validSegmentOwner(graph)) throw new Error('Current Segment comparisons are incomplete.');
     try { await retireEarlierDispatch({ account: graph.ownerId, tripId: graph.tripId }); }
     catch { version = null; }
   }
-  acceptDispatchVersion(endpoint, graph.ownerId, graph.tripId, version);
+  acceptDispatchVersion(endpoint, graph.ownerId, graph.tripId, version, graph.replacementBase);
   return graph;
 };
 

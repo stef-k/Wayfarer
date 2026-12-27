@@ -1,3 +1,4 @@
+import { capability, consumeCapability } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import type { Evidence } from './receiptApi';
 import { keysAre, rejectDuplicateMembers } from './receiptV2';
 import { digest, object, utc, validStructureResult } from './receiptStructureResults';
@@ -42,11 +43,12 @@ async function requestDigest(account: string, tripId: string, route: StructureRo
 }
 
 /** Parses the full nested wire object with exact decoded member names. */
-async function read(response: Response): Promise<Record<string, unknown>> {
+async function read(response: Response, checked = false): Promise<Record<string, unknown>> {
   const raw = await response.text();
   rejectDuplicateMembers(raw, false);
   const parsed: unknown = JSON.parse(raw);
   if (!object(parsed)) throw new Error('Invalid typed Trip receipt');
+  if (checked) consumeCapability(raw, parsed);
   return parsed;
 }
 
@@ -59,12 +61,13 @@ export async function issueStructure(route: StructureRoute, account: string, tri
   const contract = contractOf(route);
   if (clearHeader !== undefined && (route.kind !== 'segment-save' || !/^[A-Za-z0-9_-]+$/u.test(clearHeader)))
     throw new Error('Invalid route clear confirmation.');
+  const check = capability(route.kind, payload);
   const body = JSON.stringify({ receiptContract: contract, ...payload });
   const digest = await requestDigest(account, tripId, route, body, clearHeader);
   const response = await fetch(route.path + '/operations', { method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-    headers: headers(token), body: JSON.stringify({ contract, requestDigest: digest }) });
+    headers: headers(token), body: JSON.stringify({ contract, requestDigest: digest, ...check }) });
   if (response.status !== 200 || response.redirected) throw new Error('Protected Trip save is unavailable. Keep your draft and reload.');
-  const permit = await read(response);
+  const permit = await read(response, !!check.replacementCheck);
   if (!keysAre(permit, [...fields, 'proof']) || permit.contract !== contract || permit.subjectId !== account ||
       permit.tripId !== tripId || permit.adapter !== 'web' || permit.kind !== route.kind || !sameTarget(permit.target, route.target) ||
       permit.requestDigest !== digest || !isId(permit.operationId) || !utc(permit.executeBeforeUtc) ||

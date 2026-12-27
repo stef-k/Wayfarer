@@ -1,3 +1,4 @@
+import { affectedSelection } from './lifecycleCustody.js';
 import { message as tr } from '../../../localization/messages.js';
 import { acknowledgeRetiredClone, listLifecycle, requireLifecycleRetry, settleLifecycle } from './lifecycleCustody.js';
 import { confirmTripInstance, lifecycleEffects, lifecycleMessage, lookupLifecycle, requireResultTrip, sendRetainedLifecycle, terminalLifecycle } from './lifecycleClient.js';
@@ -162,6 +163,11 @@ function recoveryRow(attempt, importRaw, scope, active, readOnly) {
             const evidence = await lookupLifecycle(attempt.permit);
             if (!current()) return;
             requireResultTrip(attempt, evidence);
+            if (evidence.state === 'retired' && affectedSelection(attempt) && !importRaw) {
+                await settleLifecycle(attempt, evidence);
+                status.textContent = tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.');
+                return;
+            }
             if (terminalLifecycle(evidence) && !importRaw) await settleLifecycle(attempt, evidence);
             if (terminalLifecycle(evidence) && importRaw && sessionStorage.getItem(importHoldKey(scope.account)) === importRaw) {
                 // Let the mounted importer reconcile its own hold. Keep this result inspectable across reload.
@@ -170,7 +176,7 @@ function recoveryRow(attempt, importRaw, scope, active, readOnly) {
             }
             if (!current()) return;
             await showOutcome(status, actions, attempt, evidence, current);
-            if (!readOnly && attempt.permit.kind !== 'trip-delete' && evidence.state === 'unobserved' && evidence.futureEffects === true && !attempt.evidence) {
+            if (!readOnly && !affectedSelection(attempt) && attempt.permit.kind !== 'trip-delete' && evidence.state === 'unobserved' && evidence.futureEffects === true && !attempt.evidence) {
                 actions.append(button(tr('Editor.LifecycleExactRetry', 'Retry the original submission'), async () => {
                     try {
                         if (!current() || !window.confirm(tr('Editor.LifecycleRetryConfirmation', 'Send the original Trip submission with its earlier choices?'))) return;

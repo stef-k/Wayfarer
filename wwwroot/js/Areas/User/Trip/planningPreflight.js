@@ -1,4 +1,4 @@
-import { openCustody } from './tripCustodyDb.js';
+import { custodyTransaction } from './tripCustodyDb.js';
 import { message } from '../../../localization/messages.js';
 
 const kinds = ['trip', 'region', 'place', 'area', 'segment'];
@@ -25,26 +25,13 @@ export const planningPreflightMessage = () => message('Editor.PlanningPreflightH
 export async function requirePlanningPreflight(account, scopes, current) {
     if (!account || !current()) throw new Error(planningPreflightMessage());
     if (!scopes.length) return;
-    const db = await openCustody();
-    try {
-        await new Promise((resolve, reject) => {
-            const transaction = db.transaction('drafts');
-            const store = transaction.objectStore('drafts');
-            for (const [tripId, effects] of scopes) {
-                const request = store.get([account, tripId]);
-                request.onsuccess = () => {
-                    const structure = request.result?.structure;
-                    const holds = [...(structure?.attempts ?? []), ...(structure?.dependents ?? [])];
-                    if (!current() || holds.some(hold => !Array.isArray(hold.footprint?.effects) || planningEffectsOverlap(effects, hold.footprint.effects))) {
-                        transaction.abort();
-                    }
-                };
-            }
-            transaction.oncomplete = () => resolve();
-            transaction.onabort = () => reject(new Error(planningPreflightMessage()));
-        });
-    } finally {
-        db.close();
-    }
+    await custodyTransaction(account, ({ trips }) => {
+        for (const [tripId, effects] of scopes) {
+            const structure = trips.get(tripId)?.structure;
+            const holds = [...(structure?.attempts ?? []), ...(structure?.dependents ?? [])];
+            if (!current() || holds.some(hold => !Array.isArray(hold.footprint?.effects) ||
+                planningEffectsOverlap(effects, hold.footprint.effects))) throw new Error(planningPreflightMessage());
+        }
+    });
     if (!current()) throw new Error(planningPreflightMessage());
 }

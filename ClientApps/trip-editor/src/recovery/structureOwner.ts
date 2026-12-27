@@ -1,3 +1,4 @@
+import { replacementHeaders } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import type { EditorTripState } from '../types';
 import { keysAre, rejectDuplicateMembers } from './receiptV2';
 import { object } from './receiptStructureResults';
@@ -9,7 +10,7 @@ export class StructureOwnerUnavailable extends Error {}
 
 /** Reads exact current owner state, rejecting log-in redirects and attributed or incomplete snapshots. */
 export async function readStructureOwner(endpoint: string, account: string, tripId: string, requireSegment = false, retireLegacy = true): Promise<EditorTripState> {
-  const reply = await fetch(endpoint, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+  const reply = await fetch(endpoint, { credentials: 'same-origin', cache: 'no-store', headers: { ...replacementHeaders, Accept: 'application/json' } });
   if (reply.redirected || [401, 403, 404].includes(reply.status)) throw new StructureOwnerUnavailable();
   const version = reply.headers.get(dispatchHeader);
   if (!reply.ok || version !== dispatchVersion && (requireSegment || version !== '3'))
@@ -24,6 +25,7 @@ export async function readStructureOwner(endpoint: string, account: string, trip
     if (!validSegmentOwner(state)) throw new Error('Current Segment comparisons are incomplete');
     if (retireLegacy) await retireEarlierDispatch({ account, tripId });
   }
+  state.metadata.replacementBase = state.replacementBase;
   return state;
 }
 

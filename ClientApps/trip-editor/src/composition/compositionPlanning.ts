@@ -1,8 +1,9 @@
+import { selectionEffects } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import type { Action, ActionItem } from './compositionTypes';
 
 /** Checks the frozen destination effects and, for live copy, selected owned source material. */
 export function compositionPlanningScopes(destination: string, action: Action, ownedSource?: string): [string, string[]][] {
-  const destinationEffects = new Set<string>();
+  const destinationEffects = new Set<string>(selectionEffects(action));
   const sourceEffects = new Set<string>();
   const items = action.items.flatMap(item => [item, ...(item.children ?? [])]);
   for (const item of items) {
