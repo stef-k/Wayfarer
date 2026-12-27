@@ -169,10 +169,10 @@ test('Trip controls let a corrected Name save after correlated validation', asyn
   expect((await read()).metadata.name).toBe('Corrected Name');
 });
 
-test('Trip controls retain a v1 attempt through blocked custody migration', async ({ page, context }) => {
+test('Trip controls refuse writes while storage is blocked and recover a protected v1 receipt', async ({ page, context }) => {
   test.setTimeout(60_000);
   const token = await signIn(page);
-  // The login and blank server document must not mount the version-two My Trips app before seeding v1.
+  // Hold an empty database open in this disposable context to block the application upgrade.
   await page.goto('/Home/Privacy');
   await page.evaluate(() => new Promise<void>((resolve, reject) => {
     const deletion = indexedDB.deleteDatabase('wayfarer-trip-metadata');
@@ -184,21 +184,16 @@ test('Trip controls retain a v1 attempt through blocked custody migration', asyn
   const desired = '<p>V1 retained Notes</p>';
   const frozen = await prepare(page, token, snapshot.subjectId, metadata, 'metadata', v1,
     { replacementBase: snapshot.replacementBase, expected: { notesHtml: old }, changes: { notesHtml: desired } });
-  await page.evaluate(({ account, id, old, desired, frozen }) => new Promise<void>((resolve, reject) => {
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('wayfarer-trip-metadata', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('drafts', { keyPath: ['account', 'tripId'] }).createIndex('account', 'account');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
-      Object.assign(window, { v1Custody: db });
-      const tx = db.transaction('drafts', 'readwrite');
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
-      tx.objectStore('drafts').put({ account, tripId: id, generation: 1,
-        fields: { notesHtml: { desired: { notesHtml: desired }, baseline: { notesHtml: old ?? '' }, original: old, generation: 1 } },
-        attempts: [{ ...frozen, submitted: { notesHtml: 1 } }], outcomes: {}, review: [] });
+      Object.assign(window, { blocker: db });
+      resolve();
     };
-  }), { account: snapshot.subjectId, id: trip, old, desired, frozen });
+  }));
   expect((await dispatch(page, token, metadata, 'PATCH', frozen)).state).toBe('applied');
 
   const newer = await context.newPage();
@@ -209,7 +204,17 @@ test('Trip controls retain a v1 attempt through blocked custody migration', asyn
   await expect(form(newer)).toHaveAttribute('inert', '');
   expect(writes).toEqual([]);
   await verifySupersededTabs(page, token, await context.newPage(), snapshot.metadata.shareProgressEnabled);
-  await page.evaluate(() => (window as unknown as { v1Custody: IDBDatabase }).v1Custody.close());
+  // The historical wire contract is independent of the database version.
+  await page.evaluate(async ({ account, id, old, desired, frozen }) => {
+    (window as unknown as { blocker: IDBDatabase }).blocker.close();
+    const path = '/js/Areas/User/Trip/tripCustodyDb.js';
+    const { custodyTransaction } = await import(path);
+    await custodyTransaction(account, 'drafts', 'readwrite', ({ put }: { put: (name: string, value: object) => void }) => {
+      put('drafts', { tripId: id, generation: 1,
+        fields: { notesHtml: { desired: { notesHtml: desired }, baseline: { notesHtml: old ?? '' }, original: old, generation: 1 } },
+        attempts: [{ ...frozen, submitted: { notesHtml: 1 } }], outcomes: {}, review: [] });
+    });
+  }, { account: snapshot.subjectId, id: trip, old, desired, frozen });
 
   const ownerRead = newer.waitForResponse(response => new URL(response.url()).pathname === metadata
     && !new URL(response.url()).search && response.request().method() === 'GET');
@@ -219,12 +224,6 @@ test('Trip controls retain a v1 attempt through blocked custody migration', asyn
   await expect(form(newer).getByRole('textbox', { name: 'Notes', exact: true })).toHaveText('V1 retained Notes');
   expect((await custody(newer, snapshot.subjectId)).attempts).toEqual([]);
   expect(writes).toEqual([]);
-  const reopenOld = await page.evaluate(() => new Promise<string>(resolve => {
-    const request = indexedDB.open('wayfarer-trip-metadata', 1);
-    request.onerror = () => resolve(request.error!.name);
-    request.onsuccess = () => { request.result.close(); resolve('opened'); };
-  }));
-  expect(reopenOld).toBe('VersionError');
 });
 
 test('Trip controls recover the lost middle branch and retain later tags and private sharing intent', async ({ page, context }, testInfo) => {

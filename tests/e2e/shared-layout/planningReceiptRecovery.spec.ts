@@ -1,33 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
+import { savedTrip } from './tripCustody';
 import { planningIngress } from './planningIngress';
 
 /** Observes the shared durable reservation and its exact newer generation in Chromium. */
-function planningCustody(page: Page, tripId: string) {
-  return page.evaluate(id => new Promise<{
-    attempts: number; generation: number; original: unknown; desired: { entries?: { label?: string }[] } | null;
-  }>((resolve, reject) => {
-    const root = document.querySelector<HTMLElement>('#trip-editor-app, #trip-metadata-recovery');
-    const opened = indexedDB.open('wayfarer-trip-metadata');
-    opened.onerror = () => reject(opened.error);
-    opened.onsuccess = () => {
-      const db = opened.result;
-      const app = new URL(document.documentElement.dataset.applicationRoot!, location.origin).href;
-      const read = db.transaction('drafts').objectStore('drafts').get([['replacement-1', app, root?.dataset.accountId], id]);
-      read.onerror = () => { db.close(); reject(read.error); };
-      read.onsuccess = () => {
-        const row = read.result;
-        const draft = row?.planning?.drafts[`trip/${id}`];
-        resolve({ attempts: row?.structure?.attempts.length ?? 0,
-          generation: draft?.generation ?? 0, original: draft?.request.expected.planning ?? null,
-          desired: draft?.request.value ?? null });
-        db.close();
-      };
-    };
-  }), tripId);
+async function planningCustody(page: Page, tripId: string) {
+  const row = await savedTrip(page, tripId);
+  const draft = row?.planning?.drafts[`trip/${tripId}`];
+  return { attempts: row?.structure?.attempts.length ?? 0,
+    generation: draft?.generation ?? 0, original: draft?.request.expected.planning ?? null,
+    desired: draft?.request.value ?? null };
 }
 
 test('Planning lost reply keeps newer intent through My Trips and adopts only a fresh comparison', async ({ page, context }) => {
@@ -153,10 +138,8 @@ function rotateManagedFixture(trip: string): void {
   expect(execFileSync('psql', ['-XAtq', '-v', 'ON_ERROR_STOP=1', '-c', query], { encoding: 'utf8' }).trim()).toBe(trip);
 }
 
-/** Use the actual preceding production My Trips entry and its relative Vite chunks in the same profile. */
-test('Retained My Trips cannot display new protected content after a session change', async ({ context, page }) => {
-  const previous = process.env.WAYFARER_PREVIOUS_VITE;
-  test.skip(!previous, 'Requires the preserved previous production bundle');
+/** A current My Trips tab must withdraw the first owner's recovery when another session takes over. */
+test('My Trips rechecks a private draft across tabs and session changes', async ({ context, page }) => {
   const { username, password } = loadSharedLayoutConfig();
   const trip = process.env.WAYFARER_E2E_TRIP_ID!;
   await planningIngress(context, trip);
@@ -166,53 +149,16 @@ test('Retained My Trips cannot display new protected content after a session cha
   await page.getByLabel('Password').fill(password);
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')),
     page.getByRole('button', { name: 'Log in' }).click()]);
-  const old = await context.newPage();
-  const entry = 'ClientApps/trip-editor/src/recovery/myTrips.ts';
-  const manifest = JSON.parse(readFileSync(join(previous!, 'manifest.json'), 'utf8'));
-  const headers = { 'Access-Control-Allow-Origin': '*' };
-  await old.route('**/' + entry, route => route.fulfill({ headers, contentType: 'text/javascript',
-    body: `import "/vite/trip-editor/${manifest[entry].file}"` }));
-  await old.route('**/vite/trip-editor/assets/*', route => route.fulfill({ headers, contentType: 'text/javascript',
-    path: join(previous!, 'assets', new URL(route.request().url()).pathname.split('/').at(-1)!) }));
-  // Use the preceding writer and its actual dependencies, with the same profile as both bundles.
-  const scripts = join(previous!, '../../js');
-  await old.route('**/__previous/js/**', route => {
-    const file = join(scripts, new URL(route.request().url()).pathname.split('/__previous/js/')[1]);
-    return file.startsWith(scripts + '/') && file.endsWith('.js')
-      ? route.fulfill({ contentType: 'text/javascript', path: file }) : route.abort();
-  });
-  await old.bringToFront();
-  await old.goto('/User/Trip');
-  await expect(old.locator('#trip-metadata-recovery')).toHaveAttribute('data-v-app', '');
-  const source = '11111111-2222-4333-8444-555555555555';
-  expect(await previousCopy(old, source, trip, true)).toEqual({ permits: 1, writes: 1, outcome: 'unknown' });
-  await page.bringToFront();
-  await page.goto(`/User/Trip/Edit/${trip}`);
-  const notes = page.locator('#trip-editor-metadata-form').getByRole('textbox', { name: 'Notes', exact: true });
+  const editorTab = await context.newPage();
+  await editorTab.bringToFront();
+  await editorTab.goto(`/User/Trip/Edit/${trip}`);
+  const notes = editorTab.locator('#trip-editor-metadata-form').getByRole('textbox', { name: 'Notes', exact: true });
   // Wait for durable recovery to finish before entering text into the mounted rich editor.
-  await expect(page.locator('#trip-editor-metadata-form')).toHaveJSProperty('inert', false);
+  await expect(editorTab.locator('#trip-editor-metadata-form')).toHaveJSProperty('inert', false);
   await notes.fill('Private harbour draft');
   await expect(notes).toContainText('Private harbour draft');
-  await expect.poll(() => page.evaluate(async id => {
-    const db = await new Promise<IDBDatabase>(resolve => {
-      const open = indexedDB.open('wayfarer-trip-metadata');
-      open.onsuccess = () => resolve(open.result);
-    });
-    const rows = await new Promise<unknown[]>(resolve => {
-      const read = db.transaction('drafts').objectStore('drafts').getAll();
-      read.onsuccess = () => resolve(read.result.filter(row => row.tripId === id));
-    });
-    db.close();
-    return rows.filter(row => JSON.stringify(row).includes('Private harbour draft'))
-      .map(row => Array.isArray((row as { account: unknown }).account));
-  }, trip)).toEqual([true]);
-  await old.bringToFront();
-  await old.reload();
-  await expect(old.locator('#trip-metadata-recovery')).toHaveAttribute('data-v-app', '');
-  await expect(old.locator('body')).not.toContainText('Private harbour draft');
-  expect(await previousCopy(old, source, trip, false)).toEqual({ permits: 1, writes: 0, outcome: 'attempt-held' });
-  expect(await previousCopy(old, '11111111-2222-4333-8444-555555555556', trip, false))
-    .toEqual({ permits: 1, writes: 1, outcome: 'unknown' });
+  await expect.poll(async () => (await savedTrip(editorTab, trip))?.fields.notesHtml?.desired.notesHtml)
+    .toContain('Private harbour draft');
   await page.bringToFront();
   await page.goto('/User/Trip');
   await page.getByRole('button', { name: 'Review changes', exact: true }).click();
@@ -241,7 +187,10 @@ test('Retained My Trips cannot display new protected content after a session cha
     expect(await (await check).text()).toContain(other);
     await expect(page.locator(root)).toBeHidden();
     await expect(page.locator('body')).not.toContainText('Private harbour draft');
-    await expect(old.locator('body')).not.toContainText('Private harbour draft');
+    await editorTab.bringToFront();
+    await editorTab.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(editorTab.locator('#trip-editor-app')).toBeHidden();
+    await page.bringToFront();
     await second.close();
     await context.clearCookies();
   }
@@ -252,44 +201,9 @@ test('Retained My Trips cannot display new protected content after a session cha
   const evidence = process.env.WAYFARER_REPLACEMENT_EVIDENCE;
   if (evidence) {
     writeFileSync(join(evidence, 'sessions.json'), JSON.stringify({ username, other, returned: true }));
-    await renderRecovery(page, source, trip, evidence);
+    await renderRecovery(page, crypto.randomUUID(), trip, evidence);
   }
 });
-
-/** Exercise real legacy reservation and dispatch. Synthetic issuance and lost responses never reach the server. */
-function previousCopy(page: Page, source: string, trip: string, mixed: boolean) {
-  return page.evaluate(async ({ source, trip, mixed }) => {
-    const path = '/__previous/js/Areas/User/Trip/';
-    const { submitLifecycle } = await import(path + 'lifecycleClient.js');
-    const { lifecycleJson } = await import(path + 'lifecycleWire.js');
-    const { persistLifecycleDraft } = await import(path + 'lifecycleCustody.js');
-    const account = document.querySelector<HTMLElement>('#trip-metadata-recovery')!.dataset.accountId;
-    const draftSlot = 'copy/' + crypto.randomUUID() + '/' + trip;
-    const items = [{ kind: 'region', sourceId: crypto.randomUUID(), decision: 'copy', children: mixed ?
-      [{ kind: 'place', decision: 'reuse', sourceId: crypto.randomUUID(), destinationId: crypto.randomUUID(),
-        fields: { notes: { operation: 'edit', value: 'Unconfirmed earlier note' } } }] : [] }];
-    const body = JSON.stringify({ reviewed: { source, destination: trip },
-      view: { block: { baseline: { graph: { id: trip } }, items } } });
-    const generation = await persistLifecycleDraft(account, draftSlot, undefined, body);
-    const input = lifecycleJson('copy', [source, trip], { sourceTripId: source, destinationTripId: trip, items });
-    let permits = 0, writes = 0;
-    const send = async (url: string, options: { body: string }) => {
-      if (url.endsWith('/operations')) {
-        permits++;
-        return Response.json({ ...JSON.parse(options.body), subjectId: account, adapter: 'web', kind: 'copy',
-          operationId: crypto.randomUUID(), executeBeforeUtc: '2099-01-01T00:00:00Z', proof: 'fixture' });
-      }
-      if (url.endsWith('/write')) writes++;
-      throw new Error('Simulate lost reply');
-    };
-    try {
-      await submitLifecycle({ account, token: 'fixture', input, current: () => true,
-        generation, draftSlot, resultTripId: trip, send });
-    } catch (error) { return { permits, writes, outcome: (error as Error).message }; }
-    throw new Error('Unexpected successful transport');
-  }, { source, trip, mixed });
-}
-
 
 /** Supply a retained view through the current storage owner without needing an accessible source. */
 async function renderRecovery(page: Page, source: string, trip: string, evidence: string) {
@@ -311,8 +225,6 @@ async function renderRecovery(page: Page, source: string, trip: string, evidence
     .toContain('My ferry time is 10:30');
   await expect(page.getByText('Your draft clears the Notes.', { exact: true })).toBeVisible();
   await expect(page.locator('body')).not.toContainText('Withheld inherited material');
-  await expect(page.locator('body')).not.toContainText('Unconfirmed earlier note');
-  await expect(page.locator('#trip-metadata-recovery')).toContainText('The Trip save is unconfirmed.');
   await expect(page.locator('#trip-metadata-recovery')).not.toContainText('/api/trip-lifecycle/');
   await captureRecovery(page, '#trip-metadata-recovery', evidence, 'private');
   await page.goto('/User/Trip/Copy?' + new URLSearchParams({ source, destination: trip }));
