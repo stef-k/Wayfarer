@@ -165,9 +165,10 @@ test('Retained My Trips cannot display new protected content after a session cha
   const old = await context.newPage();
   const entry = 'ClientApps/trip-editor/src/recovery/myTrips.ts';
   const manifest = JSON.parse(readFileSync(join(previous!, 'manifest.json'), 'utf8'));
-  await old.route('**/' + entry, route => route.fulfill({ contentType: 'text/javascript',
+  const headers = { 'Access-Control-Allow-Origin': '*' };
+  await old.route('**/' + entry, route => route.fulfill({ headers, contentType: 'text/javascript',
     body: `import "/vite/trip-editor/${manifest[entry].file}"` }));
-  await old.route('**/vite/trip-editor/assets/*', route => route.fulfill({ contentType: 'text/javascript',
+  await old.route('**/vite/trip-editor/assets/*', route => route.fulfill({ headers, contentType: 'text/javascript',
     path: join(previous!, 'assets', new URL(route.request().url()).pathname.split('/').at(-1)!) }));
   await old.bringToFront();
   await old.goto('/User/Trip');
