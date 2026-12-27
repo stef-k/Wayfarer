@@ -131,7 +131,7 @@ public sealed partial class SegmentConditionalPostgresTests
         Assert.Equal(HttpStatusCode.Unauthorized, cookieToBearer.StatusCode);
         var id = seed.SegmentId!.Value;
         var route = WebUrl(seed.TripId, id) + "/conditional/receipt";
-        var body = TripMetadataReceiptHttp.MarkTypedBody(TripMetadataIdentity.SegmentVersion, NotesPayload(true, "original notes", "Mine"));
+        var body = TripMetadataReceiptHttp.MarkTypedBody(TripMetadataIdentity.SegmentVersion, NotesPayload(true, "original notes", "Mine", await TripMetadataReceiptHttp.ComparisonAsync(cookie, seed.TripId, true)));
         var permit = await TripMetadataReceiptHttp.IssueTypedAsync(cookie, WebIdentity(seed.UserId, seed.TripId, id, "segment-fields"), route, body);
         using var bearerToCookie = await TripMetadataReceiptHttp.SendAsync(bearer, HttpMethod.Patch, route, permit, body);
         Assert.NotEqual(HttpStatusCode.OK, bearerToCookie.StatusCode);
@@ -201,7 +201,7 @@ public sealed partial class SegmentConditionalPostgresTests
         var anchors = originals.GetProperty("anchors").EnumerateArray()
             .Where(row => refs.Contains(row.GetProperty("placeId").GetGuid())).ToArray();
         var durationToken = originals.GetProperty("durations").GetProperty(id.ToString()).GetProperty("durationToken");
-        return JsonSerializer.SerializeToNode(new { expected = new { durationToken, anchors }, value })!.AsObject();
+        return JsonSerializer.SerializeToNode(new { replacementBase = state.ReplacementBase, expected = new { durationToken, anchors }, value })!.AsObject();
     }
 
     /// <summary>Keeps the complete aggregate and independent route/Notes drafts distinct inside the receipt.</summary>

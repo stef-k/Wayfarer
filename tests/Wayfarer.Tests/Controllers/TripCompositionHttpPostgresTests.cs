@@ -89,6 +89,7 @@ public sealed partial class TripCompositionHttpPostgresTests(PostgresImportTestF
         Assert.DoesNotContain("origin", publicText, StringComparison.OrdinalIgnoreCase);
         using var planning = await mobile.PatchAsJsonAsync($"/api/trips/{c}/planning/trip/{c}", new
         {
+            replacementBase = comparison.RootElement.GetProperty("replacementBase"),
             expected = new { parentId = c, planning = (object?)null }, operation = "set",
             value = new { format = 1, entries = new[] { new { id = Guid.NewGuid(), when = new { form = "unknown" }, label = "owner-secret" } } }
         });
@@ -122,6 +123,7 @@ public sealed partial class TripCompositionHttpPostgresTests(PostgresImportTestF
         var beforeSelectedPublicEdit = publicBefore;
         using var selectedPublicEdit = await browser.PostAsJsonAsync($"/api/trip-compositions/{workspace}/actions", new
         {
+            replacementBase = comparison.RootElement.GetProperty("replacementBase"),
             source = "b", items = new[] { new { kind = "trip", sourceId = b.Id, decision = "reuse", destinationId = c,
                 expectedDecision = new { destinationId = c, decision = "reuse" },
                 fields = new { notes = new { operation = "edit", expected = (string?)null, value = "<p>Public selected content</p>" } } } }

@@ -39,6 +39,7 @@ public sealed partial class PlanningPostgresTests
         }
         else client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", trip.UserId);
 
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, trip.Id, web);
         var value = new PlanningAggregate(1, [new(Guid.NewGuid(),
             new("at", new("dateTime", "2027-10-31T03:30", "Europe/Athens", 10800)), "Αθήνα", AllocationMinutes: 0),
             new(Guid.NewGuid(), new("period", Start: new("unknown"), End: new("known", new("month", "2027-11"))))]);
@@ -48,8 +49,8 @@ public sealed partial class PlanningPostgresTests
             ("area", region.Areas.Single().Id, region.Id), ("segment", trip.Segments.Single().Id, trip.Id)
         })
         {
-            var set = new { expected = new { parentId = parent, planning = (object?)null }, operation = "set", value };
-            var clear = new { expected = new { parentId = parent, planning = value }, operation = "clear" };
+            var set = new { replacementBase, expected = new { parentId = parent, planning = (object?)null }, operation = "set", value };
+            var clear = new { replacementBase, expected = new { parentId = parent, planning = value }, operation = "clear" };
             using var saved = await SendPlanningAsync(client, trip, web, kind, id, set);
             var applied = await ReadPlanningReceiptAsync(saved, HttpStatusCode.OK, "applied");
             Assert.Equal(parent, applied.GetProperty("result").GetProperty("parentId").GetGuid());
@@ -62,7 +63,7 @@ public sealed partial class PlanningPostgresTests
             using var cleared = await SendPlanningAsync(client, trip, web, kind, id, clear);
             var result = await ReadPlanningReceiptAsync(cleared, HttpStatusCode.OK, "applied");
             Assert.Equal(JsonValueKind.Null, result.GetProperty("result").GetProperty("planningDigest").ValueKind);
-            using var checkedClear = await SendPlanningAsync(client, trip, web, kind, id, new { set.expected, operation = "clear" });
+            using var checkedClear = await SendPlanningAsync(client, trip, web, kind, id, new { replacementBase, set.expected, operation = "clear" });
             await ReadPlanningReceiptAsync(checkedClear, HttpStatusCode.OK, "checkedNoOp");
         }
         Assert.Equal(before, await client.GetByteArrayAsync($"/api/trips/{trip.Id}"));
@@ -82,6 +83,7 @@ public sealed partial class PlanningPostgresTests
         var route = PlanningRoute(trip, false, "place", place.Id);
         var payload = JsonSerializer.Serialize(new
         {
+            replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, trip.Id, false),
             expected = new { parentId = place.RegionId, planning = (object?)null },
             operation = "set", value = Plan()
         }, JsonSerializerOptions.Web);

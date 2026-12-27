@@ -99,6 +99,7 @@ public sealed partial class NativePlanningPostgresTests
         Assert.Equal(incoming.Name, selected.GetProperty("tripName").GetString());
         using var edit = await client.PatchAsJsonAsync($"/api/trips/{trip.Id}/conditional", new
         {
+            replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, trip.Id, false),
             expected = new { name = replaced.Name, notes = replaced.Notes },
             changes = new { name = "Independent owner edit", notes = "<p>Later Notes</p>" }
         });

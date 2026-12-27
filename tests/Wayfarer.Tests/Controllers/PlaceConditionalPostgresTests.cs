@@ -213,12 +213,13 @@ public sealed partial class PlaceConditionalPostgresTests(PostgresImportTestFixt
     }
 
     /// <summary>Adds the independently retained original Region identity to each routed field request.</summary>
-    private static Task<HttpResponseMessage> PatchAsync(HttpClient client, Place place, bool web, object expected, object changes)
+    private static async Task<HttpResponseMessage> PatchAsync(HttpClient client, Place place, bool web, object expected, object changes)
     {
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, place.Region.TripId, web);
         var originals = JsonSerializer.SerializeToElement(expected).EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value);
         originals["regionId"] = place.RegionId;
-        return web ? DispatchPlaceFieldsAsync(client, place, JsonSerializer.Serialize(new { expected = originals, changes }, JsonSerializerOptions.Web))
-            : client.PatchAsJsonAsync($"/api/trips/{place.Region.TripId}/conditional/places/{place.Id}", new { expected = originals, changes });
+        return web ? await DispatchPlaceFieldsAsync(client, place, JsonSerializer.Serialize(new { replacementBase, expected = originals, changes }, JsonSerializerOptions.Web))
+            : await client.PatchAsJsonAsync($"/api/trips/{place.Region.TripId}/conditional/places/{place.Id}", new { replacementBase, expected = originals, changes });
     }
 
     /// <summary>Exercises the production permit and typed Place writer, including raw invalid bodies.</summary>

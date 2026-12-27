@@ -33,6 +33,7 @@ public sealed partial class TripMetadataConditionalPostgresTests
         using var web = await WebAsync(host, trip.UserId);
         var write = TripControlWrite.Create(trip.Id, "editor/metadata/conditional", HttpMethod.Patch, "metadata", true, new
         {
+            replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(web, trip.Id, true),
             expected = new { name = trip.Name, notesHtml = "", isPublic = true, coverImage = new { rawUrl = "" },
                 center = new { latitude = 1, longitude = (double?)null }, zoom = 20, contributionPolicy = (string?)null, credits = Array.Empty<object>() },
             changes = new { name = " New title ", notesHtml = "<p>New notes</p>", isPublic = false, coverImage = (object?)null,

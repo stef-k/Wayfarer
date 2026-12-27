@@ -117,7 +117,9 @@ public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigration
         await using var db = fixture.CreateContext(clock);
         await using var app = await StartAsync(db, clock, gate, root);
         using var client = Client(app, trip);
-        var body = Body(new { notes = trip.Notes }, new { notes = "Admitted before deadline" });
+        var body = JsonSerializer.Serialize(new { receiptContract = Contract,
+            replacementBase = await ComparisonAsync(client, trip.Id, false),
+            expected = new { notes = trip.Notes }, changes = new { notes = "Admitted before deadline" } });
         var permit = await PermitAsync(client, trip, body);
         var store = new TripMetadataReceiptStore(db);
         var pending = SendAsync(client, trip, permit, body);

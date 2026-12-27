@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -143,10 +144,15 @@ public sealed partial class TripCompositionPostgresTests
         var result = await new TripCompositionService(db).CreateAsync(a.UserId, a.Id, b.Id, null, null);
         fixture.RegisterTrip(result.TripId); return result;
     }
-    private Task<object> Select(ApplicationDbContext db, string owner, TripConstructionResult result, string side, IReadOnlyList<TripCompositionItem> items,
-        Func<CancellationToken, Task<bool>>? authority = null) => new TripCompositionService(db).ApplyAsync(owner, result.CompositionId!.Value,
-            new(side, items), new(db, new(selectionProtection)), new(selectionProtection), new(selectionProtection, TimeProvider.System),
+    private async Task<object> Select(ApplicationDbContext db, string owner, TripConstructionResult result, string side, IReadOnlyList<TripCompositionItem> items,
+        Func<CancellationToken, Task<bool>>? authority = null)
+    {
+        var root = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == result.TripId);
+        var comparison = await TripReplacement.ReadAsync(db, root, true, default);
+        return await new TripCompositionService(db).ApplyAsync(owner, result.CompositionId!.Value,
+            new(side, items) { ReplacementBase = comparison }, new(db, new(selectionProtection)), new(selectionProtection), new(selectionProtection, TimeProvider.System),
             new HashSet<string>(), new HashSet<string>(), authority);
+    }
     private static JsonElement E(object? value) => TripCompositionFieldValues.Element(value);
     private static async Task<TripCompositionMapping> Mapping(ApplicationDbContext db, TripConstructionResult result, string side, string kind, Guid sourceId)
     {

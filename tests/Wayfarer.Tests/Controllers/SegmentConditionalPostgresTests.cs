@@ -171,6 +171,7 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
     private static async Task<EditorTripStateDto> PublishedStateAsync(WebApplication app, SegmentSeed seed)
     {
         using var client = await WebAsync(app, seed.UserId);
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Replacement", "1");
         return (await client.GetFromJsonAsync<EditorTripStateDto>($"/api/trips/{seed.TripId}/editor"))!;
     }
 
@@ -186,28 +187,30 @@ public sealed partial class SegmentConditionalPostgresTests(PostgresImportTestFi
             { Target = new("segment", segmentId) };
 
     /// <summary>Serializes independently present original Notes including null, with adapter-specific field spelling.</summary>
-    private static string NotesPayload(bool web, string? original, string? desired) =>
+    private static string NotesPayload(bool web, string? original, string? desired, string replacementBase) =>
         JsonSerializer.Serialize(new
         {
+            replacementBase,
             expected = new Dictionary<string, object?> { [web ? "notesHtml" : "notes"] = original },
             changes = new Dictionary<string, object?> { [web ? "notesHtml" : "notes"] = desired }
         });
 
     /// <summary>Submits a protected Web receipt or the independent retained bearer PATCH.</summary>
-    private static Task<HttpResponseMessage> PatchAsync(HttpClient client, SegmentSeed seed, bool web, string? original, string? desired)
+    private static async Task<HttpResponseMessage> PatchAsync(HttpClient client, SegmentSeed seed, bool web, string? original, string? desired)
     {
-        var body = NotesPayload(web, original, desired);
-        if (!web) return client.PatchAsync(BearerPatchUrl(seed), new StringContent(body, Encoding.UTF8, "application/json"));
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, seed.TripId, web);
+        var body = NotesPayload(web, original, desired, replacementBase);
+        if (!web) return await client.PatchAsync(BearerPatchUrl(seed), new StringContent(body, Encoding.UTF8, "application/json"));
         var id = seed.SegmentId!.Value;
-        return TripMetadataReceiptHttp.DispatchTypedAsync(client, WebIdentity(seed.UserId, seed.TripId, id, "segment-fields"),
+        return await TripMetadataReceiptHttp.DispatchTypedAsync(client, WebIdentity(seed.UserId, seed.TripId, id, "segment-fields"),
             HttpMethod.Patch, WebUrl(seed.TripId, id) + "/conditional/receipt", body);
     }
 
     /// <summary>Issues a Notes permit before the test starts blocking the protected write.</summary>
-    private static Task<(JsonElement Permit, Func<Task<HttpResponseMessage>> Send)> PrepareWebNotesAsync(HttpClient client, string userId,
+    private static async Task<(JsonElement Permit, Func<Task<HttpResponseMessage>> Send)> PrepareWebNotesAsync(HttpClient client, string userId,
         Guid tripId, Guid segmentId, string? original, string desired) =>
-        TripMetadataReceiptHttp.PrepareCorrelatedAsync(client, WebIdentity(userId, tripId, segmentId, "segment-fields"),
-            HttpMethod.Patch, WebUrl(tripId, segmentId) + "/conditional/receipt", NotesPayload(true, original, desired));
+        await TripMetadataReceiptHttp.PrepareCorrelatedAsync(client, WebIdentity(userId, tripId, segmentId, "segment-fields"),
+            HttpMethod.Patch, WebUrl(tripId, segmentId) + "/conditional/receipt", NotesPayload(true, original, desired, await TripMetadataReceiptHttp.ComparisonAsync(client, tripId, true)));
 
     /// <summary>Checks that a Segment refusal settles the issued operation with no future effects.</summary>
     private static async Task<JsonElement> AssertTerminalRefusalAsync(HttpResponseMessage response, JsonElement permit, int status, string code)

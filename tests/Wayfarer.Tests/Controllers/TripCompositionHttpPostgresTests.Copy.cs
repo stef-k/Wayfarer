@@ -88,6 +88,7 @@ public sealed partial class TripCompositionHttpPostgresTests
             items = new[] { new { kind = "place", sourceId = place.Id, decision = "reuse", destinationId = target.Id, expectedParentId = parent.Id } } };
         using var reused = await browser.PostAsJsonAsync("/api/trip-compositions/copy", new
         {
+            replacementBase = newPreview.GetProperty("replacementBase"),
             reuse.sourceTripId, reuse.destinationTripId, reuse.context, reuse.originals,
             items = new[] { new {
                 kind = "place", sourceId = place.Id, decision = "reuse", destinationId = target.Id, expectedParentId = parent.Id,

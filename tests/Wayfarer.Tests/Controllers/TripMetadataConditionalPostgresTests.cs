@@ -45,6 +45,7 @@ public sealed partial class TripMetadataConditionalPostgresTests(PostgresImportT
         var webDraft = webNames
             ? new { expected = new Dictionary<string, object?> { ["name"] = trip.Name }, changes = new Dictionary<string, object?> { ["name"] = "Web name" } }
             : new { expected = new Dictionary<string, object?> { ["notesHtml"] = trip.Notes }, changes = new Dictionary<string, object?> { ["notesHtml"] = "Web notes" } };
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(bearer, trip.Id, false);
         var mobileDraft = webNames
             ? new { expected = new Dictionary<string, object?> { ["notes"] = trip.Notes }, changes = new Dictionary<string, object?> { ["notes"] = "Mobile notes" } }
             : new { expected = new Dictionary<string, object?> { ["name"] = trip.Name }, changes = new Dictionary<string, object?> { ["name"] = "Mobile name" } };
@@ -56,7 +57,7 @@ public sealed partial class TripMetadataConditionalPostgresTests(PostgresImportT
         }
         async Task SaveBearer()
         {
-            using var response = await bearer.PatchAsJsonAsync($"/api/trips/{trip.Id}/conditional", mobileDraft);
+            using var response = await bearer.PatchAsJsonAsync($"/api/trips/{trip.Id}/conditional", new { replacementBase, mobileDraft.expected, mobileDraft.changes });
             Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
             var result = await response.Content.ReadFromJsonAsync<JsonElement>();
             Assert.Equal("bd2-1", result.GetProperty("contract").GetString());
@@ -308,8 +309,9 @@ public sealed partial class TripMetadataConditionalPostgresTests(PostgresImportT
     /// <summary>Sends only the selected original/dirty-field contract through its actual route.</summary>
     private static async Task<HttpResponseMessage> PatchAsync(HttpClient client, Guid tripId, bool web, object expected, object changes)
     {
-        if (!web) return await client.PatchAsJsonAsync($"/api/trips/{tripId}/conditional", new { expected, changes });
-        var write = TripControlWrite.Create(tripId, "editor/metadata/conditional", HttpMethod.Patch, "metadata", true, new { expected, changes });
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, tripId, web);
+        if (!web) return await client.PatchAsJsonAsync($"/api/trips/{tripId}/conditional", new { replacementBase, expected, changes });
+        var write = TripControlWrite.Create(tripId, "editor/metadata/conditional", HttpMethod.Patch, "metadata", true, new { replacementBase, expected, changes });
         var issuance = await write.IssueAsync(client, WebSubjects.TryGetValue(client, out var subject) ? subject : "unavailable", tripId);
         if (!issuance.IsSuccessStatusCode) return issuance;
         using (issuance)

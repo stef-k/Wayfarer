@@ -71,7 +71,8 @@ public sealed partial class PlaceConditionalPostgresTests
             TripMetadataIdentity.PlanningKind, graph.TripId, "", Guid.Empty, default) { Target = new("place", place.Id) };
         var path = $"/api/trips/{graph.TripId}/planning/place/{place.Id}/receipt";
         var delayed = await TripMetadataReceiptHttp.PrepareTypedAsync(bearer, identity, HttpMethod.Patch, path,
-            JsonSerializer.Serialize(new { expected = new { parentId = place.RegionId, planning = place.Planning }, operation = "clear" }, JsonSerializerOptions.Web));
+            JsonSerializer.Serialize(new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(bearer, graph.TripId, false),
+                expected = new { parentId = place.RegionId, planning = place.Planning }, operation = "clear" }, JsonSerializerOptions.Web));
         var request = await MoveRequestAsync(place, graph.DestinationId!.Value, false);
         await PrepareStructureAsync(bearer, place, false, "move", request);
         using var moved = await DispatchPlaceStructureAsync(bearer, place, false, "move", request);
@@ -257,7 +258,10 @@ public sealed partial class PlaceConditionalPostgresTests
         var request = await MoveRequestAsync(place, graph.DestinationId!.Value, true);
         request["changes"] = new { regionId = graph.DestinationId, location = new { latitude = 2.25, longitude = 2.25 },
             name = "Combined name", notesHtml = "Combined Notes", address = "Authored address" };
-        using var response = await ApplyStructureAsync(web, place, true, "move", request);
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(web, graph.TripId, true);
+        await PrepareStructureAsync(web, place, true, "move", request);
+        request["replacementBase"] = replacementBase;
+        using var response = await DispatchPlaceStructureAsync(web, place, true, "move", request);
         Assert.True(response.StatusCode == (failCommit ? HttpStatusCode.InternalServerError : HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
         await using var verify = fixture.CreateContext();
         var current = await verify.Places.SingleAsync(p => p.Id == place.Id);
@@ -320,7 +324,8 @@ public sealed partial class PlaceConditionalPostgresTests
             TripMetadataIdentity.PlanningKind, tripId, "", Guid.Empty, default) { Target = new("place", place.Id) };
         object payload = malformedOriginal
             ? new { expected = new { parentId = place.RegionId, planning = (object?)null, extra = true }, operation = "clear" }
-            : new { expected = new { parentId = place.RegionId, planning = (object?)null }, operation = "set", value = new PlanningAggregate(1, []) };
+            : new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, place.Region.TripId, web),
+                expected = new { parentId = place.RegionId, planning = (object?)null }, operation = "set", value = new PlanningAggregate(1, []) };
         var operation = await TripMetadataReceiptHttp.PrepareCorrelatedAsync(client, identity, HttpMethod.Patch, route,
             JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
         using var reply = await operation.Send();
@@ -351,7 +356,8 @@ public sealed partial class PlaceConditionalPostgresTests
         var planningRoute = $"/api/trips/{graph.TripId}/editor/planning/segment/{segmentId}/receipt";
         var identity = new TripMetadataIdentity(TripMetadataIdentity.PlanningVersion, graph.UserId, "web",
             TripMetadataIdentity.PlanningKind, graph.TripId, "", Guid.Empty, default) { Target = new("segment", segmentId) };
-        var payload = new { expected = new { parentId = graph.TripId, planning = (object?)null }, operation = "set", value = plan };
+        var payload = new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(web, graph.TripId, true),
+            expected = new { parentId = graph.TripId, planning = (object?)null }, operation = "set", value = plan };
         var operation = await TripMetadataReceiptHttp.PrepareCorrelatedAsync(web, identity, HttpMethod.Patch, planningRoute,
             JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
         using var saved = await operation.Send();
