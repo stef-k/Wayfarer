@@ -46,6 +46,12 @@ internal static partial class ExternalTripDispatchGate
         {
             await ProbeAsync(HttpMethod.Post, PlanningPath + "/receipt/operations", HttpStatusCode.Conflict, UpgradeRefusal, true);
             await ProbeAsync(HttpMethod.Patch, PlanningPath + "/receipt", HttpStatusCode.Conflict, UpgradeRefusal, true);
+            // Exercise additional Guid spellings and escaped aliases through the actual listener.
+            await ProbeAsync(HttpMethod.Put, "/api/trips/places/%7B" + NoTrip + "%7D", HttpStatusCode.Conflict, UpgradeRefusal, true);
+            await ProbeAsync(HttpMethod.Post, "/api/trips/compositions/" + Guid.Empty.ToString("N") + "/actions",
+                HttpStatusCode.Conflict, UpgradeRefusal, true);
+            foreach (var (method, path) in RecoveryWrites())
+                await RequireAliasesAsync(method, path);
             foreach (var kind in ProtectedWebKinds)
             {
                 await RequirePostAliasesAsync("/api/trip-lifecycle/web/" + kind + "/operations");
@@ -54,11 +60,13 @@ internal static partial class ExternalTripDispatchGate
         }
 
         // A proxy can fence one spelling while forwarding another to the same MVC action.
-        Task RequirePostAliasesAsync(string path) => Task.WhenAll(new[]
+        Task RequirePostAliasesAsync(string path) => RequireAliasesAsync(HttpMethod.Post, path);
+
+        Task RequireAliasesAsync(HttpMethod method, string path) => Task.WhenAll(new[]
         {
             path, path.ToUpperInvariant(), path + "/",
             "/" + path[1..].Replace("/", "//", StringComparison.Ordinal) + "/"
-        }.Select(alias => ProbeAsync(HttpMethod.Post, alias, HttpStatusCode.Conflict, UpgradeRefusal, true)));
+        }.Select(alias => ProbeAsync(method, alias, HttpStatusCode.Conflict, UpgradeRefusal, true)));
 
         async Task ProbeAsync(HttpMethod method, string path, HttpStatusCode status, string expected, bool privateResponse)
         {
@@ -71,6 +79,49 @@ internal static partial class ExternalTripDispatchGate
             if (response.StatusCode != status || cache?.NoStore != true || cache.Private != privateResponse
                 || response.Content.Headers.ContentLength != expected.Length || await response.Content.ReadAsStringAsync(token) != expected)
                 throw new UsageException($"External ingress does not serve the verified Planning gate for {method} {path}.");
+        }
+    }
+
+    /// <summary>Exercise each independent fallback shape with impossible IDs and no credentials or body.</summary>
+    private static IEnumerable<(HttpMethod Method, string Path)> RecoveryWrites()
+    {
+        const string trips = "/api/trips";
+        const string trip = trips + "/" + NoTrip;
+        yield return (HttpMethod.Put, trip);
+        yield return (HttpMethod.Patch, EditorPath + "/metadata");
+        foreach (var path in new[] { EditorPath + "/metadata/conditional", trip + "/conditional" })
+        {
+            yield return (HttpMethod.Patch, path);
+            yield return (HttpMethod.Post, path + "/operations");
+        }
+        foreach (var collection in new[] { "regions", "places", "areas", "segments" })
+        {
+            var item = "/" + collection + "/" + NoTrip;
+            yield return (HttpMethod.Put, trips + item);
+            yield return (HttpMethod.Put, EditorPath + item);
+            if (collection is "places" or "segments")
+            {
+                yield return (HttpMethod.Put, EditorPath + item + "/receipt");
+                yield return (HttpMethod.Post, EditorPath + item + "/receipt/operations");
+            }
+            foreach (var path in new[] { EditorPath + item + "/conditional", trip + "/conditional" + item })
+            {
+                yield return (HttpMethod.Patch, path);
+                yield return (HttpMethod.Patch, path + "/receipt");
+                yield return (HttpMethod.Post, path + "/receipt/operations");
+            }
+        }
+        var planning = trip + "/planning/place/" + NoTrip;
+        yield return (HttpMethod.Patch, planning);
+        yield return (HttpMethod.Patch, planning + "/receipt");
+        yield return (HttpMethod.Post, planning + "/receipt/operations");
+        yield return (HttpMethod.Post, trips + "/native/import");
+        yield return (HttpMethod.Post, trips + "/compositions/" + NoTrip + "/actions");
+        yield return (HttpMethod.Post, trips + "/copy");
+        foreach (var kind in new[] { "compose-apply", "copy", "kml-import" })
+        {
+            yield return (HttpMethod.Post, "/api/trip-lifecycle/bearer/" + kind + "/operations");
+            yield return (HttpMethod.Post, "/api/trip-lifecycle/bearer/" + kind + "/write");
         }
     }
 }

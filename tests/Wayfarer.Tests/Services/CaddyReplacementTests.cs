@@ -11,6 +11,8 @@ namespace Wayfarer.Tests.Services;
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
 public sealed class CaddyReplacementTests
 {
+    private const string Replacement = "20261227092853_TripReplacement";
+
     /// <summary>The same shipped policy owns both native source fingerprints and the only allowed template delta.</summary>
     private static (ReleaseBundle Source, ReleaseBundle Target) Pair(string platform)
     {
@@ -93,13 +95,22 @@ public sealed class CaddyReplacementTests
         var v5 = v4 with
         {
             Version = "1.9.24", Tag = "v1.9.24",
-            Application = v4.Application with { CompiledVersion = "1.9.24" },
+            Application = v4.Application with { CompiledVersion = "1.9.24",
+                Migrations = [TripDispatchIngress.BasisMigration, Replacement], TerminalMigration = Replacement },
             Operator = ReleaseContract.CurrentOperator,
             Images = v4.Images with { PlatformDigest = target.Manifest.Images.PlatformDigest },
             Sources = [new("1.9.23", source.Fingerprint, TripDispatchIngress.BasisMigration, true, false, "manual-recovery", "held")]
         };
         var qualified = target with { Manifest = v5 };
         source = source with { Manifest = v4 };
+        // A version-matched pre-replacement candidate still selects protocol 3 but cannot activate.
+        var earlier = v5 with { Application = v4.Application with { CompiledVersion = "1.9.24" } };
+        Assert.Equal(3, UpdateOptions.Protocol(v4, earlier, replacement: false));
+        Assert.Throws<UsageException>(() => UpdateOptions.Boundary(source, qualified with { Manifest = earlier }));
+        Assert.Throws<UsageException>(() => PlanningIngressPolicy.Mode(earlier));
+        Assert.Equal(PlanningIngressPolicy.Capable, PlanningIngressPolicy.Mode(v5));
+        Assert.Equal(PlanningIngressPolicy.SegmentOnly, PlanningIngressPolicy.Mode(v4));
+        Assert.Equal(1, UpdateOptions.Protocol(v5, v5, replacement: false));
         Assert.True(UpdateOptions.Parse(["--promote-planning", "--bundle", "/trusted/target", "--plan"]).PromotePlanning);
         UpdateOptions.RequirePlanningBoundary(v4, v5, promotion: true, replacement: false);
         Assert.Equal(source.Fingerprint, UpdateOptions.Boundary(source, qualified).Fingerprint);
@@ -122,8 +133,8 @@ public sealed class CaddyReplacementTests
             Application = target.Manifest.Application with
             {
                 CompiledVersion = PlanningIngressPolicy.Minimum,
-                Migrations = [.. source.Manifest.Application.Migrations, TripDispatchIngress.BasisMigration],
-                TerminalMigration = TripDispatchIngress.BasisMigration
+                Migrations = [.. source.Manifest.Application.Migrations, TripDispatchIngress.BasisMigration, Replacement],
+                TerminalMigration = Replacement
             },
             Operator = ReleaseContract.CurrentOperator
         } };

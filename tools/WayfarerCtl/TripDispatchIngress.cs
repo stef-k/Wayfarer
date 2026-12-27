@@ -32,8 +32,8 @@ internal static partial class TripDispatchIngress
     /// <summary>Only a capable forward release may own a deployment after this origin installed its floor.</summary>
     internal static void RequireForwardTarget(string root, Deployment current, ReleaseManifest target)
     {
-        if (HasPlanningFloor(root) && !PlanningIngressPolicy.Supports(target))
-            throw new UsageException("This origin requires a Planning receipt target release.");
+        if (HasPlanningFloor(root) || PlanningIngressPolicy.Supports(target))
+            RequirePlanningOperator(target);
         if ((current.IngressOperator is not null || Retained(root)) && !Capable(target))
             throw new UsageException("This origin requires a Trip dispatch v4 target release.");
     }
@@ -71,25 +71,28 @@ internal static partial class TripDispatchIngress
     }
 
     /// <summary>Verifies the protected floor before public exposure. Only activation may initialize a new floor.</summary>
-    internal static async Task<string?> PrepareAsync(string root, Deployment config, CancellationToken token, bool initialize = true)
+    internal static async Task<string?> PrepareAsync(string root, Deployment config, CancellationToken token, bool initialize = true,
+        bool fresh = false)
     {
         var manifest = config.Release is { } release ? ReleaseStore.Select(root, release).Manifest : null;
         if (HasPlanningFloor(root))
             return await PreparePlanningAsync(root, config, manifest, token);
-        if (HasPlanningStaging(root))
-            throw new IOException("Interrupted Planning ingress staging requires the target operator.");
-        var capable = manifest is not null && Capable(manifest);
-        if (!capable && config.IngressOperator is null && !Retained(root)) return null;
-
         var floor = Path.Combine(root, FloorName);
         if (manifest is not null && PlanningIngressPolicy.Supports(manifest))
         {
-            if (!initialize || Retained(root)) throw new IOException("Planning writer requires a completed floor-five promotion.");
+            // Only initial setup and clean-host restore may finish their own immutable staged files.
+            if (!fresh || !initialize || Exists(floor) || config.IngressOperator is not null)
+                throw new IOException("Planning writer requires a completed floor-five promotion.");
             var bundle = ReleaseStore.Select(root, config.Release!);
-            ReleaseDispatch.RequireExecutable(bundle);
             await PromotePlanningAsync(root, config, bundle, token);
             return await PreparePlanningAsync(root, config, manifest, token);
         }
+        if (HasPlanningStaging(root) || config.IngressOperator is { } owner &&
+            PlanningIngressPolicy.Supports(ReleaseStore.Select(root, owner).Manifest))
+            throw new IOException("Incomplete Planning ingress promotion.");
+        var capable = manifest is not null && Capable(manifest);
+        if (!capable && config.IngressOperator is null && !Retained(root)) return null;
+
         if (!initialize || Exists(floor)) Check(floor, "4\n");
         string? policy = null;
         if (config.Mode == "managed")

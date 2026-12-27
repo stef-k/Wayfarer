@@ -153,6 +153,18 @@ public sealed class RestoreCommands(IProcessRunner runner, ITerminal terminal)
         {
             Schema = 2, Installation = Guid.NewGuid(), DbDigest = options.Get("--db-digest")
         };
+        // Preserve the explicit archive choices, but bind a current clean host to its own retained
+        // executable and policies just as setup does. Historical raw targets remain inspectable.
+        if (File.Exists(Path.Combine(config.Bundle, "release.json")))
+        {
+            var bundle = ReleaseStore.Import(root, config.Bundle);
+            if (PlanningIngressPolicy.Supports(bundle.Manifest))
+            {
+                TripDispatchIngress.RequirePlanningOperator(bundle.Manifest);
+                config = config with { Schema = 4, Release = ReleaseAuthority.From(bundle), Bundle = bundle.Directory };
+                bundle.Corroborate(config);
+            }
+        }
         config.CheckBundle();
         return config;
     }

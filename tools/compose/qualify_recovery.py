@@ -522,7 +522,7 @@ class RecoveryJourney(Journey):
         archive = self.host('find', str(frozen), '-maxdepth', '1', '-name', '*.tar').stdout.strip()
         evidence = self.install / 'restore-plans' / operation / 'source.json'
         options = ['restore', '--new-install', '--archive', archive, '--source-installation', plan['SourceInstallation'],
-            '--bundle', str(self.bundle), '--hostname', 'wayfarer.example.org', '--app-digest', self.digest,
+            '--bundle', str(self.release_bundle), '--hostname', 'wayfarer.example.org', '--app-digest', self.digest,
             '--db-digest', database, '--mode', 'external', '--project', project, '--edge-prefix', '172.30.70',
             '--loopback-port', str(self.free_port()), '--restore-payload', str(self.payload / 'wayfarer-recovery'),
             '--capture-payload', str(self.payload / 'wayfarer-recovery'), '--target-evidence', str(evidence)]
@@ -535,6 +535,8 @@ class RecoveryJourney(Journey):
             restored = json.loads(self.host('cat', str(target / 'installation.json')).stdout)
             assert restored['Installation'] != plan['SourceInstallation']
             assert 'Backup' not in restored
+            assert restored['Release'] == plan['Target']['Release']
+            assert self.host('cat', str(target / 'trip-dispatch-minimum')).stdout.strip() == '5'
             assert self.host('test', '-e', str(target / 'setup-progress.json'), check=False).returncode == 1
             ctl('doctor')
             print('PASS product clean-root restore, new UUID, no setup stages, backup unconfigured', flush=True)

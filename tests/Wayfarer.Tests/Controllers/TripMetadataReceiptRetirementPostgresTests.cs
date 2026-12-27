@@ -197,6 +197,11 @@ public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigration
         // A bearer token uses its primary-key-generated model ID. Copy the exact authorizing token value.
         copy.ApiTokens.Add(new ApiToken { UserId = trip.UserId, User = null!, Name = "Restored credential", TokenHash = ApiTokenService.HashToken(trip.UserId) });
         await copy.SaveChangesAsync();
+        // A real restored copy has the same root lifetime and replacement marker, unlike an EF insert.
+        await copy.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE public."Trips" SET "TripInstanceId" = {trip.TripInstanceId}, "ReplacementId" = {trip.ReplacementId}
+            WHERE "Id" = {trip.Id}
+            """);
         await copy.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.trip_metadata_proof_authority SET authority_id = {snapshot.Authority}, retired_through = {snapshot.Cutoff}");
     }
 
@@ -205,11 +210,19 @@ public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigration
         JsonElement permit, string body)
     {
         var restoreId = Guid.NewGuid();
-        await ApplyActivationAsync(candidate, restoreId, true);
         await using var db = candidate.CreateContext(clock);
+        var before = await TripReplacement.ReadAsync(db, trip, true, default);
+        await ApplyActivationAsync(candidate, restoreId, true);
         var store = new TripMetadataReceiptStore(db);
         var activated = await store.AdmissionAsync(default);
         Assert.Equal(restoreId, activated.Authority);
+        var restored = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
+        Assert.Equal(trip.ReplacementId, restored.ReplacementId);
+        Assert.Equal(trip.TripInstanceId, restored.TripInstanceId);
+        Assert.NotNull(before);
+        var after = await TripReplacement.ReadAsync(db, restored, true, default);
+        Assert.Equal(TripReplacement.Format(restoreId, trip.Id, trip.TripInstanceId, trip.ReplacementId), after);
+        Assert.NotEqual(before, after);
         Assert.True(activated.Now < permit.GetProperty("executeBeforeUtc").GetDateTime());
         await ApplyActivationAsync(candidate, restoreId, true);
         await ApplyActivationAsync(candidate, restoreId, false);
@@ -235,6 +248,8 @@ public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigration
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(WayfarerCtl.RestoreTripProofAuthority.BuildSql(operation, rotate), connection);
         await command.ExecuteNonQueryAsync();
+        command.CommandText = WayfarerCtl.TripDispatchIngress.ReplacementPostflight;
+        Assert.True(Assert.IsType<bool>(await command.ExecuteScalarAsync()));
     }
 
     /// <summary>Creates a private owner and an incoming credential within the isolated candidate.</summary>

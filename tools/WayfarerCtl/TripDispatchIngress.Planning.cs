@@ -5,6 +5,7 @@ namespace WayfarerCtl;
 
 internal static partial class TripDispatchIngress
 {
+    private const string ReplacementMigration = "20261227092853_TripReplacement";
     private const string PlanningOwnerName = "trip-dispatch-planning-owner.json";
 
     /// <summary>Recognizes only the exact verified floor marker and refuses broken marker state.</summary>
@@ -41,13 +42,55 @@ internal static partial class TripDispatchIngress
         return owner;
     }
 
-    /// <summary>Requires the exact floor-five pairing and receipt support advertised by the target.</summary>
+    /// <summary>Requires the replacement migration as well as the existing floor-five operator and receipt pairing.</summary>
     internal static void RequirePlanningOperator(ReleaseManifest manifest)
     {
         RequireOperator(manifest);
-        if (!PlanningIngressPolicy.Supports(manifest) || manifest.Operator.Version != manifest.Application.CompiledVersion ||
+        if (!PlanningIngressPolicy.Supports(manifest) ||
+            !manifest.Application.Migrations.Contains(ReplacementMigration, StringComparer.Ordinal) ||
+            manifest.Operator.Version != manifest.Application.CompiledVersion ||
             Version.Parse(manifest.Operator.MinimumVersion) < Version.Parse(PlanningIngressPolicy.Minimum))
-            throw new UsageException("Target lacks the exact Planning ingress operator authority.");
+            throw new UsageException("Target lacks the required Trip replacement and Planning ingress authority.");
+    }
+
+    /// <summary>Explicit restore evidence cannot stand in for retained floor-five application bytes.</summary>
+    internal static void RequireRestoreTarget(string root, Deployment config, SourceIdentity evidence)
+    {
+        if (Version.TryParse(evidence.ApplicationVersion, out var version) &&
+            version >= Version.Parse(PlanningIngressPolicy.Minimum))
+        {
+            var release = config.Release ?? throw new UsageException("Restore requires the canonical Trip replacement bundle.");
+            var bundle = ReleaseStore.Select(root, release);
+            RequirePlanningOperator(bundle.Manifest);
+            bundle.Corroborate(evidence);
+        }
+    }
+
+    /// <summary>Check the migrated or restored database once during private activation. A history row
+    /// alone cannot establish the per-insert default or rule out an uninitialized existing Trip.</summary>
+    internal const string ReplacementPostflight = $"""
+        SELECT EXISTS (SELECT FROM public."__EFMigrationsHistory" WHERE "MigrationId" = '{ReplacementMigration}')
+        AND EXISTS (
+            SELECT FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'Trips' AND column_name = 'ReplacementId'
+              AND data_type = 'uuid' AND is_nullable = 'NO' AND column_default = 'gen_random_uuid()'
+        ) AND NOT EXISTS (
+            SELECT FROM public."Trips" WHERE "ReplacementId" IS NULL OR "ReplacementId" = '00000000-0000-0000-0000-000000000000'
+        ) AND EXISTS (
+            SELECT FROM public.trip_metadata_proof_authority WHERE singleton AND authority_id <> '00000000-0000-0000-0000-000000000000'
+        );
+        """;
+
+    /// <summary>Use the installation's own private DB service before permitting the candidate writer.</summary>
+    internal static async Task VerifyReplacementAsync(string root, Deployment config, RestoreContainers owner, CancellationToken token)
+    {
+        if (config.Release is not { } release) return;
+        var manifest = ReleaseStore.Select(root, release).Manifest;
+        if (!PlanningIngressPolicy.Supports(manifest)) return;
+        RequirePlanningOperator(manifest);
+        var result = await owner.Required(config.Compose(root, "exec", "-T", "db",
+            "psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "wayfarer", "-c", ReplacementPostflight), token);
+        if (result.Trim() != "t") throw new IOException("Trip replacement database postflight failed.");
     }
 
     /// <summary>Commits policy and owner under the host lock after the old writer has been fenced and drained.</summary>
@@ -88,12 +131,12 @@ internal static partial class TripDispatchIngress
         if (config.OperatorAuthority != owner)
             throw new IOException("Deployment does not retain the Planning ingress owner.");
         var mode = PlanningIngressPolicy.Mode(manifest);
-        if (mode == PlanningIngressPolicy.Capable) RequirePlanningOperator(manifest!);
         if (config.Mode == "managed")
         {
-            var path = PlanningPolicyPath(root, mode);
-            Check(path, PlanningIngressPolicy.Render(mode));
-            return path;
+            // The active policy alone cannot distinguish an earlier, unsafe fallback set.
+            foreach (var retained in PlanningIngressPolicy.Modes)
+                Check(PlanningPolicyPath(root, retained), PlanningIngressPolicy.Render(retained));
+            return PlanningPolicyPath(root, mode);
         }
         await ExternalTripDispatchGate.VerifyPlanningAsync(config, mode, token);
         return null;
