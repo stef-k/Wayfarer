@@ -177,7 +177,13 @@ public partial class TripsController
         var succeeded = true;
         if (transaction is not null)
         {
-            try { await transaction.RollbackAsync(cleanup.Token).WaitAsync(cleanup.Token); }
+            try
+            {
+                // A disconnected backend already ended its transaction. In particular, losing only
+                // the optional authority query must not invalidate an otherwise complete owner read.
+                if (read?.Database.GetDbConnection().State == ConnectionState.Open)
+                    await transaction.RollbackAsync(cleanup.Token).WaitAsync(cleanup.Token);
+            }
             catch (Exception exception) { RecordFailure(exception); }
             try { await transaction.DisposeAsync().AsTask().WaitAsync(cleanup.Token); }
             catch (Exception exception) { RecordFailure(exception); }

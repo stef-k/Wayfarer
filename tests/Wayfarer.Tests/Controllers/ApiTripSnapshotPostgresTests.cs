@@ -156,6 +156,7 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
     [InlineData(true, true)]
     [InlineData(false, true)]
     [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
     public async Task InterruptedRead_CleansTransactionAndContextWithoutWrites(bool databaseFailure, bool offline = false,
         bool comparison = false)
     {
@@ -192,10 +193,20 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
                 terminate.Parameters.AddWithValue("pid", gate.BackendPid);
                 Assert.Equal(true, await terminate.ExecuteScalarAsync());
                 gate.Release.TrySetResult();
-                using var failure = await pending.WaitAsync(TimeSpan.FromSeconds(15));
-                if (offline) await AssertErrorAsync(failure, 503, "unavailable");
-                else Assert.Equal(HttpStatusCode.InternalServerError, failure.StatusCode);
-                Assert.DoesNotContain(Place(trip).Id.ToString(), await failure.Content.ReadAsStringAsync());
+                using var result = await pending.WaitAsync(TimeSpan.FromSeconds(15));
+                if (comparison)
+                {
+                    // Only the optional query failed. All authorized graph material was already read.
+                    using var ordinary = await ReadJsonAsync(result);
+                    Assert.Equal(trip.Id, ordinary.RootElement.GetProperty("trip").GetProperty("id").GetGuid());
+                    Assert.False(ordinary.RootElement.TryGetProperty("replacementBase", out _));
+                }
+                else
+                {
+                    if (offline) await AssertErrorAsync(result, 503, "unavailable");
+                    else Assert.Equal(HttpStatusCode.InternalServerError, result.StatusCode);
+                    Assert.DoesNotContain(Place(trip).Id.ToString(), await result.Content.ReadAsStringAsync());
+                }
             }
             else
             {
