@@ -12,7 +12,7 @@ import FieldChoices from './FieldChoices.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { confirm, disposeConfirmDialogHost } from '../composables/useConfirmDialog';
 import { CompositionError, compositionApi, editorUrl } from './compositionApi';
-import { changedSelection, requireSelection, selectionRevision, compositionPlanningScopes } from './compositionPlanning';
+import { unavailable, changedSelection, requireSelection, selectionRevision, compositionPlanningScopes } from './compositionPlanning';
 import { createCompositionState, draftKey, viewKey } from './compositionState';
 import { buildAction, copy, find, foldChildren, newChoice, newReview, regionChildren, reviewAgainstCurrent, sourceSnapshot } from './compositionModel';
 import { displayLabel, tripKind } from './compositionPresentation';
@@ -57,22 +57,34 @@ useCompositionLanguage(
 
 /** Authoritative C refresh preserves all local drafts. A refresh itself never renews selected originals. */
 async function refresh(): Promise<boolean> {
-  if (state.pending) return false;
-  let closed = false;
-  const read = await store.read(async () => {
-    try { return await api.read(props.compositionId); }
-    catch (error) {
-      closed = error instanceof CompositionError && error.code === 'composition-closed';
-      throw error;
-    }
-  });
-  if (closed && !disposed) state.workspace = null;
+  if (state.pending || !recoveryVisit('trip-composition-app')()) return false;
+  ++candidateGeneration;
+  candidates.value = [];
+  candidatePending.value = false;
+  const read = await store.read(() => api.read(props.compositionId));
   if (read && state.workspace) {
     try { const current = await api.editorState(state.workspace.tripId); if (!disposed && current.tripId === state.workspace.tripId) options.value = current.options; }
     catch { /* Source comparison and recovery remain usable if ordinary editor options are temporarily unavailable. */ }
   }
   return read;
 }
+/** Validate before publication, and prevent an older visit from replacing the visible graph. */
+async function qualifiedRead(visiting: () => boolean) {
+  try {
+    const current = await api.read(props.compositionId);
+    if (!visiting() || disposed) throw changedSelection();
+    store.validateWorkspace(current);
+    store.observe(current);
+    return current;
+  } catch (error) {
+    if (visiting() && !disposed) {
+      store.withdraw();
+      state.error = error instanceof Error ? error.message : changedSelection().message;
+    }
+    throw error;
+  }
+}
+
 /** Selection reads current C before creating a new review; an existing draft keeps its own original baseline. */
 async function select(selection: Selection): Promise<void> {
   if (!state.workspace || finished.value) return;
@@ -120,23 +132,27 @@ async function reviewCurrent(): Promise<void> {
   const visiting = recoveryVisit('trip-composition-app');
   const retained = draft.value;
   if (state.pending || state.loading || !retained && !state.needsInspection) return;
-  if (!await refresh() || !state.workspace) return;
+  if (!await refresh() || !state.workspace || !visiting() || retained && unavailable(state.workspace, retained)) return;
   const shown = state.workspace;
   const input = store.retain();
   try {
-    const approval = retained && await selectionRevision(props.account, shown, retained, true);
+    const approval = retained && await selectionRevision(retainedView.identity, props.account, shown, retained, true);
     if (!await confirm({ title: tr('Editor.CompositionReviewCurrentC', 'Review current C?'), message: tr('Editor.CompositionKeepYourChoicesAndUseCurrent', 'Keep your choices and use current C as the new comparison. Inspect the updated differences and placement before applying; this does not save the choices.'), confirmLabel: tr('Editor.CompositionReviewCurrentOriginals', 'Review current originals'), cancelLabel: tr('Editor.CompositionKeepPriorOriginals', 'Keep prior originals') })) return;
     if (!visiting() || disposed || state.workspace !== shown || input !== store.retain()) return;
     if (retained && draft.value === retained) {
       if (approval) {
-        const latest = await api.read(props.compositionId);
-        store.validateWorkspace(latest);
-        requireSelection(approval, await selectionRevision(props.account, latest, retained, true));
+        const latest = await qualifiedRead(visiting);
+        if (unavailable(latest, retained)) {
+          state.workspace = latest;
+          throw changedSelection();
+        }
+        requireSelection(approval, await selectionRevision(retainedView.identity, props.account, latest, retained, true));
         if (!visiting() || input !== store.retain() || disposed || state.workspace !== shown) throw changedSelection();
       }
       preserveExcluded(state.view, retained);
       reviewAgainstCurrent(shown, retained);
       retained.approval = approval ?? undefined;
+      delete retained.inspection;
     }
   } catch { state.error = changedSelection().message; return; }
   store.completeInspection();
@@ -146,6 +162,10 @@ async function reviewCurrent(): Promise<void> {
 /** Refreshes C, freezes the submitted review, prepares ordinary consent, then commits exactly one domain action. */
 async function apply(): Promise<void> {
   const retained = draft.value; if (!retained || !state.workspace || state.pending || finishing.value) return;
+  if (retained.inspection || unavailable(state.workspace, retained)) {
+    state.error = changedSelection().message;
+    return;
+  }
   let action;
   try { action = buildAction(state.workspace, copy(retained)); }
   catch (error) { state.error = error instanceof Error ? error.message : tr('Editor.CompositionReviewYourSelectedFieldsAndDestination', 'Review your selected fields and destination.'); return; }
@@ -197,16 +217,19 @@ async function apply(): Promise<void> {
     cancelledMessage: tr('Editor.CompositionActionNotAppliedChoicesRetainedFor', 'Action not applied. Choices retained for review.'),
     review: async frozen => {
       if (selectedReuse(frozen).length && state.workspace) {
-        reviewed = await selectionRevision(account, state.workspace, retained);
+        reviewed = await selectionRevision(retainedView.identity, account, state.workspace, retained);
         if (retained.approval) requireSelection(retained.approval, reviewed);
       }
-      const current = await api.read(props.compositionId);
-      if (disposed) return false;
-      store.validateWorkspace(current);
+      const current = await qualifiedRead(visiting);
+      if (!live()) return false;
+      if (unavailable(current, retained)) {
+        state.workspace = current;
+        throw changedSelection();
+      }
       state.workspace = current;
       if (selectedReuse(frozen).length && (!validBase(frozen.replacementBase) || current.replacementBase !== frozen.replacementBase))
         throw new Error(tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.'));
-      if (reviewed) requireSelection(reviewed, await selectionRevision(account, current, retained, true));
+      if (reviewed) requireSelection(reviewed, await selectionRevision(retainedView.identity, account, current, retained, true));
       return api.prepare(current, frozen, message => confirm({
         title: tr('Editor.CompositionReviewConsequencesInC', 'Review consequences in C'), message,
         confirmLabel: tr('Editor.CompositionApplyReviewedAction', 'Apply reviewed action'),
@@ -225,6 +248,10 @@ function addToBlock(): void {
   if (state.view.block && review.replacementBase !== state.view.block.replacementBase) {
     state.error = tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.');
     return;
+  }
+  if (review.inspection || review.approval) {
+    // Moving a reviewed choice changes its selection identity.
+    if (state.view.block) state.view.block.inspection ??= review.inspection ?? 'absent';
   }
   const item = review.items[0];
   if (state.view.block?.items.some(c => c.kind === item.kind && c.sourceId === item.sourceId)) { state.error = tr('Editor.CompositionThisItemIsAlreadyInThe', 'This item is already in the block. Open the block to edit it.'); return; }
@@ -286,7 +313,8 @@ async function remove(): Promise<void> {
   if (state.pending || finishing.value || !state.workspace) return;
   const { account, compositionId, token } = props;
   const trip = state.workspace.tripId;
-  const current = () => !disposed && account === props.account && compositionId === props.compositionId && state.workspace?.tripId === trip;
+  const visiting = recoveryVisit('trip-composition-app');
+  const current = () => visiting() && !disposed && account === props.account && compositionId === props.compositionId && state.workspace?.tripId === trip;
   finishing.value = true;
   try {
     const confirmed = await confirmTripInstance(trip);
@@ -326,7 +354,19 @@ function moveResize(event: PointerEvent): void {
 }
 function stopResize(): void { if (drag?.element.hasPointerCapture(drag.id)) drag.element.releasePointerCapture(drag.id); drag = null; }
 function cancelResize(): void { if (drag) state.view.drawer = drag.before; stopResize(); }
+/** Invalidate earlier callbacks before the account guard reveals a new visit. */
+function withdraw(): void {
+  ++candidateGeneration;
+  candidates.value = [];
+  store.withdraw();
+  options.value = null;
+}
+function resume(): void {
+  if (props.compositionId && !finished.value) void refresh();
+}
 onMounted(async () => {
+  window.addEventListener('trip-recovery-withdraw', withdraw);
+  window.addEventListener('trip-recovery-resume', resume);
   window.addEventListener('blur', cancelResize); window.addEventListener('resize', cancelResize);
   if (!props.compositionId) return;
   await retainedView.ready().catch(() => {});
@@ -339,6 +379,8 @@ onMounted(async () => {
   if (state.view.selection) await searchCandidates();
 });
 onUnmounted(() => {
+  window.removeEventListener('trip-recovery-withdraw', withdraw);
+  window.removeEventListener('trip-recovery-resume', resume);
   disposed = true; ++candidateGeneration; store.dispose(); stopResize(); disposeConfirmDialogHost();
   window.removeEventListener('blur', cancelResize); window.removeEventListener('resize', cancelResize);
 });
@@ -377,6 +419,7 @@ function openExcluded(index: number): void {
       </nav>
     </header>
     <div class="composition-feedback" aria-live="polite">
+      <p v-if="!state.workspace && state.error">{{ tr('Editor.ComparisonUnavailable', 'The comparison is unavailable. Recover your own Notes in My Trips.') }}</p>
       <p v-if="state.error" role="alert">{{ state.error }} <a :href="editUrl">{{ tr('Editor.CompositionInspectSavedC', 'Inspect saved C') }}</a></p>
       <p v-if="lifecycleError" role="alert">{{ lifecycleError }} <a :href="editUrl">{{ tr('Editor.CompositionInspectSavedC', 'Inspect saved C') }}</a></p>
       <p v-if="draft && replaced(draft.replacementBase, state.workspace?.replacementBase)" role="status">
@@ -417,6 +460,9 @@ function openExcluded(index: number): void {
             </details>
           </template>
           <div v-if="draft" :aria-busy="state.pending">
+            <p v-if="draft.inspection" role="status">{{ draft.inspection === 'uncertain'
+              ? tr('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.')
+              : tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.') }}</p>
             <p>{{ tr('Editor.CompositionTheseReviewChoicesAreLocalUntil', 'These review choices are local until Apply. All earlier successful actions are already saved in C.') }}</p>
             <template v-for="(item, index) in draft.items" :key="`${item.kind}/${item.sourceId}`">
               <p v-if="state.view.blockMode"><strong>{{ tr('Editor.CompositionBlockItem0', 'Block item {0}', number(index + 1)) }}</strong>
@@ -430,7 +476,7 @@ function openExcluded(index: number): void {
             <button v-if="state.view.blockMode && draft.items.length > 1" type="button" @click="syncBlock">{{ tr('Editor.CompositionUseFirstItemSDestinationPosition', 'Use first item’s destination / position for same-type copies') }}</button>
             <button v-if="state.view.blockMode" type="button" :disabled="state.pending" @click="clearBlock">{{ tr('Editor.CompositionClearLocalBlock', 'Clear local block') }}</button>
             <p v-if="state.view.blockMode">{{ tr('Editor.CompositionNewSiblingsInEachDestinationList', 'New siblings in each destination list enter one contiguous block in the displayed order. Reused identities stay at their current positions.') }}</p>
-            <div class="composition-actions"><button type="button" :disabled="state.pending || state.needsInspection || finishing || !draft.items.length" @click="apply">{{ state.pending ? tr('Editor.CompositionSavingSubmittedAction', 'Saving submitted action…') : tr('Editor.CompositionApplyReviewedActionToC', 'Apply reviewed action to C') }}</button>
+            <div class="composition-actions"><button type="button" :disabled="state.pending || state.needsInspection || finishing || !!draft.inspection || unavailable(state.workspace, draft) || !draft.items.length" @click="apply">{{ state.pending ? tr('Editor.CompositionSavingSubmittedAction', 'Saving submitted action…') : tr('Editor.CompositionApplyReviewedActionToC', 'Apply reviewed action to C') }}</button>
               <button type="button" :disabled="state.pending" @click="reviewCurrent">{{ tr('Editor.CompositionReviewCurrentCRefreshOriginals', 'Review current C / refresh originals') }}</button>
               <button v-if="!state.view.blockMode" type="button" @click="addToBlock">{{ tr('Editor.CompositionAddThisReviewedItemToBlock', 'Add this reviewed item to block') }}</button>
             </div>

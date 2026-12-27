@@ -159,7 +159,7 @@ function comparison(key: string, value: unknown): string {
 </script>
 
 <template>
-  <details class="composition-fields" open>
+  <details v-if="find(source, choice.kind, choice.sourceId) && (choice.decision !== 'reuse' || hasCurrent)" class="composition-fields" open>
     <summary>{{ tr('Editor.CompositionSelectedFieldsUnselectedFieldsKeep', 'Selected fields · unselected fields Keep') }}</summary>
     <p>{{ tr('Editor.CompositionNamesNotesPlanningAndRouteIntent', 'Names, Notes, planning and route intent are independent. Importing this object does not adopt unrelated Trip details.') }}</p>
     <p v-if="choice.decision === 'reuse' && replaced(review.replacementBase, workspace.replacementBase)" role="status">

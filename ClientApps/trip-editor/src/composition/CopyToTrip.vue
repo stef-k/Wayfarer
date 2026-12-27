@@ -10,8 +10,8 @@ import ChoiceControls from './ChoiceControls.vue';
 import FieldChoices from './FieldChoices.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { confirm, disposeConfirmDialogHost } from '../composables/useConfirmDialog';
-import { compositionApi } from './compositionApi';
-import { changedSelection, requireSelection, selectionRevision, compositionPlanningScopes } from './compositionPlanning';
+import { compositionApi, CompositionError } from './compositionApi';
+import { unavailable, changedSelection, requireSelection, selectionRevision, compositionPlanningScopes } from './compositionPlanning';
 import { createCompositionState, type RetainedView } from './compositionState';
 import { buildAction, copy, find, newChoice, newReview, reviewAgainstCurrent } from './compositionModel';
 import { displayLabel, tripKind } from './compositionPresentation';
@@ -60,28 +60,43 @@ useCompositionLanguage(
   () => state.value.pending || state.value.needsInspection
 );
 const editUrl = computed(() => preview.value ? `/User/Trip/Edit/${preview.value.tripId}` : '/User/Trip');
-// Re-qualify the reviewed pair on page return, independent of the picker and entry URL.
-watch(preview, value => {
-  const root = document.getElementById('trip-composition-app');
-  if (root && value) root.dataset.previewEndpoint = '/api/trip-compositions/copy-preview?' +
-    new URLSearchParams({ sourceTripId: value.sourceTripId, destinationTripId: value.tripId });
-});
+/** Withhold preview material while keeping the reviewed pair and authored work independently. */
+function withdraw(): void {
+  if (preview.value) restored = JSON.parse(readDraft());
+  ++generation;
+  preview.value = null;
+  pendingComparison.value = undefined;
+  store.withdraw();
+  options.value = null;
+  sources.value = [];
+  destinations.value = [];
+  loading.value = false;
+}
+
+/** Never reuse a previous visit's graph, including on a back-forward cache return. */
+function resume(): void {
+  void search(false);
+  void search(true);
+  void load('startup');
+}
+
 const pairMatches = computed(() => preview.value?.sourceTripId === sourceId.value && preview.value?.tripId === destinationId.value);
 const selected = computed(() => draft.value?.items.flatMap(c => [c, ...c.withChildren ? c.children : []])
   .find(c => c.kind === state.value.view.selection?.kind && c.sourceId === state.value.view.selection?.id));
 
 /** Source discovery and destination ownership use the existing bounded source catalogue. */
 async function search(owned: boolean): Promise<void> {
+  const visiting = recoveryVisit('trip-composition-app');
   const field = owned ? destinationSearch.value : sourceSearch.value;
   try {
     const values = await api.sources(field, owned);
-    if (disposed || field !== (owned ? destinationSearch.value : sourceSearch.value)) return;
+    if (!visiting() || disposed || field !== (owned ? destinationSearch.value : sourceSearch.value)) return;
     if (owned) destinations.value = values; else sources.value = values;
   } catch (e) { error.value = e instanceof Error ? e.message : tr('Editor.CompositionTripSearchUnavailable', 'Trip search unavailable.'); }
 }
 /** Restores the reviewed pair or previews the selected pair after any required consent. */
 async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
-  if (!hydrated.value || mode === 'manual' && !startupComplete.value || state.value.pending || loading.value) return;
+  if (!recoveryVisit('trip-composition-app')() || !hydrated.value || mode === 'manual' && !startupComplete.value || state.value.pending || loading.value) return;
   const selectedPair = { source: sourceId.value, destination: destinationId.value };
   const saved = restored;
   const savedPair = saved?.reviewed;
@@ -94,7 +109,7 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
   const visiting = recoveryVisit('trip-composition-app');
   const isCurrent = () => visiting() && !disposed && store === owner && (restoring || sourceId.value === source && destinationId.value === destination);
   // Only the explicit review of the submitted pair can retire its inspection requirement.
-  if (owner.state.needsInspection && !same) return;
+  if (owner.state.needsInspection && !same && !restoring) return;
   // Replacement consent belongs to this pair and these choices, including selection and expansion.
   const reviewState = () => JSON.stringify({ view: state.value.view, expanded: expanded.value });
   const confirmed = reviewState();
@@ -117,7 +132,8 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
     if (!isCurrent() || attempt !== generation) return;
     if (value.sourceTripId !== source || value.tripId !== destination || !Array.isArray(value.originals) || !value.context)
       throw new Error(tr('Editor.CompositionThePreviewDoesNotMatchThe', 'The preview does not match the selected Trips. Review again.'));
-    if (same && draft.value?.items.flatMap(c => [c, ...c.children]).some(c => !find(value.source, c.kind, c.sourceId)))
+    const previous = retained?.block ?? (same ? draft.value : null);
+    if (previous?.items.flatMap(c => [c, ...c.children]).some(c => !find(value.source, c.kind, c.sourceId)))
       throw new Error(tr('Editor.CompositionASelectedSourceObjectWasRemoved', 'A selected source object was removed. Keep the old review or remove that local choice before refreshing.'));
     const choices = same ? copy(draft.value?.items ?? []) : [];
     const selection = same ? copy(state.value.view.selection) : null;
@@ -137,8 +153,10 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
     }
     const review = newReview(workspace, 'b'); review.items = choices; next.state.view.block = review; next.state.view.blockMode = true;
     next.state.view.selection = selection;
-    const comparison = same && choices.length ? await selectionRevision(props.account, workspace, review) : undefined;
-    if (comparison && draft.value) {
+    const missing = previous && unavailable(workspace, previous);
+    const comparison = previous?.items.length && !missing && (same || previous.inspection) ?
+      await selectionRevision(retainedView.identity, props.account, workspace, previous, true) : undefined;
+    if ((comparison || missing) && same && draft.value) {
       // Show the live preview beside prior originals. Adoption is a separate, read-only action.
       next.state.view.block = copy(draft.value);
       next.state.view.excluded = copy(state.value.view.excluded ?? []);
@@ -149,7 +167,8 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
       next.state.view = retained;
       next.state.view.block ??= newReview(workspace, 'b');
     }
-    restoredNeedsReview.value = !!comparison || !!retained?.block?.items.length;
+    next.observe(workspace);
+    restoredNeedsReview.value = !!comparison || !!retained?.block?.items.length || !!next.state.view.block?.inspection;
     restored = null;
     store.dispose(); store = next; state.value = store.state; preview.value = value;
     state.value.status = tr('Editor.CompositionPreviewReadyChooseObjectsDestinationsDependencies', 'Preview ready. Choose objects, destinations, dependencies and selected fields.');
@@ -157,7 +176,13 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
     options.value = null;
     try { const editor = await api.editorState(value.tripId); if (!disposed && attempt === generation) options.value = editor.options; }
     catch { /* Existing source choices and review remain usable; ordinary editing can repair unavailable route options. */ }
-  } catch (e) { if (!disposed && attempt === generation) error.value = e instanceof Error ? e.message : tr('Editor.CompositionPreviewUnavailable', 'Preview unavailable.'); }
+  } catch (e) {
+    if (!disposed && attempt === generation) {
+      // A refused switch says nothing about the previous pair. A failed refresh withdraws it.
+      if ((same || restoring) && (reviewState() === confirmed || e instanceof CompositionError)) withdraw();
+      error.value = e instanceof Error ? e.message : tr('Editor.CompositionPreviewUnavailable', 'Preview unavailable.');
+    }
+  }
   finally { if (!disposed && attempt === generation) loading.value = false; }
 }
  /** Adopt only the displayed pair and exact input after checking both source access and destination facts. */
@@ -174,18 +199,26 @@ async function usePreview(): Promise<void> {
     const { sourceTripId, tripId } = shown;
     const updated = await api.request<CopyPreview>('/api/trip-compositions/copy-preview?' +
       new URLSearchParams({ sourceTripId, destinationTripId: tripId }));
+    if (!visiting() || shown !== preview.value) return;
     if (updated.tripId !== tripId || updated.sourceTripId !== sourceTripId ||
         JSON.stringify(updated.source) !== JSON.stringify(shown.source)) throw changedSelection();
-    requireSelection(prior, await selectionRevision(props.account,
+    store.observe({ ...workspace, current: updated.current });
+    requireSelection(prior, await selectionRevision(retainedView.identity, props.account,
       { ...workspace, current: updated.current, replacementBase: updated.replacementBase }, review, true));
     if (!visiting() || disposed || readDraft() !== body || shown !== preview.value || pendingComparison.value !== prior) throw changedSelection();
     preserveExcluded(state.value.view, review);
     reviewAgainstCurrent(workspace, review);
     review.approval = prior;
+    delete review.inspection;
     pendingComparison.value = undefined;
     restoredNeedsReview.value = false;
     error.value = '';
-  } catch { error.value = changedSelection().message; }
+  } catch {
+    if (visiting() && shown === preview.value) {
+      withdraw();
+      error.value = changedSelection().message;
+    }
+  }
   finally { loading.value = false; }
 }
 
@@ -204,7 +237,8 @@ function expand(key: string, open: boolean): void {
 }
 /** One apply sends reviewed source originals plus the existing composition intent; never retries an unconfirmed copy. */
 async function apply(): Promise<void> {
-  if (!draft.value?.items.length || !preview.value || !state.value.workspace || !pairMatches.value || restoredNeedsReview.value) return;
+  if (!draft.value?.items.length || state.value.pending || loading.value || draft.value.inspection || !preview.value || !state.value.workspace || !pairMatches.value || restoredNeedsReview.value) return;
+  if (unavailable(state.value.workspace, draft.value)) return;
   const owned = store; const submittedPreview = copy(preview.value); const submittedDraft = draft.value;
   const workspace = state.value.workspace;
   const authored = readDraft();
@@ -212,7 +246,7 @@ async function apply(): Promise<void> {
   const account = props.account;
   const root = document.getElementById('trip-composition-app');
   const visiting = recoveryVisit('trip-composition-app');
-  const live = () => visiting() && !disposed && props.account === account && root?.isConnected === true &&
+  const live = () => !!preview.value && visiting() && !disposed && props.account === account && root?.isConnected === true &&
     root.dataset.accountId === account && store === owned && sourceId.value === submittedPreview.sourceTripId &&
     destinationId.value === submittedPreview.tripId;
   try {
@@ -226,17 +260,27 @@ async function apply(): Promise<void> {
       const current = () => live() && draft.value === submittedDraft && readDraft() === authored;
       let reviewed;
       if (selectedReuse(frozen).length) {
-        reviewed = await selectionRevision(account, workspace, submittedDraft);
+        reviewed = await selectionRevision(retainedView.identity, account, workspace, submittedDraft);
         if (submittedDraft.approval) requireSelection(submittedDraft.approval, reviewed);
-        const latest = await api.request<CopyPreview>('/api/trip-compositions/copy-preview?' +
-          new URLSearchParams({ sourceTripId, destinationTripId: tripId }));
-        if (latest.sourceTripId !== sourceTripId || latest.tripId !== tripId ||
-            JSON.stringify(latest.source) !== JSON.stringify(submittedPreview.source)) throw changedSelection();
-        requireSelection(reviewed, await selectionRevision(account, { ...workspace, current: latest.current,
-          replacementBase: latest.replacementBase }, submittedDraft, true));
-        const owner = await api.editorState(tripId);
-        if (!validBase(frozen.replacementBase) || owner.replacementBase !== frozen.replacementBase ||
-            owner.ownerId !== account || owner.tripId !== tripId) throw new Error(tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.'));
+        try {
+          const latest = await api.request<CopyPreview>('/api/trip-compositions/copy-preview?' +
+            new URLSearchParams({ sourceTripId, destinationTripId: tripId }));
+          if (!live() || latest.sourceTripId !== sourceTripId || latest.tripId !== tripId ||
+              JSON.stringify(latest.source) !== JSON.stringify(submittedPreview.source)) throw changedSelection();
+          const fresh = { ...workspace, current: latest.current, replacementBase: latest.replacementBase };
+          owned.validateWorkspace(fresh);
+          owned.observe(fresh);
+          requireSelection(reviewed, await selectionRevision(retainedView.identity, account, fresh, submittedDraft, true));
+          const owner = await api.editorState(tripId);
+          if (!validBase(frozen.replacementBase) || owner.replacementBase !== frozen.replacementBase ||
+              owner.ownerId !== account || owner.tripId !== tripId) throw changedSelection();
+        } catch (failure) {
+          if (live()) {
+            withdraw();
+            error.value = changedSelection().message;
+          }
+          throw failure;
+        }
       }
       const revision = await retainedView.stage(authored);
       await api.write(account, 'copy', [sourceTripId, tripId], { sourceTripId, destinationTripId: tripId,
@@ -252,6 +296,12 @@ async function apply(): Promise<void> {
       }
       const updated = await api.request<CopyPreview>(`/api/trip-compositions/copy-preview?${new URLSearchParams({ sourceTripId, destinationTripId: tripId })}`);
       if (!live()) return null;
+      if (updated.sourceTripId !== sourceTripId || updated.tripId !== tripId ||
+          JSON.stringify(updated.source) !== JSON.stringify(submittedPreview.source)) {
+        withdraw();
+        return null;
+      }
+      preview.value = updated;
       return { replacementBase: updated.replacementBase, compositionId: 'copy', tripId: updated.tripId, current: updated.current, mappings: [] };
     }, () => {
       if (owned.state.workspace && !owned.state.view.block?.items.length) owned.state.view.block = newReview(owned.state.workspace, 'b');
@@ -269,6 +319,8 @@ async function apply(): Promise<void> {
   } catch (e) { error.value = e instanceof Error ? e.message : tr('Editor.CompositionReviewTheSelectedChoices', 'Review the selected choices.'); }
 }
 onMounted(async () => {
+  window.addEventListener('trip-recovery-withdraw', withdraw);
+  window.addEventListener('trip-recovery-resume', resume);
   try { await retainedView.ready(); }
   catch { return; } // The draft storage handler provides recovery guidance.
   if (disposed) return;
@@ -278,7 +330,10 @@ onMounted(async () => {
   await load('startup');
   startupComplete.value = true;
 });
-onUnmounted(() => { disposed = true; ++generation; store.dispose(); disposeConfirmDialogHost(); });
+onUnmounted(() => {
+  window.removeEventListener('trip-recovery-withdraw', withdraw);
+  window.removeEventListener('trip-recovery-resume', resume);
+  disposed = true; ++generation; store.dispose(); disposeConfirmDialogHost(); });
 /** Restore only the retained child group, never the successful parent. */
 function openExcluded(index: number): void {
   const view = state.value.view;
@@ -305,14 +360,18 @@ function openExcluded(index: number): void {
       <fieldset :disabled="!hydrated"><legend>{{ tr('Editor.CompositionExistingOwnedDestination', 'Existing owned destination') }}</legend><form @submit.prevent="search(true)"><label class="composition-field">{{ tr('Editor.CompositionFindDestinationTrip', 'Find destination Trip') }}<input v-model="destinationSearch" type="search" maxlength="200" /></label><button>{{ tr('Editor.CompositionSearchDestinations', 'Search destinations') }}</button></form>
         <label class="composition-field">{{ tr('Editor.CompositionDestinationTrip', 'Destination Trip') }}<select v-model="destinationId" :aria-label="tr('Editor.CompositionDestinationTrip', 'Destination Trip')"><option value="">{{ tr('Editor.CompositionSelectDestination', 'Select destination') }}</option><option v-if="destinationId && !destinations.some(x => x.id === destinationId)" :value="destinationId">{{ tr('Editor.CompositionSelectedDestination', 'Selected destination') }}</option><option v-for="item in destinations" :key="item.id" :value="item.id">{{ item.name }}</option></select></label></fieldset>
     </div>
-    <button type="button" :disabled="!startupComplete || loading || state.pending || state.needsInspection && !pairMatches || !sourceId || !destinationId" @click="load()">{{ loading ? tr('Editor.CompositionLoadingPreview', 'Loading preview…') : preview && pairMatches ? tr('Editor.CompositionRefreshAndReviewCurrentValues', 'Refresh and review current values') : tr('Editor.CompositionPreviewCopyChoices', 'Preview copy choices') }}</button>
+    <button type="button" :disabled="!startupComplete || loading || state.pending || state.needsInspection && !pairMatches && !restored || !sourceId || !destinationId" @click="load()">{{ loading ? tr('Editor.CompositionLoadingPreview', 'Loading preview…') : preview && pairMatches ? tr('Editor.CompositionRefreshAndReviewCurrentValues', 'Refresh and review current values') : tr('Editor.CompositionPreviewCopyChoices', 'Preview copy choices') }}</button>
     <div aria-live="polite"><p v-if="error || state.error" role="alert">{{ error || state.error }} <a :href="editUrl">{{ tr('Editor.CompositionInspectDestinationTrip', 'Inspect destination Trip') }}</a></p><p>{{ state.status }}</p>
       <p v-if="draft && replaced(draft.replacementBase, state.workspace?.replacementBase)" role="status">
         {{ tr('Editor.ReplacedTrip', 'This Trip was replaced. Review the current destination before saving.') }}
       </p>
       <p v-if="state.needsInspection" role="status">{{ tr('Editor.CompositionTheSubmittedCopyMayStillFinish', 'The submitted copy may still finish. Review the current values for the original pair before switching language.') }}</p>
       <p v-if="state.pending">{{ tr('Editor.CompositionSavingTheSubmittedChoices', 'Saving the submitted choices…') }}</p><p v-if="preview && !pairMatches">{{ tr('Editor.CompositionTripSelectionChangedPreviewTheSelected', 'Trip selection changed. Preview the selected pair before applying choices.') }}</p></div>
+    <p v-if="!state.workspace && (error || state.error)">{{ tr('Editor.ComparisonUnavailable', 'The comparison is unavailable. Recover your own Notes in My Trips.') }}</p>
     <template v-if="preview && state.workspace && draft">
+      <p v-if="draft.inspection" role="status">{{ draft.inspection === 'uncertain'
+        ? tr('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.')
+        : tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.') }}</p>
       <h2>{{ tr('Editor.CompositionDestination0', 'Destination · {0}', state.workspace.current.graph.name) }}</h2><p>{{ state.workspace.current.graph.isPublic ? tr('Editor.CompositionPublicSavedContentUpdatesThisTrip', 'Public · saved content updates this Trip') : tr('Editor.TripPrivate', 'Private') }} · <a :href="editUrl">{{ tr('Editor.CompositionEditInspectDestinationTrip', 'Edit / inspect destination Trip') }}</a></p>
       <p v-if="preview.source.mediaOmitted" role="status">{{ tr('Editor.CompositionUnqualifiedSourceCoversAndNotesImages', 'Unqualified source covers and Notes images were omitted. Copying does not grant media permission; reselect eligible images in the destination editor.') }}</p>
       <div class="copy-map">
@@ -342,7 +401,7 @@ function openExcluded(index: number): void {
           <button v-if="pendingComparison" type="button" :disabled="loading || !pairMatches" @click="usePreview">
             {{ tr('Editor.UseComparison', 'Use this comparison') }}
           </button>
-          <button type="button" :disabled="state.pending || state.needsInspection || restoredNeedsReview || loading || !pairMatches || !draft.items.length" @click="apply">{{ state.pending ? tr('Editor.CompositionSavingSubmittedCopy', 'Saving submitted copy…') : tr('Editor.CompositionApplyReviewedCopyToDestination', 'Apply reviewed copy to destination') }}</button>
+          <button type="button" :disabled="state.pending || state.needsInspection || restoredNeedsReview || !!draft.inspection || unavailable(state.workspace, draft) || loading || !pairMatches || !draft.items.length" @click="apply">{{ state.pending ? tr('Editor.CompositionSavingSubmittedCopy', 'Saving submitted copy…') : tr('Editor.CompositionApplyReviewedCopyToDestination', 'Apply reviewed copy to destination') }}</button>
         </section>
       </div>
     </template>

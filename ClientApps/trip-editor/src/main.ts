@@ -69,9 +69,11 @@ if (workspace) {
   guardRecovery(workspace, workspace.dataset.accountId, () => {
     fallback.replaceChildren();
     if (!started) mountWorkspace();
+    else if (compositionElement) window.dispatchEvent(new Event('trip-recovery-resume'));
     started = true;
   }, () => window.dispatchEvent(new Event('trip-recovery-withdraw')), async () => {
-    if (!started) return true;
+    // Composition owners republish the returned graph themselves after identity verification.
+    if (!started || compositionElement) return true;
     const { editorEndpoint, compositionId } = workspace.dataset;
     const url = workspace.dataset.previewEndpoint ?? editorEndpoint ?? (compositionId ? '/api/trip-compositions/' + encodeURIComponent(compositionId) : undefined);
     if (!url) return true;

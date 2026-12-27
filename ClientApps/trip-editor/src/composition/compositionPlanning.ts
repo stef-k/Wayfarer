@@ -1,7 +1,7 @@
 import { captureLifecycleScopes } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 import { selectedReuse, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message } from '../../../../wwwroot/js/localization/messages.js';
-import { buildAction, copy, reviewAgainstCurrent } from './compositionModel';
+import { buildAction, copy, fieldValue, find, parentId, reviewAgainstCurrent } from './compositionModel';
 import type { ReviewDraft, Workspace } from './compositionTypes';
 import { selectionEffects } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import type { Action, ActionItem } from './compositionTypes';
@@ -38,15 +38,27 @@ function destinationPlanning(item: ActionItem): string[] {
 }
 
 /** Bind only effective destination choices, including selected children and their parents. */
-export async function selectionRevision(account: string, workspace: Workspace, draft: ReviewDraft, refreshing = false) {
+export async function selectionRevision(identity: () => Promise<unknown>, account: string, workspace: Workspace, draft: ReviewDraft, refreshing = false) {
   const local = copy(draft);
   if (refreshing) reviewAgainstCurrent(workspace, local);
   const action = buildAction(workspace, local);
   if (!selectedReuse(action).length) return undefined;
   if (!validBase(action.replacementBase) || workspace.replacementBase !== action.replacementBase) throw changedSelection();
-  const scopes = compositionPlanningScopes(workspace.tripId, action);
+  const source = workspace.compositionId === 'copy' && workspace.sourceB.planning ? workspace.sourceB.graph.id : undefined;
+  const scopes = compositionPlanningScopes(workspace.tripId, action, source);
   const stamp = await captureLifecycleScopes(account, scopes).catch(() => { throw changedSelection(); });
-  return { stamp, intent: JSON.stringify(action) };
+  const revision = await identity().catch(() => { throw changedSelection(); });
+  const targets = action.items.flatMap(item => [item, ...item.children ?? []]).map(item => {
+    const { destinationId: id, kind } = item;
+    if (!id) return;
+    const target = find(workspace.current, kind, id);
+    if (!target) throw changedSelection();
+    const parent = parentId(workspace.current, kind, id);
+    const region = parent && find(workspace.current, 'region', parent);
+    return [kind, id, parent, region && region.name, target.name, target.title, target.location,
+      target.center, target.geometryGeoJson, kind === 'segment' && fieldValue(workspace.current, kind, id, 'route')];
+  });
+  return { stamp, intent: JSON.stringify([revision, workspace.tripId, workspace.compositionId, source, action, targets]) };
 }
 
 /** A comparison is invalid after input, membership, overlapping operations or the destination changes. */
@@ -56,4 +68,13 @@ export function requireSelection(before: ReviewDraft['approval'], after: ReviewD
 
 export function changedSelection() {
   return new Error(message('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.'));
+}
+
+/** A missing counterpart disables its whole submission. Unrelated selections remain available. */
+export function unavailable(workspace: Workspace, draft: ReviewDraft): boolean {
+  const snapshot = draft.side === 'a' ? workspace.sourceA : workspace.sourceB;
+  return draft.items.flatMap(item => [item, ...item.withChildren ? item.children : []]).some(item =>
+    !find(snapshot, item.kind, item.sourceId) ||
+    ['reuse', 'remove'].includes(item.decision) && !!item.destinationId &&
+    !find(workspace.current, item.kind, item.destinationId));
 }

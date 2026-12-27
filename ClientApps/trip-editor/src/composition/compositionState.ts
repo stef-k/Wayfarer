@@ -1,6 +1,7 @@
 import { message as tr } from '../../../../wwwroot/js/localization/messages.js';
 import { reactive } from 'vue';
 import { CompositionError } from './compositionApi';
+import { unavailable } from './compositionPlanning';
 import { copy } from './compositionModel';
 import type { Action, ReviewDraft, Selection, Snapshot, Workspace } from './compositionTypes';
 
@@ -24,16 +25,30 @@ export const createCompositionState = (account: string, composition: string, des
   let readGeneration = 0;
   const state = reactive({ workspace: null as Workspace | null, pending: false, loading: false, error: '', status: '',
     needsInspection: false, view: { selection: null, drafts: {}, expanded: [], drawer: 45, collapsed: false, tab: 'a', block: null, blockMode: false } as RetainedView });
+  let destinationId: string | undefined;
+  /** A qualified graph can establish absence. Transport failures only withdraw presentation. */
+  const observe = (workspace: Workspace) => {
+    destinationId = workspace.tripId;
+    for (const draft of [state.view.block, ...Object.values(state.view.drafts), ...state.view.excluded ?? []]) {
+      if (draft && unavailable(workspace, draft)) draft.inspection ??= 'absent';
+    }
+  };
+  const withdraw = () => {
+    ++readGeneration;
+    state.workspace = null;
+    state.status = '';
+    state.loading = false;
+  };
   const current = (): boolean => active && Boolean(account && composition);
   /** Every full workspace ingress checks the same complete shape and bound destination before publication or preparation. */
   const validateWorkspace = (w: Workspace): void => {
     if (w?.compositionId !== composition || !completeSnapshot(w.current) || !completeSnapshot(w.sourceA)
       || !completeSnapshot(w.sourceB) || w.current.graph.id !== w.tripId || !Array.isArray(w.mappings))
       throw new Error(tr('Editor.CompositionComparisonResponseIsIncompleteOrBelongs', 'Comparison response is incomplete or belongs to another context. Refresh saved C.'));
-    if (state.workspace && w.tripId !== state.workspace.tripId) throw new Error(tr('Editor.CompositionTheSavedDestinationDoesNotMatch', 'The saved destination does not match this comparison. Inspect or refresh saved C.'));
+    if (destinationId && w.tripId !== destinationId) throw new Error(tr('Editor.CompositionTheSavedDestinationDoesNotMatch', 'The saved destination does not match this comparison. Inspect or refresh saved C.'));
   };
   return {
-    state, validateWorkspace,
+    state, validateWorkspace, withdraw, observe,
     restore: (value: string | null): void => {
       try { const v = JSON.parse(value ?? 'null') as RetainedView | null;
         if (v && v.drafts && Array.isArray(v.expanded) && typeof v.drawer === 'number') state.view = v;
@@ -46,10 +61,17 @@ export const createCompositionState = (account: string, composition: string, des
         const w = await load();
         if (!current() || generation !== readGeneration) return false;
         validateWorkspace(w);
+        observe(w);
         state.workspace = w;
         if (!state.needsInspection) state.error = '';
         return true;
-      } catch (error) { if (current() && generation === readGeneration) state.error = error instanceof Error ? error.message : tr('Editor.CompositionRefreshUnavailable', 'Refresh unavailable.'); return false; }
+      } catch (error) {
+        if (current() && generation === readGeneration) {
+          withdraw();
+          state.error = error instanceof Error ? error.message : tr('Editor.CompositionRefreshUnavailable', 'Refresh unavailable.');
+        }
+        return false;
+      }
       finally { if (current() && generation === readGeneration) state.loading = false; }
     },
     /** Only an owner that completed its explicit current-content review may release this requirement. */
@@ -61,17 +83,17 @@ export const createCompositionState = (account: string, composition: string, des
       const inspector = (): string | null => state.view.blockMode ? `block/${draft.side}` : state.view.selection && viewKey(state.view.selection);
       const submitted = JSON.stringify(draft); const workspace = state.workspace; const selected = inspector();
       const frozen = copy(action); state.pending = true; state.error = ''; state.status = tr('Editor.CompositionSavingTheReviewedAction', 'Saving the reviewed action…');
-      ++readGeneration; state.loading = false; // Retire both the generation and the superseded read's loading ownership.
+      const submission = ++readGeneration; state.loading = false; // Retire both the generation and the superseded read's loading ownership.
       let saveSubmitted = false;
       try {
         if (preparation && !await preparation.review(frozen)) {
           if (current()) { state.error = preparation.cancelledMessage; state.status = ''; }
           return;
         }
-        if (!current()) return;
+        if (!current() || submission !== readGeneration) return;
         saveSubmitted = true;
         const result = await save(frozen);
-        if (!current()) return;
+        if (!current() || submission !== readGeneration) return;
         if (result === null && settled()) {
           state.status = tr('Editor.SavedEarlierUnavailable', 'Saved earlier. Current item unavailable.');
           return;
@@ -83,11 +105,12 @@ export const createCompositionState = (account: string, composition: string, des
         if (result.compositionId !== composition || result.tripId !== workspace.tripId || !completeSnapshot(result.current)
           || result.current.graph.id !== workspace.tripId || !Array.isArray(result.mappings)) throw new Error(tr('Editor.CompositionTheReplyDoesNotMatchThis', 'The reply does not match this comparison or is incomplete. Refresh saved C before another action.'));
         state.workspace = { ...workspace, replacementBase: result.replacementBase, current: result.current, mappings: result.mappings };
+        observe(state.workspace);
         const sameDraft = settled() || ownsAttempt() && selected === inspector() && submitted === JSON.stringify(draft);
         if (sameDraft) { accepted(); state.status = tr('Editor.CompositionSavedTo0', 'Saved to {0}.', destination); }
         else state.status = tr('Editor.CompositionEarlierActionSavedTo0Newer', 'Earlier action saved to {0}. Newer choices remain unsaved; review current {1} before applying.', destination, destination);
       } catch (error) {
-        if (!current()) return;
+        if (!current() || submission !== readGeneration) return;
         if (settled()) {
           state.status = tr('Editor.SavedEarlierUnavailable', 'Saved earlier. Current item unavailable.');
           state.workspace = null;

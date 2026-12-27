@@ -13,7 +13,7 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 const setup = async () => {
   const store = createCompositionState('account', 'workspace'); await store.read(async () => workspace());
   store.state.view.selection = { side: 'b', kind: 'place', id: 'place' };
-  const draft = { side: 'b', items: [{ name: 'Initial' }], baseline: {}, mappings: [] }; store.state.view.drafts['b/place/place'] = draft;
+  const draft = { side: 'b', items: [{ kind: 'trip', sourceId: 'B', name: 'Initial' }], baseline: {}, mappings: [] }; store.state.view.drafts['b/place/place'] = draft;
   return { store, draft: store.state.view.drafts['b/place/place'] };
 };
 

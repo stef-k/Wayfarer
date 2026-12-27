@@ -341,10 +341,10 @@ test('Apply preparation rejects wrong and incomplete workspaces before publicati
   retained.items[0].fields.location.operation = 'useSource';
   for (const invalid of [{ ...saved, current: null }, { ...saved, sourceB: null }, { ...saved, mappings: null },
     { ...saved, compositionId: 'OTHER' }, { ...saved, tripId: 'OTHER' }]) {
-    const lastWorkspace = app.state.workspace;
+
     const before = requests.length;
     readWith(() => Response.json(invalid)); await app.apply(); await flush();
-    assert.equal(sent.length, 0); assert.equal(app.state.workspace, lastWorkspace); assert.equal(app.draft.value, retained);
+    assert.equal(sent.length, 0); assert.equal(app.state.workspace, null); assert.equal(app.draft.value, retained);
     assert.deepEqual(requests.slice(before), [`/api/trip-compositions/${composeId}`]);
     assert.match(app.state.error, /incomplete|context|match/i); assert.match(app.state.error, /refresh|inspect/i);
     readWith(null); const inspection = app.reviewCurrent(); await flush(); settleConfirmDialog(true); await inspection;
@@ -1066,3 +1066,95 @@ test('remove local Region leaves excluded child Notes with their own comparison 
     assert.equal(excluded[0].replacementBase, replacementBase);
   }, true, CopyToTrip, reuse);
 });
+
+/** A failed preview removes all protected panes. Readmission is never permission to send. */
+test('Copy withdraws a denied preview, withholds missing originals and readmits only after review', () =>
+  withWorkspace(async ({ captured, host, saved, requests, previewWith }) => {
+    const app = captured.CopyToTrip;
+    saved.sourceB.graph.regions[0].places[0].notes = 'Source harbour';
+    await app.load();
+    app.select({ side: 'b', kind: 'place', id: 'BP' });
+    Object.assign(app.draft.value.items[0], { decision: 'reuse', destinationId: 'CP' });
+    await flush();
+    captured.FieldChoices.select('notes', 'edit');
+    await flush();
+    globalThis.compositionNotes.visible = 'Meet at my gate';
+    globalThis.compositionNotes.change();
+    await flush();
+    const panes = () => descendants(host).map(n => n.props.innerHTML).filter(Boolean).join(' ');
+    const apply = () => descendants(host).find(n => n.tagName === 'BUTTON' && /Apply reviewed copy/.test(textOf(n)));
+    assert.match(panes(), /Source harbour/);
+    assert.match(panes(), /Original/);
+    assert.equal(apply().props.disabled, false);
+    previewWith(() => Response.json({}, { status: 404 }));
+    await app.load();
+    await flush();
+    assert.equal(panes(), '');
+    assert.equal(apply(), undefined);
+    assert.match(app.readDraft(), /Meet at my gate/);
+    previewWith(null);
+    const places = saved.current.graph.regions[0].places;
+    saved.current.graph.regions[0].places = [];
+    await app.load();
+    await flush();
+    assert.match(textOf(host), /Counterpart unavailable/);
+    assert.doesNotMatch(panes(), /Original/);
+    assert.equal(apply().props.disabled, true);
+    saved.current.graph.regions[0].places = places;
+    await app.load();
+    await flush();
+    assert.match(panes(), /Original/);
+    assert.equal(apply().props.disabled, true);
+    await app.apply();
+    await app.usePreview();
+    await flush();
+    assert.equal(apply().props.disabled, false);
+    assert.equal(app.draft.value.items[0].fields.notes.value, 'Meet at my gate');
+    assert.deepEqual(requests.filter(url => url.includes('lifecycle')), []);
+  }, true));
+
+/** Both a new authored revision and a different port invalidate consent before permit issuance. */
+test('Compose binds adoption to the current Place, authored revision and observed presence', () =>
+  withWorkspace(async ({ captured, saved, requests, sent }) => {
+    const app = captured.CompositionApp;
+    const selection = { side: 'b', kind: 'place', id: 'BP' };
+    await app.select(selection);
+    const item = app.draft.value.items[0];
+    Object.assign(item, { decision: 'reuse', destinationId: 'CP' });
+    item.fields.notes = { operation: 'edit', value: 'Gate A' };
+    const adopt = async () => {
+      const review = app.reviewCurrent();
+      await flush();
+      settleConfirmDialog(true);
+      await review;
+      await flush();
+      assert.ok(app.draft.value.approval);
+    };
+    const blocked = async () => {
+      await app.apply();
+      await flush();
+      assert.deepEqual(requests.filter(url => url.includes('lifecycle')), []);
+    };
+    const places = saved.current.graph.regions[0].places;
+    saved.current.graph.regions[0].places = [];
+    await app.refresh();
+    saved.current.graph.regions[0].places = places;
+    await app.refresh();
+    await blocked();
+    saved.replacementBase = 'r1.' + 'a'.repeat(64) + '.' + ids.D;
+    await adopt();
+    item.fields.notes.value = 'Gate B';
+    await flush();
+    item.fields.notes.value = 'Gate A';
+    await flush();
+    await blocked();
+    await adopt();
+    places[0].location = [25, 38];
+    await blocked();
+    await adopt();
+    await app.select({ side: 'b', kind: 'region', id: 'BR' });
+    app.draft.value.items[0].name = 'Independent';
+    await app.select(selection);
+    await app.apply();
+    assert.equal(sent.length, 1);
+  }));

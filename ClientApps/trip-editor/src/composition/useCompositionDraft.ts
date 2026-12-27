@@ -1,5 +1,7 @@
 import type { RetainedView } from './compositionState';
-import { onMounted, readonly, ref, watch } from 'vue';
+import { privateAccount } from '../../../../wwwroot/js/Areas/User/Trip/replacementCustody.js';
+import { readSelection } from '../../../../wwwroot/js/Areas/User/Trip/selectionSettlement.js';
+import { nextTick, onMounted, readonly, ref, watch } from 'vue';
 import { persistLifecycleDraft, readLifecycleDraft } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 
 /** Keeps authored Compose input in a compare-and-update slot shared by tabs for the same account. */
@@ -42,6 +44,17 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
   }, { flush: 'post' });
   return {
     slot,
+    /** Bind consent to the durable choice revision, independent of navigation within this view. */
+    identity: async () => {
+      await nextTick();
+      await queue;
+      const row = await readLifecycleDraft(account, slot);
+      if (!row?.body || row.body !== read() || row.generation !== revision) throw new Error('stale');
+      const { key } = readSelection(row.body);
+      const authored = row.revisions?.[key];
+      if (!authored) throw new Error('stale');
+      return [privateAccount(account), slot, key, authored];
+    },
     retired: () => retired,
     /** Whether the saved draft lookup and any required restoration succeeded. */
     hydrated: readonly(hydrated),
