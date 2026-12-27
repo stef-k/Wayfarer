@@ -1,3 +1,4 @@
+import { captureLifecycleScopes, reserveLifecycle, settleLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -313,4 +314,40 @@ test('a review with no attempted save survives restart, abort and transfer, then
   await adoptPlanning(scope, placeTarget, fresh.comparison);
   assert.equal(old().structure.dependents.length, 0);
   assert.equal(db.read(account, trip).planning.drafts[key].replacementBase, graph.value.replacementBase);
+});
+
+/** Exercise both orders using the production metadata and composition transaction owners. */
+test('a mixed publication excludes sharing and root Apply in both tabs until its exact refresh', async () => {
+  const db = newFixture();
+  const owner = { replacementBase: graphWith().value.replacementBase, originalValues: { notesHtml: null, isPublic: true } };
+  const fields = {
+    notesHtml: { desired: { notesHtml: 'Private harbour' }, original: null, baseline: { notesHtml: '' } },
+    isPublic: { desired: { isPublic: false }, original: true, baseline: { isPublic: true } }
+  };
+  const row = await saveDraft(await readCustody(account, trip), fields, owner);
+  const scopes = [[trip, ['metadata/notesHtml']]];
+  const permit = { operationId: crypto.randomUUID(), kind: 'compose-apply', scope: [place], proof: 'private' };
+  const apply = { account, operationId: permit.operationId, resultTripId: trip, scopes, permit,
+    scopeGenerations: await captureLifecycleScopes(account, scopes), slot: JSON.stringify([permit.kind, permit.scope]),
+    input: { kind: permit.kind, body: JSON.stringify({ items: [{ kind: 'trip', decision: 'reuse', destinationId: trip,
+      fields: { notes: { operation: 'clear' } } }] }) } };
+  const attempt = await authorize(row, Object.keys(fields), {
+    body: JSON.stringify({ replacementBase: owner.replacementBase }), permit: { operationId: crypto.randomUUID(), proof: 'secret' }
+  });
+  const old = db.legacy(account, trip);
+  assert.deepEqual(new Set(heldFields(old)), new Set(['isPublic', 'shareProgressEnabled', 'contributionPolicy', 'notesHtml']));
+  assert.doesNotMatch(JSON.stringify(old), /Private harbour|secret|replacementBase/);
+  assert.notEqual(old.attempts[0].permit.operationId, attempt.permit.operationId);
+  await assert.rejects(captureLifecycleScopes(account, scopes), /held/);
+  await authorize(row, ['tags']);
+  const confirmed = await remember(row, attempt, { state: 'terminalUnapplied' });
+  await assert.rejects(authorize(row, ['shareProgressEnabled']), { reason: 'held' });
+  await reconcile(confirmed, owner);
+  await assert.rejects(reserveLifecycle(apply, () => true), /stale/);
+  apply.scopeGenerations = await captureLifecycleScopes(account, scopes);
+  await reserveLifecycle(apply, () => true);
+  await assert.rejects(authorize(await readCustody(account, trip), ['notesHtml']), { reason: 'held' });
+  assert.deepEqual(heldFields(db.legacy(account, trip)), ['notesHtml']);
+  await settleLifecycle(apply);
+  await authorize(await readCustody(account, trip), ['notesHtml']);
 });

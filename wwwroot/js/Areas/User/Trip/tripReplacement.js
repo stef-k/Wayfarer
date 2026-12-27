@@ -53,11 +53,15 @@ export function selectionEffects(action) {
         const id = item.destinationId;
         if (item.kind === 'segment' || item.fields?.location) effects.add('segments/*');
         if (item.decision === 'copy' || item.decision === 'remove') effects.add(item.kind + '-list/*');
+        for (const anchor of item.anchors ?? []) if (anchor.destinationId) effects.add('place/' + anchor.destinationId);
+        if (item.expectedParentId) effects.add('region/' + item.expectedParentId);
+        if (item.regionId) effects.add('region/' + item.regionId);
+        if (item.newRegionName) effects.add('region-list/*');
         if (!id) continue;
-        if (item.fields?.planning) effects.add('planning-' + item.kind + '/' + id);
+        if (item.fields?.planning && item.fields.planning.operation !== 'keep') effects.add('planning-' + item.kind + '/' + id);
         if (item.kind === 'trip') {
-            if (item.fields?.notes) effects.add('metadata/notesHtml');
-            if (item.fields?.name) effects.add('metadata/name');
+            if (item.fields?.notes && item.fields.notes.operation !== 'keep') effects.add('metadata/notesHtml');
+            if (item.fields?.name && item.fields.name.operation !== 'keep') effects.add('metadata/name');
         } else effects.add(item.kind + '/' + id);
     }
     return [...effects];

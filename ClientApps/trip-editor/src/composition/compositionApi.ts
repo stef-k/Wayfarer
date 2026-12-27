@@ -36,7 +36,7 @@ export const compositionApi = (token: string, send: typeof fetch = fetch) => {
     try {
       response = await send(url, { method, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
         headers: { Accept: 'application/json', ...(body === undefined ? replacementHeaders : { 'Content-Type': 'application/json', RequestVerificationToken: token }) },
-        ...(body === undefined ? replacementHeaders : { body: JSON.stringify(body) }) });
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     } catch { throw new CompositionError(tr('Editor.CompositionTheActionCouldNotBeConfirmed', 'The action could not be confirmed. Inspect or refresh the saved Trip before trying again.')); }
     if (response.status === 401 || response.status === 403) throw new CompositionError(tr('Editor.CompositionYourSessionIsUnavailableSignIn', 'Your session is unavailable. Sign in again; your choices remain in this account’s draft.'), response.status);
     const value = await readCloneJson(response).catch(() => null);

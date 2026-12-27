@@ -18,23 +18,29 @@ export const captureLifecycleScopes = (account, scopes) => custodyTransaction(ac
     Object.fromEntries(scopes.map(([tripId, effects]) => {
         const row = trips.get(tripId);
         if (row) requireAvailable(row, effects);
-        return [tripId, row?.generation ?? 0];
+        return [tripId, scopeRevision(row, effects)];
     })));
+
+/** Existing typed revisions include holds acquired and released between two reads of a selection. */
+function scopeRevision(row, effects) {
+    const changed = Object.entries(row?.planning?.revisions ?? {})
+        .filter(([key]) => planningEffectsOverlap(effects, [key])).sort();
+    return JSON.stringify([row?.generation ?? 0, changed]);
+}
 
 /** Makes a transient reservation visible to comparisons that began before it was acquired. */
 function touchTrip(row, effects) {
     row.generation = (row.generation ?? 0) + 1;
-    const matching = effects.filter(effect => effect.startsWith('planning-'));
-    if (!matching.length) return;
+    if (!effects.length) return;
     const planning = row.planning ??= { drafts: {}, outcomes: {}, revisions: {}, revision: 0 };
     const revision = ++planning.revision;
-    for (const effect of matching) planning.revisions[effect] = revision;
+    for (const effect of effects) planning.revisions[effect] = revision;
 }
 
 /** Installs a reservation recognized by existing Planning and structural dispatch owners. */
 function reserveTrip(row, attempt, tripId, effects) {
     row ??= { account: attempt.account, tripId, generation: 0, fields: {}, attempts: [], outcomes: {}, review: [] };
-    if ((row.generation ?? 0) !== attempt.scopeGenerations[tripId]) throw new LifecycleCustodyError('stale');
+    if (scopeRevision(row, effects) !== attempt.scopeGenerations[tripId]) throw new LifecycleCustodyError('stale');
     const structure = row.structure ??= { drafts: {}, attempts: [], outcomes: {}, dependents: [] };
     requireAvailable(row, effects);
     structure.dependents.push({ id: attempt.operationId, method: 'POST', path: `/api/trip-lifecycle/web/${attempt.input.kind}/write`,

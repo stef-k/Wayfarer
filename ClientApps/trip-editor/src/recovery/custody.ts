@@ -1,3 +1,4 @@
+import { touchPlanning } from './planningOverlap';
 import { validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { custodyTransaction } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
 import type { EditorMetadataOriginalValues, EditorTag, EditorTripMetadata } from '../types';
@@ -62,9 +63,9 @@ export function overlapping(fields: readonly string[]): SettingsField[] {
 }
 
 /** Includes pending effects and terminal observations still waiting for a fresh owner read. */
-export const heldFields = (row: Custody): SettingsField[] => row.attempts.flatMap(attempt =>
+export const heldFields = (row: Custody): SettingsField[] => [...new Set(row.attempts.flatMap(attempt =>
   overlapping(Object.keys(attempt.submitted))).concat((row.structure?.dependents ?? [])
-    .flatMap(item => item.footprint.effects.filter(key => key.startsWith('metadata/')).map(key => asField(key.slice(9)))));
+    .flatMap(item => item.footprint.effects.filter(key => key.startsWith('metadata/')).map(key => asField(key.slice(9))))))];
 
 /** Compares the published identity set independent of display order and names. */
 export const tagBase = (tags: EditorTag[]): { id: string; slug: string }[] =>
@@ -89,7 +90,7 @@ export const readCustody = (account: string, tripId: string): Promise<Custody> =
 export async function listCustody(account: string): Promise<Custody[]> {
   return custodyTransaction(account, ({ trips }: { trips: Map<string, Custody> }) =>
     [...trips.values()].filter(row => row.attempts.length > 0 || Object.keys(row.fields).length > 0 ||
-      !!row.planning && (Object.keys(row.planning.drafts).length > 0 || Object.keys(row.planning.outcomes).length > 0) ||
+      !!row.planning && (Object.keys(row.planning.drafts).length > 0 || Object.values(row.planning.outcomes).some(result => result.state === 'retired')) ||
       !!row.structure && (row.structure.attempts.length > 0 || row.structure.dependents.length > 0 ||
         !!row.structure.earlierUnconfirmed?.length || Object.keys(row.structure.drafts).length > 0)));
 }
@@ -137,6 +138,7 @@ export const authorize = (view: Custody, fields: string[], frozen?: { permit: Pe
     const bases = Object.fromEntries(fields.map(key => [key, row.fields[asField(key)]]));
     const attempt = { ...frozen, submitted, bases };
     row.attempts.push(attempt);
+    touchPlanning(row, { target: { type: 'trip', id: row.tripId }, effects: effects.map(key => 'metadata/' + key) });
     return { next: row, value: attempt };
   });
 
@@ -186,6 +188,8 @@ export const reconcile = (view: Custody, current: EditorTripMetadata): Promise<{
           row.generation++;
         }
       }
+      touchPlanning(row, { target: { type: 'trip', id: row.tripId },
+        effects: overlapping(Object.keys(result.submitted)).map(key => 'metadata/' + key) });
       reconciled.add(id);
       settled.push(result.evidence.state);
       delete row.outcomes[id];
