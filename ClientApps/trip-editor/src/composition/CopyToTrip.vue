@@ -351,10 +351,7 @@ function openExcluded(index: number): void {
 
 <template>
   <aside v-if="state.workspace && state.view.excluded?.length" class="border rounded p-2">
-    <p v-if="state.view.excluded.some(item => item.inspection === 'uncertain')">
-      {{ tr('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.') }}
-    </p>
-    <p v-else>{{ tr('Editor.ExcludedNotes', 'Notes left out of the last selection are still here. Review them separately.') }}</p>
+    <p>{{ tr('Editor.ExcludedNotes', 'Notes left out of the last selection are still here. Review them separately.') }}</p>
     <button v-for="(_, index) in state.view.excluded" :key="index" type="button" class="btn btn-outline-primary"
       :disabled="!!state.view.block?.items.length || state.pending" @click="openExcluded(index)">
       {{ tr('Editor.ReviewChanges', 'Review changes') }} {{ index + 1 }}
@@ -379,8 +376,6 @@ function openExcluded(index: number): void {
     <template v-if="preview && state.workspace && draft">
       <p v-if="draft.inspection" role="status">{{ draft.inspection === 'retired'
         ? tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.')
-        : draft.inspection === 'uncertain'
-        ? tr('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.')
         : tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.') }}</p>
       <h2>{{ tr('Editor.CompositionDestination0', 'Destination · {0}', state.workspace.current.graph.name) }}</h2><p>{{ state.workspace.current.graph.isPublic ? tr('Editor.CompositionPublicSavedContentUpdatesThisTrip', 'Public · saved content updates this Trip') : tr('Editor.TripPrivate', 'Private') }} · <a :href="editUrl">{{ tr('Editor.CompositionEditInspectDestinationTrip', 'Edit / inspect destination Trip') }}</a></p>
       <p v-if="preview.source.mediaOmitted" role="status">{{ tr('Editor.CompositionUnqualifiedSourceCoversAndNotesImages', 'Unqualified source covers and Notes images were omitted. Copying does not grant media permission; reselect eligible images in the destination editor.') }}</p>

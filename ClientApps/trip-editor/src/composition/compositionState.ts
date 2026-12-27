@@ -5,8 +5,6 @@ import { unavailable } from './compositionPlanning';
 import { copy } from './compositionModel';
 import type { Action, ReviewDraft, Selection, Snapshot, Workspace } from './compositionTypes';
 
-/** Account-scoped local view/draft only. Source snapshots, auth/consent tokens and request outcomes are never retained. */
-export const draftKey = (server: string, account: string, composition: string): string => `wayfarer:composition:v1:${server}:${account}:${composition}`;
 export interface RetainedView { excluded?: ReviewDraft[]; selection: Selection | null; drafts: Record<string, ReviewDraft>; expanded: string[]; drawer: number; collapsed: boolean; tab: string;
   block: ReviewDraft | null; blockMode: boolean }
 /** Keeps preview consent separate from the save while sharing pending and draft ownership. */

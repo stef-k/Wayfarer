@@ -43,8 +43,11 @@ export function retireLegacyPlanning(scope: PlanningScope): Promise<Custody> {
     structure.earlierUnconfirmed = [...(structure.earlierUnconfirmed ?? []), ...retiring];
     for (const attempt of retiring) touchPlanning(row, attempt.footprint);
     for (const draft of Object.values(planningState(row).drafts)) {
-      if (retiring.some(attempt => footprintsOverlap(attempt.footprint, dependentFootprint(draft.target, true))))
+      if (!draft.review && retiring.some(attempt => footprintsOverlap(attempt.footprint, dependentFootprint(draft.target, true)))) {
+        // The retiring hold already advanced the typed revision.
         draft.review = true;
+        row.generation++;
+      }
     }
     for (const draft of Object.values(structure.drafts)) {
       if (retiring.some(attempt => footprintsOverlap(attempt.footprint, structureFootprint(draft.route, draft.payload))))

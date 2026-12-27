@@ -1,4 +1,3 @@
-import { withholdLocalView } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
 import type { RetainedView } from './compositionState';
 import { privateAccount } from '../../../../wwwroot/js/Areas/User/Trip/replacementCustody.js';
 import { readSelection } from '../../../../wwwroot/js/Areas/User/Trip/selectionSettlement.js';
@@ -7,10 +6,9 @@ import { persistLifecycleDraft, readLifecycleDraft } from '../../../../wwwroot/j
 
 /** Keeps authored Compose input in a compare-and-update slot shared by tabs for the same account. */
 export function useCompositionDraft(account: string, slot: string, read: () => string, restore: (body: string) => void,
-  onError: () => void, legacyKey?: string) {
+  onError: () => void) {
   let revision: string | undefined;
   let authored = false;
-  let retired = false;
   const hydrated = ref(false);
   let queue: Promise<void> = Promise.resolve();
   const enqueue = (body: string): Promise<void> => {
@@ -20,10 +18,8 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
   };
   onMounted(() => {
     if (!slot) return;
-    queue = readLifecycleDraft(account, slot).then(async row => {
+    queue = readLifecycleDraft(account, slot).then(row => {
       revision = row?.generation;
-      retired = row?.retired === true;
-      if (legacyKey) await withholdLocalView(account, slot, legacyKey);
       if (!authored && row && !row.settled) restore(row.body);
       hydrated.value = true;
     });
@@ -47,7 +43,6 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
       if (!authored) throw new Error('stale');
       return [privateAccount(account), slot, key, authored];
     },
-    retired: () => retired,
     /** Whether the saved draft lookup and any required restoration succeeded. */
     hydrated: readonly(hydrated),
     /** Stages the submitted view before issue and returns the generation used in the reservation transaction. */

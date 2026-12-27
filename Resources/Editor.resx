@@ -5048,9 +5048,6 @@
   <data name="Editor.ReviewVia" xml:space="preserve">
     <value>Via</value>
   </data>
-  <data name="Editor.StoredOtherDraft" xml:space="preserve">
-    <value>Another window saved a separate draft. Resolve this draft first to open it.</value>
-  </data>
   <data name="Editor.OpenOtherDraft" xml:space="preserve">
     <value>Open a draft from another window</value>
   </data>
@@ -5065,9 +5062,6 @@
   </data>
   <data name="Editor.DraftNotesText" xml:space="preserve">
     <value>Text you wrote</value>
-  </data>
-  <data name="Editor.SelectionUncertain" xml:space="preserve">
-    <value>An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.</value>
   </data>
   <data name="Editor.ComparisonUnavailable" xml:space="preserve">
     <value>The comparison is unavailable. Recover your own Notes in My Trips.</value>

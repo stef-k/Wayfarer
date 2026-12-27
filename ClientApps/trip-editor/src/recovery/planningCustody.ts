@@ -1,4 +1,3 @@
-import { syncReviews } from '../../../../wwwroot/js/Areas/User/Trip/replacementCustody.js';
 import { destinationLabel } from './destinationLabel';
 import { validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { access, CustodyRefusal, readCustody, type Custody } from './custody';
@@ -48,9 +47,12 @@ export function persistPlanning(scope: PlanningScope, slot: PlanningSlot, input:
     const drafts = planningState(row).drafts;
     const prior = drafts[key];
     if (prior && prior.replacementBase !== intent.replacementBase) throw new CustodyRefusal('stale');
-    if (!prior || !equalPlanning(prior.request, intent.request) || !equalPlanning(prior.authored, intent.authored))
+    if (!prior || !equalPlanning(prior.request, intent.request) || !equalPlanning(prior.authored, intent.authored)) {
       drafts[key] = { ...intent, review: prior?.review, destination: prior?.destination,
         generation: ++row.generation, authoredRevision: row.generation };
+      // The new generation takes over the same review exclusion.
+      if (prior?.review) touchPlanning(row, dependentFootprint(intent.target, true));
+    }
     return { next: row, value: row };
   });
 }
@@ -176,7 +178,6 @@ export async function recoverPlanning(scope: PlanningScope, target: Target, capt
     if (latest.signature !== overlap.signature) return { next: row, value: { row, comparison: null } };
     const available = latest.blocked ? null : current;
     settlePlanning(row, key, selected, available);
-    syncReviews(row);
     const comparison = available ? { ...available, slot: planningSlot(row, key),
       overlap: planningOverlap(row, footprint, new Set()).signature } : null;
     return { next: row, value: { row, comparison, unsupported: observed === false } };
@@ -187,6 +188,7 @@ export async function recoverPlanning(scope: PlanningScope, target: Target, capt
 function settlePlanning(row: Custody, key: string, selected: PlanningAttempt[], current: Awaited<ReturnType<typeof currentPlanning>>): void {
   const planning = planningState(row);
   const draft = planning.drafts[key];
+  const revision = planning.revision;
   let requireReview = !!draft && (draft.review || !current || draft.replacementBase !== current.replacementBase ||
     !equalPlanning(draft.request.expected, current.base) || draft.destination !== undefined && draft.destination !== current.destination);
   if (row.structure) row.structure.attempts = row.structure.attempts.filter(attempt => {
@@ -201,7 +203,12 @@ function settlePlanning(row: Custody, key: string, selected: PlanningAttempt[], 
     touchPlanning(row, attempt.footprint);
     return false;
   });
-  if (requireReview && planning.drafts[key]) planning.drafts[key].review = true;
+  if (requireReview && planning.drafts[key] && !draft.review) {
+    draft.review = true;
+    row.generation++;
+    // A matched release already advanced this same target before the comparison is returned.
+    if (planning.revision === revision) touchPlanning(row, dependentFootprint(draft.target, true));
+  }
 }
 
 /** Adoption requires the same scope, draft and overlap as the explicitly reviewed owner comparison. */
@@ -223,6 +230,7 @@ export async function adoptPlanning(scope: PlanningScope, target: Target, compar
     draft.request.expected = detached(latest.base);
     if (authored !== undefined) draft.authored = detached(authored);
     draft.generation = ++row.generation;
+    if (draft.review) touchPlanning(row, dependentFootprint(target, true));
     delete draft.review;
     return { next: row, value: row };
   });

@@ -25,13 +25,13 @@ export const planningPreflightMessage = () => message('Editor.PlanningPreflightH
 export async function requirePlanningPreflight(account, scopes, current) {
     if (!account || !current()) throw new Error(planningPreflightMessage());
     if (!scopes.length) return;
-    await custodyTransaction(account, ({ trips }) => {
-        for (const [tripId, effects] of scopes) {
-            const structure = trips.get(tripId)?.structure;
+    await custodyTransaction(account, 'drafts', 'readonly', ({ get }) => {
+        for (const [tripId, effects] of scopes) get('drafts', tripId, row => {
+            const structure = row?.structure;
             const holds = [...(structure?.attempts ?? []), ...(structure?.dependents ?? [])];
             if (!current() || holds.some(hold => !Array.isArray(hold.footprint?.effects) ||
                 planningEffectsOverlap(effects, hold.footprint.effects))) throw new Error(planningPreflightMessage());
-        }
+        });
     });
     if (!current()) throw new Error(planningPreflightMessage());
 }

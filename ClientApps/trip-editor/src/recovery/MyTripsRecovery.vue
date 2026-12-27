@@ -10,7 +10,7 @@ import ReceiptComparison from './ReceiptComparison.vue';
 import StructureRecoveryPanel from './StructureRecoveryPanel.vue';
 import PlanningRecoveryPanel from './PlanningRecoveryPanel.vue';
 import { legacyRegionHoldKey } from './structureMutation';
-import { discardSelectionNote, retainedLinks, openAlternative, openSelection, slots, type Link } from './retainedWork';
+import { discardSelectionNote, retainedLinks, openSelection, type Link } from './retainedWork';
 import { isId } from './structureRoutes';
 
 const props = defineProps<{ account: string; editorUrl: string }>();
@@ -62,17 +62,12 @@ async function refresh(): Promise<void> {
 onMounted(() => { void refresh(); });
 onUnmounted(() => { mounted = false; });
 
-/** Unsaved versions from a retained tab are opened only by a separate local gesture. */
-async function restore(entry: Recovery, choice: Link | string): Promise<void> {
+/** Parked Copy views are opened only by a separate local gesture. */
+async function restore(entry: Recovery, choice: Link): Promise<void> {
   const current = () => mounted && entries.value.includes(entry) && opened.value === entry.row.tripId;
   try {
-    if (typeof choice === 'string') {
-      await openAlternative(entry.row, choice, current);
-      await refresh();
-    } else {
-      await openSelection(props.account, choice, current);
-      if (current()) location.assign(choice.href);
-    }
+    await openSelection(props.account, choice, current);
+    if (current()) location.assign(choice.href);
   } catch { error.value = custodyMessage('stale'); }
 }
 watch(() => props.account, () => {
@@ -152,7 +147,6 @@ async function discardNotes(entry: Recovery): Promise<void> {
         </button>
         <a v-else :href="link.href">{{ link.slot.startsWith('copy/') ? localize('Editor.CompositionCopyToExistingTrip', 'Copy to existing Trip')
           : localize('Editor.CompositionTripComparisonWorkspace', 'Trip comparison workspace') }}</a>
-        <p v-if="link.uncertain" role="status">{{ localize('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.') }}</p>
         <section v-for="(note, index) in link.notes" :key="link.generation + index" class="border-start ps-3 mb-2">
           <strong>{{ localize('Editor.ReceiptDraftNotes', 'Retained Notes draft') }} {{ index + 1 }}</strong>
           <PrivateNotes :draft="note" />
@@ -160,12 +154,6 @@ async function discardNotes(entry: Recovery): Promise<void> {
             {{ localize('Editor.DiscardNotesOnly', 'Discard only this Notes draft') }}
           </button>
         </section>
-      </div>
-      <div v-for="item in entry.row.alternatives" :key="item.id">
-        <p v-if="slots(entry.row, item)?.[item.key]">{{ localize('Editor.StoredOtherDraft', 'Another window saved a separate draft. Resolve this draft first to open it.') }}</p>
-        <button v-else class="btn btn-link" type="button" @click="restore(entry, item.id)">
-          {{ localize('Editor.OpenOtherDraft', 'Open a draft from another window') }}
-        </button>
       </div>
       <p v-if="entry.row.fields.notesHtml" class="mb-1">
         {{ localize('Editor.ReceiptDraftNotes', 'Retained Notes draft') }}

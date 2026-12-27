@@ -1,6 +1,7 @@
 import { planningOverlap, touchPlanning } from './planningOverlap';
 import { validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
-import { custodyTransaction } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
+import { emptyTrip } from '../../../../wwwroot/js/Areas/User/Trip/replacementCustody.js';
+import { custodyTransaction, listRows } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
 import type { EditorMetadataOriginalValues, EditorTag, EditorTripMetadata } from '../types';
 import type { MetadataDraft } from '../components/metadataDraft';
 import type { Attempt, Evidence, Permit, TerminalState } from './receiptApi';
@@ -13,10 +14,7 @@ export type DraftFields = Partial<Record<SettingsField, DraftValue>>;
 export type DraftEntry = DraftValue & { generation: number };
 export type DraftEntries = Partial<Record<SettingsField, DraftEntry>>;
 type Settlement = { submitted: Record<string, number>; evidence: Evidence & { state: TerminalState } };
-export type Alternative = { id: string; family: 'planning' | 'metadata' | 'structure'; key: string;
-  draft: { generation: number; review?: boolean } };
 export type Custody = {
-  alternatives?: Alternative[];
   account: string;
   tripId: string;
   generation: number;
@@ -34,19 +32,17 @@ export class CustodyRefusal extends Error {
   constructor(readonly reason: 'stale' | 'held' | 'review') { super(reason); }
 }
 
-const empty = (account: string, tripId: string): Custody => ({
-  account, tripId, generation: 0, fields: {}, attempts: [], outcomes: {}, review: []
-});
-
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const asField = (key: string): SettingsField => key as SettingsField;
 
 /** One IndexedDB transaction owns cross-tab generation and operation checks. */
 export async function access<T>(account: string, tripId: string, update: (row: Custody) => Change<T>, write = true): Promise<T> {
-  return custodyTransaction(account, ({ trips }: { trips: Map<string, Custody> }) => {
-    const change = update(trips.get(tripId) ?? empty(account, tripId));
-    if (write) trips.set(tripId, change.next);
-    return change.value;
+  return custodyTransaction(account, 'drafts', write ? 'readwrite' : 'readonly', ({ get, put, result }) => {
+    get('drafts', tripId, (stored?: Custody) => {
+      const change = update(stored ?? emptyTrip(account, tripId));
+      if (write) put('drafts', change.next);
+      result(change.value);
+    });
   });
 }
 
@@ -91,11 +87,11 @@ export const readCustody = (account: string, tripId: string): Promise<Custody> =
 
 /** Reads account entries even when Trips or their graphs are unavailable. */
 export async function listCustody(account: string): Promise<Custody[]> {
-  return custodyTransaction(account, ({ trips }: { trips: Map<string, Custody> }) =>
-    [...trips.values()].filter(row => row.alternatives?.length || row.attempts.length > 0 || Object.keys(row.fields).length > 0 ||
-      !!row.planning && (Object.keys(row.planning.drafts).length > 0 || Object.values(row.planning.outcomes).some(result => result.state === 'retired')) ||
-      !!row.structure && (row.structure.attempts.length > 0 || row.structure.dependents.length > 0 ||
-        !!row.structure.earlierUnconfirmed?.length || Object.keys(row.structure.drafts).length > 0)));
+  const rows: Custody[] = await listRows(account, 'drafts');
+  return rows.filter(row => row.attempts.length > 0 || Object.keys(row.fields).length > 0 ||
+    !!row.planning && (Object.keys(row.planning.drafts).length > 0 || Object.values(row.planning.outcomes).some(result => result.state === 'retired')) ||
+    !!row.structure && (row.structure.attempts.length > 0 || row.structure.dependents.length > 0 ||
+      !!row.structure.earlierUnconfirmed?.length || Object.keys(row.structure.drafts).length > 0));
 }
 
 /** Commits only authored changes, giving changed fields the new durable revision. */

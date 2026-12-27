@@ -21,8 +21,6 @@ export function touchPlanning(row: Custody, footprint: Footprint): void {
 
 /** Checks only the affected Planning review slots for a dependent send. */
 export function planningReviewHeld(row: Custody, footprint: Footprint): boolean {
-  if (row.alternatives?.some(item => item.family === 'planning' && item.draft.review &&
-      planningEffectsOverlap(footprint.effects, ['planning-' + item.key]))) return true;
   return Object.values(row.planning?.drafts ?? {}).some((draft: PlanningDraftRecord) => draft.review &&
     planningEffectsOverlap(footprint.effects, [`planning-${draft.target.type}/${draft.target.id}`]));
 }

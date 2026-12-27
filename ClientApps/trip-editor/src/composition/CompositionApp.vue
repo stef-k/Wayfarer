@@ -13,7 +13,7 @@ import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { confirm, disposeConfirmDialogHost } from '../composables/useConfirmDialog';
 import { CompositionError, compositionApi, editorUrl } from './compositionApi';
 import { unavailable, changedSelection, requireSelection, selectionRevision, compositionPlanningScopes } from './compositionPlanning';
-import { createCompositionState, draftKey, viewKey } from './compositionState';
+import { createCompositionState, viewKey } from './compositionState';
 import { buildAction, copy, find, foldChildren, newChoice, newReview, regionChildren, reviewAgainstCurrent, sourceSnapshot } from './compositionModel';
 import { displayLabel, tripKind } from './compositionPresentation';
 import type { Candidate, Selection } from './compositionTypes';
@@ -39,9 +39,8 @@ const candidates = ref<Candidate[]>([]); const candidateSearch = ref(''); const 
 const candidateResultSearch = ref('');
 const finishing = ref(false); const finished = ref(false); const finishedTripId = ref(''); const lifecycleError = ref('');
 const storageError = ref(''); let candidateGeneration = 0; let disposed = false;
-const key = draftKey(window.location.origin, props.account, props.compositionId);
 const retainedView = useCompositionDraft(props.account, props.compositionId ? `compose/${props.compositionId}` : '', store.retain,
-  store.restore, () => { storageError.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); }, key);
+  store.restore, () => { storageError.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); });
 const selectedDraft = computed(() => state.view.selection ? state.view.drafts[viewKey(state.view.selection)] ?? null : null);
 const draft = computed(() => state.view.blockMode ? state.view.block : selectedDraft.value);
 const choice = computed(() => selectedDraft.value?.items[0]);
@@ -370,10 +369,6 @@ onMounted(async () => {
   window.addEventListener('blur', cancelResize); window.addEventListener('resize', cancelResize);
   if (!props.compositionId) return;
   await retainedView.ready().catch(() => {});
-  if (retainedView.retired()) {
-    state.needsInspection = true;
-    lifecycleError.value = tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.');
-  }
   await refresh();
   if (state.view.selection && state.workspace && !find(sourceSnapshot(state.workspace, state.view.selection.side), state.view.selection.kind, state.view.selection.id)) state.view.selection = null;
   if (state.view.selection) await searchCandidates();
@@ -396,10 +391,7 @@ function openExcluded(index: number): void {
 
 <template>
   <aside v-if="state.workspace && state.view.excluded?.length" class="border rounded p-2">
-    <p v-if="state.view.excluded.some(item => item.inspection === 'uncertain')">
-      {{ tr('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.') }}
-    </p>
-    <p v-else>{{ tr('Editor.ExcludedNotes', 'Notes left out of the last selection are still here. Review them separately.') }}</p>
+    <p>{{ tr('Editor.ExcludedNotes', 'Notes left out of the last selection are still here. Review them separately.') }}</p>
     <button v-for="(_, index) in state.view.excluded" :key="index" type="button" class="btn btn-outline-primary"
       :disabled="!!state.view.block?.items.length || state.pending" @click="openExcluded(index)">
       {{ tr('Editor.ReviewChanges', 'Review changes') }} {{ index + 1 }}
@@ -465,8 +457,6 @@ function openExcluded(index: number): void {
           <div v-if="draft" :aria-busy="state.pending">
             <p v-if="draft.inspection" role="status">{{ draft.inspection === 'retired'
         ? tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.')
-        : draft.inspection === 'uncertain'
-              ? tr('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.')
               : tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.') }}</p>
             <p>{{ tr('Editor.CompositionTheseReviewChoicesAreLocalUntil', 'These review choices are local until Apply. All earlier successful actions are already saved in C.') }}</p>
             <template v-for="(item, index) in draft.items" :key="`${item.kind}/${item.sourceId}`">
