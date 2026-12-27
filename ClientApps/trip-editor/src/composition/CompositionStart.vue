@@ -58,7 +58,7 @@ const retainedView = useCompositionDraft(props.account, 'compose-construction', 
   name.value = draft.view.name; changeNote.value = draft.view.changeNote;
   searchA.value = draft.view.searchA; searchB.value = draft.view.searchB;
   keepPlanning.value = draft.body.keepOwnBasePlanning;
-}, () => { error.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); });
+}, message => { error.value = message; });
 async function create(): Promise<void> {
   if (pending.value || inspect.value) return;
   const captured = creationInput(); const { version, body: submitted } = captured;

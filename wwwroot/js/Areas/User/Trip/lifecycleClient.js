@@ -197,9 +197,9 @@ export async function sendRetainedLifecycle(attempt, token, send = fetch) {
     if (terminalLifecycle(evidence)) {
         if (evidence.manifest && ['compose-apply', 'copy'].includes(attempt.permit.kind))
             await lifecycleEffects(attempt.permit, evidence, send);
-        await settleLifecycle(attempt, evidence).catch(() => { throw new LifecycleError('storage', true); });
+        const transition = await settleLifecycle(attempt, evidence).catch(() => { throw new LifecycleError('storage', true); });
         window.dispatchEvent(new Event('trip-lifecycle-change'));
-        if (saved(evidence)) return evidence.result;
+        if (saved(evidence)) return transition ? { ...evidence.result, transition } : evidence.result;
         throw new LifecycleError(evidence.code ?? 'refused');
     }
     throw new LifecycleError('unknown', true);

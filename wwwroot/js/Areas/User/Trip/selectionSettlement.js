@@ -60,7 +60,8 @@ export function separateChildren(view, review, members = []) {
             excluded.push({ ...item, children: [], withChildren: false, fields: { notes } });
         }
         const included = members.some(member => member.kind === item.kind && member.sourceId === item.sourceId &&
-            member.decision === item.decision && member.destinationId === item.destinationId && member.fields?.includes('notes'));
+            member.decision === item.decision && (item.decision === 'copy' || member.destinationId === item.destinationId) &&
+            member.fields?.includes('notes'));
         if (!included && ['edit', 'clear'].includes(item.fields?.notes?.operation)) {
             if (nested.includes(item)) excluded.push(item);
             else {
@@ -111,8 +112,10 @@ export function settleSelection(row, attempt) {
     separateChildren(view, review, members);
     removeSelection(row, view, key);
     row.body = JSON.stringify(saved);
-    row.settledFrom = row.generation;
+    const before = row.generation;
     row.generation = crypto.randomUUID();
+    // The operation owns the transition. A later view edit cannot inherit it.
+    return { before, after: row.generation };
 }
 
 /** Switching Copy windows cannot discard decisions that the replacement prompt did not display. */

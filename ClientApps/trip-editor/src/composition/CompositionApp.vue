@@ -40,7 +40,7 @@ const candidateResultSearch = ref('');
 const finishing = ref(false); const finished = ref(false); const finishedTripId = ref(''); const lifecycleError = ref('');
 const storageError = ref(''); let candidateGeneration = 0; let disposed = false;
 const retainedView = useCompositionDraft(props.account, props.compositionId ? `compose/${props.compositionId}` : '', store.retain,
-  store.restore, () => { storageError.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); });
+  store.restore, message => { storageError.value = message; });
 const selectedDraft = computed(() => state.view.selection ? state.view.drafts[viewKey(state.view.selection)] ?? null : null);
 const draft = computed(() => state.view.blockMode ? state.view.block : selectedDraft.value);
 const choice = computed(() => selectedDraft.value?.items[0]);
@@ -176,6 +176,7 @@ async function apply(): Promise<void> {
   const submittedKey = !state.view.blockMode && state.view.selection ? viewKey(state.view.selection) : null;
   let reviewed: typeof retained.approval;
   let ownsSavedDraft = false;
+  let confirmed = false;
   const root = document.getElementById('trip-composition-app');
   const visiting = recoveryVisit('trip-composition-app');
   const live = () => visiting() && !disposed && props.account === account && props.compositionId === compositionId &&
@@ -183,11 +184,12 @@ async function apply(): Promise<void> {
   await store.submit(retained, action, async frozen => {
     if (!live() || !selected() || store.retain() !== retainedBody) throw new CompositionError(lifecycleMessage({ code: 'stale' }), 409, 'stale');
     const generation = await retainedView.stage(retainedBody);
-    await api.write(account, 'compose-apply', [compositionId], { compositionId, ...frozen },
+    const receipt = await api.write(account, 'compose-apply', [compositionId], { compositionId, ...frozen },
       () => live() && selected(), generation, compositionPlanningScopes(trip, frozen), trip, retainedView.slot, false, reviewed?.stamp);
+    confirmed = true;
     if (!live()) return null;
     // The operation has committed. A failed refresh cannot turn it back into a proposal.
-    const settled = await retainedView.settled().catch(() => null);
+    const settled = await retainedView.settled(receipt.transition).catch(() => null);
     ownsSavedDraft = !!settled;
     if (!live()) return null;
     if (settled) {
@@ -212,7 +214,7 @@ async function apply(): Promise<void> {
     }
     if (!live()) return null;
     return current;
-  }, () => {}, { settled: () => live() && ownsSavedDraft, ownsAttempt: () => ownsSavedDraft, preparation: {
+  }, () => {}, { settled: () => live() && ownsSavedDraft, confirmed: () => confirmed, withdrawPreview: withdraw, preparation: {
     cancelledMessage: tr('Editor.CompositionActionNotAppliedChoicesRetainedFor', 'Action not applied. Choices retained for review.'),
     review: async frozen => {
       if (selectedReuse(frozen).length && state.workspace) {

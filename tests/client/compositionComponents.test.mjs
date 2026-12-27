@@ -836,6 +836,7 @@ for (const mode of ['copy', 'reuse', 'foreign']) test(`nested Region ${mode} use
   assert.equal(sent.length, 1); assert.equal(sent[0].items.length, 1); assert.equal(sent[0].items[0].children.length, 2);
   const item = sent[0].items[0].children[0];
   assert.equal(item.sourceId, 'BP'); assert.equal(item.fields.notes.value, '<p>Authored nested Notes</p>');
+  assert.doesNotMatch((await readLifecycleDraft('owner', copySlot)).body, /Authored nested Notes/);
   assert.equal(item.fields.notes.expected, mode === 'reuse' ? '<p>Current child</p>' : null);
   if (mode === 'reuse') {
     assert.equal(item.destinationId, 'CP'); assert.equal(item.expectedParentId, 'CR');
@@ -1157,3 +1158,60 @@ test('Compose binds adoption to the current Place, authored revision and observe
     await app.apply();
     assert.equal(sent.length, 1);
   }));
+
+// A second mounted window checks history and starts over before the original HTTP reply.
+for (const copy of [true, false]) test(`${copy ? 'Copy' : 'Compose'} late success cannot acquire another window's newer draft`, () =>
+  withWorkspace(async ({ captured, custody, copyWith, applyWith, host }) => {
+    const { listLifecycle, settleLifecycle } = await import('../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js');
+    const prepare = async (window, value) => {
+      const app = copy ? window.CopyToTrip : window.CompositionApp;
+      await app.select({ side: 'b', kind: 'place', id: 'BP' });
+      const choice = app.draft.value.items[0];
+      Object.assign(choice, { decision: 'reuse', destinationId: 'CP' });
+      choice.fields.notes = { operation: 'edit', value, revision: crypto.randomUUID() };
+      await flush();
+      return app;
+    };
+    const app = await prepare(captured, 'Gate 7');
+    const wait = deferred(), sent = deferred();
+    (copy ? copyWith : applyWith)(() => { sent.resolve(); return wait.promise; });
+    const saving = app.apply();
+    await sent.promise;
+    const [attempt] = await listLifecycle('owner');
+    const result = copy ? { outcome: 'copied', sourceTripId: ids.B } : { outcome: 'compositionApplied', compositionId: composeId };
+    await settleLifecycle(attempt, await lifecycleReply(attempt.permit, { ...result, tripId: ids.C }).json());
+    const read = () => readLifecycleDraft('owner', attempt.draftSlot);
+    assert.doesNotMatch((await read()).body, /Gate 7/);
+    await withWorkspace(async other => { await prepare(other.captured, 'Newer tab B'); }, copy, undefined, { custody });
+    const newer = await read();
+    assert.match(newer.body, /Newer tab B/);
+    wait.resolve();
+    await saving;
+    app.draft.value.items[0].fields.notes.value = 'Late tab A';
+    await flush();
+    assert.match(textOf(host), /changed in another tab/);
+    assert.deepEqual(await read(), newer);
+  }, copy));
+
+// Editing during delivery must not extend authorization to display either Trip.
+test('Copy withdraws a denied post-save preview while retaining newer input privately', () =>
+  withWorkspace(async ({ captured, copyWith, previewWith, host }) => {
+    const app = captured.CopyToTrip;
+    app.select({ side: 'b', kind: 'place', id: 'BP' });
+    const item = app.draft.value.items[0];
+    Object.assign(item, { decision: 'reuse', destinationId: 'CP' });
+    item.fields.notes = { operation: 'edit', value: 'Gate 7' };
+    copyWith(async () => {
+      item.fields.notes.value = 'Later private choice';
+      await flush();
+      previewWith(() => Response.json({}, { status: 403 }));
+    });
+    await app.apply();
+    await flush();
+    assert.match(textOf(host), /Saved earlier/);
+    assert.equal(app.preview.value, null);
+    assert.equal(app.state.value.workspace, null);
+    assert.equal(descendants(host).some(node => node.props.innerHTML), false);
+    assert.doesNotMatch(textOf(host), /B Place|Later private choice|Apply reviewed copy/);
+    assert.match((await readLifecycleDraft('owner', copySlot)).body, /Later private choice/);
+  }, true));

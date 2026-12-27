@@ -51,7 +51,7 @@ const retainedView = useCompositionDraft(props.account, `copy/${props.source}/${
   if (saved.reviewed === undefined || saved.view.block && saved.view.block.baseline.graph.id !== saved.reviewed?.destination)
     throw new Error('Invalid retained Copy draft.');
   sourceId.value = saved.source; destinationId.value = saved.destination; restored = saved;
-}, () => { error.value = tr('Editor.LifecycleStorageUnavailable', 'Trip save storage is unavailable. Check browser storage and try again.'); });
+}, message => { error.value = message; });
 const { hydrated } = retainedView;
 /** Manual preview becomes available after startup has resolved the hydrated draft. */
 const startupComplete = ref(false);
@@ -246,12 +246,14 @@ async function apply(): Promise<void> {
   if (unavailable(state.value.workspace, draft.value)) return;
   const owned = store; const submittedPreview = copy(preview.value); const submittedDraft = draft.value;
   const workspace = state.value.workspace;
+  const submittedVisit = generation;
   const authored = readDraft();
   let ownsSavedDraft = false;
+  let confirmed = false;
   const account = props.account;
   const root = document.getElementById('trip-composition-app');
   const visiting = recoveryVisit('trip-composition-app');
-  const live = () => !!preview.value && visiting() && !disposed && props.account === account && root?.isConnected === true &&
+  const live = () => submittedVisit === generation && !!preview.value && visiting() && !disposed && props.account === account && root?.isConnected === true &&
     root.dataset.accountId === account && store === owned && sourceId.value === submittedPreview.sourceTripId &&
     destinationId.value === submittedPreview.tripId;
   try {
@@ -288,11 +290,12 @@ async function apply(): Promise<void> {
         }
       }
       const revision = await retainedView.stage(authored);
-      await api.write(account, 'copy', [sourceTripId, tripId], { sourceTripId, destinationTripId: tripId,
+      const receipt = await api.write(account, 'copy', [sourceTripId, tripId], { sourceTripId, destinationTripId: tripId,
         replacementBase: frozen.replacementBase, context: submittedPreview.context, originals, items: frozen.items }, current, revision, scopes, tripId, retainedView.slot, false, reviewed?.stamp);
       // A late reply for an old pair cannot publish its graph over a new pair.
       if (!live()) return null;
-      const settled = await retainedView.settled().catch(() => null);
+      confirmed = true;
+      const settled = await retainedView.settled(receipt.transition).catch(() => null);
       ownsSavedDraft = !!settled;
       if (!live()) return null;
       if (settled && !settled.block) {
@@ -301,17 +304,15 @@ async function apply(): Promise<void> {
       }
       const updated = await api.request<CopyPreview>(`/api/trip-compositions/copy-preview?${new URLSearchParams({ sourceTripId, destinationTripId: tripId })}`);
       if (!live()) return null;
-      if (updated.sourceTripId !== sourceTripId || updated.tripId !== tripId ||
-          JSON.stringify(updated.source) !== JSON.stringify(submittedPreview.source)) {
-        withdraw();
-        return null;
-      }
+      if (updated.sourceTripId !== sourceTripId || updated.tripId !== tripId || !updated.context ||
+          !Array.isArray(updated.originals) || JSON.stringify(updated.source) !== JSON.stringify(submittedPreview.source))
+        throw changedSelection();
       preview.value = updated;
       return { replacementBase: updated.replacementBase, compositionId: 'copy', tripId: updated.tripId, current: updated.current, mappings: [] };
     }, () => {
       if (owned.state.workspace && !owned.state.view.block?.items.length) owned.state.view.block = newReview(owned.state.workspace, 'b');
     }, {
-      settled: () => live() && ownsSavedDraft, ownsAttempt: () => live() && ownsSavedDraft,
+      settled: () => live() && ownsSavedDraft, confirmed: () => confirmed, withdrawPreview: withdraw,
       preparation: {
         cancelledMessage: tr('Editor.CompositionCopyNotAppliedChoicesRetained', 'Copy not applied. Choices retained.'),
         review: frozen => api.prepare(workspace, frozen, message => confirm({

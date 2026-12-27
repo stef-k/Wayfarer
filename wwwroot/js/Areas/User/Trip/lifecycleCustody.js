@@ -116,7 +116,7 @@ function settleView(draft, stored, evidence) {
     if (evidence.state === 'retired') {
         retireSelection(draft, stored);
         for (const other of draft.alternatives ?? []) retireSelection(other, stored);
-    } else if (selection(stored)) settleSelection(draft, stored);
+    } else if (selection(stored)) return settleSelection(draft, stored);
     else if (stored.retireDraft && draft.generation === stored.generation) {
         draft.settled = true;
         draft.body = '';
@@ -124,22 +124,26 @@ function settleView(draft, stored, evidence) {
 }
 
 /** Resolve the immutable operation first. History, view changes and exact releases commit together. */
-export const settleLifecycle = (attempt, evidence = null) => custodyTransaction(attempt.account, stores, 'readwrite', ({ get, put, remove }) => {
+export const settleLifecycle = (attempt, evidence = null) => custodyTransaction(attempt.account, stores, 'readwrite', ({ get, put, remove, result }) => {
     get('lifecycle', attempt.operationId, stored => {
-        if (!stored || stored.evidence || stored.permit.proof !== attempt.permit.proof) return;
+        if (!stored || stored.permit.proof !== attempt.permit.proof) return;
+        // A second tab may already have checked this exact operation.
+        if (stored.evidence) return result(stored.transition);
         requireIdentity(stored, attempt);
         const { operationId, permit, resultTripId, submission, draftSlot } = stored;
         const retired = evidence?.state === 'retired';
         if (retired && !affectedSelection(stored)) throw new LifecycleCustodyError('stale');
-        if (evidence) put('lifecycle', { operationId, permit, resultTripId, evidence, submission });
-        else remove('lifecycle', operationId);
-        if (draftSlot && permit.kind !== 'compose-finish' && (retired || evidence?.result)) {
+        const history = { operationId, permit, resultTripId, evidence, submission };
+        const saved = evidence?.state === 'applied' || evidence?.state === 'checkedNoOp';
+        if (!evidence) remove('lifecycle', operationId);
+        else if (draftSlot && permit.kind !== 'compose-finish' && (retired || saved)) {
             get('lifecycleViews', draftSlot, draft => {
-                if (!draft) return;
-                settleView(draft, stored, evidence);
-                put('lifecycleViews', draft);
+                const transition = draft && settleView(draft, stored, evidence);
+                if (draft) put('lifecycleViews', draft);
+                put('lifecycle', { ...history, transition });
+                result(transition);
             });
-        }
+        } else put('lifecycle', history);
         for (const [tripId, effects] of stored.scopes) get('drafts', tripId, row => {
             if (!row?.structure?.dependents.some(item => item.id === operationId)) throw new LifecycleCustodyError('stale');
             row.structure.dependents = row.structure.dependents.filter(hold => hold.id !== operationId);
