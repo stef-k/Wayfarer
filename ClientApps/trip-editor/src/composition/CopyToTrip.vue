@@ -2,7 +2,7 @@
 import { preserveExcluded } from './compositionModel';
 import { selectedReuse, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import SourceTree from './SourceTree.vue';
 import CompositionMap from './CompositionMap.vue';
 import ChoiceControls from './ChoiceControls.vue';
@@ -10,9 +10,9 @@ import FieldChoices from './FieldChoices.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { confirm, disposeConfirmDialogHost } from '../composables/useConfirmDialog';
 import { compositionApi } from './compositionApi';
-import { compositionPlanningScopes } from './compositionPlanning';
+import { changedSelection, requireSelection, selectionRevision, compositionPlanningScopes } from './compositionPlanning';
 import { createCompositionState, type RetainedView } from './compositionState';
-import { buildAction, copy, find, newChoice, newReview } from './compositionModel';
+import { buildAction, copy, find, newChoice, newReview, reviewAgainstCurrent } from './compositionModel';
 import { displayLabel, tripKind } from './compositionPresentation';
 import type { Selection, SourceOption, Workspace } from './compositionTypes';
 import type { EditorOptions } from '../types';
@@ -32,6 +32,7 @@ const map = ref<InstanceType<typeof CompositionMap> | null>(null); const mapStat
 const visible = ref({ a: false, b: true, c: true });
 const loading = ref(false); const error = ref(''); const expanded = ref<string[]>([]);
 const restoredNeedsReview = ref(false);
+const pendingComparison = ref<Awaited<ReturnType<typeof selectionRevision>>>();
 let generation = 0; let disposed = false;
 interface Original { kind: string; id: string; value: string; children?: string }
 interface CopyPreview { replacementBase?: string; sourceTripId: string; tripId: string; source: Workspace['sourceB']; current: Workspace['current']; context: string; originals: Original[] }
@@ -58,6 +59,12 @@ useCompositionLanguage(
   () => state.value.pending || state.value.needsInspection
 );
 const editUrl = computed(() => preview.value ? `/User/Trip/Edit/${preview.value.tripId}` : '/User/Trip');
+// Re-qualify the reviewed pair on page return, independent of the picker and entry URL.
+watch(preview, value => {
+  const root = document.getElementById('trip-composition-app');
+  if (root && value) root.dataset.previewEndpoint = '/api/trip-compositions/copy-preview?' +
+    new URLSearchParams({ sourceTripId: value.sourceTripId, destinationTripId: value.tripId });
+});
 const pairMatches = computed(() => preview.value?.sourceTripId === sourceId.value && preview.value?.tripId === destinationId.value);
 const selected = computed(() => draft.value?.items.flatMap(c => [c, ...c.withChildren ? c.children : []])
   .find(c => c.kind === state.value.view.selection?.kind && c.sourceId === state.value.view.selection?.id));
@@ -90,7 +97,10 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
   const reviewState = () => JSON.stringify({ view: state.value.view, expanded: expanded.value });
   const confirmed = reviewState();
   const choicesToReplace = draft.value?.items ?? restored?.view.block?.items;
-  if (!restoring && choicesToReplace?.length && !await confirm({ title: same ? tr('Editor.CompositionReviewCurrentSourceAndDestination', 'Review current source and destination?') : tr('Editor.CompositionChangeTheCopyContext', 'Change the copy context?'),
+  const affected = same && choicesToReplace?.flatMap(item => [item, ...item.withChildren ? item.children : []])
+    .some(item => item.decision === 'reuse' && ['notes', 'planning'].some(key =>
+      item.fields[key] && item.fields[key].operation !== 'keep'));
+  if (!restoring && !affected && choicesToReplace?.length && !await confirm({ title: same ? tr('Editor.CompositionReviewCurrentSourceAndDestination', 'Review current source and destination?') : tr('Editor.CompositionChangeTheCopyContext', 'Change the copy context?'),
     message: same ? tr('Editor.CompositionReplaceTheReviewedOriginalsWithCurrent', 'Replace the reviewed originals with current source and destination values. Keep your choices for inspection; review changed values before applying.') : tr('Editor.CompositionClearTheseUnappliedChoicesAndPreview', 'Clear these unapplied choices and preview the selected source and destination?'),
     confirmLabel: tr('Editor.CompositionReviewCurrentValues', 'Review current values'), cancelLabel: tr('Editor.CompositionKeepChoices', 'Keep choices') })) return;
   if (!isCurrent()) return;
@@ -113,7 +123,7 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
     const workspace: Workspace = { replacementBase: value.replacementBase, compositionId: 'copy', tripId: value.tripId, sourceA: value.source, sourceB: value.source, current: value.current, mappings: [] };
     if (!await next.read(async () => workspace)) throw new Error(next.state.error);
     if (!isCurrent() || attempt !== generation) { next.dispose(); return; }
-    if (!same && reviewState() !== confirmed) {
+    if (reviewState() !== confirmed) {
       next.dispose();
       throw new Error(tr('Editor.CompositionCopyChoicesChangedWhileThePreview', 'Copy choices changed while the preview loaded. They remain in the previous context. Preview again to confirm replacement.'));
     }
@@ -125,11 +135,19 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
     }
     const review = newReview(workspace, 'b'); review.items = choices; next.state.view.block = review; next.state.view.blockMode = true;
     next.state.view.selection = selection;
+    const comparison = same && choices.length ? await selectionRevision(props.account, workspace, review) : undefined;
+    if (comparison && draft.value) {
+      // Show the live preview beside prior originals. Adoption is a separate, read-only action.
+      next.state.view.block = copy(draft.value);
+      next.state.view.excluded = copy(state.value.view.excluded ?? []);
+    }
+    if (!isCurrent() || attempt !== generation || reviewState() !== confirmed) { next.dispose(); return; }
+    pendingComparison.value = comparison;
     if (retained) {
       next.state.view = retained;
       next.state.view.block ??= newReview(workspace, 'b');
     }
-    restoredNeedsReview.value = !!retained?.block?.items.length;
+    restoredNeedsReview.value = !!comparison || !!retained?.block?.items.length;
     restored = null;
     store.dispose(); store = next; state.value = store.state; preview.value = value;
     state.value.status = tr('Editor.CompositionPreviewReadyChooseObjectsDestinationsDependencies', 'Preview ready. Choose objects, destinations, dependencies and selected fields.');
@@ -140,6 +158,34 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
   } catch (e) { if (!disposed && attempt === generation) error.value = e instanceof Error ? e.message : tr('Editor.CompositionPreviewUnavailable', 'Preview unavailable.'); }
   finally { if (!disposed && attempt === generation) loading.value = false; }
 }
+ /** Adopt only the displayed pair and exact input after checking both source access and destination facts. */
+async function usePreview(): Promise<void> {
+  const prior = pendingComparison.value;
+  const shown = preview.value;
+  const review = draft.value;
+  const workspace = state.value.workspace;
+  if (!prior || !shown || !review || !workspace || loading.value || !pairMatches.value) return;
+  const body = readDraft();
+  loading.value = true;
+  try {
+    const { sourceTripId, tripId } = shown;
+    const updated = await api.request<CopyPreview>('/api/trip-compositions/copy-preview?' +
+      new URLSearchParams({ sourceTripId, destinationTripId: tripId }));
+    if (updated.tripId !== tripId || updated.sourceTripId !== sourceTripId ||
+        JSON.stringify(updated.source) !== JSON.stringify(shown.source)) throw changedSelection();
+    requireSelection(prior, await selectionRevision(props.account,
+      { ...workspace, current: updated.current, replacementBase: updated.replacementBase }, review, true));
+    if (disposed || readDraft() !== body || shown !== preview.value || pendingComparison.value !== prior) throw changedSelection();
+    preserveExcluded(state.value.view, review);
+    reviewAgainstCurrent(workspace, review);
+    review.approval = prior;
+    pendingComparison.value = undefined;
+    restoredNeedsReview.value = false;
+    error.value = '';
+  } catch { error.value = changedSelection().message; }
+  finally { loading.value = false; }
+}
+
 /** Selection stays editable during waits; submitted actions retain their own immutable draft and ownership. */
 function select(selection: Selection): void {
   if (!state.value.workspace || selection.kind === 'trip' || !draft.value) return;
@@ -174,14 +220,23 @@ async function apply(): Promise<void> {
       const { sourceTripId, tripId } = submittedPreview;
       const scopes = compositionPlanningScopes(tripId, frozen, submittedPreview.source.planning ? sourceTripId : undefined);
       const current = () => live() && draft.value === submittedDraft && readDraft() === authored;
+      let reviewed;
       if (selectedReuse(frozen).length) {
+        reviewed = await selectionRevision(account, workspace, submittedDraft);
+        if (submittedDraft.approval) requireSelection(submittedDraft.approval, reviewed);
+        const latest = await api.request<CopyPreview>('/api/trip-compositions/copy-preview?' +
+          new URLSearchParams({ sourceTripId, destinationTripId: tripId }));
+        if (latest.sourceTripId !== sourceTripId || latest.tripId !== tripId ||
+            JSON.stringify(latest.source) !== JSON.stringify(submittedPreview.source)) throw changedSelection();
+        requireSelection(reviewed, await selectionRevision(account, { ...workspace, current: latest.current,
+          replacementBase: latest.replacementBase }, submittedDraft, true));
         const owner = await api.editorState(tripId);
         if (!validBase(frozen.replacementBase) || owner.replacementBase !== frozen.replacementBase ||
             owner.ownerId !== account || owner.tripId !== tripId) throw new Error(tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.'));
       }
       const revision = await retainedView.stage(authored);
       await api.write(account, 'copy', [sourceTripId, tripId], { sourceTripId, destinationTripId: tripId,
-        replacementBase: frozen.replacementBase, context: submittedPreview.context, originals, items: frozen.items }, current, revision, scopes, tripId, retainedView.slot, false);
+        replacementBase: frozen.replacementBase, context: submittedPreview.context, originals, items: frozen.items }, current, revision, scopes, tripId, retainedView.slot, false, reviewed?.stamp);
       // A late reply for an old pair cannot publish its graph over a new pair.
       if (!live()) return null;
       const updated = await api.request<CopyPreview>(`/api/trip-compositions/copy-preview?${new URLSearchParams({ sourceTripId, destinationTripId: tripId })}`);
@@ -271,6 +326,9 @@ function openExcluded(index: number): void {
             <p v-for="(credit, index) in preview.source.graph.credits" :key="index">{{ credit.contributor }} · {{ credit.sourceTitle }} · {{ credit.licence }} · {{ credit.notices }} {{ credit.modifications }}</p>
             <p>{{ tr('Editor.CompositionApplicableNoticesAccompanyCopiedContentOr', 'Applicable notices accompany copied content or selected source fields. Existing destination notices stay.') }}</p>
           </details>
+          <button v-if="pendingComparison" type="button" :disabled="loading || !pairMatches" @click="usePreview">
+            {{ tr('Editor.UseComparison', 'Use this comparison') }}
+          </button>
           <button type="button" :disabled="state.pending || state.needsInspection || restoredNeedsReview || loading || !pairMatches || !draft.items.length" @click="apply">{{ state.pending ? tr('Editor.CompositionSavingSubmittedCopy', 'Saving submitted copy…') : tr('Editor.CompositionApplyReviewedCopyToDestination', 'Apply reviewed copy to destination') }}</button>
         </section>
       </div>

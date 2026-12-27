@@ -102,7 +102,10 @@ export const settleLifecycle = (attempt, evidence = null) => custodyTransaction(
     if (evidence) attempts.set(operationId, { account, operationId, permit, resultTripId, evidence, submission: stored.submission });
     else attempts.delete(operationId);
     const draft = views.get(stored.draftSlot);
-    if (evidence?.result) settleSelection(draft, stored);
+    if (evidence?.result) {
+        settleSelection(draft, stored);
+        if (draft && draft.settledFrom === stored.generation) delete draft.retired;
+    }
     if (draft && evidence?.state === 'retired') {
         draft.retired = true;
         draft.generation = crypto.randomUUID();

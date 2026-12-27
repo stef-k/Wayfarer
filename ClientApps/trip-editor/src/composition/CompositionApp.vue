@@ -11,7 +11,7 @@ import FieldChoices from './FieldChoices.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import { confirm, disposeConfirmDialogHost } from '../composables/useConfirmDialog';
 import { CompositionError, compositionApi, editorUrl } from './compositionApi';
-import { compositionPlanningScopes } from './compositionPlanning';
+import { changedSelection, requireSelection, selectionRevision, compositionPlanningScopes } from './compositionPlanning';
 import { createCompositionState, draftKey, viewKey } from './compositionState';
 import { buildAction, copy, find, foldChildren, newChoice, newReview, regionChildren, reviewAgainstCurrent, sourceSnapshot } from './compositionModel';
 import { displayLabel, tripKind } from './compositionPresentation';
@@ -119,12 +119,24 @@ async function reviewCurrent(): Promise<void> {
   const retained = draft.value;
   if (state.pending || state.loading || !retained && !state.needsInspection) return;
   if (!await refresh() || !state.workspace) return;
-  if (!await confirm({ title: tr('Editor.CompositionReviewCurrentC', 'Review current C?'), message: tr('Editor.CompositionKeepYourChoicesAndUseCurrent', 'Keep your choices and use current C as the new comparison. Inspect the updated differences and placement before applying; this does not save the choices.'), confirmLabel: tr('Editor.CompositionReviewCurrentOriginals', 'Review current originals'), cancelLabel: tr('Editor.CompositionKeepPriorOriginals', 'Keep prior originals') })) return;
-  if (disposed || !state.workspace) return;
-  if (retained && draft.value === retained) {
-    preserveExcluded(state.view, retained);
-    reviewAgainstCurrent(state.workspace, retained);
-  }
+  const shown = state.workspace;
+  const input = store.retain();
+  try {
+    const approval = retained && await selectionRevision(props.account, shown, retained, true);
+    if (!await confirm({ title: tr('Editor.CompositionReviewCurrentC', 'Review current C?'), message: tr('Editor.CompositionKeepYourChoicesAndUseCurrent', 'Keep your choices and use current C as the new comparison. Inspect the updated differences and placement before applying; this does not save the choices.'), confirmLabel: tr('Editor.CompositionReviewCurrentOriginals', 'Review current originals'), cancelLabel: tr('Editor.CompositionKeepPriorOriginals', 'Keep prior originals') })) return;
+    if (disposed || state.workspace !== shown || input !== store.retain()) return;
+    if (retained && draft.value === retained) {
+      if (approval) {
+        const latest = await api.read(props.compositionId);
+        store.validateWorkspace(latest);
+        requireSelection(approval, await selectionRevision(props.account, latest, retained, true));
+        if (input !== store.retain() || disposed || state.workspace !== shown) throw changedSelection();
+      }
+      preserveExcluded(state.view, retained);
+      reviewAgainstCurrent(shown, retained);
+      retained.approval = approval ?? undefined;
+    }
+  } catch { state.error = changedSelection().message; return; }
   store.completeInspection();
   lifecycleError.value = '';
   state.status = tr('Editor.CompositionCurrentOriginalsLoadedReviewTheRetained', 'Current originals loaded. Review the retained choices before applying.');
@@ -140,6 +152,7 @@ async function apply(): Promise<void> {
   const authored = JSON.stringify(retained);
   const selected = () => draft.value === retained && JSON.stringify(retained) === authored;
   const retainedBody = store.retain();
+  let reviewed: typeof retained.approval;
   let ownsSavedDraft = true;
   const root = document.getElementById('trip-composition-app');
   const live = () => !disposed && props.account === account && props.compositionId === compositionId &&
@@ -148,7 +161,7 @@ async function apply(): Promise<void> {
     if (!live() || !selected() || store.retain() !== retainedBody) throw new CompositionError(lifecycleMessage({ code: 'stale' }), 409, 'stale');
     const generation = await retainedView.stage(retainedBody);
     await api.write(account, 'compose-apply', [compositionId], { compositionId, ...frozen },
-      () => live() && selected(), generation, compositionPlanningScopes(trip, frozen), trip, retainedView.slot, false);
+      () => live() && selected(), generation, compositionPlanningScopes(trip, frozen), trip, retainedView.slot, false, reviewed?.stamp);
     if (!live()) return null;
     let current;
     try { current = await api.readCurrent(compositionId); }
@@ -176,12 +189,17 @@ async function apply(): Promise<void> {
   }, { ownsAttempt: () => ownsSavedDraft, preparation: {
     cancelledMessage: tr('Editor.CompositionActionNotAppliedChoicesRetainedFor', 'Action not applied. Choices retained for review.'),
     review: async frozen => {
+      if (selectedReuse(frozen).length && state.workspace) {
+        reviewed = await selectionRevision(account, state.workspace, retained);
+        if (retained.approval) requireSelection(retained.approval, reviewed);
+      }
       const current = await api.read(props.compositionId);
       if (disposed) return false;
       store.validateWorkspace(current);
       state.workspace = current;
       if (selectedReuse(frozen).length && (!validBase(frozen.replacementBase) || current.replacementBase !== frozen.replacementBase))
         throw new Error(tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.'));
+      if (reviewed) requireSelection(reviewed, await selectionRevision(account, current, retained, true));
       return api.prepare(current, frozen, message => confirm({
         title: tr('Editor.CompositionReviewConsequencesInC', 'Review consequences in C'), message,
         confirmLabel: tr('Editor.CompositionApplyReviewedAction', 'Apply reviewed action'),
@@ -299,6 +317,10 @@ onMounted(async () => {
   window.addEventListener('blur', cancelResize); window.addEventListener('resize', cancelResize);
   if (!props.compositionId) return;
   await retainedView.ready().catch(() => {});
+  if (retainedView.retired()) {
+    state.needsInspection = true;
+    lifecycleError.value = tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.');
+  }
   await refresh();
   if (state.view.selection && state.workspace && !find(sourceSnapshot(state.workspace, state.view.selection.side), state.view.selection.kind, state.view.selection.id)) state.view.selection = null;
   if (state.view.selection) await searchCandidates();

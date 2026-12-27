@@ -6,7 +6,8 @@ import type { EditorTag, EditorTripMetadata } from '../types';
 import { authorize, matchesBase, ownerOriginal, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
 import { freezeRequest, issuePermit, readOwnerMetadata, sendAttempt, type Evidence } from './receiptApi';
 import type { WebOperation } from './receiptV2';
-import { adoptMetadata, metadataAccount, metadataWorkspaceError, receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
+import { adoptMetadata } from './adoptMetadata';
+import { metadataAccount, metadataWorkspaceError, receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
 
 type CapturedSave = { generation: number; branches: { kind: WebOperation; fields: SettingsField[]; body: string }[] };
 

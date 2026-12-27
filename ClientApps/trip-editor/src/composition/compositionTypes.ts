@@ -46,7 +46,7 @@ export interface Choice {
   withChildren: boolean; children: Choice[]; anchors: AnchorChoice[]; fields: Record<string, FieldChoice>;
   places: 'keep' | 'delete'; areas: 'keep' | 'delete';
 }
-export interface ReviewDraft { replacementBase?: string; side: Side; items: Choice[]; baseline: Snapshot; mappings: Mapping[] }
+export interface ReviewDraft { approval?: { stamp: Record<string, string>; intent: string }; replacementBase?: string; side: Side; items: Choice[]; baseline: Snapshot; mappings: Mapping[] }
 export interface OrderOriginal { id: string; displayOrder: number | null }
 export interface Placement { expected: OrderOriginal[]; position: string; afterId?: string }
 /** Exact domain transport, separate from the editable controls. */

@@ -2,7 +2,8 @@
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import { saveDraft, CustodyRefusal, heldFields, knownHistory, listCustody, type SettingsField } from './custody';
-import { adoptMetadata, receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
+import { adoptMetadata } from './adoptMetadata';
+import { receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
 import { custodyMessage } from './useMetadataCustody';
 import ReceiptComparison from './ReceiptComparison.vue';
 import StructureRecoveryPanel from './StructureRecoveryPanel.vue';

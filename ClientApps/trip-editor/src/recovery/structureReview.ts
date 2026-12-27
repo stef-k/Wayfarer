@@ -55,8 +55,7 @@ function compare(graph: EditorTripState, endpoint: string, draft: StructureDraft
     const place = placeMaterialOriginal(graph.placesById[target.id]);
     const changes = (draft.payload as PlaceStructureRequest).changes;
     if (changes.regionId && changes.regionId === place.regionId) throw new CustodyRefusal('review');
-    payload = placeStructureRequest(changes as Parameters<typeof placeStructureRequest>[0],
-      {} as Parameters<typeof placeStructureRequest>[1], place, placeOrderOriginals(graph));
+    payload = placeStructureRequest(changes, {}, place, placeOrderOriginals(graph));
   } else if (kind === 'segment-save' && intent.value) {
     payload = segmentIntent(graph, target.id, endpoint, intent.value);
   } else {

@@ -51,6 +51,10 @@ async function showOutcome(status, actions, attempt, evidence, current) {
             return;
         }
         if (attempt.evidence?.state === 'retired' && attempt.permit.kind === 'clone') return;
+        if (evidence.state === 'retired' && ['copy', 'compose-apply'].includes(attempt.permit.kind)) {
+            status.textContent = tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.');
+            return;
+        }
         const refused = evidence.state === 'terminalUnapplied';
         const attribution = attempt.permit.kind === 'clone' && evidence.code === 'clone-attribution-invalid';
         status.textContent = lifecycleMessage({ code: refused ? (attribution ? evidence.code : 'refused') : 'unknown' });

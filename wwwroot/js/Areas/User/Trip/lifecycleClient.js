@@ -164,12 +164,14 @@ export const terminalLifecycle = evidence => evidence.futureEffects === false &&
 
 /** Saves the immutable request and reserves every participating scope before first dispatch.
  * @param {{ account: string, token: string, input: {kind: string, scope: (string|null)[], shape: string, body: string},
- * current: () => boolean, generation?: string, draftSlot?: string, retireDraft?: boolean, resultTripId?: string, scopes?: [string, string[]][], send?: typeof fetch }} submission
+ * current: () => boolean, reviewed?: Record<string, string>, generation?: string, draftSlot?: string, retireDraft?: boolean, resultTripId?: string, scopes?: [string, string[]][], send?: typeof fetch }} submission
  */
-export async function submitLifecycle({ account, token, input, current, generation = '', draftSlot, retireDraft = true, resultTripId, scopes = [], send = fetch }) {
+export async function submitLifecycle({ account, token, input, current, generation = '', draftSlot, retireDraft = true, resultTripId, scopes = [], reviewed, send = fetch }) {
     if (!current()) throw new LifecycleError('stale');
     const scopeGenerations = scopes.length ? await captureLifecycleScopes(account, scopes)
         .catch(error => { throw new LifecycleError(error instanceof LifecycleCustodyError ? error.message : 'storage'); }) : {};
+    if (!current() || reviewed && Object.entries(reviewed).some(([trip, revision]) => scopeGenerations[trip] !== revision))
+        throw new LifecycleError('stale');
     const permit = await issueLifecycle(account, token, input, send);
     const attempt = { account, operationId: permit.operationId, input, generation, draftSlot, retireDraft, permit, scopes, scopeGenerations, resultTripId,
         slot: JSON.stringify([input.kind, input.scope]) };

@@ -55,8 +55,8 @@ export const compositionApi = (token: string, send: typeof fetch = fetch) => {
     sources: (search: string, ownedOnly: boolean) => request<SourceOption[]>(`${root}/sources?${new URLSearchParams({ search, ownedOnly: String(ownedOnly) })}`),
     /** Returns the correlated historical result. Current content is read by the caller separately. */
     write: async (account: string, kind: string, scope: string[], body: object, current: () => boolean,
-      generation: string, scopes: [string, string[]][] = [], resultTripId?: string, draftSlot?: string, retireDraft = true) => {
-      try { return await submitLifecycle({ account, token, input: lifecycleJson(kind, scope, body), current, generation, scopes, resultTripId, draftSlot, retireDraft, send }); }
+      generation: string, scopes: [string, string[]][] = [], resultTripId?: string, draftSlot?: string, retireDraft = true, reviewed?: Record<string, string>) => {
+      try { return await submitLifecycle({ account, token, input: lifecycleJson(kind, scope, body), current, generation, scopes, resultTripId, draftSlot, retireDraft, reviewed, send }); }
       catch (error) {
         const failure = error as { sent?: boolean; code?: string };
         throw new CompositionError(lifecycleMessage(failure), failure.sent ? 0 : 409, failure.sent ? 'attempt-held' : failure.code);

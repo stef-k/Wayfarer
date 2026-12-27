@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, ref, watch } from 'vue';
+import PlanningComparison from '../planning/PlanningComparison.vue';
+import { replaced } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import RichNotesEditor from '../components/RichNotesEditor.vue';
 import IconSelector from '../components/IconSelector.vue';
 import { placeNotesPreviewHtml } from '../displayHelpers';
@@ -24,6 +26,14 @@ const currentValue = (key: string): unknown => hasCurrent.value
   ? fieldValue(props.workspace.current, props.choice.kind, props.choice.destinationId, key) : null;
 const changedSinceReview = (key: string): boolean => !hasCurrent.value || JSON.stringify(original(key)) !== JSON.stringify(currentValue(key));
 const captured = (key: string): unknown => fieldValue(source.value, props.choice.kind, props.choice.sourceId, key);
+// Source adoption allocates new entry identities, even when both sets use the same local keys.
+const planningEffect = computed(() => {
+  const action = props.choice.fields.planning?.operation;
+  if (!hasCurrent.value || props.choice.decision !== 'reuse' || !['useSource', 'clear'].includes(action)) return null;
+  const before = currentValue('planning') as PlanningAggregate | null;
+  const source = action === 'useSource' ? captured('planning') as PlanningAggregate | null : null;
+  return { current: before?.entries ?? [], proposed: source?.entries.map(item => ({ ...item, id: 'new-' + item.id })) ?? [] };
+});
 const fieldChoice = (key: string): FieldChoice => props.choice.fields[key] ??= { operation: 'keep', value: null };
 const notes = computed({ get: () => String(fieldChoice('notes').value ?? ''), set: value => { fieldChoice('notes').value = value; } });
 /** An explicit edit adopts a value once; local RichNotes echoes never advance adoptionRevision. */
@@ -131,6 +141,11 @@ function comparison(key: string, value: unknown): string {
   <details class="composition-fields" open>
     <summary>{{ tr('Editor.CompositionSelectedFieldsUnselectedFieldsKeep', 'Selected fields · unselected fields Keep') }}</summary>
     <p>{{ tr('Editor.CompositionNamesNotesPlanningAndRouteIntent', 'Names, Notes, planning and route intent are independent. Importing this object does not adopt unrelated Trip details.') }}</p>
+    <p v-if="choice.decision === 'reuse' && replaced(review.replacementBase, workspace.replacementBase)" role="status">
+      {{ tr('Editor.ReplacedTrip', 'This Trip was replaced. Review the current destination before saving.') }}
+    </p>
+    <PlanningComparison v-if="planningEffect" :destination="workspace.current.graph.name ?? destinationName"
+      :current="planningEffect.current" :proposed="planningEffect.proposed" />
     <fieldset v-for="key in keys.filter(k => choice.kind === 'trip' || choice.decision === 'reuse' || k !== 'name' && k !== 'title')" :key="key">
       <legend>{{ titles[key] }}</legend>
       <div class="composition-differences">

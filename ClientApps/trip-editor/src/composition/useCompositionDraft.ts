@@ -6,6 +6,7 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
   onError: () => void, legacyKey?: string) {
   let revision: string | undefined;
   let authored = false;
+  let retired = false;
   const hydrated = ref(false);
   let queue: Promise<void> = Promise.resolve();
   const enqueue = (body: string): Promise<void> => {
@@ -17,6 +18,7 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
     if (!slot) return;
     queue = readLifecycleDraft(account, slot).then(async row => {
       revision = row?.generation;
+      retired = row?.retired === true;
       if (!authored) {
         if (row && !row.settled) restore(row.body);
         else if (!row && legacyKey) {
@@ -39,6 +41,7 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
   }, { flush: 'post' });
   return {
     slot,
+    retired: () => retired,
     /** Whether the saved draft lookup and any required restoration succeeded. */
     hydrated: readonly(hydrated),
     /** Stages the submitted view before issue and returns the generation used in the reservation transaction. */

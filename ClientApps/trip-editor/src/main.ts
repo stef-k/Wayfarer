@@ -69,9 +69,9 @@ if (workspace) {
   }, () => window.dispatchEvent(new Event('trip-recovery-withdraw')), async () => {
     if (!started) return true;
     const { editorEndpoint, compositionId } = workspace.dataset;
-    const url = editorEndpoint ?? (compositionId ? '/api/trip-compositions/' + encodeURIComponent(compositionId) : undefined);
+    const url = workspace.dataset.previewEndpoint ?? editorEndpoint ?? (compositionId ? '/api/trip-compositions/' + encodeURIComponent(compositionId) : undefined);
     if (!url) return true;
-    const reply = await fetch(url, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+    const reply = await fetch(url, { headers: { 'X-Wayfarer-Trip-Replacement': '1' }, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
     return reply.ok && !reply.redirected;
   });
 }
