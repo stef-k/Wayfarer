@@ -33,8 +33,10 @@ async function seedWrite(page: import('@playwright/test').Page, input: {
     const token = document.querySelector<HTMLInputElement>('input[name=__RequestVerificationToken]')!.value;
     const account = document.querySelector<HTMLElement>('#trip-editor-app, #trip-metadata-recovery')!.dataset.accountId!;
     const contract = createArea ? 'trip-region-place-area-receipt-1' : 'trip-planning-receipt-1';
+    const comparison = createArea ? null : await (await fetch(`/api/trips/${trip}/editor`,
+      { headers: { 'X-Wayfarer-Trip-Replacement': '1' } })).json();
     const body = JSON.stringify(createArea ? { receiptContract: contract, expected: { areas: [] }, value }
-      : { receiptContract: contract, expected: { parentId, planning: null }, operation: 'set', value });
+      : { receiptContract: contract, replacementBase: comparison.replacementBase, expected: { parentId, planning: null }, operation: 'set', value });
     const frames = [contract, createArea ? 'area-create' : 'planning-save', 'web', account, trip, target.type, target.id, body]
       .map(frame => new TextEncoder().encode(frame));
     const bytes = new Uint8Array(frames.reduce((total, frame) => total + frame.length + 4, 0));
@@ -48,9 +50,10 @@ async function seedWrite(page: import('@playwright/test').Page, input: {
     const route = createArea ? `/api/trips/${trip}/editor/regions/${target.id}/areas/receipt`
       : `/api/trips/${trip}/editor/planning/${target.type}/${target.id}/receipt`;
     const headers = { 'Content-Type': 'application/json', RequestVerificationToken: token };
-    const issuance = await fetch(route + '/operations', { method: 'POST', headers, body: JSON.stringify({ contract, requestDigest: 'sha256:' + hash }) });
+    const issuance = await fetch(route + '/operations', { method: 'POST', headers, body: JSON.stringify({ contract, requestDigest: 'sha256:' + hash, ...createArea ? {} : { replacementCheck: 1 } }) });
     if (issuance.status !== 200) return issuance.status;
     const permit = await issuance.json();
+    if (!createArea && permit.replacementCheck !== 1) throw new Error('Missing replacement capability');
     return (await fetch(route, { method: createArea ? 'POST' : 'PATCH', headers: { ...headers, 'X-Wayfarer-Trip-Attempt': permit.proof }, body })).status;
   }, input);
 }
