@@ -10,6 +10,35 @@ view it there or take it with you in [WayfarerMobile](mobile.md). You can also
 [make limited changes to your own Trip on the phone](mobile.md#edit-your-own-trip)
 while traveling.
 
+## Review changes after importing a Trip
+
+Updating an existing Trip from a file can put different stops or plans under
+familiar names. Even if a note looks unchanged, it may now describe the wrong
+stop. Wayfarer asks you to review older unsent Notes and Planning changes
+before they can replace the imported information. Creating a separate Trip
+leaves the original alone. Ordinary edits can continue without an import prompt.
+
+1. Open **Review changes** in the updated web editor. Compare what is saved
+   with what your change would keep, add or remove. Check the destination
+   before applying or copying items.
+2. Choose **Later** to keep your draft without sending it. When ready, choose
+   **Use this comparison** where offered, then deliberately **Save**.
+   Reviewing alone sends nothing. A further change may need another review.
+3. If a stop or the whole Trip disappears, keep the draft. Copy your own
+   text somewhere private if available. You can return through **My Trips**
+   in the same browser and account. Discard only the draft you no longer want.
+   Discard cannot undo a save already sent.
+
+If a save may have gone through, use **Check server** or **Save Recovery**
+before sending anything else. A successful earlier save may have been replaced
+by the import. Check today's Trip separately.
+
+**Before upgrading or reloading**, keep the old tab open. Copy unsent text
+you may keep to a private place and verify your work in the updated editor
+in the same browser and account. An older page may hold the only copy.
+Do not clear site data to unlock saving. Keep the original device and its data
+for [pending phone edits](mobile.md#edit-your-own-trip).
+
 ## Build a simple Trip
 
 Open **Trips** from your name menu and choose **Create New Trip**. Give it a name

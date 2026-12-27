@@ -156,6 +156,13 @@ location delivery, saved Segment geometry or Direct guidance.
 
 ### Edit your own Trip
 
+Older phones running WayfarerMobile 1.3.1 can have edits refused by newer
+servers. Before refreshing or upgrading, keep the original device and app data.
+Save a private copy of your own unsent text where possible. Check the Trip on
+the web, including any text you meant to clear. A message on the phone or a
+queued edit cannot confirm the saved result. Avoid reinstalling, clearing data
+or resending an uncertain change. Do not assume another app can pick it up.
+
 In a loaded Trip's overview, use **+ Add** to add a Region or Place. A Place's
 edit action lets you change its name, position, notes, marker styling or Region.
 Other available edit actions update Trip/Region names and travel notes.

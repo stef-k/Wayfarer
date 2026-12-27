@@ -6,6 +6,12 @@ is shared by storage, owner reads and the personal file codec. Web
 [Check plan (WB3)](trip-planning.md#optional-web-checks-wb3) keeps local setup out
 of this format. Future cloning/versioning and mobile implementation are separate work.
 
+Updating an existing Trip rotates its [private comparison](api.md#trip-replacement-protection)
+in the same transaction, even for an identical file or preserved Planning.
+Cancellation, failed imports and receipt replay keep the comparison. A new copy
+gets its own identity. The marker stays out of KML and public data. Restoring
+an installation instead changes its [proof authority](../self-hosting/operations.md#trip-replacement-cutover).
+
 ## Formats and fidelity
 
 All newly generated native exports use **v5**, including empty/default/public and

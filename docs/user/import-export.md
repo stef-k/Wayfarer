@@ -252,6 +252,9 @@ an annotated object needs separate loss consent. Cancel keeps the original;
 Create new makes a private Trip with fresh identities and leaves the original
 unchanged. New objects never inherit existing planning from matching names or IDs.
 
+After updating the existing Trip, [review older Notes and Planning drafts](trips.md#review-changes-after-importing-a-trip)
+before saving them, even if the file kept the same stops.
+
 The selected file and choices remain available on recoverable errors. If the Trip
 changed, refresh the review and inspect its current content before applying again.
 An uncertain response holds further imports in that tab, including after reload.
