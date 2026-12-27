@@ -44,6 +44,7 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         using var client = app.GetTestClient();
         var publicBytes = await client.GetByteArrayAsync($"/api/trips/{trip.Id}");
         UserConnectionTokenHttpTests.Cookie(client, app.Services, trip.UserId);
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Replacement", "1");
         var path = $"/api/trips/{trip.Id}/editor/planning/check";
         using var csrf = await client.PostAsJsonAsync(path, new PlanningCheckSetup());
         Assert.Equal(HttpStatusCode.BadRequest, csrf.StatusCode);
@@ -55,6 +56,7 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         Assert.True(response.Headers.CacheControl.NoStore);
         Assert.Null(response.Headers.ETag);
         var review = (await response.Content.ReadFromJsonAsync<PlanningCheckResult>())!;
+        Assert.DoesNotContain("replacementBase", await response.Content.ReadAsStringAsync());
         Assert.Equal("planning-check-1", review.Contract);
         Assert.Equal(trip.UserId, review.OwnerId);
         Assert.Equal(2, review.Inventory.Count);
@@ -139,13 +141,16 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         Assert.Equal(before, await client.GetByteArrayAsync($"/api/trips/{trip.Id}"));
         await using var verify = fixture.CreateContext();
         var persisted = await verify.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
+        Assert.Equal(trip.ReplacementId, persisted.ReplacementId);
         Assert.Equal(JsonDocument.Parse(before).RootElement.GetProperty("updatedAt").GetDateTime(), persisted.UpdatedAt);
         Assert.False(JsonSerializer.SerializeToElement(persisted).TryGetProperty("Planning", out _));
         Assert.All(await verify.Places.Where(p => p.Region.TripId == trip.Id).ToArrayAsync(), p => Assert.Equal(tiedPlaceOrder, p.DisplayOrder));
         var clone = await new TripCloneCoordinator(verify).CloneAsync(trip.Id, other.Id);
         fixture.RegisterTrip(clone.ClonedTripId!.Value);
         verify.ChangeTracker.Clear();
-        Assert.Null((await verify.Trips.SingleAsync(t => t.Id == clone.ClonedTripId)).Planning);
+        var cloned = await verify.Trips.SingleAsync(t => t.Id == clone.ClonedTripId);
+        Assert.Null(cloned.Planning);
+        Assert.NotEqual(persisted.ReplacementId, cloned.ReplacementId);
         Assert.All(await verify.Places.Where(p => p.Region.TripId == clone.ClonedTripId).ToArrayAsync(), p => Assert.Null(p.Planning));
     }
 

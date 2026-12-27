@@ -59,6 +59,7 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
             var changed = newJson.RootElement.GetProperty("regions")[1].GetProperty("places")[0];
             Assert.Equal(Place(trip).Id, changed.GetProperty("id").GetGuid());
             Assert.Equal(25d, changed.GetProperty("location")[0].GetDouble());
+            Assert.Equal(trip.ReplacementId, (await db.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id)).ReplacementId);
             Assert.True(newJson.RootElement.GetProperty("segments")[0].GetProperty("hasCustomRoute").GetBoolean());
             using var newRoute = JsonDocument.Parse(newJson.RootElement.GetProperty("segments")[0].GetProperty("routeJson").GetString()!);
             Assert.Equal(25d, newRoute.RootElement.GetProperty("coordinates")[0][0].GetDouble());
@@ -154,10 +155,12 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
     [InlineData(true)]
     [InlineData(true, true)]
     [InlineData(false, true)]
-    public async Task InterruptedRead_CleansTransactionAndContextWithoutWrites(bool databaseFailure, bool offline = false)
+    [InlineData(false, false, true)]
+    public async Task InterruptedRead_CleansTransactionAndContextWithoutWrites(bool databaseFailure, bool offline = false,
+        bool comparison = false)
     {
         var trip = await SeedAsync();
-        var gate = new ReadGate { TripId = trip.Id };
+        var gate = new ReadGate(before: comparison ? "trip_metadata_proof_authority" : null) { TripId = trip.Id };
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db, gate);
         using var client = app.GetTestClient();
@@ -167,6 +170,12 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
         {
             await SelectOfflineAsync(client, db, trip);
             path += "/offline";
+        }
+        if (comparison)
+        {
+            client.DefaultRequestHeaders.Authorization = new("Bearer", trip.UserId);
+            client.DefaultRequestHeaders.Add(ReplacementHeader, "1");
+            path += "/planning";
         }
         var pending = client.GetAsync(path, cancellation.Token);
         try
@@ -201,7 +210,7 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
             Assert.All(gate.Contexts, context => Assert.Throws<ObjectDisposedException>(() => context.Model));
             using var fresh = await client.GetAsync(path);
             using var json = await ReadJsonAsync(fresh);
-            var graph = offline ? json.RootElement.GetProperty("trip") : json.RootElement;
+            var graph = offline || comparison ? json.RootElement.GetProperty("trip") : json.RootElement;
             Assert.Equal(trip.UpdatedAt, graph.GetProperty("updatedAt").GetDateTime());
             AssertNoWrites(gate);
             await using var clean = fixture.CreateConnection();

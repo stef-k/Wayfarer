@@ -56,15 +56,20 @@ public sealed partial class TripCompositionHttpPostgresTests(PostgresImportTestF
         mobile.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner.Id);
         using var foreignVersion = await mobile.PostAsJsonAsync("/api/trips/versions", new { sourceA = b.Id });
         Assert.Equal(HttpStatusCode.NotFound, foreignVersion.StatusCode);
+        mobile.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Replacement", "1");
         using var resumed = await mobile.GetAsync($"/api/trips/compositions/{workspace}");
         Assert.Equal(HttpStatusCode.OK, resumed.StatusCode); Assert.True(resumed.Headers.CacheControl!.NoStore);
         using var comparison = JsonDocument.Parse(await resumed.Content.ReadAsStringAsync());
         Assert.Equal(c, comparison.RootElement.GetProperty("tripId").GetGuid());
+        var destination = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == c);
+        Assert.EndsWith(destination.ReplacementId.ToString(), comparison.RootElement.GetProperty("replacementBase").GetString());
+        Assert.DoesNotContain("replacementBase", comparison.RootElement.GetProperty("sourceB").GetRawText());
         Assert.False(comparison.RootElement.GetProperty("sourceB").TryGetProperty("planning", out _));
         Assert.DoesNotContain("foreign-secret", comparison.RootElement.ToString());
         using var list = await mobile.GetAsync($"/api/trips/compositions?sourceA={a.Id}&sourceB={b.Id}");
         Assert.Equal(HttpStatusCode.OK, list.StatusCode);
         Assert.Contains(workspace.ToString(), await list.Content.ReadAsStringAsync());
+        Assert.DoesNotContain("replacementBase", await list.Content.ReadAsStringAsync());
         // Publication uses the normal conditional writer and remains independent of Finish.
         var publication = TripControlWrite.Create(c, "editor/metadata/conditional", HttpMethod.Patch, "metadata", true, new
         {
@@ -169,6 +174,18 @@ public sealed partial class TripCompositionHttpPostgresTests(PostgresImportTestF
         using var denied = await foreign.GetAsync(detail + "/current");
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
 
+        Assert.False(payload.TryGetProperty("replacementBase", out _));
+        browser.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Replacement", "1");
+        var recovery = await browser.GetFromJsonAsync<JsonElement>(detail);
+        var live = await browser.GetFromJsonAsync<JsonElement>(detail + "/current");
+        var destination = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == comparison.TripId);
+        Assert.NotEqual(source.ReplacementId, destination.ReplacementId);
+        var value = recovery.GetProperty("replacementBase").GetString();
+        Assert.EndsWith(destination.ReplacementId.ToString(), value);
+        Assert.Equal(value, live.GetProperty("replacementBase").GetString());
+        Assert.Contains("destinationRemoved", recovery.GetProperty("mappings").GetRawText());
+        Assert.Equal(before, await headers.Select(w => w.Mappings).SingleAsync());
+        browser.DefaultRequestHeaders.Remove("X-Wayfarer-Trip-Replacement");
         using var reviewed = await browser.GetAsync(detail);
         Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
         Assert.Contains("destinationRemoved", await reviewed.Content.ReadAsStringAsync());

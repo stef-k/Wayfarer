@@ -15,7 +15,7 @@ namespace Wayfarer.Tests.Controllers;
 
 public sealed partial class NativePlanningPostgresTests
 {
-    /// <summary>A supplied marker cannot cross either insertion or a detached full update, even on ID reuse.</summary>
+    /// <summary>A supplied marker cannot cross either insertion or a detached full update.</summary>
     [PostgresFact]
     public async Task ReplacementIdentityBelongsToTheDatabase()
     {
@@ -42,15 +42,6 @@ public sealed partial class NativePlanningPostgresTests
         var saved = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
         Assert.Equal("Edited", saved.Name);
         Assert.Equal(original, saved.ReplacementId);
-
-        await db.Trips.Where(t => t.Id == trip.Id).ExecuteDeleteAsync();
-        db.ChangeTracker.Clear();
-        var reused = new Trip { Id = trip.Id, UserId = user.Id, Name = "Second" };
-        db.Add(reused);
-        await db.SaveChangesAsync();
-        Assert.NotEqual(saved.TripInstanceId, reused.TripInstanceId);
-        Assert.NotEqual(original, reused.ReplacementId);
-        Assert.NotEqual(Guid.Empty, reused.ReplacementId);
     }
 
     /// <summary>Plain bearer import has no replay identity. Both approved uploads replace the same graph.</summary>

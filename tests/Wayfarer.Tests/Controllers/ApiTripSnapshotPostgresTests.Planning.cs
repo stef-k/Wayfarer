@@ -68,11 +68,14 @@ public sealed partial class ApiTripSnapshotPostgresTests
         await using var app = await StartAsync(db, new ReadGate(pause: false));
         using var client = app.GetTestClient();
         var path = $"/api/trips/{trip.Id}/planning";
+        client.DefaultRequestHeaders.Add(ReplacementHeader, "1");
         client.DefaultRequestHeaders.Authorization = new("Bearer", other.Id);
         using var denied = await client.GetAsync(path);
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         Assert.DoesNotContain("trip_not_found", await denied.Content.ReadAsStringAsync());
 
+        Assert.DoesNotContain("replacementBase", await denied.Content.ReadAsStringAsync());
+        client.DefaultRequestHeaders.Remove(ReplacementHeader);
         client.DefaultRequestHeaders.Authorization = new("Bearer", trip.UserId);
         using var owner = await client.GetAsync(path);
         using var envelope = await ReadJsonAsync(owner);
@@ -81,6 +84,7 @@ public sealed partial class ApiTripSnapshotPostgresTests
         using var detail = await client.GetAsync($"/api/trips/{trip.Id}");
         using var graph = await ReadJsonAsync(detail);
         Assert.True(JsonElement.DeepEquals(graph.RootElement, envelope.RootElement.GetProperty("trip")));
+        Assert.False(envelope.RootElement.TryGetProperty("replacementBase", out _));
         var planning = envelope.RootElement.GetProperty("planning");
         Assert.Equal(Place(trip).Id.ToString(), Assert.Single(planning.GetProperty("places").EnumerateObject()).Name);
         Assert.Equal(trip.Segments.Single().Id.ToString(), Assert.Single(planning.GetProperty("segments").EnumerateObject()).Name);
@@ -133,6 +137,7 @@ public sealed partial class ApiTripSnapshotPostgresTests
         await using var app = await StartAsync(db, gate);
         using var reader = app.GetTestClient();
         reader.DefaultRequestHeaders.Authorization = new("Bearer", trip.UserId);
+        reader.DefaultRequestHeaders.Add(ReplacementHeader, "1");
         const string path = "/api/trips/planning/schedule/v1/open";
         var key = new { tripId = trip.Id, trip.TripInstanceId, type = "place", Place(trip).Id, entryId = (Guid?)null };
         var pending = reader.PostAsJsonAsync(path, key);
@@ -147,6 +152,7 @@ public sealed partial class ApiTripSnapshotPostgresTests
         foreach (var (response, name) in new[] { (before, "Before"), (after, "After") })
         {
             using var json = await ReadJsonAsync(response);
+            Assert.DoesNotContain("replacementBase", json.RootElement.GetRawText());
             Assert.Equal(name, json.RootElement.GetProperty("target").GetProperty("name").GetString());
             Assert.Equal(name, json.RootElement.GetProperty("trip").GetProperty("regions")[0]
                 .GetProperty("places")[0].GetProperty("name").GetString());

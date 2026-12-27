@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
@@ -24,6 +25,37 @@ namespace Wayfarer.Tests.Controllers;
 public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigrationTestFixture fixture) : TestBase, IClassFixture<PostgresMigrationTestFixture>
 {
     private readonly Mock<ICacheWarmupScheduler> _warmup = new();
+
+    /// <summary>Even failed authority SQL must leave the already authorized Segment projection usable.</summary>
+    [PostgresFact]
+    public async Task OwnerComparisonSurvivesUnavailableAuthorityAndChangesAfterRestore()
+    {
+        var trip = await SeedAsync();
+        await using var db = fixture.CreateContext();
+        await using var app = await StartAsync(db, new DatabaseClock(), new WriteGate());
+        using var client = Client(app, trip);
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Replacement", "1");
+        var path = $"/api/trips/{trip.Id}/conditional/segments/originals";
+        var first = await client.GetFromJsonAsync<JsonElement>(path);
+        var original = first.GetProperty("replacementBase").GetString();
+        Assert.EndsWith(trip.ReplacementId.ToString(), original);
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE public.trip_metadata_proof_authority RENAME TO held_authority");
+        try
+        {
+            var ordinary = await client.GetFromJsonAsync<JsonElement>(path);
+            Assert.Equal(trip.Id, ordinary.GetProperty("tripId").GetGuid());
+            Assert.False(ordinary.TryGetProperty("replacementBase", out _));
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE public.held_authority RENAME TO trip_metadata_proof_authority");
+        }
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.trip_metadata_proof_authority SET authority_id = {Guid.NewGuid()}");
+        var fresh = await client.GetFromJsonAsync<JsonElement>(path);
+        var rotated = fresh.GetProperty("replacementBase").GetString();
+        Assert.EndsWith(trip.ReplacementId.ToString(), rotated);
+        Assert.NotEqual(original, rotated);
+    }
 
     /// <summary>Checks the deadline after an actual Trip lock wait and distinguishes elapsed from durably retired.</summary>
     [PostgresFact]

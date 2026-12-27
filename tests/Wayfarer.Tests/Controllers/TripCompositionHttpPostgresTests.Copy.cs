@@ -50,6 +50,17 @@ public sealed partial class TripCompositionHttpPostgresTests
         Assert.Equal(HttpStatusCode.OK, previewResponse.StatusCode); Assert.True(previewResponse.Headers.CacheControl!.NoStore);
         var preview = await previewResponse.Content.ReadFromJsonAsync<JsonElement>();
         Assert.False(preview.GetProperty("source").TryGetProperty("planning", out _));
+        Assert.False(preview.TryGetProperty("replacementBase", out _));
+        browser.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Replacement", "1");
+        mobile.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Replacement", "1");
+        var qualified = await browser.GetFromJsonAsync<JsonElement>(url);
+        var live = await mobile.GetFromJsonAsync<JsonElement>(url.Replace("trip-compositions", "trips"));
+        Assert.EndsWith(destination.ReplacementId.ToString(), qualified.GetProperty("replacementBase").GetString());
+        Assert.Equal(qualified.GetProperty("replacementBase").GetString(), live.GetProperty("replacementBase").GetString());
+        Assert.DoesNotContain(source.ReplacementId.ToString(), qualified.GetRawText());
+        Assert.True(JsonElement.DeepEquals(preview.GetProperty("source"), qualified.GetProperty("source")));
+        using var denied = await browser.GetAsync($"/api/trip-compositions/copy-preview?sourceTripId={destination.Id}&destinationTripId={source.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
         using var wrongAuthority = await browser.GetAsync(url.Replace("trip-compositions", "trips"));
         Assert.Equal(HttpStatusCode.Unauthorized, wrongAuthority.StatusCode);
         var parent = destination.Regions.Single(); var target = parent.Places.Single(); var place = source.Regions.Single().Places.Single();
@@ -63,6 +74,7 @@ public sealed partial class TripCompositionHttpPostgresTests
         using var copied = await mobile.PostAsJsonAsync("/api/trips/copy", request);
         Assert.True(copied.StatusCode == HttpStatusCode.OK, await copied.Content.ReadAsStringAsync()); Assert.True(copied.Headers.CacheControl!.NoStore);
         var result = await copied.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(result.TryGetProperty("replacementBase", out _));
         Assert.Equal(destination.Id, result.GetProperty("tripId").GetGuid()); Assert.Equal("copied", result.GetProperty("status").GetString());
         Assert.Equal(2, result.GetProperty("current").GetProperty("graph").GetProperty("regions")[0].GetProperty("places").GetArrayLength());
         Assert.Equal("CC0-1.0", result.GetProperty("current").GetProperty("graph").GetProperty("contributionPolicy").GetString());

@@ -57,6 +57,8 @@ public sealed partial class NativePlanningPostgresTests(PostgresImportTestFixtur
         Assert.False(saved.IsPublic);
         Assert.Equal(destination.Id, saved.UserId);
         var source = await NativeTripGraph.Query(db).SingleAsync(t => t.Id == trip.Id);
+        Assert.Equal(trip.ReplacementId, source.ReplacementId);
+        Assert.NotEqual(source.ReplacementId, saved.ReplacementId);
         Assert.Equal(source.Name, saved.Name);
         foreach (var region in saved.Regions)
         {
