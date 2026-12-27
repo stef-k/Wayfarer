@@ -58,6 +58,15 @@ public sealed partial class PlanningPostgresTests
         })
             attempts.Add((route, body, await TripMetadataReceiptHttp.IssueTypedAsync(client, identity, route, body)));
 
+        // Identical Clear bytes must recover a completed no-op but refuse a delayed first execution.
+        var clearRoute = PlanningRoute(trip, false, "place", place.Id);
+        var clear = JsonSerializer.Serialize(new { receiptContract = planning.Contract, replacementBase,
+            expected = new { parentId = region.Id, planning = (object?)null }, operation = "clear" });
+        var completed = await TripMetadataReceiptHttp.IssueTypedAsync(client, planning, clearRoute, clear);
+        using var delivered = await TripMetadataReceiptHttp.SendAsync(client, HttpMethod.Patch, clearRoute, completed, clear);
+        var history = await ReadPlanningReceiptAsync(delivered, HttpStatusCode.OK, "checkedNoOp");
+        attempts.Add((clearRoute, clear, await TripMetadataReceiptHttp.IssueTypedAsync(client, planning, clearRoute, clear)));
+
         await using (var other = fixture.CreateContext())
         {
             if (deleteFirst)
@@ -79,6 +88,8 @@ public sealed partial class PlanningPostgresTests
             Assert.Equal("mutation-base-stale", outcome.GetProperty("code").GetString());
             Assert.Equal(permit.GetProperty("operationId").GetGuid(), outcome.GetProperty("operationId").GetGuid());
         }
+        using var replay = await TripMetadataReceiptHttp.SendAsync(client, HttpMethod.Patch, clearRoute, completed, clear);
+        Assert.True(JsonElement.DeepEquals(history, await ReadPlanningReceiptAsync(replay, HttpStatusCode.OK, "checkedNoOp")));
         await using var check = fixture.CreateContext();
         var saved = await check.Places.Include(p => p.Region).SingleAsync(p => p.Id == place.Id);
         Assert.Equal(trip.Id, saved.Region.TripId);
