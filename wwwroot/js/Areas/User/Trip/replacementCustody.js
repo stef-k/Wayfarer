@@ -229,13 +229,16 @@ export function workingSet(account, previous, old) {
 }
 
 /** Rebuild only the exclusions of surviving owners. Their opaque IDs live inside protected custody. */
-export function partitions(account, work, tombstones) {
-    const privateKey = privateAccount(account);
+export function partitions(account, work, tombstones, privateKey, origin) {
     const saved = { drafts: [], lifecycle: [], lifecycleViews: [] };
     const legacy = { drafts: [], lifecycle: [], lifecycleViews: [] };
     const slots = new Map();
     for (const entry of work.attempts.values()) {
-        if (!selection(entry)) { legacy.lifecycle.push(entry); continue; }
+        if (!selection(entry)) {
+            if (origin) legacy.lifecycle.push(entry);
+            else saved.lifecycle.push({ ...entry, account: privateKey });
+            continue;
+        }
         if (!entry.evidence) {
             const id = entry.holdId ??= local();
             slots.set(entry.operationId, id);
@@ -249,12 +252,22 @@ export function partitions(account, work, tombstones) {
         const links = {};
         const ids = (key, create = true) => slots.get(key) ?? (create ? links[key] ??= row.holdIds?.[key] ?? local() : undefined);
         const pair = splitTrip(row, ids);
+        if (!origin) {
+            pair.saved = row;
+            pair.legacy.fields = {};
+            pair.legacy.review = [];
+            pair.legacy.attempts = pair.legacy.attempts.filter(item => item.localHold);
+            pair.legacy.outcomes = {};
+            const holds = pair.legacy.structure?.dependents.filter(item => item.localHold) ?? [];
+            delete pair.legacy.structure;
+            if (holds.length) structure(pair.legacy).dependents = holds;
+        }
         pair.saved.holdIds = links;
         saved.drafts.push({ ...pair.saved, account: privateKey });
         legacy.drafts.push(pair.legacy);
     }
     for (const view of work.views.values()) {
-        if (!privateSlot(view.slot)) { legacy.lifecycleViews.push(view); continue; }
+        if (origin && !privateSlot(view.slot)) { legacy.lifecycleViews.push(view); continue; }
         saved.lifecycleViews.push({ ...view, account: privateKey });
         const prior = tombstones.find(value => value.slot === view.slot && value.localHold && value.settled);
         legacy.lifecycleViews.push(prior ?? { account, slot: view.slot, generation: crypto.randomUUID(),

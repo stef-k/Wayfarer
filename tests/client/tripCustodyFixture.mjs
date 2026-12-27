@@ -82,6 +82,9 @@ export function tripCustodyFixture() {
       }
       getStore('drafts').set(keyOf([row.account, row.tripId]), current);
     },
+    // Unassigned data is intentionally inaccessible to ordinary recovery queries.
+    unassigned: account => structuredClone([...getStore('drafts').values()]
+      .filter(row => keyOf(row.account) === keyOf(['unassigned-1', account]))),
     legacy: (account, trip) => structuredClone(getStore('drafts').get(keyOf([account, trip]))),
     read: (account, trip) => {
       const partition = match => ({ lifecycle: [], lifecycleViews: [],

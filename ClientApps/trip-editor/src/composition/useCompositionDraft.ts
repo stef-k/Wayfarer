@@ -1,3 +1,4 @@
+import { withholdLocalView } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
 import type { RetainedView } from './compositionState';
 import { privateAccount } from '../../../../wwwroot/js/Areas/User/Trip/replacementCustody.js';
 import { readSelection } from '../../../../wwwroot/js/Areas/User/Trip/selectionSettlement.js';
@@ -22,17 +23,8 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
     queue = readLifecycleDraft(account, slot).then(async row => {
       revision = row?.generation;
       retired = row?.retired === true;
-      if (!authored) {
-        if (row && !row.settled) restore(row.body);
-        else if (!row && legacyKey) {
-          const legacy = localStorage.getItem(legacyKey);
-          if (legacy) {
-            restore(legacy);
-            revision = await persistLifecycleDraft(account, slot, revision, read());
-            if (localStorage.getItem(legacyKey) === legacy) localStorage.removeItem(legacyKey);
-          }
-        }
-      }
+      if (legacyKey) await withholdLocalView(account, slot, legacyKey);
+      if (!authored && row && !row.settled) restore(row.body);
       hydrated.value = true;
     });
     void queue.catch(onError);

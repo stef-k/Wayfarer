@@ -1,3 +1,4 @@
+import { mergeProjections, originApplication, withholdUnknown } from './legacyCustody.js';
 /** Upgrades the existing store in one transaction. Existing v1 and v2 records keep their frozen wire identities and generations. */
 export function openCustody() {
   return new Promise((resolve, reject) => {
@@ -54,11 +55,13 @@ function reconcile(tx, before, after) {
 /** Migration, late legacy writes, revision checks and hold transfer commit together or all abort. */
 export async function custodyTransaction(account, change) {
     if (!account) throw new Error('Trip account unavailable');
+    const key = privateAccount(account);
+    const origin = key[1] === originApplication();
     const db = await openCustody();
     try {
         return await new Promise((resolve, reject) => {
             const tx = db.transaction(Object.keys(stores), 'readwrite', { durability: 'strict' });
-            const keys = [privateAccount(account), account];
+            const keys = [key, account];
             const rows = [{}, {}];
             let pending = keys.length * Object.keys(stores).length;
             let result;
@@ -67,9 +70,13 @@ export async function custodyTransaction(account, change) {
             tx.oncomplete = () => resolve(result);
             const finish = () => {
                 const before = structuredClone(rows);
-                const work = workingSet(account, rows[0], rows[1]);
+                if (privateAccount(account)[1] !== key[1]) throw new Error('Trip deployment changed');
+                withholdUnknown(tx, account, rows[1]);
+                const prior = origin ? rows[1] : { drafts: [], lifecycle: [], lifecycleViews: [] };
+                const work = workingSet(account, rows[0], prior);
                 result = change(work);
-                const next = partitions(account, work, rows[1].lifecycleViews);
+                const next = partitions(account, work, rows[1].lifecycleViews, key, origin);
+                mergeProjections(account, before[0], origin ? before[1] : rows[1], next[1], origin);
                 next.forEach((values, i) => reconcile(tx, before[i], values));
             };
             for (const [i, key] of keys.entries()) {
@@ -84,5 +91,30 @@ export async function custodyTransaction(account, change) {
                 }
             }
         });
+    } finally { db.close(); }
+}
+
+/** Older localStorage keys record an origin but no application path. Serialize competing
+ * imports for this slot, retaining a changed version separately after an interrupted move.
+ */
+export async function withholdLocalView(account, slot, legacyKey) {
+    const body = localStorage.getItem(legacyKey);
+    if (!body) return;
+    const db = await openCustody();
+    try {
+        await new Promise((resolve, reject) => {
+            const tx = db.transaction('drafts', 'readwrite', { durability: 'strict' });
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+            const store = tx.objectStore('drafts');
+            const key = [['unassigned-1', account], slot];
+            const request = store.get(key);
+            request.onsuccess = () => {
+                const prior = request.result;
+                if (prior?.body !== body) store.put({ account: key[0], tripId: slot, body,
+                    earlier: prior ? [...prior.earlier, prior.body] : [] });
+            };
+        });
+        if (localStorage.getItem(legacyKey) === body) localStorage.removeItem(legacyKey);
     } finally { db.close(); }
 }

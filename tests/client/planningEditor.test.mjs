@@ -1,3 +1,4 @@
+import { privateAccount } from '../../wwwroot/js/Areas/User/Trip/replacementCustody.js';
 import { selectionEffects } from '../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { persistLifecycleDraft, captureLifecycleScopes, reserveLifecycle, settleLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 import assert from 'node:assert/strict';
@@ -252,7 +253,7 @@ test('publication and adoption check the durable overlap after transient typed s
     const graph = graphWith();
     const scope = { account, tripId: trip, endpoint, current: () => true };
     const key = `place/${place}`;
-    db.seed({ account, tripId: trip, generation: 1, fields: {}, attempts: [], review: [], outcomes: {},
+    db.seed({ account: privateAccount(account), tripId: trip, generation: 1, fields: {}, attempts: [], review: [], outcomes: {},
       planning: { outcomes: {}, revisions: {}, revision: 0,
         drafts: { [key]: { target: placeTarget, generation: 1, request: { expected: { parentId: parent, planning: null }, operation: 'clear' } } } },
       structure: { attempts: [], outcomes: {}, dependents: [], drafts: {} } });
@@ -267,7 +268,7 @@ test('publication and adoption check the durable overlap after transient typed s
     else row.structure.outcomes[crypto.randomUUID()] = {
       contract: 'trip-region-place-area-receipt-1', kind: 'place-save', tripId: trip, target: placeTarget, state: 'applied'
     };
-    db.seed(row);
+    db.seed({ ...row, account: privateAccount(account) });
     release.resolve();
     assert.equal((await reading).comparison, null);
     assert.equal(db.read(account, trip).planning.drafts[key].generation, 1);
@@ -276,7 +277,7 @@ test('publication and adoption check the durable overlap after transient typed s
     assert.equal(fresh.comparison.base.parentId, parent);
     const next = db.read(account, trip);
     touchPlanning(next, { target: placeTarget, effects: ['planning-place/*'] });
-    db.seed(next);
+    db.seed({ ...next, account: privateAccount(account) });
     await assert.rejects(adoptPlanning(scope, placeTarget, fresh.comparison), { reason: 'stale' });
   }
 });
@@ -287,7 +288,7 @@ test('a review with no attempted save survives restart, abort and transfer, then
   const key = 'place/' + place;
   const scope = { account, tripId: trip, endpoint, current: () => true };
   const draft = { target: placeTarget, generation: 1, request: { expected: { parentId: parent, planning: null }, operation: 'clear' } };
-  db.seed({ account, tripId: trip, generation: 1,
+  db.seed({ account: privateAccount(account), tripId: trip, generation: 1,
     planning: { drafts: { [key]: draft }, outcomes: {}, revisions: {}, revision: 0 } });
   globalThis.fetch = async (_, options) => { assert.notEqual(options.method, 'POST'); return floor(); };
   globalThis.readPlanningOwner = async () => { throw new Error('unavailable'); };
@@ -398,7 +399,10 @@ test('a late legacy edit survives independently and Copy is indexed under its re
   const db = newFixture();
   const note = text => ({ desired: { notesHtml: text }, original: null, baseline: { notesHtml: '' } });
   const first = await saveDraft(await readCustody(account, trip), { notesHtml: note('Current') }, graphWith().value);
-  db.seed({ account, tripId: trip, generation: 2, fields: { notesHtml: { ...note('Other'), generation: 2 } } });
+  // A submitted predecessor generation has a prior Web issuer, unlike an unbound local edit.
+  const legacy = { permit: { operationId: crypto.randomUUID(), proof: 'existing', adapter: 'web', subjectId: account, tripId: trip },
+    submitted: { notesHtml: 2 }, body: '{}' };
+  db.seed({ account, tripId: trip, generation: 2, attempts: [legacy], fields: { notesHtml: { ...note('Other'), generation: 2 } } });
   const both = await readCustody(account, trip);
   assert.equal(both.fields.notesHtml.desired.notesHtml, 'Current');
   assert.equal(db.legacy(account, trip).fields.notesHtml, undefined);
@@ -448,4 +452,51 @@ test('unchanged metadata requires deliberate review after absence and verified r
   assert.equal(row.fields.notesHtml.desired.notesHtml, 'Later ferry');
   assert.equal(row.fields.notesHtml.reviewReason, 'retired');
   await assert.rejects(authorize((await reconcile(row, owner)).row, ['notesHtml']), { reason: 'review' });
+});
+
+/** A second installation cannot claim a string-account draft or remove the first installation's old-tab hold. */
+test('a shared origin with two application roots withholds ambiguous legacy work and preserves foreign exclusions', async t => {
+  const prior = globalThis.location;
+  t.after(() => { globalThis.location = prior; });
+  globalThis.location = new URL('https://example.test/alpha/');
+  const db = newFixture();
+  const dataset = { applicationRoot: '/alpha/' };
+  document.documentElement = { dataset };
+  const owner = { replacementBase: graphWith().value.replacementBase, originalValues: { notesHtml: null, isPublic: true } };
+  const input = {
+    notesHtml: { original: null, desired: { notesHtml: 'Alpha only' } },
+    isPublic: { original: true, desired: { isPublic: false } }
+  };
+  const first = await saveDraft(await readCustody(account, trip), input, owner);
+  const proof = { permit: { operationId: crypto.randomUUID(), proof: 'Alpha evidence' },
+    body: JSON.stringify({ replacementBase: owner.replacementBase }) };
+  const attempt = await authorize(first, Object.keys(input), proof);
+  const old = db.legacy(account, trip);
+  old.fields.notesHtml = { desired: { notesHtml: 'Unassigned' }, generation: ++old.generation };
+  db.seed(old);
+  dataset.applicationRoot = '/beta/';
+  db.abortNext();
+  await assert.rejects(readCustody(account, trip));
+  assert.equal(db.legacy(account, trip).fields.notesHtml.desired.notesHtml, 'Unassigned');
+  const second = await readCustody(account, trip);
+  assert.deepEqual(second.fields, {});
+  assert.equal(second.attempts.length, 0);
+  assert.deepEqual(db.legacy(account, trip).attempts, old.attempts);
+  assert.ok(heldFields(db.legacy(account, trip)).includes('shareProgressEnabled'));
+  assert.equal(db.legacy(account, trip).fields.notesHtml, undefined);
+  const beta = await saveDraft(second, input, owner);
+  await authorize(beta, Object.keys(input), { ...proof, permit: { operationId: crypto.randomUUID(), proof: 'Beta' } });
+  assert.equal(db.legacy(account, trip).attempts.length, 2);
+  dataset.applicationRoot = '/alpha/';
+  const restored = await readCustody(account, trip);
+  assert.deepEqual(restored.attempts, [attempt]);
+  assert.doesNotMatch(JSON.stringify(restored), /Unassigned|Beta/);
+  assert.deepEqual((await readCustody('other', trip)).fields, {});
+  await reconcile(await remember(restored, attempt, { state: 'applied' }), owner);
+  const surviving = db.legacy(account, trip).attempts;
+  assert.equal(surviving.length, 1);
+  assert.notEqual(surviving[0].permit.operationId, old.attempts[0].permit.operationId);
+  const withheld = db.unassigned(account);
+  assert.equal(withheld.length, 1);
+  assert.equal(withheld[0].entry.fields.notesHtml.desired.notesHtml, 'Unassigned');
 });
