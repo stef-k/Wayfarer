@@ -154,8 +154,9 @@ async function apply(): Promise<void> {
   const authored = JSON.stringify(retained);
   const selected = () => draft.value === retained && JSON.stringify(retained) === authored;
   const retainedBody = store.retain();
+  const submittedKey = !state.view.blockMode && state.view.selection ? viewKey(state.view.selection) : null;
   let reviewed: typeof retained.approval;
-  let ownsSavedDraft = true;
+  let ownsSavedDraft = false;
   const root = document.getElementById('trip-composition-app');
   const visiting = recoveryVisit('trip-composition-app');
   const live = () => visiting() && !disposed && props.account === account && props.compositionId === compositionId &&
@@ -166,6 +167,18 @@ async function apply(): Promise<void> {
     await api.write(account, 'compose-apply', [compositionId], { compositionId, ...frozen },
       () => live() && selected(), generation, compositionPlanningScopes(trip, frozen), trip, retainedView.slot, false, reviewed?.stamp);
     if (!live()) return null;
+    // The operation has committed. A failed refresh cannot turn it back into a proposal.
+    const settled = await retainedView.settled().catch(() => null);
+    ownsSavedDraft = !!settled;
+    if (!live()) return null;
+    if (settled) {
+      state.view.excluded = settled.excluded;
+      if (submittedKey && !settled.drafts[submittedKey]) delete state.view.drafts[submittedKey];
+      if (!submittedKey && !settled.block) {
+        state.view.block = null;
+        state.view.blockMode = false;
+      }
+    }
     let current;
     try { current = await api.readCurrent(compositionId); }
     catch (error) {
@@ -179,17 +192,8 @@ async function apply(): Promise<void> {
       return null;
     }
     if (!live()) return null;
-    ownsSavedDraft = await retainedView.owns(generation).catch(() => false);
-    if (ownsSavedDraft) state.view.excluded = await retainedView.excluded();
     return current;
-  }, () => {
-    if (state.view.blockMode) { state.view.block = null; state.view.blockMode = false; return; }
-    const selection = state.view.selection;
-    if (selection && state.workspace) {
-      const review = newReview(state.workspace, selection.side);
-      review.items = [newChoice(state.workspace, selection.side, selection.kind, selection.id)]; state.view.drafts[viewKey(selection)] = review;
-    }
-  }, { ownsAttempt: () => ownsSavedDraft, preparation: {
+  }, () => {}, { settled: () => live() && ownsSavedDraft, ownsAttempt: () => ownsSavedDraft, preparation: {
     cancelledMessage: tr('Editor.CompositionActionNotAppliedChoicesRetainedFor', 'Action not applied. Choices retained for review.'),
     review: async frozen => {
       if (selectedReuse(frozen).length && state.workspace) {

@@ -12,6 +12,7 @@ export interface RetainedView { excluded?: ReviewDraft[]; selection: Selection |
 interface SubmissionOptions {
   preparation?: { review: (frozen: Action) => Promise<boolean>; cancelledMessage: string };
   ownsAttempt?: () => boolean;
+  settled?: () => boolean;
 }
 export const viewKey = (selection: Selection): string => `${selection.side}/${selection.kind}/${selection.id}`;
 /** Incomplete transport never replaces the usable comparison or earns a Saved label. Domain values remain server-owned. */
@@ -55,7 +56,7 @@ export const createCompositionState = (account: string, composition: string, des
     completeInspection: (): void => { state.needsInspection = false; state.error = ''; },
     /** Freezes choices before preview, and only calls save after the required consent. */
     submit: async (draft: ReviewDraft, action: Action, save: (frozen: Action) => Promise<Pick<Workspace, 'replacementBase' | 'compositionId' | 'tripId' | 'current' | 'mappings'> | null>,
-      accepted: () => void, { preparation, ownsAttempt = () => true }: SubmissionOptions = {}): Promise<void> => {
+      accepted: () => void, { preparation, ownsAttempt = () => true, settled = () => false }: SubmissionOptions = {}): Promise<void> => {
       if (!current() || state.pending || state.needsInspection || !state.workspace) return;
       const inspector = (): string | null => state.view.blockMode ? `block/${draft.side}` : state.view.selection && viewKey(state.view.selection);
       const submitted = JSON.stringify(draft); const workspace = state.workspace; const selected = inspector();
@@ -71,6 +72,10 @@ export const createCompositionState = (account: string, composition: string, des
         saveSubmitted = true;
         const result = await save(frozen);
         if (!current()) return;
+        if (result === null && settled()) {
+          state.status = tr('Editor.SavedEarlierUnavailable', 'Saved earlier. Current item unavailable.');
+          return;
+        }
         if (result === null) {
           state.status = tr('Editor.CompositionEarlierActionSavedTo0Newer', 'Earlier action saved to {0}. Newer choices remain unsaved; review current {1} before applying.', destination, destination);
           return;
@@ -78,11 +83,16 @@ export const createCompositionState = (account: string, composition: string, des
         if (result.compositionId !== composition || result.tripId !== workspace.tripId || !completeSnapshot(result.current)
           || result.current.graph.id !== workspace.tripId || !Array.isArray(result.mappings)) throw new Error(tr('Editor.CompositionTheReplyDoesNotMatchThis', 'The reply does not match this comparison or is incomplete. Refresh saved C before another action.'));
         state.workspace = { ...workspace, replacementBase: result.replacementBase, current: result.current, mappings: result.mappings };
-        const sameDraft = ownsAttempt() && selected === inspector() && submitted === JSON.stringify(draft);
+        const sameDraft = settled() || ownsAttempt() && selected === inspector() && submitted === JSON.stringify(draft);
         if (sameDraft) { accepted(); state.status = tr('Editor.CompositionSavedTo0', 'Saved to {0}.', destination); }
         else state.status = tr('Editor.CompositionEarlierActionSavedTo0Newer', 'Earlier action saved to {0}. Newer choices remain unsaved; review current {1} before applying.', destination, destination);
       } catch (error) {
         if (!current()) return;
+        if (settled()) {
+          state.status = tr('Editor.SavedEarlierUnavailable', 'Saved earlier. Current item unavailable.');
+          state.workspace = null;
+          return;
+        }
         if (error instanceof CompositionError && ['held', 'stale', 'storage', 'unsupported', 'authority'].includes(error.code)) {
           state.error = error.message;
           state.status = '';

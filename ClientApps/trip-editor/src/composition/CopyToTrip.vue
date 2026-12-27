@@ -207,7 +207,7 @@ async function apply(): Promise<void> {
   const owned = store; const submittedPreview = copy(preview.value); const submittedDraft = draft.value;
   const workspace = state.value.workspace;
   const authored = readDraft();
-  let ownsSavedDraft = true;
+  let ownsSavedDraft = false;
   const account = props.account;
   const root = document.getElementById('trip-composition-app');
   const visiting = recoveryVisit('trip-composition-app');
@@ -242,15 +242,20 @@ async function apply(): Promise<void> {
         replacementBase: frozen.replacementBase, context: submittedPreview.context, originals, items: frozen.items }, current, revision, scopes, tripId, retainedView.slot, false, reviewed?.stamp);
       // A late reply for an old pair cannot publish its graph over a new pair.
       if (!live()) return null;
+      const settled = await retainedView.settled().catch(() => null);
+      ownsSavedDraft = !!settled;
+      if (!live()) return null;
+      if (settled && !settled.block) {
+        owned.state.view.excluded = settled.excluded;
+        owned.state.view.block = newReview(workspace, 'b');
+      }
       const updated = await api.request<CopyPreview>(`/api/trip-compositions/copy-preview?${new URLSearchParams({ sourceTripId, destinationTripId: tripId })}`);
       if (!live()) return null;
-      ownsSavedDraft = await retainedView.owns(revision).catch(() => false);
-      if (ownsSavedDraft) owned.state.view.excluded = await retainedView.excluded();
       return { replacementBase: updated.replacementBase, compositionId: 'copy', tripId: updated.tripId, current: updated.current, mappings: [] };
     }, () => {
-      if (owned.state.workspace) owned.state.view.block = newReview(owned.state.workspace, 'b');
+      if (owned.state.workspace && !owned.state.view.block?.items.length) owned.state.view.block = newReview(owned.state.workspace, 'b');
     }, {
-      ownsAttempt: () => live() && ownsSavedDraft,
+      settled: () => live() && ownsSavedDraft, ownsAttempt: () => live() && ownsSavedDraft,
       preparation: {
         cancelledMessage: tr('Editor.CompositionCopyNotAppliedChoicesRetained', 'Copy not applied. Choices retained.'),
         review: frozen => api.prepare(workspace, frozen, message => confirm({

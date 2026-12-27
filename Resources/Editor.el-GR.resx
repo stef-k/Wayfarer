@@ -5053,4 +5053,7 @@
   <data name="Editor.OpenOtherDraft" xml:space="preserve">
     <value>Άνοιγμα πρόχειρου από άλλο παράθυρο</value>
   </data>
+  <data name="Editor.SavedEarlierUnavailable" xml:space="preserve">
+    <value>Αποθηκεύτηκε νωρίτερα. Το στοιχείο δεν είναι διαθέσιμο τώρα.</value>
+  </data>
 </root>

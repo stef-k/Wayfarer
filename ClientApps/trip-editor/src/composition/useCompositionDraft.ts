@@ -1,3 +1,4 @@
+import type { RetainedView } from './compositionState';
 import { onMounted, readonly, ref, watch } from 'vue';
 import { persistLifecycleDraft, readLifecycleDraft } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
 
@@ -51,22 +52,15 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
       if (!revision || read() !== body) throw new Error('stale');
       return revision;
     },
-    /** A later tab or local edit can win while the current owner read is pending. */
-    owns: async (generation: string): Promise<boolean> => {
+    /** Publish only the settled selection from the exact view this window still owns. */
+    settled: async (): Promise<RetainedView | null> => {
       await queue;
+      const snapshot = read();
       const stored = await readLifecycleDraft(account, slot);
-      if (stored?.settledFrom === generation && revision === generation) {
-        revision = stored.generation;
-        return true;
-      }
-      return stored?.generation === generation;
-    },
-    /** Recover the exact excluded selection after settlement without restoring a submitted parent. */
-    excluded: async () => {
-      const current = await readLifecycleDraft(account, slot);
-      if (!current?.body || current.generation !== revision) return undefined;
-      const body = JSON.parse(current.body);
-      return (body.view ?? body).excluded;
+      if (!revision || stored?.settledFrom !== revision || !stored.body || read() !== snapshot) return null;
+      revision = stored.generation;
+      const saved = JSON.parse(stored.body);
+      return saved.view ?? saved;
     },
     ready: () => queue
   };

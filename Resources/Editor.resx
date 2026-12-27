@@ -5054,4 +5054,7 @@
   <data name="Editor.OpenOtherDraft" xml:space="preserve">
     <value>Open a draft from another window</value>
   </data>
+  <data name="Editor.SavedEarlierUnavailable" xml:space="preserve">
+    <value>Saved earlier. Current item unavailable.</value>
+  </data>
 </root>

@@ -709,15 +709,21 @@ test('Copy reports a failed draft read and preserves the saved choices', async (
 });
 
 /** Simulates a successful Apply followed by a Finish in another tab before the current read. */
-test('Apply acknowledges through the read-only route and hides closed workspace sources while retaining choices',
+test('Apply acknowledges through the read-only route and hides closed workspace sources while retaining newer choices',
   () => withWorkspace(async ({ captured, sent, applyWith, requests, readWith, host }) => {
     const app = captured.CompositionApp;
     await app.select({ side: 'b', kind: 'place', id: 'BP' });
     const choice = app.draft.value.items[0];
     Object.assign(choice, { customName: true, name: 'Keep my choice after Finish' });
-    applyWith(() => readWith(() => Response.json({ code: 'composition-closed' }, { status: 409 })));
+    applyWith(async () => {
+      choice.fields.notes = { operation: 'edit', value: '<p>Later choice</p>' };
+      await flush();
+      readWith(() => Response.json({ code: 'composition-closed' }, { status: 409 }));
+    });
     await app.apply(); await flush();
     assert.equal(sent.length, 1);
+    assert.equal(sent[0].items[0].name, 'Keep my choice after Finish');
+    assert.equal(app.draft.value.items[0].fields.notes.value, '<p>Later choice</p>');
     const write = requests.indexOf('/api/trip-lifecycle/web/compose-apply/write');
     assert.deepEqual(requests.slice(write + 1), [`/api/trip-compositions/${composeId}/current`]);
     assert.equal(app.state.workspace, null);
@@ -1007,3 +1013,18 @@ test('live Copy checks the selected owned source Planning before fetch', () => w
   assert.equal(sent.length, blocked + 1);
   assert.ok(custody.writes > 0);
 }, true));
+
+test('confirmed Apply removes the exact live proposal even if the graph refresh fails', () =>
+  withWorkspace(async ({ captured, sent, readWith, applyWith }) => {
+    const app = captured.CompositionApp;
+    await app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush();
+    const item = app.draft.value.items[0];
+    item.decision = 'reuse'; item.destinationId = 'CP';
+    item.fields.notes = { operation: 'edit', value: '<p>Reviewed</p>' };
+    applyWith(() => readWith(() => Response.json({}, { status: 503 })));
+    await app.apply(); await flush();
+    assert.equal(sent.length, 1);
+    assert.equal(app.draft.value, null);
+    assert.match(app.state.status, /Saved earlier/);
+    assert.equal(app.state.needsInspection, false);
+  }));
