@@ -28,22 +28,29 @@ const refusalStatus = new Map([
     ['clone-attribution-invalid', 400], ['mutation-contention', 409], ['mutation-scope-unavailable', 404]
 ]);
 
-/** Validate the Web Clone variants after exact echo comparison and before any custody change. */
-export function coherentClone(value, status, lookup, correlation) {
+/** Clone, Copy and Apply share completion bounds and mutually exclusive lifecycle envelopes. */
+export function coherentLifecycle(value, status, lookup, correlation) {
+    const clone = value.kind === 'clone';
     const { state, historicalOutcome, futureEffects, code, result, scope } = value;
+    const selection = value.kind === 'copy' || value.kind === 'compose-apply';
     if (value.contract !== contract || value.adapter !== 'web' || typeof value.subjectId !== 'string' || !value.subjectId
-        || !isLifecycleId(value.operationId) || !Array.isArray(scope) || scope.length !== 1 || !isLifecycleId(scope[0]) || !utc(value.executeBeforeUtc)
+        || !isLifecycleId(value.operationId) || !Array.isArray(scope) || !utc(value.executeBeforeUtc)
+        || (clone || selection) && (scope.length !== (value.kind === 'copy' ? 2 : 1) || !scope.every(isLifecycleId))
         || !digest(value.requestDigest)) return false;
     const only = (...fields) => Object.keys(value).every(key => correlation.includes(key) ||
         ['state', 'historicalOutcome', 'futureEffects', ...fields].includes(key));
     if (state === 'terminalUnapplied') {
-        return refusalStatus.has(code) && status === (lookup ? 200 : refusalStatus.get(code)) &&
+        // Domain validation and deletion can produce different client-error statuses.
+        const direct = clone ? status === refusalStatus.get(code) : [400, 403, 404, 409, 422].includes(status);
+        return typeof code === 'string' && !!code.trim() && (!clone || refusalStatus.has(code)) &&
+            (lookup ? status === 200 : direct && (code !== 'mutation-base-stale' || status === 409)) &&
             historicalOutcome === 'unapplied' && futureEffects === false && completed(value) &&
             only('code', 'completedAtUtc', 'receiptRetainUntilUtc');
     }
     if (status !== 200) return false;
     if (state === 'applied' || state === 'checkedNoOp') {
         if (!completed(value) || !only('completedAtUtc', 'receiptRetainUntilUtc', 'result', 'manifest')) return false;
+        if (!clone) return selectionResult(value);
         if (result?.continuation !== 'edit') return false;
         if (state === 'checkedNoOp') return result.outcome === 'alreadyOwned' && !('manifest' in value) &&
             onlyFields(result, resultFields);
@@ -73,6 +80,16 @@ const digest = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.tes
 // Display orders and manifest counts are Int32 in the server projection.
 const int32 = value => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
 const rowsPerPage = 128;
+
+/** A selection has exactly one effect projection. Paged effects are verified before settlement. */
+function selectionResult({ kind, result, manifest }) {
+    const identity = kind === 'copy' ? 'sourceTripId' : 'compositionId';
+    if (result?.continuation !== 'none' || typeof result.mediaOmitted !== 'boolean' || !utc(result.updatedAtUtc) ||
+        !onlyFields(result, [...resultFields, identity, 'mediaOmitted', 'updatedAtUtc', 'fallbackRegionId', 'effects']) ||
+        ('fallbackRegionId' in result && !isLifecycleId(result.fallbackRegionId))) return false;
+    return manifest === undefined ? Array.isArray(result.effects) && result.effects.length <= rowsPerPage :
+        !('effects' in result) && validManifest(manifest);
+}
 
 /** Foreign Clone has no origin, workspace or owned Planning projection. */
 function foreignClone(envelope) {

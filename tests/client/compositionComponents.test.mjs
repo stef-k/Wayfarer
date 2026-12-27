@@ -161,7 +161,8 @@ function lifecyclePermit(body, kind) {
 }
 function lifecycleReply({ proof, replacementCheck, ...correlation }, result) {
   return Response.json({ ...correlation, state: 'applied', historicalOutcome: 'applied', futureEffects: false,
-    completedAtUtc: '2026-12-01T00:00:00Z', result: { format: 1, ...result } });
+    completedAtUtc: '2026-12-01T00:00:00Z', receiptRetainUntilUtc: '2099-02-01T00:00:00Z',
+    result: { format: 1, continuation: 'none', mediaOmitted: false, updatedAtUtc: '2026-12-01T00:00:00Z', effects: [], ...result } });
 }
 
 test('creation component freezes the submitted pair/name and leaves newer form choices open after success', async () => {

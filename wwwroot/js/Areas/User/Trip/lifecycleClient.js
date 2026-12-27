@@ -1,5 +1,5 @@
 import { capability, consumeCapability } from './tripReplacement.js';
-import { coherentClone, readCloneJson, utc } from './cloneEvidence.js';
+import { coherentLifecycle, readCloneJson, utc } from './cloneEvidence.js';
 import { message } from '../../../localization/messages.js';
 import { contract, framedDigest, isLifecycleId, lifecycleForm, proofHeader, requestDigest } from './lifecycleWire.js';
 import { captureLifecycleScopes, LifecycleCustodyError, reserveLifecycle, settleLifecycle } from './lifecycleCustody.js';
@@ -82,12 +82,10 @@ async function evidenceFor(reply, permit, lookup = false) {
     if (reply.status >= 500) throw new LifecycleError('unknown', true);
     const clone = permit.kind === 'clone';
     const selection = ['copy', 'compose-apply'].includes(permit.kind);
-    const value = await (clone || selection ? readCloneJson(reply) : reply.json()).catch(() => null);
+    const value = await readCloneJson(reply).catch(() => null);
     if (!value || !correlation.every(key => same(value[key], permit[key]))) throw new LifecycleError('unknown', true);
-    if (clone && !coherentClone(value, reply.status, lookup, correlation)) throw new LifecycleError('unknown', true);
-    if (selection && value.state === 'retired' && (!lookup || reply.status !== 200 ||
-        Object.keys(value).length !== correlation.length + 4 || value.historicalOutcome !== 'unknown' ||
-        value.futureEffects !== false || !utc(value.observedAtUtc))) throw new LifecycleError('unknown', true);
+    if ((clone || selection || value.state === 'terminalUnapplied') && !coherentLifecycle(value, reply.status, lookup, correlation))
+        throw new LifecycleError('unknown', true);
     if (saved(value)) {
         const result = value.result;
         if (value.futureEffects !== false || value.historicalOutcome !== value.state || !time(value.completedAtUtc)

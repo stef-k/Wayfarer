@@ -14,7 +14,7 @@ const endpoint = kind => '/api/trip-lifecycle/web/' + kind;
 const reply = (value, status = 200) => Response.json(value, { status });
 const permitFor = (kind, scope) => ({
   contract: 'trip-lifecycle-receipt-1', subjectId: account, adapter: 'web', kind, scope,
-  requestDigest: 'sha256:original', operationId: crypto.randomUUID(),
+  requestDigest: 'sha256:' + 'a'.repeat(64), operationId: crypto.randomUUID(),
   executeBeforeUtc: '2099-01-01T00:00:00Z', proof: 'fixture-only-proof'
 });
 
@@ -382,7 +382,25 @@ test('Copy reserves the actual pair and exact retirement cannot release another 
   assert.deepEqual(db.read(account, trip).structure.dependents.map(item => item.id), [later.operationId]);
   const current = await listLifecycle(account);
   assert.equal(current.find(entry => entry.operationId === permit.operationId).permit.proof, proof);
-  assert.equal(current.find(entry => entry.operationId === later.operationId).evidence, undefined);
+  const pending = current.find(entry => entry.operationId === later.operationId);
+  assert.equal(pending.evidence, undefined);
+
+  // Neither a direct reply nor Check server may settle contradictory or incomplete evidence.
+  const refused = { ...identity, operationId: later.operationId, ...refusal, code: 'mutation-base-stale' };
+  const send = (value, status = 409) => sendRetainedLifecycle(next, 'token', async () => reply(value, status));
+  for (const change of [{ result: { tripId: trip } }, { completedAtUtc: undefined }, { futureEffects: true },
+    { receiptRetainUntilUtc: undefined }, { historicalOutcome: 'applied' }, { code: undefined }]) {
+    const invalid = { ...refused, ...change };
+    await assert.rejects(send(invalid), { code: 'unknown' });
+    await assert.rejects(lookupLifecycle(later, async () => reply(invalid)), { code: 'unknown' });
+  }
+  await assert.rejects(send(refused, 200), { code: 'unknown' });
+  assert.deepEqual(await listLifecycle(account), current);
+  assert.equal(db.read(account, trip).structure.dependents[0].id, later.operationId);
+  assert.deepEqual(await lookupLifecycle(later, async () => reply(refused)), refused);
+  await assert.rejects(send(refused), { code: 'mutation-base-stale' });
+  assert.deepEqual(await readLifecycleDraft(account, draftSlot), retained);
+  assert.equal(db.read(account, trip).structure.dependents.length, 0);
 });
 
 /** Lost success consumes submitted siblings but leaves newer excluded Notes on their own base. */
@@ -396,9 +414,9 @@ test('lost Apply settles effective membership with no graph and leaves excluded 
     fields: { notes: { operation: 'edit', value: 'Private harbour' } }, children: [] };
   const region = { kind: 'region', sourceId: 'R', decision: 'reuse', destinationId: 'D',
     fields: { notes: { operation: 'edit', value: 'Submitted region' } } };
-  const sibling = { kind: 'area', sourceId: 'A', decision: 'copy' };
+  const sibling = { kind: 'area', sourceId: 'A', decision: 'copy', fields: { notes: { operation: 'edit', value: 'Gate 7' } } };
   const review = { baseline: { graph: { id: trip } }, replacementBase: base, side: 'b',
-    items: [{ ...region, children: [child], withChildren: false }, sibling] };
+    items: [{ ...region, children: [child], withChildren: false }, { ...sibling, destinationId: 'unused picker' }] };
   const view = { selection: { side: 'b', kind: 'region', id: 'R' }, drafts: { [key]: review }, block: null };
   const generation = await persistLifecycleDraft(account, draftSlot, undefined, JSON.stringify(view));
   const permit = permitFor('compose-apply', [instance]);
@@ -417,7 +435,9 @@ test('lost Apply settles effective membership with no graph and leaves excluded 
   await persistLifecycleDraft(account, draftSlot, generation, JSON.stringify(view));
   const { proof, ...identity } = permit;
   const success = { ...identity, state: 'applied', historicalOutcome: 'applied', futureEffects: false,
-    completedAtUtc: '2099-01-01T00:00:00Z', result: { outcome: 'compositionApplied', format: 1, compositionId: instance, tripId: trip } };
+    completedAtUtc: refusal.completedAtUtc, receiptRetainUntilUtc: refusal.receiptRetainUntilUtc,
+    result: { outcome: 'compositionApplied', format: 1, compositionId: instance, tripId: trip,
+      continuation: 'none', mediaOmitted: false, updatedAtUtc: refusal.completedAtUtc, effects: [] } };
   const stored = (await listLifecycle(account))[0];
   assert.deepEqual(stored.submission.members.map(item => item.sourceId), ['R', 'A']);
   const result = await lookupLifecycle(stored.permit, async () => reply(success));
