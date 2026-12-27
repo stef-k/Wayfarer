@@ -41,19 +41,29 @@ internal sealed class PlanningMutationService(ApplicationDbContext db)
     /// <summary>Applies one typed request under the receipt executor's transaction and admission checks.</summary>
     internal async Task<TripStructureResult> ApplyWithReceiptAsync(TripStructureWrite write, string kind)
     {
-        var request = PlanningMutationRequest.Read(write.Payload);
+        var request = PlanningMutationRequest.Read(write.Payload) with { ReplacementBase = write.ReplacementBase };
         var saved = await ApplyLockedAsync(write.TripId, kind, write.TargetId, write.Subject, request,
-            async ct => { await write.Readmit(ct); }, write.Token);
+            async ct => { await write.Readmit(ct); }, write.Token, receipt: true);
         return new(saved.Applied, new { saved.ParentId, PlanningDigest = TripStructureDigests.Planning(saved.Planning) });
     }
 
     /// <summary>Uses the same membership, original and property-only writer for both contracts.</summary>
     private async Task<PlanningMutationResult> ApplyLockedAsync(Guid tripId, string kind, Guid targetId, string userId,
-        PlanningMutationRequest request, Func<CancellationToken, Task> admit, CancellationToken token)
+        PlanningMutationRequest request, Func<CancellationToken, Task> admit, CancellationToken token, bool receipt = false)
     {
-        var (target, parent) = await LockTargetAsync(tripId, kind, targetId, userId, token);
-        if (kind != "trip" && (await LockAsync<Trip>(tripId, token))?.UserId != userId) throw Unavailable();
+        (IPlanningTarget target, Guid parent) locked;
+        try { locked = await LockTargetAsync(tripId, kind, targetId, userId, token); }
+        catch (TripMetadataMutationRejected error) when (kind != "trip" && error.Status == 404)
+        {
+            await TripReplacement.RefuseReturnedAsync(db, tripId, userId, new(kind, targetId), request.ReplacementBase,
+                receipt, async ct => { await admit(ct); return true; }, token);
+            throw;
+        }
+        var (target, parent) = locked;
+        var trip = target as Trip ?? await LockAsync<Trip>(tripId, token);
+        if (trip == null || trip.UserId != userId) throw Unavailable();
         await admit(token);
+        await TripReplacement.RequireAsync(db, trip, request.ReplacementBase, receipt, token);
         if (parent != request.ParentId)
             throw new TripMetadataMutationRejected(409, "mutation-scope-stale", "The object parent changed. Retain the draft and review its current scope.");
         if (!PlanningCodec.Equal(request.Original, target.Planning))

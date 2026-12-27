@@ -12,6 +12,13 @@ internal sealed record PlaceStructuralRequest(string Operation, bool Web, JsonEl
     JsonElement Changes, Guid? Destination, Dictionary<Guid, Guid[]> Orders, Point? Location,
     string? ConditionToken, bool Reviewed)
 {
+    /// <summary>Separate from the prepared dependency fingerprint, supplied by the frozen receipt body.</summary>
+    internal string? ReplacementBase { get; init; }
+
+    /// <summary>Only a non-null selected Notes value makes the entire combined save affected.</summary>
+    internal bool WritesNotes => Operation == "web-update" && Changes.TryGetProperty("notesHtml", out var notes)
+        && notes.ValueKind != JsonValueKind.Null;
+
     /// <summary>Uses the published camel-case wire shape for private hashes and public original comparisons.</summary>
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 

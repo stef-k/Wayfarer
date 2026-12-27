@@ -129,6 +129,8 @@ public sealed partial class TripEditorSegmentMutationService
         await SegmentRouteReconciler.LockPlacesAndRegionsAsync(_dbContext, anchors, write.Token);
         var trip = await LockTripAsync(_dbContext, write);
         current = await OwnedRouteAsync(_dbContext, write);
+        if (!request.IndependentRoute || request.NotesIntent != null)
+            await TripReplacement.RequireAsync(_dbContext, trip, write.ReplacementBase, true, write.Token);
         var places = await CompareAnchorsAsync(write, anchors, draft.Anchors);
         RequireOriginal(write, request, current);
         if (current.TransportProfileId != original.TransportProfileId

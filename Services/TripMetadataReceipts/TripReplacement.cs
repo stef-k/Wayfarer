@@ -28,6 +28,14 @@ internal static class TripReplacement
         or "place-fields" or "area-fields" or "segment-fields" or "place-save" or "segment-save"
         or "compose-apply" or "copy";
 
+    /// <summary>Negotiates only the exact numeric literal on a supported issuance route.</summary>
+    internal static bool CheckRequested(JsonElement root, string kind)
+    {
+        if (!root.TryGetProperty("replacementCheck", out var check)) return false;
+        if (!Supports(kind) || check.GetRawText() != "1") throw TripStructureBodies.Invalid();
+        return true;
+    }
+
     /// <summary>Reads the optional member after the caller has checked uniqueness. Missing is historical syntax.</summary>
     internal static string? Parse(JsonElement root)
     {
@@ -38,6 +46,47 @@ internal static class TripReplacement
             || !Guid.TryParseExact(text.AsSpan(68), "D", out var id) || id == Guid.Empty || id.ToString("D") != text[68..])
             throw TripStructureBodies.Invalid();
         return text;
+    }
+
+    /// <summary>Checks an authorized owner snapshot. Only the final locked check can authorize a write.</summary>
+    internal static async Task RequireAsync(ApplicationDbContext db, Trip trip, string? original, bool receipt,
+        CancellationToken token)
+    {
+        if (original == null && !receipt)
+            throw new TripMetadataMutationRejected(409, "trip-write-upgrade-required", "Update the editor to check this Trip.");
+        if (original != null)
+        {
+            var sample = await new TripMetadataReceiptStore(db).AdmissionAsync(token);
+            if (original == Format(sample.Authority, trip.Id, trip.TripInstanceId, trip.ReplacementId)) return;
+        }
+        throw new TripMetadataMutationRejected(409, "mutation-base-stale", "Keep your draft and review the current Trip before saving.");
+    }
+
+    /// <summary>
+    /// A waiting Read Committed row lock can lose the old tuple to a physical replacement.
+    /// Check fresh membership under the root lock for refusal only. Never apply using this read.
+    /// </summary>
+    internal static async Task RefuseReturnedAsync(ApplicationDbContext db, Guid tripId, string owner,
+        TripReceiptTarget target, string? original, bool receipt, Func<CancellationToken, Task<bool>>? credential,
+        CancellationToken token)
+    {
+        var trip = await db.Trips.FromSqlInterpolated($"""
+            SELECT * FROM public."Trips" WHERE "Id" = {tripId} AND "UserId" = {owner} FOR UPDATE
+            """).AsNoTracking().SingleOrDefaultAsync(token);
+        if (trip == null) return;
+        var id = target.Id;
+        var present = target.Type switch
+        {
+            "place" => await db.Places.AnyAsync(p => p.Id == id && p.UserId == owner
+                && p.Region.UserId == owner && p.Region.TripId == tripId, token),
+            "area" => await db.Areas.AnyAsync(a => a.Id == id && a.Region.UserId == owner && a.Region.TripId == tripId, token),
+            "region" => await db.Regions.AnyAsync(r => r.Id == id && r.UserId == owner && r.TripId == tripId, token),
+            "segment" => await db.Segments.AnyAsync(s => s.Id == id && s.UserId == owner && s.TripId == tripId, token),
+            _ => false
+        };
+        if (!present) return;
+        await TripMetadataOperations.RequireActiveAsync(db, owner, credential == null ? null : (_, ct) => credential(ct), token);
+        await RequireAsync(db, trip, original, receipt, token);
     }
 
     /// <summary>Uses the saved root already loaded by this owner read.</summary>

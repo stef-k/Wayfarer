@@ -14,7 +14,8 @@ public sealed partial class PlaceRegionLifecycleService
         IReadOnlySet<string> icons, IReadOnlySet<string> colors)
     {
         using var body = TripStructureScalars.Body(write.Payload);
-        var request = await PlaceStructuralRequest.ReadAsync(body, operation, write.Web, write.Token);
+        var request = await PlaceStructuralRequest.ReadAsync(body, operation, write.Web, write.Token)
+            with { ReplacementBase = write.ReplacementBase };
         TripStructureResult? captured = null;
         await ApplyPlaceStructureAsync(write.TripId, write.TargetId, write.Subject, request, icons, colors, write.Readmit,
             write.Provider is { } provider ? _ => Task.FromResult(provider.Address) : null, write.Token,

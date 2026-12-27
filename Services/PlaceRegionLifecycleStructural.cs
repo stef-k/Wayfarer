@@ -59,7 +59,7 @@ public sealed partial class PlaceRegionLifecycleService
                 .AsNoTracking().AnyAsync(token);
             if (!active || revalidateBearer != null && !await revalidateBearer(token))
                 throw new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
-            var current = await ReadPlaceStructureAsync(tripId, targetId, userId, request, token);
+            var current = await ReadPlaceStructureAsync(tripId, targetId, userId, request, token, checkReplacement: true);
             ValidatePlaceStructure(current, request, icons, colors);
             if (current.Locks.RequiresLocksOutside(candidates.Locks)
                 || !_confirmation.MatchesPlaceStructure(request.ConditionToken, request.Operation, userId, tripId, targetId,
@@ -99,7 +99,7 @@ public sealed partial class PlaceRegionLifecycleService
     internal async Task<PlaceStructuralSnapshot> ReviewPlaceStructureAsync(Guid tripId, Guid targetId, string userId,
         PlaceStructuralRequest request, IReadOnlySet<string> icons, IReadOnlySet<string> colors, CancellationToken token)
     {
-        var snapshot = await ReadPlaceStructureAsync(tripId, targetId, userId, request, token);
+        var snapshot = await ReadPlaceStructureAsync(tripId, targetId, userId, request, token, checkReplacement: true);
         ValidatePlaceStructure(snapshot, request, icons, colors);
         if (!request.Reviewed || string.IsNullOrWhiteSpace(request.ConditionToken))
             throw new TripMetadataMutationRejected(409, "mutation-review-required", "Keep your draft. Review the prepared dependency base before applying this operation.");

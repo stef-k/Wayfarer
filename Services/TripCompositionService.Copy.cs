@@ -65,6 +65,7 @@ public sealed partial class TripCompositionService
         {
             var (live, current) = await CopyContextAsync(owner, request.SourceTripId, request.DestinationTripId,
                 routes.Values.Select(r => r.TransportProfileId).OfType<Guid>().ToArray(), credential, token);
+            await CheckSelectionAsync(current, request.Items, request.ReplacementBase, evidence != null, token);
             var previousUpdatedAt = current.UpdatedAt;
             var own = live.UserId == owner;
             var omitted = !own && TripCopyMedia.OmitUnqualified(live);

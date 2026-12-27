@@ -21,6 +21,8 @@ internal sealed class SegmentReceiptMutations(ApplicationDbContext db, SegmentRe
         var segment = await db.Segments.AsNoTracking()
             .SingleOrDefaultAsync(row => row.Id == write.TargetId && row.TripId == write.TripId && row.UserId == write.Subject, write.Token)
             ?? throw Missing();
+        if (request.HasNotes)
+            await TripReplacement.RequireAsync(db, trip, write.ReplacementBase, true, write.Token);
         var applied = await SegmentNotesConditionalMutationService.ApplyLockedFieldsAsync(db, segment, request, write.Token);
         if (applied) await StampAsync(db, trip, write.Token);
         var saved = applied ? await db.Segments.AsNoTracking().SingleAsync(row => row.Id == segment.Id, write.Token) : segment;

@@ -49,7 +49,8 @@ public sealed partial class TripEditorPlaceMutationService
         Func<CancellationToken, Task> checkAuthority)
     {
         using var body = TripStructureScalars.Body(write.Payload);
-        var request = await PlaceStructuralRequest.ReadAsync(body, "web-update", true, write.Token);
+        var request = await PlaceStructuralRequest.ReadAsync(body, "web-update", true, write.Token)
+            with { ReplacementBase = write.ReplacementBase };
         var snapshot = await _lifecycle.ReviewPlaceStructureAsync(write.TripId, write.TargetId, write.Subject, request,
             IconNames(), MarkerColors(), write.Token);
         var place = snapshot.Place ?? throw new InvalidOperationException("Protected Place save requires a Place.");

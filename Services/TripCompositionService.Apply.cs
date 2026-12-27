@@ -59,6 +59,7 @@ public sealed partial class TripCompositionService
             // A new earlier-class dependency cannot be acquired backwards after the final Trip wait.
             if (!Identities(current).IsSubsetOf(Identities(discovered))
                 || current.Segments.Select(s => s.TransportProfileId).OfType<Guid>().Except(profiles).Any()) throw TripCompositionOrdering.Stale();
+            await CheckSelectionAsync(current, action.Items, action.ReplacementBase, evidence != null, token);
             var mappings = JsonSerializer.Deserialize<List<TripCompositionMapping>>(workspace.Mappings!, TripCompositionSnapshot.Json)!;
             if (evidence != null) await evidence.CaptureAsync(discovered, mappings, token);
             MarkRemoved(mappings, current);
@@ -138,6 +139,20 @@ public sealed partial class TripCompositionService
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.\"Trips\" WHERE \"Id\" = {id} FOR UPDATE", token);
     }
 
+    /// <summary>Qualifies selected reuse on C, including children of a new Region, before staging any sibling.</summary>
+    private async Task CheckSelectionAsync(Trip current, IReadOnlyList<TripCompositionItem> items,
+        string? comparison, bool receipt, CancellationToken token)
+    {
+        var selected = TripCopyOriginals.Flatten(items).Where(item => item.Decision == "reuse"
+            && (item.Fields?.Notes != null || item.Fields?.Planning != null)).ToList();
+        if (selected.Count == 0) return;
+        var present = Identities(current);
+        if (selected.Any(item => item.DestinationId is not Guid id || !present.Contains((item.Kind, id))))
+            throw TripCompositionOrdering.Stale();
+        await TripReplacement.RequireAsync(db, current, comparison, receipt, token);
+    }
+
+    /// <summary>Typed membership of an authorized destination graph.</summary>
     internal static HashSet<(string Kind, Guid Id)> Identities(Trip current) => current.Regions.Select(r => ("region", r.Id))
         .Concat(current.Regions.SelectMany(r => r.Places).Select(p => ("place", p.Id)))
         .Concat(current.Regions.SelectMany(r => r.Areas).Select(a => ("area", a.Id)))

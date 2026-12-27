@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -22,8 +23,12 @@ internal sealed class SegmentNotesConditionalMutationService(ApplicationDbContex
         try
         {
             // Subset of profiles -> Segments -> Places/Areas -> Regions -> Trips used by aggregate and #848 deletion owners.
-            await SegmentRouteReconciler.LockSegmentAsync(db, segmentId, token);
-            var segment = await db.Segments.AsNoTracking().SingleOrDefaultAsync(s => s.Id == segmentId, token);
+            var segment = await db.Segments.FromSqlInterpolated($"""
+                SELECT *, xmin FROM public."Segments" WHERE "Id" = {segmentId} FOR UPDATE
+                """).AsNoTracking().SingleOrDefaultAsync(token);
+            if (segment == null && request.HasNotes)
+                await TripReplacement.RefuseReturnedAsync(db, tripId, userId, new("segment", segmentId),
+                    request.ReplacementBase, false, revalidateBearer, token);
             if (segment == null || segment.UserId != userId) throw Unavailable();
             if (segment.TripId != tripId)
                 throw new TripMetadataMutationRejected(409, "mutation-scope-stale", "The Segment parent changed. Keep your draft and review its current Trip.");
@@ -34,6 +39,8 @@ internal sealed class SegmentNotesConditionalMutationService(ApplicationDbContex
                 .AsNoTracking().ToListAsync(token);
             if (active.Count == 0 || revalidateBearer != null && !await revalidateBearer(token))
                 throw new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
+            if (request.HasNotes)
+                await TripReplacement.RequireAsync(db, trip, request.ReplacementBase, false, token);
             var applied = await ApplyLockedFieldsAsync(db, segment, request, token);
             if (applied)
             {
