@@ -257,6 +257,7 @@ export function normalizeTagNameKey(value: string): string {
 export function adoptedDraft(field: SettingsField, entry: DraftValue, current: EditorTripMetadata): DraftValue {
   const baseline: Partial<MetadataDraft> = {};
   assignField(baseline, { ...toMetadataDraft(current), tags: current.tags?.map(tag => tag.name) ?? [] }, field);
-  return { desired: entry.desired, baseline, original: ownerOriginal(current, field),
+  return { desired: entry.desired, baseline,
+    ...(!['tags', 'shareProgressEnabled'].includes(field) ? { replacementBase: current.replacementBase } : {}), original: ownerOriginal(current, field),
     ...(field === 'isPublic' && entry.desired.isPublic ? { policyOriginal: current.originalValues?.contributionPolicy } : {}) };
 }

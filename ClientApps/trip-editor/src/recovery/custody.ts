@@ -1,3 +1,4 @@
+import { validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { custodyTransaction } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
 import type { EditorMetadataOriginalValues, EditorTag, EditorTripMetadata } from '../types';
 import type { MetadataDraft } from '../components/metadataDraft';
@@ -6,7 +7,7 @@ import type { PlanningCustody } from './planningDraft';
 import type { StructureCustody } from './structureCustody';
 
 export type SettingsField = keyof EditorMetadataOriginalValues | 'tags' | 'shareProgressEnabled';
-export type DraftValue = { desired: Partial<MetadataDraft>; baseline: Partial<MetadataDraft>; original?: unknown; policyOriginal?: unknown };
+export type DraftValue = { replacementBase?: string; authoredRevision?: number; desired: Partial<MetadataDraft>; baseline: Partial<MetadataDraft>; original?: unknown; policyOriginal?: unknown };
 export type DraftFields = Partial<Record<SettingsField, DraftValue>>;
 export type DraftEntry = DraftValue & { generation: number };
 export type DraftEntries = Partial<Record<SettingsField, DraftEntry>>;
@@ -101,8 +102,11 @@ export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTr
     let modified = Object.keys(fields).length !== Object.keys(row.fields).length;
     for (const [key, value] of Object.entries(fields)) {
       const prior = row.fields[asField(key)];
-      const entry = prior && same(value, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
-        ? prior : { ...value, generation: row.generation + 1 };
+      const comparison = ['tags', 'shareProgressEnabled'].includes(key) ? undefined :
+        prior ? prior.replacementBase : current?.replacementBase;
+      const fieldsOnly = { desired: value.desired, baseline: value.baseline, original: value.original, policyOriginal: value.policyOriginal };
+      const entry = prior && same(fieldsOnly, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
+        ? prior : { ...fieldsOnly, replacementBase: comparison, authoredRevision: row.generation + 1, generation: row.generation + 1 };
       nextFields[asField(key)] = entry;
       modified ||= entry !== prior;
     }
@@ -122,6 +126,8 @@ export const authorize = (view: Custody, fields: string[], frozen?: { permit: Pe
     if (heldFields(row).some(key => effects.includes(key))) throw new CustodyRefusal('held');
     if (row.review.some(key => fields.includes(key))) throw new CustodyRefusal('review');
     if (!frozen) return { next: row, value: null };
+    if (fields.includes('notesHtml') && !matchesBase(row, fields, JSON.parse(frozen.body).replacementBase))
+      throw new CustodyRefusal('review');
     const submitted: Record<string, number> = {};
     for (const key of fields) {
       const entry = row.fields[asField(key)];
@@ -147,6 +153,13 @@ export const remember = (view: Custody, attempt: Attempt, evidence: Evidence): P
     if (!row.outcomes[id] && row.attempts.some(candidate => candidate.permit.operationId === id) &&
         isTerminal(evidence)) {
       row.outcomes[id] = { submitted: attempt.submitted, evidence };
+      if (Object.hasOwn(attempt.submitted, 'notesHtml') && ['applied', 'checkedNoOp'].includes(evidence.state)) {
+        for (const [field, generation] of Object.entries(attempt.submitted)) {
+          if (row.fields[asField(field)]?.generation !== generation) continue;
+          delete row.fields[asField(field)];
+          row.generation++;
+        }
+      }
     }
     return { next: row, value: row };
   });
@@ -186,6 +199,8 @@ export const reconcile = (view: Custody, current: EditorTripMetadata): Promise<{
 function fieldsForReview(row: Custody, current: EditorTripMetadata, blocked: ReadonlySet<string>): SettingsField[] {
   return Object.entries(row.fields).filter(([key, entry]) => {
     if (blocked.has(key)) return false;
+    if (row.fields.notesHtml && key !== 'tags' && key !== 'shareProgressEnabled' &&
+        (!validBase(current.replacementBase) || current.replacementBase !== entry.replacementBase)) return true;
     const original = ownerOriginal(current, asField(key));
     if (original === undefined || entry.original === undefined || !same(entry.original, original)) return true;
     return key === 'isPublic' && entry.desired.isPublic === true &&
@@ -201,8 +216,17 @@ export const adoptBases = (view: Custody, accepted: DraftFields): Promise<Custod
     if (selected.some(([key]) => heldFields(row).includes(asField(key)))) throw new CustodyRefusal('held');
     for (const [key, field] of selected) {
       if (!row.review.includes(asField(key))) throw new CustodyRefusal('stale');
-      row.fields[asField(key)] = { ...field, generation: ++row.generation };
+      const prior = row.fields[asField(key)];
+      if (!prior || row.fields.notesHtml && key === 'notesHtml' && !validBase(field.replacementBase))
+        throw new CustodyRefusal('review');
+      row.fields[asField(key)] = { ...field, authoredRevision: prior.authoredRevision ?? prior.generation,
+        generation: ++row.generation };
     }
     row.review = row.review.filter(key => !Object.hasOwn(accepted, key));
     return { next: row, value: row };
   });
+
+/** All members of one mixed Notes request must come from the same authorized comparison. */
+export function matchesBase(row: Custody, fields: string[], base?: string): boolean {
+  return validBase(base) && fields.every(key => row.fields[asField(key)]?.replacementBase === base);
+}

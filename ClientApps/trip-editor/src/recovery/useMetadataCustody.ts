@@ -3,8 +3,8 @@ import { message as localize } from '../../../../wwwroot/js/localization/message
 import { EditorValidationError } from '../api/tripEditorApi';
 import { adoptedDraft, type createMetadataDraftState } from '../components/metadataDraft';
 import type { EditorTag, EditorTripMetadata } from '../types';
-import { adoptBases, authorize, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
-import { freezeRequest, issuePermit, sendAttempt, type Evidence } from './receiptApi';
+import { adoptBases, authorize, matchesBase, ownerOriginal, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
+import { freezeRequest, issuePermit, readOwnerMetadata, sendAttempt, type Evidence } from './receiptApi';
 import type { WebOperation } from './receiptV2';
 import { metadataAccount, metadataWorkspaceError, receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
 
@@ -157,7 +157,8 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     const metadata = state.request();
     const branches: CapturedSave['branches'] = [];
     const fields = Object.keys(metadata.changes) as SettingsField[];
-    if (fields.length) branches.push({ kind: 'metadata', fields, body: freezeRequest(metadata) });
+    if (fields.length) branches.push({ kind: 'metadata', fields, body: freezeRequest(
+      fields.includes('notesHtml') ? { replacementBase: view.fields.notesHtml?.replacementBase, ...metadata } : metadata) });
     const tags = view.fields.tags?.desired.tags;
     if (tags) branches.push({ kind: 'tags-replace', fields: ['tags'], body: freezeRequest({ tags }) });
     const enabled = view.fields.shareProgressEnabled?.desired.shareProgressEnabled;
@@ -174,6 +175,14 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
       return { metadata: null, continueSave: false };
     try {
       await authorize(view, branch.fields);
+      if (branch.fields.includes('notesHtml')) {
+        const owner = await readOwnerMetadata(props.editorEndpoint, account, view.tripId);
+        if (!matchesBase(view, branch.fields, owner.replacementBase) ||
+            branch.fields.some(field => JSON.stringify(ownerOriginal(owner, field)) !== JSON.stringify(view.fields[field]?.original))) {
+          await recover();
+          throw new CustodyRefusal('review');
+        }
+      }
       const permit = await issuePermit(props.editorEndpoint, props.antiforgeryToken, account, view.tripId, branch.body, branch.kind)
         .catch(() => { throw new Error(custodyMessage('issuance')); });
       await ready();

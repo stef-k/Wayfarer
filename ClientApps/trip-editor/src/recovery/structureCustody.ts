@@ -1,3 +1,4 @@
+import { affected, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { access, CustodyRefusal, readCustody, requireGeneration, type Custody } from './custody';
 import type { Evidence, TerminalState } from './receiptApi';
 import { lookupStructure, type StructureDispatch } from './receiptStructure';
@@ -7,7 +8,7 @@ import { planningContract, segmentContract, type StructureRoute } from './struct
 import { object } from './receiptStructureResults';
 import type { EditorTripState } from '../types';
 
-export type StructureDraft = { route: StructureRoute; localId?: string; payload: object; generation: number; review?: boolean };
+export type StructureDraft = { replacementBase?: string; authoredRevision?: number; adopted?: boolean; route: StructureRoute; localId?: string; payload: object; generation: number; review?: boolean };
 export type StructureDraftVersion = { key: string; generation: number };
 export type StructureAttempt = StructureDispatch & { key: string; generation: number; footprint: Footprint };
 export type DependentReservation = { version?: 3 | 4; id: string; path: string; method: string; footprint: Footprint };
@@ -19,7 +20,7 @@ export type StructureCustody = {
   earlierUnconfirmed?: DependentReservation[];
 };
 
-type Scope = { account: string; tripId: string };
+type Scope = { replacementBase?: string; account: string; tripId: string };
 export const emptyStructure = (): StructureCustody => ({ drafts: {}, attempts: [], outcomes: {}, dependents: [] });
 const state = (row: Custody): StructureCustody => row.structure ??= emptyStructure();
 const possible = (row: StructureCustody): Footprint[] => [...row.attempts, ...row.dependents].map(value => value.footprint);
@@ -53,7 +54,10 @@ export function persistStructure(scope: Scope, route: StructureRoute, payload: o
     const matches = expectedGeneration === undefined ? prior === undefined : prior?.generation === expectedGeneration;
     if (!matches || !!prior?.review !== reviewed) throw new StaleStructureDraft();
     if (reviewed || !prior || prior.route.kind !== route.kind || JSON.stringify(prior.payload) !== frozen)
-      drafts[key] = { route, localId, payload: JSON.parse(frozen) as object, generation: ++row.generation };
+      drafts[key] = { route, localId, payload: JSON.parse(frozen) as object,
+        replacementBase: route.kind.endsWith('-fields') || ['place-save', 'segment-save'].includes(route.kind)
+          ? prior && !reviewed ? prior.replacementBase : scope.replacementBase : undefined,
+        authoredRevision: row.generation + 1, generation: ++row.generation };
     return { next: row, value: { row, key, generation: drafts[key].generation } };
   });
 }
@@ -80,6 +84,8 @@ export function reserveStructure(view: Custody, key: string, frozen: StructureDi
     const expected = view.structure?.drafts[key];
     if (!scopeCurrent() || row.account !== view.account || row.tripId !== view.tripId || !draft || draft.generation !== expected?.generation ||
         permit.subjectId !== view.account || permit.tripId !== view.tripId || route.path !== draft.route.path ||
+        affected(route.kind, draft.payload) && (!validBase(draft.replacementBase) ||
+          draft.replacementBase !== JSON.parse(body).replacementBase) ||
         route.method !== draft.route.method || JSON.stringify(draft.payload) !== JSON.stringify(authoredIntent(route, reviewed ?? withoutMarker(body))))
       throw new CustodyRefusal('stale');
     if (draft.review) throw new CustodyRefusal('review');
@@ -162,6 +168,12 @@ export function rememberStructure(scope: Scope, attempt: StructureAttempt, evide
     if (attempt.permit.contract !== planningContract && !Object.hasOwn(custody.outcomes, id) && terminal(evidence) &&
         custody.attempts.some(candidate => candidate.permit.operationId === id)) {
       custody.outcomes[id] = evidence;
+      const draft = custody.drafts[attempt.key];
+      if (draft?.generation === attempt.generation && affected(draft.route.kind, draft.payload) &&
+          ['applied', 'checkedNoOp'].includes(evidence.state)) {
+        delete custody.drafts[attempt.key];
+        row.generation++;
+      }
       touchPlanning(row, attempt.footprint);
     }
     return { next: row, value: row };
@@ -184,6 +196,14 @@ export function settleStructure(view: Custody, graph: EditorTripState, scopeCurr
     requireGeneration(row, view.generation);
     if (!scopeCurrent() || graph.ownerId !== row.account || graph.tripId !== row.tripId) throw new CustodyRefusal('stale');
     const custody = state(row);
+    for (const draft of Object.values(custody.drafts)) {
+      if (!draft.review && affected(draft.route.kind, draft.payload) &&
+          (!validBase(graph.replacementBase) || draft.replacementBase !== graph.replacementBase ||
+            !targetRow(graph, draft.route.target.type, draft.route.target.id))) {
+        draft.review = true;
+        row.generation++;
+      }
+    }
     custody.attempts = custody.attempts.filter(attempt => {
       const id = attempt.permit.operationId;
       const result = view.structure?.outcomes[id];
@@ -255,6 +275,6 @@ function authoredIntent(route: StructureRoute, payload: object): object {
 
 /** Removes the transport marker before comparing the frozen body to the durable intent. */
 function withoutMarker(body: string): object {
-  const { receiptContract: _marker, ...payload } = JSON.parse(body) as Record<string, unknown>;
+  const { receiptContract: _marker, replacementBase: _base, ...payload } = JSON.parse(body) as Record<string, unknown>;
   return payload;
 }

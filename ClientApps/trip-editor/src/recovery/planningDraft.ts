@@ -5,6 +5,7 @@ import type { Target } from './structureRoutes';
 export type PlanningBase = PlanningRequest['expected'];
 export type AuthoredChange = { action: 'add' | 'remove' | 'reorder' | 'clear' | 'change'; entry?: number; field?: string; value?: unknown };
 export type PlanningDraftRecord = {
+  replacementBase?: string; destination?: string; authoredRevision?: number;
   target: Target; request: PlanningRequest; authored?: AuthoredChange[]; attributionBase?: PlanningAggregate | null; generation: number; review?: boolean;
 };
 export type PlanningHistory = {

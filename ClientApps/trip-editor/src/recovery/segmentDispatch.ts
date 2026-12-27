@@ -1,3 +1,4 @@
+import { affected } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { captureMutationPublication } from '../api/tripEditorApi';
 import type { EditorMutationResult, EditorSegmentSaveRequest, EditorTripState } from '../types';
 import { keysAre, rejectDuplicateMembers } from './receiptV2';
@@ -132,7 +133,8 @@ async function preview(endpoint: string, token: string, id: string, kind: 'route
   const response = await fetch(`${endpoint}/segments/${id}/${kind}-preview`, {
     method: 'POST', cache: 'no-store', credentials: 'same-origin',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', RequestVerificationToken: token },
-    body: JSON.stringify({ receiptContract: segmentContract, ...payload })
+    body: JSON.stringify({ receiptContract: segmentContract,
+      ...(kind === 'route-clear' && affected('segment-save', payload) ? { replacementBase: scope.replacementBase } : {}), ...payload })
   });
   if (response.redirected || response.status !== 200) throw new Error('Segment preview unavailable. Review current saved values.');
   const body = await response.text();
