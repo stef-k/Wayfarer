@@ -42,6 +42,8 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
   await page.getByLabel('Password').fill(password);
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')),
     page.getByRole('button', { name: 'Log in' }).click()]);
+  const source = '11111111-2222-4333-8444-555555555555';
+  expect(await previousCopy(old, source, trip, true)).toEqual({ permits: 1, writes: 1, outcome: 'unknown' });
   await page.bringToFront();
   await page.goto(`/User/Trip/Edit/${trip}`);
   const notes = page.locator('#trip-editor-metadata-form').getByRole('textbox', { name: 'Notes', exact: true });
@@ -174,9 +176,18 @@ test('Retained My Trips cannot display new protected content after a session cha
     body: `import "/vite/trip-editor/${manifest[entry].file}"` }));
   await old.route('**/vite/trip-editor/assets/*', route => route.fulfill({ headers, contentType: 'text/javascript',
     path: join(previous!, 'assets', new URL(route.request().url()).pathname.split('/').at(-1)!) }));
+  // Use the preceding writer and its actual dependencies, with the same profile as both bundles.
+  const scripts = join(previous!, '../../js');
+  await old.route('**/__previous/js/**', route => {
+    const file = join(scripts, new URL(route.request().url()).pathname.split('/__previous/js/')[1]);
+    return file.startsWith(scripts + '/') && file.endsWith('.js')
+      ? route.fulfill({ contentType: 'text/javascript', path: file }) : route.abort();
+  });
   await old.bringToFront();
   await old.goto('/User/Trip');
   await expect(old.locator('#trip-metadata-recovery')).toHaveAttribute('data-v-app', '');
+  const source = '11111111-2222-4333-8444-555555555555';
+  expect(await previousCopy(old, source, trip, true)).toEqual({ permits: 1, writes: 1, outcome: 'unknown' });
   await page.bringToFront();
   await page.goto(`/User/Trip/Edit/${trip}`);
   const notes = page.locator('#trip-editor-metadata-form').getByRole('textbox', { name: 'Notes', exact: true });
@@ -198,11 +209,53 @@ test('Retained My Trips cannot display new protected content after a session cha
   await old.reload();
   await expect(old.locator('#trip-metadata-recovery')).toHaveAttribute('data-v-app', '');
   await expect(old.locator('body')).not.toContainText('Private harbour draft');
+  expect(await previousCopy(old, source, trip, false)).toEqual({ permits: 1, writes: 0, outcome: 'attempt-held' });
+  expect(await previousCopy(old, '11111111-2222-4333-8444-555555555556', trip, false))
+    .toEqual({ permits: 1, writes: 1, outcome: 'unknown' });
   await page.bringToFront();
   await page.goto('/User/Trip');
   await page.getByRole('button', { name: 'Review changes', exact: true }).click();
   await expect(page.locator('#trip-metadata-recovery')).toContainText('Private harbour draft');
+  const session = await context.cookies();
   await context.clearCookies();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.locator('#trip-metadata-recovery')).toBeHidden();
+  await context.addCookies(session);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByRole('button', { name: 'Review changes', exact: true }).click();
+  await expect(page.locator('#trip-metadata-recovery')).toContainText('Private harbour draft');
 });
+
+/** Exercise real legacy reservation and dispatch. Synthetic issuance and lost responses never reach the server. */
+function previousCopy(page: Page, source: string, trip: string, mixed: boolean) {
+  return page.evaluate(async ({ source, trip, mixed }) => {
+    const path = '/__previous/js/Areas/User/Trip/';
+    const { submitLifecycle } = await import(path + 'lifecycleClient.js');
+    const { lifecycleJson } = await import(path + 'lifecycleWire.js');
+    const { persistLifecycleDraft } = await import(path + 'lifecycleCustody.js');
+    const account = document.querySelector<HTMLElement>('#trip-metadata-recovery')!.dataset.accountId;
+    const draftSlot = 'copy/' + crypto.randomUUID() + '/' + trip;
+    const items = [{ kind: 'region', sourceId: crypto.randomUUID(), decision: 'copy', children: mixed ?
+      [{ kind: 'place', decision: 'reuse', sourceId: crypto.randomUUID(), destinationId: crypto.randomUUID(),
+        fields: { notes: { operation: 'edit', value: 'Unconfirmed earlier note' } } }] : [] }];
+    const body = JSON.stringify({ reviewed: { source, destination: trip },
+      view: { block: { baseline: { graph: { id: trip } }, items } } });
+    const generation = await persistLifecycleDraft(account, draftSlot, undefined, body);
+    const input = lifecycleJson('copy', [source, trip], { sourceTripId: source, destinationTripId: trip, items });
+    let permits = 0, writes = 0;
+    const send = async (url: string, options: { body: string }) => {
+      if (url.endsWith('/operations')) {
+        permits++;
+        return Response.json({ ...JSON.parse(options.body), subjectId: account, adapter: 'web', kind: 'copy',
+          operationId: crypto.randomUUID(), executeBeforeUtc: '2099-01-01T00:00:00Z', proof: 'fixture' });
+      }
+      if (url.endsWith('/write')) writes++;
+      throw new Error('Simulate lost reply');
+    };
+    try {
+      await submitLifecycle({ account, token: 'fixture', input, current: () => true,
+        generation, draftSlot, resultTripId: trip, send });
+    } catch (error) { return { permits, writes, outcome: (error as Error).message }; }
+    throw new Error('Unexpected successful transport');
+  }, { source, trip, mixed });
+}
