@@ -442,6 +442,11 @@ does not authenticate untrusted bytes.
 A new host must begin from a clean deployment root. Do not partially run setup
 first.
 
+For a current target, use the trusted executable and its canonical bundle
+including `release.json`. The operator retains that bundle and verifies its
+identity against the archive evidence. Raw templates alone cannot initialize
+the current floor. Keep all other routes to the recovered writer closed.
+
 The new-install restore form requires explicit trusted release/bundle, target
 identity, hostname/proxy/network choices, capture/restore payloads and target
 evidence before plan authorization. Use:
@@ -645,7 +650,7 @@ change the release pointer.
 With a v4 target, a joined Caddy-replacement restore still uses schema **2** and
 retains the target's v4-capable operator even when it restores a v3 writer. Use
 the target bootstrap for subsequent lifecycle commands, including
-`dispatch start` and `dispatch restart`. A v1.9.24 target also retains its
+`dispatch start` and `dispatch restart`. A qualified floor-five target also retains its
 Planning and Web lifecycle policy through this bridge. The restored v1.9.22
 writer stays behind the closed policy. A delayed legacy Web Delete receives
 HTTP 409 at the proxy, and the same policy closes legacy Create, Clone, Import,
@@ -786,7 +791,19 @@ not substitutes for that set.
 
 ### First Planning receipt upgrade
 
-The same-proxy floor-five path pairs an exact v1.9.23 source with its
+Use the [coordinated cutover](operations.md#trip-replacement-cutover).
+From public v1.9.22 use the target's `update --replace-release --bundle PATH --plan`
+and protocol 2 for both update and joined restore. Keep the exact platform,
+source, Caddy 2.11.4 to 2.11.7 pair and database pins. From v1.9.21 take its
+supported v1.9.22 step first. Never combine promotion flags.
+
+Fresh setup initializes floor 5 and verifies the owner and policy. Later
+compatible ordinary updates retain the admitted operator under protocol 1.
+The version, floor and verified header alone cannot prove replacement support.
+A previous development build without the migration or strengthened policies
+must stay private. Do not overwrite retained files or infer an upgrade path.
+
+The historical protocol 3 same-proxy path pairs an exact v1.9.23 source with its
 authorized v1.9.24 target. Invoke the hash-verified executable from the
 target bundle directly.
 
@@ -806,7 +823,7 @@ For administrator-operated ingress, generate the `planning`, `segment-only`
 or `planning-closed` Caddy policy with `wayfarerctl ingress-policy`. Close and
 drain old writers before serving the corresponding floor-five attestation.
 Keep the origin private until the operator verifies the public HTTPS
-attestation and real legacy refusal. Preserve the floor when release or
+attestation and real refusals for the selected mode. Preserve the floor when release or
 database bytes are restored.
 
 After the old writers drain, the capable policy overwrites the verification

@@ -219,8 +219,10 @@ runs the v2-capable build. A rolling activation across old and new writers would
 allow an old cleanup or cookie write to bypass the new locking and write fence.
 
 Keep the active key ring, database proof authority, retirement cutoff and
-receipts through this ordinary update. Already-open tabs may receive a write
-upgrade refusal and should reload. Retained v1 operation proofs still recover
+receipts through this ordinary update. Apply the [Trip replacement cutover](operations.md#trip-replacement-cutover)
+on every host in this same outage, including the private database checks.
+Preserve unsent work in older tabs before any reload. On [database restore](operations.md#restore-a-backup)
+run the recorded authority rotation before permitting writers. Retained v1 operation proofs still recover
 through their original routes. A fresh owner read gives the current state of an
 earlier unprotected write.
 
@@ -531,6 +533,8 @@ server {
     location / {
         proxy_pass http://127.0.0.1:5000;
         proxy_http_version 1.1;
+        # Discard any client-supplied attestation on this generic proxy.
+        proxy_set_header X-Wayfarer-Verified-Trip-Ingress "";
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -541,6 +545,15 @@ server {
     }
 }
 ```
+
+This transport example alone cannot open protected Web writes. Before
+exposure install the equivalent of the [generated policies](wayfarerctl.md#first-planning-receipt-upgrade)
+outside restored storage, including permanent legacy refusals. Restrict the
+backend to the configured trusted proxy. Only after verifying every writer
+and closure may that proxy replace the stripped value with `6` in capable
+mode. Use `4` for segment-only and strip it in closed mode, with the full
+fallback refusals in both. If the final routed paths cannot be verified,
+leave the origin private.
 
 Use your normal certificate automation.
 

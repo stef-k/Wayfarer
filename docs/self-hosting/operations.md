@@ -214,6 +214,72 @@ Use `--recover` only for the protected transition it owns. If it refuses because
 worker/restore/update evidence is unresolved, inspect that owning operation first.
 Never delete the recovery lock or transition receipt to force progress.
 
+## Trip replacement cutover
+
+Deploy the migration, enforcement, Web assets and ingress rules **together**
+in the first Planning and lifecycle cutover. Use the existing update and
+recovery procedure below. The same requirements apply to manual hosts and
+all nodes sharing the database.
+
+1. Before maintenance, tell travellers to [preserve unsent work](../user/trips.md#review-changes-after-importing-a-trip).
+   Keep old tabs available until authored text is safe and the same account
+   can verify recovery. The published v1.9.22 browser has no current draft
+   database. An old open page may lose its only copy on reload.
+2. Check the trusted images, executable, source fingerprint and ordered
+   migration prefix. Allow space for the complete upgrade, WAL, verified
+   backup including key ring, and fresh restore volumes. Drain long readers
+   before the exclusive Trips table lock. The new migration uses a constant
+   for existing rows and changes the default for future inserts in the same
+   transaction. Budget for prior migrations and the postflight scan too.
+3. Close every ingress and direct route. Stop all writable instances, jobs,
+   schedulers and standby writers. Disable automatic restart. Finish or
+   conclusively abort admitted requests, uploads, provider work and background
+   continuations. Verify process identities, drained database transactions and
+   exclusive writable storage. A stopped proxy or elapsed permit is insufficient.
+   Use the operator's existing stop and exclusivity checks. No rolling overlap.
+4. Migrate privately. Verify exact history including
+   `20261227092853_TripReplacement`, non-null UUID `Trips.ReplacementId` with
+   default `gen_random_uuid()`, no missing or all-zero markers and a nonempty
+   singleton proof authority. Preserve the ring, authority, retirement cutoff,
+   claims, receipts and effect pages on an ordinary upgrade. Check the private
+   application identity and health before exposure.
+5. Verify the retained operator and [matching policy](wayfarerctl.md#first-planning-receipt-upgrade)
+   outside the restored data. On managed hosts verify exact files, mounted
+   policy and proxy image. On external hosts serve the generated policy over
+   trusted HTTPS before exposing the app. Overwrite the verification header
+   at the trusted peer and exclude alternate listeners. Test the final routed
+   paths after rewrites, including case, escapes and repeated separators.
+   Keep the service private on any mismatch.
+6. Reopen only when every possible writer enforces the comparison or is
+   fenced. Record the node set, drain, artifact hashes, migration, policy,
+   public probes, activation time and restart settings. Keep the same checks
+   on start, restart and resume. A successful health check alone is insufficient.
+
+### Interrupted activation and degraded recovery
+
+Use the recorded operation and retained executable. Before migration and
+activation an authorized abort may leave the original installation unprotected.
+After migration may have begun, use the supported recovery path. Once writes
+are possible preserve any acknowledged data and reconcile uncertain outcomes.
+Never edit the floor, swap images or reverse migrations to bypass recovery.
+
+Both `segment-only` and `planning-closed` restrict an incapable restored
+writer. They refuse affected Web and bearer requests and permit issuance with
+private, no-store HTTP 409 `trip-write-upgrade-required`. This includes Notes,
+Planning, combined saves, Apply, Copy and native import. Shared routes may also
+lose name-only edits or new imports temporarily. Independent paths, authorized
+reads and supported historical lookups remain available. v1.9.22 cannot supply
+later receipt families. Recover forward for normal editing.
+
+[Database restoration](#restore-a-backup) rotates proof authority once per
+activated copy, using the recorded restore UUID on resume. Inspection alone
+does nothing. Even identical restored Trip markers now give a different
+comparison. Keep prior-authority attempts unresolved and avoid automatic
+resubmission. A pre-receipt archive may lack both the singleton and its
+migration. Keep affected paths fenced until forward migration establishes
+authority and markers. A personal file update changes only the destination
+comparison and keeps supported history available.
+
 ## Plan and apply an update
 
 Supported Compose update history begins at v1.9.21. Update is forward-only and
@@ -346,7 +412,7 @@ Quiesce and drain Region, Place and Area writes, including metered Place
 resolution, and dependent Editor Planning and Segment writes before deploying.
 Apply the current application migrations and resume writes after every
 writable node serves `trip-region-place-area-receipt-1` and enforces Editor
-dispatch version 3. Reload existing Editor pages after the cutover.
+dispatch version 3. Preserve unsent input before reloading after cutover.
 
 Keep the existing Data Protection ring and database authority. Clients
 recover pending work using the version and route frozen before dispatch.
@@ -402,7 +468,7 @@ For user-facing provider privacy and billing controls, see
 [Troubleshooting](troubleshooting.md)
 ## Segment receipt and Planning dispatch v4 upgrade
 
-This section describes the v1.9.23 intermediate release. The irreversible
+This section describes the historical v1.9.23 transition. The irreversible
 Planning receipt cutover has its own
 [target-operator procedure](wayfarerctl.md#first-planning-receipt-upgrade).
 
