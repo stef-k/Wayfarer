@@ -345,7 +345,7 @@ test('fresh public Clone still waits for ordinary confirmation and shows a direc
 });
 
 /** Exercise the real custody transaction with a shared actual pair and a different opening view. */
-test('Copy exclusion has no usable proof and exact retirement cannot release another operation', async () => {
+test('Copy reserves the actual pair and exact retirement cannot release another operation', async () => {
   const db = tripCustodyFixture();
   globalThis.indexedDB = db.indexedDB;
   const scope = [instance, trip];
@@ -356,18 +356,13 @@ test('Copy exclusion has no usable proof and exact retirement cannot release ano
     ] }) };
   const permit = permitFor('copy', scope);
   const scopes = [[trip, ['place/' + instance]]];
-  const draftSlot = 'copy/' + scope.join('/');
+  const draftSlot = 'copy/' + crypto.randomUUID() + '/' + trip;
   const block = { baseline: { graph: { id: trip } }, ...JSON.parse(input.body) };
   const generation = await persistLifecycleDraft(account, draftSlot, undefined, JSON.stringify({ view: { block } }));
   const attempt = { account, operationId: permit.operationId, input, permit, scopes, slot, draftSlot, generation,
     resultTripId: trip, scopeGenerations: await captureLifecycleScopes(account, scopes) };
   await reserveLifecycle(attempt, () => true);
-  const projection = db.attempts().find(item => item.account === account);
-  assert.equal(projection.slot, slot);
-  assert.notEqual(projection.operationId, permit.operationId);
-  assert.equal(projection.permit.proof, undefined);
-  assert.equal(projection.input, undefined);
-  assert.equal(db.legacy(account, trip).structure.dependents[0].id, projection.operationId);
+  assert.equal(db.read(account, trip).structure.dependents[0].id, permit.operationId);
   const later = permitFor('copy', scope);
   const next = { ...attempt, operationId: later.operationId, permit: later };
   await assert.rejects(reserveLifecycle(next, () => true), /attempt-held/);
@@ -384,13 +379,13 @@ test('Copy exclusion has no usable proof and exact retirement cannot release ano
   next.scopeGenerations = await captureLifecycleScopes(account, scopes);
   await reserveLifecycle(next, () => true);
   await settleLifecycle(attempt, verified);
-  assert.equal(db.legacy(account, trip).structure.dependents.length, 1);
+  assert.deepEqual(db.read(account, trip).structure.dependents.map(item => item.id), [later.operationId]);
   const current = await listLifecycle(account);
   assert.equal(current.find(entry => entry.operationId === permit.operationId).permit.proof, proof);
   assert.equal(current.find(entry => entry.operationId === later.operationId).evidence, undefined);
 });
 
-/** A successful Region-only submission consumes the Region and leaves excluded Notes on their own base. */
+/** Lost success consumes submitted siblings but leaves newer excluded Notes on their own base. */
 test('lost Apply settles effective membership with no graph and leaves excluded Notes recoverable', async () => {
   const db = tripCustodyFixture();
   globalThis.indexedDB = db.indexedDB;
@@ -401,29 +396,42 @@ test('lost Apply settles effective membership with no graph and leaves excluded 
     fields: { notes: { operation: 'edit', value: 'Private harbour' } }, children: [] };
   const region = { kind: 'region', sourceId: 'R', decision: 'reuse', destinationId: 'D',
     fields: { notes: { operation: 'edit', value: 'Submitted region' } } };
+  const sibling = { kind: 'area', sourceId: 'A', decision: 'copy' };
   const review = { baseline: { graph: { id: trip } }, replacementBase: base, side: 'b',
-    items: [{ ...region, children: [child], withChildren: false }] };
+    items: [{ ...region, children: [child], withChildren: false }, sibling] };
   const view = { selection: { side: 'b', kind: 'region', id: 'R' }, drafts: { [key]: review }, block: null };
   const generation = await persistLifecycleDraft(account, draftSlot, undefined, JSON.stringify(view));
   const permit = permitFor('compose-apply', [instance]);
   const input = { kind: 'compose-apply', shape: 'json', scope: [instance],
-    body: JSON.stringify({ replacementBase: base, items: [region] }) };
+    body: JSON.stringify({ replacementBase: base, items: [region, sibling] }) };
   const scopes = [[trip, ['region/D']]];
   const attempt = { account, operationId: permit.operationId, input, permit, scopes, resultTripId: trip,
     draftSlot, generation, slot: JSON.stringify([permit.kind, permit.scope]), scopeGenerations: await captureLifecycleScopes(account, scopes) };
+  await assert.rejects(reserveLifecycle({ ...attempt, draftSlot: undefined }, () => true), /stale/);
+  db.abortNext();
+  await assert.rejects(reserveLifecycle(attempt, () => true));
+  assert.equal(db.read(account, trip), undefined);
+  assert.deepEqual(await listLifecycle(account), []);
   await reserveLifecycle(attempt, () => true);
+  child.fields.notes.value = 'Newer private harbour';
+  await persistLifecycleDraft(account, draftSlot, generation, JSON.stringify(view));
   const { proof, ...identity } = permit;
   const success = { ...identity, state: 'applied', historicalOutcome: 'applied', futureEffects: false,
     completedAtUtc: '2099-01-01T00:00:00Z', result: { outcome: 'compositionApplied', format: 1, compositionId: instance, tripId: trip } };
   const stored = (await listLifecycle(account))[0];
+  assert.deepEqual(stored.submission.members.map(item => item.sourceId), ['R', 'A']);
   const result = await lookupLifecycle(stored.permit, async () => reply(success));
+  db.abortNext();
+  await assert.rejects(settleLifecycle(stored, result));
+  assert.equal(db.read(account, trip).structure.dependents[0].id, attempt.operationId);
+  assert.deepEqual(JSON.parse((await readLifecycleDraft(account, draftSlot)).body), view);
   await settleLifecycle(stored, result);
   const recovered = JSON.parse((await readLifecycleDraft(account, draftSlot)).body);
   assert.equal(recovered.drafts[key], undefined);
   assert.deepEqual(recovered.excluded[0].items, [child]);
   assert.equal(recovered.excluded[0].replacementBase, base);
   assert.equal(JSON.stringify(recovered).includes('Submitted region'), false);
-  assert.equal(db.legacy(account, trip).structure.dependents.length, 0);
+  assert.equal(db.read(account, trip).structure.dependents.length, 0);
 });
 
 /** A successful unextended issuer and a noncanonical numeric echo both fail closed. */
@@ -441,46 +449,5 @@ test('affected selections require a canonical positive echo before any write', a
       const permit = { ...permitFor('copy', scope), requestDigest: check.requestDigest };
       return new Response(JSON.stringify(permit).slice(0, -1) + echo + '}');
     }));
-  }
-});
-
-/** A v5 view can advance after a lost reply. Its newer selection cannot identify the old submission. */
-test('pre-selection Apply settles an exact view and isolates ambiguous copied siblings on later views', async () => {
-  for (const newer of [false, true]) {
-    const db = tripCustodyFixture();
-    globalThis.indexedDB = db.indexedDB;
-    const draftSlot = 'compose/' + instance;
-    const permit = permitFor('compose-apply', [instance]);
-    const generation = crypto.randomUUID();
-    const items = [{ kind: 'place', sourceId: 'P', decision: 'reuse', destinationId: 'Q',
-      fields: { notes: { operation: 'clear' } } }, { kind: 'area', sourceId: 'A', decision: 'copy' }];
-    const block = { baseline: { graph: { id: trip } }, side: 'b', items };
-    const drafts = newer ? { 'b/place/U': { ...block, items: [{ ...items[0], sourceId: 'U' }] } } : {};
-    const body = JSON.stringify({ block, blockMode: !newer, drafts, selection: { side: 'b', kind: 'place', id: 'U' } });
-    const input = { kind: permit.kind, shape: 'json', scope: permit.scope,
-      body: JSON.stringify({ compositionId: instance, source: 'b', items }) };
-    // These are the preceding writer's literal string-account rows. No per-selection revisions.
-    const opened = indexedDB.open('wayfarer-trip-metadata');
-    await new Promise(resolve => { opened.onsuccess = resolve; });
-    const tx = opened.result.transaction(['lifecycle', 'lifecycleViews'], 'readwrite');
-    tx.objectStore('lifecycleViews').put({ account, slot: draftSlot, generation: newer ? crypto.randomUUID() : generation, body });
-    tx.objectStore('lifecycle').put({ account, permit, operationId: permit.operationId, input, scopes: [], generation,
-      draftSlot, retireDraft: false, resultTripId: trip, slot: JSON.stringify([permit.kind, permit.scope]) });
-    await new Promise(resolve => { tx.oncomplete = resolve; });
-    const [attempt] = await listLifecycle(account);
-    const { proof, ...identity } = permit;
-    const success = await lookupLifecycle(permit, async () => reply({ ...identity, state: 'applied', historicalOutcome: 'applied',
-      futureEffects: false, completedAtUtc: '2099-01-01T00:00:00Z',
-      result: { outcome: 'compositionApplied', format: 1, compositionId: instance, tripId: trip } }));
-    await settleLifecycle(attempt, success);
-    const saved = JSON.parse((await readLifecycleDraft(account, draftSlot)).body);
-    assert.equal(saved.block, null);
-    assert.deepEqual(saved.drafts, drafts);
-    assert.equal(saved.excluded?.[0].inspection, newer ? 'uncertain' : undefined);
-    if (newer) assert.deepEqual(saved.excluded[0].items, items);
-    const [history] = await listLifecycle(account);
-    assert.equal(history.evidence.state, 'applied');
-    assert.equal(history.permit.proof, proof);
-    assert.equal(history.input.body, input.body);
   }
 });

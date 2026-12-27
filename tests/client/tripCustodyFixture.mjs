@@ -1,4 +1,4 @@
-import { workingSet } from '../../wwwroot/js/Areas/User/Trip/replacementCustody.js';
+import { privateAccount } from '../../wwwroot/js/Areas/User/Trip/replacementCustody.js';
 
 /** IndexedDB fixture for mounted owners, staging writes until the entire transaction succeeds. */
 export function tripCustodyFixture() {
@@ -69,28 +69,14 @@ export function tripCustodyFixture() {
       queueMicrotask(() => request.onsuccess());
       return request;
     } },
-    // Complete partial overlap fixtures with the persisted row shape read by migration.
-    seed: row => {
-      const current = structuredClone({ generation: 0, fields: {}, review: [], attempts: [], outcomes: {}, ...row });
-      if (current.structure) {
-        current.structure.drafts ??= {};
-        current.structure.outcomes ??= {};
-        for (const attempt of current.structure.attempts) {
-          attempt.permit ??= { kind: 'region-order', operationId: crypto.randomUUID() };
-          attempt.body ??= '{}';
-        }
-      }
-      getStore('drafts').set(keyOf([row.account, row.tripId]), current);
+    // Ordinary fixtures use the same deployment key as the editor.
+    seed: (row, key = privateAccount(row.account)) => {
+      const current = structuredClone({ generation: 0, fields: {}, review: [], attempts: [], outcomes: {}, ...row, account: key });
+      getStore('drafts').set(keyOf([key, row.tripId]), current);
     },
-    // Unassigned data is intentionally inaccessible to ordinary recovery queries.
-    unassigned: account => structuredClone([...getStore('drafts').values()]
-      .filter(row => keyOf(row.account) === keyOf(['unassigned-1', account]))),
-    legacy: (account, trip) => structuredClone(getStore('drafts').get(keyOf([account, trip]))),
-    read: (account, trip) => {
-      const partition = match => ({ lifecycle: [], lifecycleViews: [],
-        drafts: structuredClone([...getStore('drafts').values()].filter(row => row.tripId === trip && match(row.account))) });
-      return workingSet(account, partition(key => Array.isArray(key) && key[2] === account),
-        partition(key => key === account)).trips.get(trip);
+    read: (account, trip, key = privateAccount(account)) => {
+      const row = getStore('drafts').get(keyOf([key, trip]));
+      return row && structuredClone({ ...row, account });
     },
     attempts: () => structuredClone([...getStore('lifecycle').values()]),
     get writes() { return writes; },

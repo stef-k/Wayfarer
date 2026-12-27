@@ -227,7 +227,7 @@ function createWorkspaceRenderer() {
 
 // Mount the production workspace/fields/shared Notes at the existing host seam, without a browser environment.
 const withWorkspace = async (action, lightweight = false, component = lightweight ? CopyToTrip : CompositionApp, reuse = {}) => {
-  const prior = Object.fromEntries(['window', 'document', 'localStorage', 'indexedDB', 'fetch', 'compositionNotes', 'captureComposition', 'HTMLElement'].map(k => [k, globalThis[k]]));
+  const prior = Object.fromEntries(['window', 'document', 'indexedDB', 'fetch', 'compositionNotes', 'captureComposition', 'HTMLElement'].map(k => [k, globalThis[k]]));
   const captured = {}; const errors = []; const sent = []; const requests = []; let saved = workspace(); let readReply = null; let finishReply = { tripId: ids.C, outcome: 'finished', compositionId: composeId }; let copyReply = null; let previewReply = reuse.preview;
   let prepareReply = null; let applyReply = null; let permit;
   globalThis.captureComposition = (name, value) => { captured[name] = value; };
@@ -237,7 +237,6 @@ const withWorkspace = async (action, lightweight = false, component = lightweigh
   globalThis.indexedDB = custody.indexedDB;
   const mountRoot = { isConnected: true, dataset: { accountId: 'owner' } };
   globalThis.document = { activeElement: null, contains: () => false, getElementById: id => id === 'trip-composition-app' ? mountRoot : null };
-  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   globalThis.fetch = async (url, init) => {
     requests.push(url);
     if (url.includes('/sources?')) return reuse.catalogue ? await reuse.catalogue(url) : Response.json([]);

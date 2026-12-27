@@ -75,7 +75,7 @@ export const reserveLifecycle = (attempt, current) => custodyTransaction(attempt
         if (!current() || attempt.draftSlot && draft?.generation !== attempt.generation)
             throw new LifecycleCustodyError('stale');
         const submission = selection(attempt) ? submittedSelection(draft, attempt) : undefined;
-        put('lifecycle', { ...attempt, submission });
+        put('lifecycle', submission ? { ...attempt, submission } : attempt);
         for (const [tripId, effects] of attempt.scopes) get('drafts', tripId, row => {
             if (!current()) throw new LifecycleCustodyError('stale');
             put('drafts', reserveTrip(row, attempt, tripId, effects));
