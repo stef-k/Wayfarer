@@ -39,6 +39,16 @@ const notes = computed({ get: () => String(fieldChoice('notes').value ?? ''), se
 /** An explicit edit adopts a value once; local RichNotes echoes never advance adoptionRevision. */
 function select(key: string, operation: FieldChoice['operation']): void {
   const field = fieldChoice(key);
+  if (key === 'notes' && field.operation === 'edit' && operation !== 'edit') {
+    props.choice.omittedNotes = copy(field);
+    field.value = null;
+  }
+  if (key === 'notes' && operation === 'edit' && props.choice.omittedNotes) {
+    props.choice.fields.notes = props.choice.omittedNotes;
+    delete props.choice.omittedNotes;
+    adoption.value++;
+    return;
+  }
   if (operation === 'edit' && field.operation !== 'edit') {
     const value = field.operation === 'useSource' ? captured(key) : field.operation === 'clear' ? null
       : props.choice.decision === 'reuse' ? original(key) : captured(key);

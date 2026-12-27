@@ -1,5 +1,4 @@
-import { separateChildren } from '../../../../wwwroot/js/Areas/User/Trip/selectionSettlement.js';
-import type { RetainedView } from './compositionState';
+export { preserveExcluded } from '../../../../wwwroot/js/Areas/User/Trip/selectionSettlement.js';
 import { selectedReuse } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr } from '../../../../wwwroot/js/localization/messages.js';
 import type { Action, ActionItem, Choice, Content, Kind, OrderOriginal, ReviewDraft, Side, Snapshot, Workspace } from './compositionTypes';
@@ -234,10 +233,3 @@ export const spatialContent = (s: Snapshot, kind: Kind, id: string): number[][] 
   if (kind === 'area') return geometry(item.geometryGeoJson, 'Polygon');
   return geometry(item.routeJson, 'LineString').concat(anchorIds(item).flatMap(p => pair(find(s, 'place', p)?.location)));
 };
-
-/** Only enabled children belong to this adoption. Keep excluded proposals on their own old originals. */
-export function preserveExcluded(view: RetainedView, draft: ReviewDraft): void {
-  const members = draft.items.flatMap(parent => parent.withChildren ? parent.children : [])
-    .map(child => ({ ...child, fields: Object.keys(child.fields) }));
-  separateChildren(view, draft, members);
-}

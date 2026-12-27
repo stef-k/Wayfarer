@@ -41,6 +41,8 @@ export interface FieldChoice { operation: 'keep' | 'useSource' | 'edit' | 'clear
 export interface AnchorChoice { sourceId: string; destinationId: string; regionId: string; approveCopy: boolean; useSelectedCopy?: boolean }
 /** A local reviewed choice, never an operation record. Tokens are deliberately excluded from retained drafts. */
 export interface Choice {
+  /** Kept locally when an authored Notes edit is deselected. Never serialized as a field operation. */
+  omittedNotes?: FieldChoice;
   kind: Kind; sourceId: string; decision: Decision; destinationId: string; mappingId: string; customName: boolean; name: string;
   separate: boolean; readd: boolean; regionId: string; newRegionName: string; position: 'append' | 'start' | 'after'; afterId: string;
   withChildren: boolean; children: Choice[]; anchors: AnchorChoice[]; fields: Record<string, FieldChoice>;

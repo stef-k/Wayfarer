@@ -11,7 +11,8 @@ function read(body) {
 /** A comparison-only change does not constitute a newly authored selection. */
 function authored(review) {
     return JSON.stringify(review?.items?.map(item => ({ ...item, mappingId: undefined,
-        children: item.withChildren ? item.children : [] })));
+        children: item.withChildren && ['copy', 'reuse'].includes(item.decision) ? item.children : [],
+        omittedNotes: undefined })));
 }
 
 /** Every persisted proposal change gets a new identity, including an edit back to an old value. */
@@ -43,15 +44,28 @@ export function submittedSelection(row, attempt) {
 
 /** Detach omitted child edits as independent proposals before replacing their parent's originals. */
 export function separateChildren(view, review, members = []) {
-    const children = review.items.flatMap(item => item.children ?? []);
-    const excluded = children.filter(child => !members.some(member => member.kind === child.kind &&
-        member.sourceId === child.sourceId && member.decision === child.decision &&
-        member.destinationId === child.destinationId && member.fields?.includes('notes')) &&
-        ['edit', 'clear'].includes(child.fields?.notes?.operation));
+    const excluded = [];
+    const nested = review.items.flatMap(item => item.children ?? []);
+    for (const item of [...review.items, ...nested]) {
+        const notes = item.omittedNotes;
+        if (notes) {
+            delete item.omittedNotes;
+            excluded.push({ ...item, children: [], withChildren: false, fields: { notes } });
+        }
+        const included = members.some(member => member.kind === item.kind && member.sourceId === item.sourceId &&
+            member.decision === item.decision && member.destinationId === item.destinationId && member.fields?.includes('notes'));
+        if (!included && ['edit', 'clear'].includes(item.fields?.notes?.operation)) {
+            if (nested.includes(item)) excluded.push(item);
+            else {
+                excluded.push({ ...item, children: [], withChildren: false, fields: { notes: item.fields.notes } });
+                delete item.fields.notes;
+            }
+        }
+    }
     if (!excluded.length) return;
     const retained = view.excluded ??= [];
-    retained.push({ ...review, items: excluded, revision: crypto.randomUUID() });
-    for (const item of review.items) item.children = item.children.filter(child => !excluded.includes(child));
+    retained.push({ ...review, approval: undefined, items: excluded, revision: crypto.randomUUID() });
+    for (const item of review.items) item.children = (item.children ?? []).filter(child => !excluded.includes(child));
 }
 
 /** The live and historical success paths share this single compare-and-update in IndexedDB. */
@@ -70,4 +84,28 @@ export function settleSelection(row, attempt) {
     row.body = JSON.stringify(saved);
     row.settledFrom = row.generation;
     row.generation = crypto.randomUUID();
+}
+
+/** Switching Copy windows cannot discard decisions that the replacement prompt did not display. */
+export function keepExcludedCopy(previous, body) {
+    if (!previous?.body || !previous.slot.startsWith('copy/')) return;
+    const { saved, view } = read(previous.body);
+    const next = read(body).saved.reviewed;
+    if (!saved.reviewed || saved.reviewed.source === next?.source && saved.reviewed.destination === next?.destination) return;
+    if (view.block) {
+        preserveExcluded(view, view.block);
+    }
+    if (!view.excluded?.length) return;
+    view.block = null;
+    view.selection = null;
+    (previous.alternatives ??= []).push({ account: previous.account, slot: previous.slot,
+        generation: crypto.randomUUID(), body: JSON.stringify(saved), settled: false });
+}
+
+/** Only visible choices may use new originals or be discarded with their block. */
+export function preserveExcluded(view, draft) {
+    const members = draft.items.flatMap(parent => [parent, ...parent.withChildren ? parent.children : []])
+        .filter(item => item.decision === 'reuse' || item.decision === 'copy')
+        .map(item => ({ ...item, fields: Object.keys(item.fields ?? {}) }));
+    separateChildren(view, draft, members);
 }

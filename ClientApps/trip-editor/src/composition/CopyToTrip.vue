@@ -91,7 +91,8 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
   const owner = store;
   const same = pairMatches.value;
   const retained = restoring ? saved?.view : null;
-  const isCurrent = () => !disposed && store === owner && (restoring || sourceId.value === source && destinationId.value === destination);
+  const visiting = recoveryVisit('trip-composition-app');
+  const isCurrent = () => visiting() && !disposed && store === owner && (restoring || sourceId.value === source && destinationId.value === destination);
   // Only the explicit review of the submitted pair can retire its inspection requirement.
   if (owner.state.needsInspection && !same) return;
   // Replacement consent belongs to this pair and these choices, including selection and expansion.
@@ -283,6 +284,7 @@ function openExcluded(index: number): void {
   const view = state.value.view;
   if (!view.excluded?.[index] || view.block?.items.length) return;
   view.block = view.excluded.splice(index, 1)[0];
+  restoredNeedsReview.value = true;
   view.blockMode = true;
 }
 </script>

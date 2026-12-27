@@ -240,7 +240,12 @@ function addToBlock(): void {
   state.error = ''; state.status = tr('Editor.CompositionAddedToReviewedBlockOpenIt', 'Added to reviewed block. Open it to check destinations and position.');
 }
 async function clearBlock(): Promise<void> {
-  if (state.pending || !await confirm({ title: tr('Editor.CompositionClearLocalBlock2', 'Clear local block?'), message: tr('Editor.CompositionClearTheseUnappliedBlockChoicesSaved', 'Clear these unapplied block choices? Saved C and its comparison remain unchanged.'), confirmLabel: tr('Editor.CompositionClearLocalBlock', 'Clear local block'), cancelLabel: tr('Editor.CompositionKeepBlock', 'Keep block') })) return;
+  const block = state.view.block;
+  const before = JSON.stringify(block);
+  const visiting = recoveryVisit('trip-composition-app');
+  if (!block || state.pending || !await confirm({ title: tr('Editor.CompositionClearLocalBlock2', 'Clear local block?'), message: tr('Editor.CompositionClearTheseUnappliedBlockChoicesSaved', 'Clear these unapplied block choices? Saved C and its comparison remain unchanged.'), confirmLabel: tr('Editor.CompositionClearLocalBlock', 'Clear local block'), cancelLabel: tr('Editor.CompositionKeepBlock', 'Keep block') })) return;
+  if (!visiting() || block !== state.view.block || JSON.stringify(block) !== before || state.pending) return;
+  preserveExcluded(state.view, block);
   state.view.block = null; state.view.blockMode = false;
 }
 function syncBlock(): void {

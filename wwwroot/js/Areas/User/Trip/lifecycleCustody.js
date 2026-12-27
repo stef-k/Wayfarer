@@ -1,4 +1,4 @@
-import { revisions, settleSelection, submittedSelection } from './selectionSettlement.js';
+import { keepExcludedCopy, revisions, settleSelection, submittedSelection } from './selectionSettlement.js';
 /** Older affected operations can be checked but never replayed to learn their outcome. */
 export const affectedSelection = attempt => ['copy', 'compose-apply'].includes(attempt.permit.kind) &&
     !!attempt.input && affected(attempt.permit.kind, JSON.parse(attempt.input.body));
@@ -130,6 +130,7 @@ export const persistLifecycleDraft = (account, slot, generation, body) => custod
     if (previous && !previous.settled && previous.body === body) return previous.generation;
     const next = crypto.randomUUID();
     const authored = /^(compose|copy)\//.test(slot) ? revisions(previous, body) : undefined;
+    keepExcludedCopy(previous, body);
     views.set(slot, { ...previous, account, slot, generation: next, body, revisions: authored, settled: false });
     return next;
 });
