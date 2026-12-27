@@ -193,6 +193,8 @@ export async function sendRetainedLifecycle(attempt, token, send = fetch) {
     const evidence = await writeLifecycle(attempt.permit, attempt.input, token, send);
     requireResultTrip(attempt, evidence);
     if (terminalLifecycle(evidence)) {
+        if (evidence.manifest && ['compose-apply', 'copy'].includes(attempt.permit.kind))
+            await lifecycleEffects(attempt.permit, evidence, send);
         await settleLifecycle(attempt, evidence).catch(() => { throw new LifecycleError('storage', true); });
         window.dispatchEvent(new Event('trip-lifecycle-change'));
         if (saved(evidence)) return evidence.result;

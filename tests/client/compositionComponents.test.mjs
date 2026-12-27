@@ -159,7 +159,7 @@ function lifecyclePermit(body, kind) {
   return { ...JSON.parse(body), adapter: 'web', kind, subjectId: 'owner', operationId: crypto.randomUUID(),
     executeBeforeUtc: '2099-01-01T00:00:00Z', proof: 'fixture-proof' };
 }
-function lifecycleReply({ proof, ...correlation }, result) {
+function lifecycleReply({ proof, replacementCheck, ...correlation }, result) {
   return Response.json({ ...correlation, state: 'applied', historicalOutcome: 'applied', futureEffects: false,
     completedAtUtc: '2026-12-01T00:00:00Z', result: { format: 1, ...result } });
 }
@@ -202,7 +202,8 @@ const snapshot = id => ({ graph: { id: ids[id], name: id, regions: [{ id: `${id}
   places: [{ id: `${id}P`, name: `${id} Place`, displayOrder: 0, notes: '<p>Original</p>', location: [23, 38] }], areas: [] }],
   segments: [], credits: [], tags: [], isPublic: false }, regionOrder: [`${id}R`], placeOrder: { [`${id}R`]: [`${id}P`] },
   areaOrder: { [`${id}R`]: [] }, mediaOmitted: false });
-const workspace = () => ({ compositionId: composeId, tripId: ids.C, sourceA: snapshot('A'), sourceB: snapshot('B'), current: snapshot('C'), mappings: [] });
+const replacementBase = 'r1.' + 'a'.repeat(64) + '.' + ids.C;
+const workspace = () => ({ replacementBase, compositionId: composeId, tripId: ids.C, sourceA: snapshot('A'), sourceB: snapshot('B'), current: snapshot('C'), mappings: [] });
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 const flush = async () => { for (let tick = 0; tick < 6; tick++) { await new Promise(done => setImmediate(done)); await nextTick(); } };
 const descendants = node => [node, ...(node.children ?? []).flatMap(descendants)];
@@ -240,7 +241,7 @@ const withWorkspace = async (action, lightweight = false, component = lightweigh
   globalThis.fetch = async (url, init) => {
     requests.push(url);
     if (url.includes('/sources?')) return reuse.catalogue ? await reuse.catalogue(url) : Response.json([]);
-    if (url.includes('/copy-preview?')) return previewReply ? await previewReply(url) : Response.json({ sourceTripId: ids.B, tripId: ids.C, source: saved.sourceB, current: saved.current, context: 'reviewed', originals: [] });
+    if (url.includes('/copy-preview?')) return previewReply ? await previewReply(url) : Response.json({ replacementBase, sourceTripId: ids.B, tripId: ids.C, source: saved.sourceB, current: saved.current, context: 'reviewed', originals: [] });
     if (url.startsWith('/api/trip-lifecycle/web/')) {
       const kind = url.split('/')[4];
       if (url.endsWith('/operations')) { permit = lifecyclePermit(init.body, kind); return Response.json(permit); }
@@ -259,10 +260,10 @@ const withWorkspace = async (action, lightweight = false, component = lightweigh
     if (url.endsWith('/coordinates/prepare')) return prepareReply ? await prepareReply() : Response.json({ tripId: ids.C, targetId: 'CP', operation: 'coordinates', conditionToken: 'reviewed', affectedSegmentIds: [] });
     if (url === `/api/trip-compositions/${composeId}`) return readReply ? await readReply() : Response.json(saved);
     if (url === `/api/trip-compositions/${composeId}/current`) return readReply ? await readReply() : Response.json({
-      compositionId: saved.compositionId, tripId: saved.tripId, current: saved.current, mappings: saved.mappings
+      replacementBase, compositionId: saved.compositionId, tripId: saved.tripId, current: saved.current, mappings: saved.mappings
     });
     if (url.includes('/candidates')) return Response.json({ candidates: [] });
-    if (url.endsWith('/editor')) return Response.json({ tripId: ids.C, options: { iconNames: [], markerColorClasses: [], transportModes: [] } });
+    if (url.endsWith('/editor')) return Response.json({ ownerId: 'owner', replacementBase, tripId: ids.C, options: { iconNames: [], markerColorClasses: [], transportModes: [] } });
     assert.fail(`Unexpected request ${url}`);
   };
   const { renderer, host } = createWorkspaceRenderer();
@@ -563,16 +564,18 @@ const copySlot = `copy/${ids.B}/${ids.C}`;
 
 /** Remount after a Copy acknowledgement with the same account's IndexedDB and a slow catalogue. */
 test('Copy reload restores the reviewed pair before replacement even while catalogues are pending', async () => {
-  const previewReply = trip => Response.json({ sourceTripId: ids.B, tripId: ids[trip], source: snapshot('B'),
+  const previewReply = trip => Response.json({ replacementBase, sourceTripId: ids.B, tripId: ids[trip], source: snapshot('B'),
     current: snapshot(trip), context: `preview-${trip}`, originals: [{ kind: 'place', id: 'BP', value: `original-${trip}` }] });
   const reuse = { custody: tripCustodyFixture(), preview: () => previewReply('C') };
   await withWorkspace(async ({ captured, sent, copyWith, saved }) => {
     const app = captured.CopyToTrip;
     app.select({ side: 'b', kind: 'place', id: 'BP' });
-    Object.assign(app.draft.value.items[0], { customName: true, name: 'Old pair only' });
+    Object.assign(app.draft.value.items[0], { customName: false, name: 'Submitted choice' });
     const reply = deferred(); const dispatch = deferred();
     copyWith(() => { dispatch.resolve(); return reply.promise; });
     const submission = app.apply(); await dispatch.promise;
+    // A genuinely newer choice remains owned by the original pair. Navigation alone cannot resurrect success.
+    Object.assign(app.draft.value.items[0], { customName: true, name: 'Old pair only' });
     app.destinationId.value = ids.D; await flush();
     reply.resolve(Response.json({ ...saved, status: 'copied' }));
     await submission; await flush();
@@ -730,7 +733,7 @@ test('explicit same-pair refresh retains newer selection, expansion and local ch
   const read = app.load(); settleConfirmDialog(true); await flush();
   app.draft.value.items[0].customName = true; app.draft.value.items[0].name = 'Later name';
   app.select({ side: 'b', kind: 'region', id: 'BR' }); app.expanded.value = ['b/segments'];
-  wait.resolve(Response.json({ sourceTripId: ids.B, tripId: ids.C, source: saved.sourceB, current: saved.current, context: 'refreshed', originals: [] }));
+  wait.resolve(Response.json({ replacementBase, sourceTripId: ids.B, tripId: ids.C, source: saved.sourceB, current: saved.current, context: 'refreshed', originals: [] }));
   await read; await flush();
   assert.equal(app.state.value.view.selection.id, 'BR'); assert.equal(app.draft.value.items.length, 2);
   assert.equal(app.draft.value.items[0].name, 'Later name'); assert.deepEqual([...app.expanded.value], ['b/segments']);
@@ -750,7 +753,7 @@ test('pair-changing preview retains post-confirmation names, fields, selection a
   choice.fields.notes = { operation: 'edit', value: '<p>Later Notes in C</p>' };
   app.select({ side: 'b', kind: 'region', id: 'BR' }); app.expanded.value = ['b/segments'];
   const destination = snapshot('D');
-  const response = () => Response.json({ sourceTripId: ids.B, tripId: ids.D, source: saved.sourceB, current: destination, context: 'new-pair', originals: [] });
+  const response = () => Response.json({ replacementBase, sourceTripId: ids.B, tripId: ids.D, source: saved.sourceB, current: destination, context: 'new-pair', originals: [] });
   wait.resolve(response()); await read; await flush();
   assert.equal(app.draft.value, oldReview); assert.equal(app.preview.value, oldPreview);
   assert.equal(choice.name, 'Typed after pair confirmation'); assert.equal(choice.fields.notes.value, '<p>Later Notes in C</p>');
@@ -982,7 +985,7 @@ test('block additions during Apply remain newer unsaved choices after the origin
 test('live Copy checks the selected owned source Planning before fetch', () => withWorkspace(async ({ captured, sent, custody, previewWith, saved }) => {
   const app = captured.CopyToTrip;
   const source = { ...saved.sourceB, planning: { trip: null, regions: { BR: null }, places: { BP: null }, areas: {}, segments: {} } };
-  previewWith(async () => Response.json({ sourceTripId: ids.B, tripId: ids.C, source, current: saved.current, context: 'reviewed', originals: [] }));
+  previewWith(async () => Response.json({ replacementBase, sourceTripId: ids.B, tripId: ids.C, source, current: saved.current, context: 'reviewed', originals: [] }));
   await app.load();
   app.select({ side: 'b', kind: 'place', id: 'BP' }); await flush();
   const blocked = sent.length;

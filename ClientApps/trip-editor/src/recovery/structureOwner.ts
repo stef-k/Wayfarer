@@ -25,7 +25,7 @@ export async function readStructureOwner(endpoint: string, account: string, trip
     if (!validSegmentOwner(state)) throw new Error('Current Segment comparisons are incomplete');
     if (retireLegacy) await retireEarlierDispatch({ account, tripId });
   }
-  state.metadata.replacementBase = state.replacementBase;
+  if (state.replacementBase) state.metadata.replacementBase = state.replacementBase;
   return state;
 }
 

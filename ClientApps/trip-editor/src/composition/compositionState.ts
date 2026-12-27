@@ -6,7 +6,7 @@ import type { Action, ReviewDraft, Selection, Snapshot, Workspace } from './comp
 
 /** Account-scoped local view/draft only. Source snapshots, auth/consent tokens and request outcomes are never retained. */
 export const draftKey = (server: string, account: string, composition: string): string => `wayfarer:composition:v1:${server}:${account}:${composition}`;
-export interface RetainedView { selection: Selection | null; drafts: Record<string, ReviewDraft>; expanded: string[]; drawer: number; collapsed: boolean; tab: string;
+export interface RetainedView { excluded?: ReviewDraft[]; selection: Selection | null; drafts: Record<string, ReviewDraft>; expanded: string[]; drawer: number; collapsed: boolean; tab: string;
   block: ReviewDraft | null; blockMode: boolean }
 /** Keeps preview consent separate from the save while sharing pending and draft ownership. */
 interface SubmissionOptions {
@@ -54,7 +54,7 @@ export const createCompositionState = (account: string, composition: string, des
     /** Only an owner that completed its explicit current-content review may release this requirement. */
     completeInspection: (): void => { state.needsInspection = false; state.error = ''; },
     /** Freezes choices before preview, and only calls save after the required consent. */
-    submit: async (draft: ReviewDraft, action: Action, save: (frozen: Action) => Promise<Pick<Workspace, 'compositionId' | 'tripId' | 'current' | 'mappings'> | null>,
+    submit: async (draft: ReviewDraft, action: Action, save: (frozen: Action) => Promise<Pick<Workspace, 'replacementBase' | 'compositionId' | 'tripId' | 'current' | 'mappings'> | null>,
       accepted: () => void, { preparation, ownsAttempt = () => true }: SubmissionOptions = {}): Promise<void> => {
       if (!current() || state.pending || state.needsInspection || !state.workspace) return;
       const inspector = (): string | null => state.view.blockMode ? `block/${draft.side}` : state.view.selection && viewKey(state.view.selection);
@@ -77,7 +77,7 @@ export const createCompositionState = (account: string, composition: string, des
         }
         if (result.compositionId !== composition || result.tripId !== workspace.tripId || !completeSnapshot(result.current)
           || result.current.graph.id !== workspace.tripId || !Array.isArray(result.mappings)) throw new Error(tr('Editor.CompositionTheReplyDoesNotMatchThis', 'The reply does not match this comparison or is incomplete. Refresh saved C before another action.'));
-        state.workspace = { ...workspace, current: result.current, mappings: result.mappings };
+        state.workspace = { ...workspace, replacementBase: result.replacementBase, current: result.current, mappings: result.mappings };
         const sameDraft = ownsAttempt() && selected === inspector() && submitted === JSON.stringify(draft);
         if (sameDraft) { accepted(); state.status = tr('Editor.CompositionSavedTo0', 'Saved to {0}.', destination); }
         else state.status = tr('Editor.CompositionEarlierActionSavedTo0Newer', 'Earlier action saved to {0}. Newer choices remain unsaved; review current {1} before applying.', destination, destination);

@@ -93,7 +93,7 @@ const servePlanning = (parent, write = async () => 'applied') => {
     const request = JSON.parse(init.body);
     const state = await write(request);
     if (state === 'unknown') return Response.json({});
-    const { proof, ...identity } = permit;
+    const { proof, replacementCheck, ...identity } = permit;
     saved = request;
     return Response.json({ ...identity, state, historicalOutcome: state, futureEffects: false,
       completedAtUtc: '2026-11-30T11:59:00Z', receiptRetainUntilUtc: '2027-01-01T12:00:00Z',
@@ -123,7 +123,7 @@ const metadata = (enabled = false) => ({ contributionPolicy: 'CC-BY-4.0', credit
   shareProgressEnabled: enabled, center: null, zoom: null, coverImage: null,
   updatedAt: '2026-10-23T10:00:00Z', publicUrl: '/Public/Trips/trip', progressPublicUrl: enabled ? '/Public/Trips/trip?progress=1' : null,
   originalValues: { contributionPolicy: 'CC-BY-4.0', credits: [], name: 'Trip', notesHtml: null, isPublic: true, center: null, zoom: null, coverImage: null } });
-const initial = { ownerId: account, tripId: trip, metadata: metadata(), regionsById: {}, regionOrder: [], placesById: {}, placeOrderByRegionId: {},
+const initial = { replacementBase: 'r1.' + 'a'.repeat(64) + '.' + trip, ownerId: account, tripId: trip, metadata: metadata(), regionsById: {}, regionOrder: [], placesById: {}, placeOrderByRegionId: {},
   areasById: {}, areaOrderByRegionId: {}, segmentsById: {}, segmentOrder: [], tagsBySlug: {}, tagOrder: [],
   visitProgress: { totalPlaces: 0, visitedPlaces: 0, percentVisited: 0, placeSummariesByPlaceId: {}, historyRows: [] },
   options: { iconNames: [], markerColorClasses: [], transportModes: [], areaDefaults: { fillHex: '#ff6600' }, tag: { maxTags: 10, suggestionTake: 5 } },
@@ -341,9 +341,12 @@ test('late qualified Planning after authoritative deletion retains custody and p
     parent.applyMutation(deletion);
   });
   const stored = custody.read(account, trip);
-  assert.equal(stored.structure.attempts.length, 0);
-  assert.equal(Object.values(stored.planning.outcomes)[0].state, 'applied');
-  assert.equal(stored.planning.drafts[`area/${area}`].generation, draft.slot.generation);
+  // The missing owner keeps its refresh barrier. Exact historical success consumes the submitted proposal.
+  assert.equal(stored.structure.attempts.length, 1);
+  const attempt = stored.structure.attempts[0];
+  assert.equal(stored.planning.outcomes[attempt.permit.operationId].state, 'applied');
+  assert.equal(stored.planning.drafts[`area/${area}`], undefined);
+  assert.equal(draft.slot.generation, undefined);
   assert.equal(draft.original, null);
   assert.equal(draft.restricted, true);
   await editor.backToTrips();

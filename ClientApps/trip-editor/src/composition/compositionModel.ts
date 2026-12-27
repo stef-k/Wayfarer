@@ -1,3 +1,6 @@
+import { separateChildren } from '../../../../wwwroot/js/Areas/User/Trip/selectionSettlement.js';
+import type { RetainedView } from './compositionState';
+import { selectedReuse } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr } from '../../../../wwwroot/js/localization/messages.js';
 import type { Action, ActionItem, Choice, Content, Kind, OrderOriginal, ReviewDraft, Side, Snapshot, Workspace } from './compositionTypes';
 
@@ -66,15 +69,16 @@ export const fieldKeys = (kind: Kind, own: boolean): string[] => {
 };
 
 /** Fresh review never renews retained consent; the UI asks explicitly before replacing a draft baseline. */
-export const newReview = (w: Workspace, side: Side): ReviewDraft => ({ side, items: [], baseline: copy(w.current), mappings: copy(w.mappings) });
+export const newReview = (w: Workspace, side: Side): ReviewDraft => ({ side, replacementBase: w.replacementBase, items: [], baseline: copy(w.current), mappings: copy(w.mappings) });
 /** Explicit review renews comparison evidence only; authored operations, names, values and destinations stay intact. */
 export const reviewAgainstCurrent = (w: Workspace, draft: ReviewDraft): void => {
+  draft.replacementBase = w.replacementBase;
   draft.baseline = copy(w.current); draft.mappings = copy(w.mappings);
   const decisions = (items: Choice[]): void => {
     for (const item of items) {
       const matches = draft.mappings.filter(m => m.source === draft.side && m.kind === item.kind && m.sourceId === item.sourceId);
       if (!matches.some(m => m.destinationId === item.mappingId)) item.mappingId = matches[0]?.destinationId ?? '';
-      decisions(item.children);
+      if (item.withChildren) decisions(item.children);
     }
   };
   decisions(draft.items);
@@ -209,7 +213,9 @@ export const buildAction = (w: Workspace, draft: ReviewDraft): Action => {
   // Dependencies stage before Trip-level routes; relative order inside each destination list is unchanged.
   const items = [...draft.items.filter(c => c.kind !== 'segment'), ...draft.items.filter(c => c.kind === 'segment')].map(c => build(c));
   if (items.length > 1 && items.some(i => i.decision === 'remove')) throw new Error(tr('Editor.CompositionReviewRemovalAsASeparateAction', 'Review removal as a separate action from a block.'));
-  return copy({ source: draft.side, items: [...dependencyCopies, ...items] });
+  const action: Action = { source: draft.side, items: [...dependencyCopies, ...items] };
+  if (selectedReuse(action).length) action.replacementBase = draft.replacementBase;
+  return copy(action);
 };
 
 /** Real spatial vertices only: all polygon rings, saved routes and available anchors, with no synthetic placeholders. */
@@ -228,3 +234,10 @@ export const spatialContent = (s: Snapshot, kind: Kind, id: string): number[][] 
   if (kind === 'area') return geometry(item.geometryGeoJson, 'Polygon');
   return geometry(item.routeJson, 'LineString').concat(anchorIds(item).flatMap(p => pair(find(s, 'place', p)?.location)));
 };
+
+/** Only enabled children belong to this adoption. Keep excluded proposals on their own old originals. */
+export function preserveExcluded(view: RetainedView, draft: ReviewDraft): void {
+  const members = draft.items.flatMap(parent => parent.withChildren ? parent.children : [])
+    .map(child => ({ ...child, fields: Object.keys(child.fields) }));
+  separateChildren(view, draft, members);
+}

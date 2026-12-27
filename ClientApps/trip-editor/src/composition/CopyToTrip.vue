@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { preserveExcluded } from './compositionModel';
+import { selectedReuse, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import SourceTree from './SourceTree.vue';
@@ -32,7 +34,7 @@ const loading = ref(false); const error = ref(''); const expanded = ref<string[]
 const restoredNeedsReview = ref(false);
 let generation = 0; let disposed = false;
 interface Original { kind: string; id: string; value: string; children?: string }
-interface CopyPreview { sourceTripId: string; tripId: string; source: Workspace['sourceB']; current: Workspace['current']; context: string; originals: Original[] }
+interface CopyPreview { replacementBase?: string; sourceTripId: string; tripId: string; source: Workspace['sourceB']; current: Workspace['current']; context: string; originals: Original[] }
 type CopyPair = { source: string; destination: string };
 type RetainedCopy = CopyPair & { reviewed: CopyPair | null; view: RetainedView };
 let restored: RetainedCopy | null = null;
@@ -108,16 +110,25 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
     const choices = same ? copy(draft.value?.items ?? []) : [];
     const selection = same ? copy(state.value.view.selection) : null;
     const next = createCompositionState(props.account, 'copy', tr('Editor.CompositionDestinationTrip2', 'destination Trip'));
-    const workspace: Workspace = { compositionId: 'copy', tripId: value.tripId, sourceA: value.source, sourceB: value.source, current: value.current, mappings: [] };
+    const workspace: Workspace = { replacementBase: value.replacementBase, compositionId: 'copy', tripId: value.tripId, sourceA: value.source, sourceB: value.source, current: value.current, mappings: [] };
     if (!await next.read(async () => workspace)) throw new Error(next.state.error);
     if (!isCurrent() || attempt !== generation) { next.dispose(); return; }
     if (!same && reviewState() !== confirmed) {
       next.dispose();
       throw new Error(tr('Editor.CompositionCopyChoicesChangedWhileThePreview', 'Copy choices changed while the preview loaded. They remain in the previous context. Preview again to confirm replacement.'));
     }
+    if (same && draft.value) {
+      const old = copy(draft.value);
+      next.state.view.excluded = copy(state.value.view.excluded ?? []);
+      preserveExcluded(next.state.view, old);
+      choices.splice(0, choices.length, ...old.items);
+    }
     const review = newReview(workspace, 'b'); review.items = choices; next.state.view.block = review; next.state.view.blockMode = true;
     next.state.view.selection = selection;
-    if (retained) next.state.view = retained;
+    if (retained) {
+      next.state.view = retained;
+      next.state.view.block ??= newReview(workspace, 'b');
+    }
     restoredNeedsReview.value = !!retained?.block?.items.length;
     restored = null;
     store.dispose(); store = next; state.value = store.state; preview.value = value;
@@ -163,15 +174,21 @@ async function apply(): Promise<void> {
       const { sourceTripId, tripId } = submittedPreview;
       const scopes = compositionPlanningScopes(tripId, frozen, submittedPreview.source.planning ? sourceTripId : undefined);
       const current = () => live() && draft.value === submittedDraft && readDraft() === authored;
+      if (selectedReuse(frozen).length) {
+        const owner = await api.editorState(tripId);
+        if (!validBase(frozen.replacementBase) || owner.replacementBase !== frozen.replacementBase ||
+            owner.ownerId !== account || owner.tripId !== tripId) throw new Error(tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.'));
+      }
       const revision = await retainedView.stage(authored);
       await api.write(account, 'copy', [sourceTripId, tripId], { sourceTripId, destinationTripId: tripId,
-        context: submittedPreview.context, originals, items: frozen.items }, current, revision, scopes, tripId, retainedView.slot, false);
+        replacementBase: frozen.replacementBase, context: submittedPreview.context, originals, items: frozen.items }, current, revision, scopes, tripId, retainedView.slot, false);
       // A late reply for an old pair cannot publish its graph over a new pair.
       if (!live()) return null;
       const updated = await api.request<CopyPreview>(`/api/trip-compositions/copy-preview?${new URLSearchParams({ sourceTripId, destinationTripId: tripId })}`);
       if (!live()) return null;
       ownsSavedDraft = await retainedView.owns(revision).catch(() => false);
-      return { compositionId: 'copy', tripId: updated.tripId, current: updated.current, mappings: [] };
+      if (ownsSavedDraft) owned.state.view.excluded = await retainedView.excluded();
+      return { replacementBase: updated.replacementBase, compositionId: 'copy', tripId: updated.tripId, current: updated.current, mappings: [] };
     }, () => {
       if (owned.state.workspace) owned.state.view.block = newReview(owned.state.workspace, 'b');
     }, {
@@ -198,9 +215,23 @@ onMounted(async () => {
   startupComplete.value = true;
 });
 onUnmounted(() => { disposed = true; ++generation; store.dispose(); disposeConfirmDialogHost(); });
+/** Restore only the retained child group, never the successful parent. */
+function openExcluded(index: number): void {
+  const view = state.value.view;
+  if (!view.excluded?.[index] || view.block?.items.length) return;
+  view.block = view.excluded.splice(index, 1)[0];
+  view.blockMode = true;
+}
 </script>
 
 <template>
+  <aside v-if="state.workspace && state.view.excluded?.length" class="border rounded p-2">
+    <p>{{ tr('Editor.ExcludedNotes', 'Notes left out of the last selection are still here. Review them separately.') }}</p>
+    <button v-for="(_, index) in state.view.excluded" :key="index" type="button" class="btn btn-outline-primary"
+      :disabled="!!state.view.block?.items.length || state.pending" @click="openExcluded(index)">
+      {{ tr('Editor.ReviewChanges', 'Review changes') }} {{ index + 1 }}
+    </button>
+  </aside>
   <section class="copy-to-trip" :aria-label="tr('Editor.CompositionCopyToExistingTrip', 'Copy to existing Trip')">
     <header><h1>{{ tr('Editor.CompositionCopyToExistingTrip', 'Copy to existing Trip') }}</h1><p>{{ tr('Editor.CompositionChooseAnOwnedOrPubliclyReusable', 'Choose an owned or publicly reusable source and an existing Trip you own. Source Trips stay unchanged.') }}</p><a href="/User/Trip">{{ tr('Editor.MyTrips', 'My Trips') }}</a></header>
     <div class="copy-context">

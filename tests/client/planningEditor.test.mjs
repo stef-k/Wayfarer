@@ -69,10 +69,10 @@ const open = async (graph, selected = target) => {
   await waitFor(() => draft.loaded);
   return { workspace, editor, draft, dispose() { editor.dispose(); workspace.dispose(); } };
 };
-const graphWith = (planning = null) => ref({ tripId: trip, ownerId: account,
-  metadata: { id: trip, planning }, regionsById: { [parent]: { id: parent } }, placesById: { [place]: { id: place, regionId: parent, planning } } });
+const graphWith = (planning = null) => ref({ replacementBase: 'r1.' + 'a'.repeat(64) + '.' + trip, tripId: trip, ownerId: account,
+  segmentsById: {}, areasById: {}, metadata: { id: trip, planning }, regionsById: { [parent]: { id: parent } }, placesById: { [place]: { id: place, regionId: parent, planning } } });
 const receipt = (permit, request, overrides = {}) => {
-  const { proof, ...identity } = permit;
+  const { proof, replacementCheck, ...identity } = permit;
   return { ...identity, state: 'applied', historicalOutcome: 'applied', futureEffects: false,
     completedAtUtc: '2026-11-30T10:00:00Z', receiptRetainUntilUtc: '2027-01-01T10:00:00Z',
     result: { parentId: request.expected.parentId, planningDigest: request.operation === 'set' ? digest : null }, ...overrides };
@@ -106,6 +106,8 @@ test('rough date and later time refinement save through the mounted Planning for
     draft.entries[0].when.value.local = '2027-03-02';
     const id = draft.entries[0].id;
     await workspace.save(draft);
+    assert.equal(issued.replacementCheck, 1);
+    assert.equal(request.replacementBase, graph.value.replacementBase);
     assert.equal(request.receiptContract, contract);
     assert.equal(request.expected.planning, null);
     assert.equal(draft.error, null);
@@ -132,6 +134,7 @@ test('lost Planning reply preserves newer authored intent and restricts recovery
   ] };
   const selected = { kind: 'place', entityId: place, mode: 'edit', identity: 'place', key: 'place' };
   const graph = graphWith(original);
+  globalThis.readPlanningOwner = async () => graph.value;
   const first = await open(graph, selected);
   const waiting = Promise.withResolvers();
   const lost = Promise.withResolvers();
@@ -166,7 +169,9 @@ test('lost Planning reply preserves newer authored intent and restricts recovery
     globalThis.readPlanningOwner = async () => { throw new Error('denied'); };
     await second.workspace.review(second.draft);
     const unavailable = db.read(account, trip);
-    assert.equal(unavailable.structure.attempts.length, 0);
+    // Historical success settles the earlier generation but retains the refresh barrier until a qualified read.
+    assert.equal(unavailable.structure.attempts.length, 1);
+    assert.equal(unavailable.structure.attempts[0].permit.operationId, issued.operationId);
     assert.deepEqual(unavailable.structure.outcomes, {});
     assert.equal(unavailable.planning.outcomes[issued.operationId].state, 'applied');
     assert.equal(second.draft.restricted, true);

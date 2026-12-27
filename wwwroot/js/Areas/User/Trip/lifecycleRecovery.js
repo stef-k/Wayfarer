@@ -163,6 +163,10 @@ function recoveryRow(attempt, importRaw, scope, active, readOnly) {
             const evidence = await lookupLifecycle(attempt.permit);
             if (!current()) return;
             requireResultTrip(attempt, evidence);
+            if (evidence.manifest && ['compose-apply', 'copy'].includes(attempt.permit.kind)) {
+                await lifecycleEffects(attempt.permit, evidence);
+                if (!current()) return;
+            }
             if (evidence.state === 'retired' && affectedSelection(attempt) && !importRaw) {
                 await settleLifecycle(attempt, evidence);
                 status.textContent = tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.');

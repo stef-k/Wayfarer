@@ -1,3 +1,4 @@
+import { revisions, settleSelection, submittedSelection } from './selectionSettlement.js';
 /** Older affected operations can be checked but never replayed to learn their outcome. */
 export const affectedSelection = attempt => ['copy', 'compose-apply'].includes(attempt.permit.kind) &&
     !!attempt.input && affected(attempt.permit.kind, JSON.parse(attempt.input.body));
@@ -60,7 +61,10 @@ export const reserveLifecycle = (attempt, current) => custodyTransaction(attempt
         throw new LifecycleCustodyError('attempt-held');
     for (const [tripId, effects] of attempt.scopes)
         trips.set(tripId, reserveTrip(trips.get(tripId), attempt, tripId, effects));
-    attempts.set(attempt.operationId, structuredClone(attempt));
+    const stored = structuredClone(attempt);
+    if (['compose-apply', 'copy'].includes(attempt.permit.kind))
+        stored.submission = submittedSelection(views.get(attempt.draftSlot), stored);
+    attempts.set(attempt.operationId, stored);
 });
 
 /** A retry must still own its exact original reservations. Selection recovery is lookup-only. */
@@ -81,11 +85,23 @@ export const requireLifecycleRetry = (attempt, current) => custodyTransaction(at
 export const settleLifecycle = (attempt, evidence = null) => custodyTransaction(attempt.account, ({ attempts, trips, views }) => {
     const stored = attempts.get(attempt.operationId);
     if (!stored || stored.evidence || stored.permit.proof !== attempt.permit.proof) return;
+    if (stored.slot !== attempt.slot || JSON.stringify(stored.permit) !== JSON.stringify(attempt.permit) ||
+        stored.input.body !== attempt.input.body) throw new LifecycleCustodyError('stale');
+    if (evidence?.state === 'retired') {
+        if (!affectedSelection(stored) || stored.scopes.some(([id]) =>
+            !trips.get(id)?.structure?.dependents.some(item => item.id === stored.operationId)))
+            throw new LifecycleCustodyError('stale');
+    }
     const { account, operationId, permit, resultTripId } = stored;
-    if (evidence) attempts.set(operationId, { account, operationId, permit, resultTripId, evidence });
+    if (evidence) attempts.set(operationId, { account, operationId, permit, resultTripId, evidence, submission: stored.submission });
     else attempts.delete(operationId);
     const draft = views.get(stored.draftSlot);
-    if (draft && stored.retireDraft && evidence?.result && draft.generation === stored.generation)
+    if (evidence?.result) settleSelection(draft, stored);
+    if (draft && evidence?.state === 'retired') {
+        draft.retired = true;
+        draft.generation = crypto.randomUUID();
+    }
+    if (draft && permit.kind !== 'compose-finish' && stored.retireDraft && evidence?.result && draft.generation === stored.generation)
         views.set(stored.draftSlot, { ...draft, settled: true, body: '' });
     for (const [tripId, effects] of stored.scopes) {
         const row = trips.get(tripId);
@@ -104,7 +120,8 @@ export const persistLifecycleDraft = (account, slot, generation, body) => custod
     if (previous?.generation !== generation) throw new LifecycleCustodyError('stale');
     if (previous && !previous.settled && previous.body === body) return previous.generation;
     const next = crypto.randomUUID();
-    views.set(slot, { ...previous, account, slot, generation: next, body, settled: false });
+    const authored = /^(compose|copy)\//.test(slot) ? revisions(previous, body) : undefined;
+    views.set(slot, { ...previous, account, slot, generation: next, body, revisions: authored, settled: false });
     return next;
 });
 

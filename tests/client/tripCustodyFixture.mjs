@@ -66,7 +66,19 @@ export function tripCustodyFixture() {
       queueMicrotask(() => request.onsuccess());
       return request;
     } },
-    seed: row => getStore('drafts').set(keyOf([row.account, row.tripId]), structuredClone(row)),
+    // Complete partial overlap fixtures with the persisted row shape read by migration.
+    seed: row => {
+      const current = structuredClone({ generation: 0, fields: {}, review: [], attempts: [], outcomes: {}, ...row });
+      if (current.structure) {
+        current.structure.drafts ??= {};
+        current.structure.outcomes ??= {};
+        for (const attempt of current.structure.attempts) {
+          attempt.permit ??= { kind: 'region-order', operationId: crypto.randomUUID() };
+          attempt.body ??= '{}';
+        }
+      }
+      getStore('drafts').set(keyOf([row.account, row.tripId]), current);
+    },
     legacy: (account, trip) => structuredClone(getStore('drafts').get(keyOf([account, trip]))),
     read: (account, trip) => {
       const partition = match => ({ lifecycle: [], lifecycleViews: [],

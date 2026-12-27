@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { preserveExcluded } from './compositionModel';
+import { selectedReuse, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import CompositionStart from './CompositionStart.vue';
@@ -119,7 +121,10 @@ async function reviewCurrent(): Promise<void> {
   if (!await refresh() || !state.workspace) return;
   if (!await confirm({ title: tr('Editor.CompositionReviewCurrentC', 'Review current C?'), message: tr('Editor.CompositionKeepYourChoicesAndUseCurrent', 'Keep your choices and use current C as the new comparison. Inspect the updated differences and placement before applying; this does not save the choices.'), confirmLabel: tr('Editor.CompositionReviewCurrentOriginals', 'Review current originals'), cancelLabel: tr('Editor.CompositionKeepPriorOriginals', 'Keep prior originals') })) return;
   if (disposed || !state.workspace) return;
-  if (retained) reviewAgainstCurrent(state.workspace, retained);
+  if (retained && draft.value === retained) {
+    preserveExcluded(state.view, retained);
+    reviewAgainstCurrent(state.workspace, retained);
+  }
   store.completeInspection();
   lifecycleError.value = '';
   state.status = tr('Editor.CompositionCurrentOriginalsLoadedReviewTheRetained', 'Current originals loaded. Review the retained choices before applying.');
@@ -159,6 +164,7 @@ async function apply(): Promise<void> {
     }
     if (!live()) return null;
     ownsSavedDraft = await retainedView.owns(generation).catch(() => false);
+    if (ownsSavedDraft) state.view.excluded = await retainedView.excluded();
     return current;
   }, () => {
     if (state.view.blockMode) { state.view.block = null; state.view.blockMode = false; return; }
@@ -174,6 +180,8 @@ async function apply(): Promise<void> {
       if (disposed) return false;
       store.validateWorkspace(current);
       state.workspace = current;
+      if (selectedReuse(frozen).length && (!validBase(frozen.replacementBase) || current.replacementBase !== frozen.replacementBase))
+        throw new Error(tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.'));
       return api.prepare(current, frozen, message => confirm({
         title: tr('Editor.CompositionReviewConsequencesInC', 'Review consequences in C'), message,
         confirmLabel: tr('Editor.CompositionApplyReviewedAction', 'Apply reviewed action'),
@@ -189,6 +197,10 @@ function addToBlock(): void {
   const review = selectedDraft.value;
   if (!state.view.block?.items.length) state.view.block = null;
   if (state.view.block && state.view.block.side !== review.side) { state.error = tr('Editor.CompositionOneActionBlockUsesASingle', 'One action block uses a single source. Apply or clear the existing block first.'); return; }
+  if (state.view.block && review.replacementBase !== state.view.block.replacementBase) {
+    state.error = tr('Editor.ReviewChanged', 'The Trip changed. Review your saved changes before saving.');
+    return;
+  }
   const item = review.items[0];
   if (state.view.block?.items.some(c => c.kind === item.kind && c.sourceId === item.sourceId)) { state.error = tr('Editor.CompositionThisItemIsAlreadyInThe', 'This item is already in the block. Open the block to edit it.'); return; }
   // Resolve every conflict before changing existing owners; only the incoming item is copied.
@@ -296,9 +308,23 @@ onUnmounted(() => {
   window.removeEventListener('blur', cancelResize); window.removeEventListener('resize', cancelResize);
 });
 watch(() => state.view.collapsed, cancelResize);
+/** Restore only the retained child group, never the successful parent. */
+function openExcluded(index: number): void {
+  const view = state.view;
+  if (!view.excluded?.[index] || view.block?.items.length) return;
+  view.block = view.excluded.splice(index, 1)[0];
+  view.blockMode = true;
+}
 </script>
 
 <template>
+  <aside v-if="state.workspace && state.view.excluded?.length" class="border rounded p-2">
+    <p>{{ tr('Editor.ExcludedNotes', 'Notes left out of the last selection are still here. Review them separately.') }}</p>
+    <button v-for="(_, index) in state.view.excluded" :key="index" type="button" class="btn btn-outline-primary"
+      :disabled="!!state.view.block?.items.length || state.pending" @click="openExcluded(index)">
+      {{ tr('Editor.ReviewChanges', 'Review changes') }} {{ index + 1 }}
+    </button>
+  </aside>
   <CompositionStart v-if="!compositionId" :token="token" :account="account" />
   <section v-else-if="finished" ref="completionElement" class="composition-start" role="status" tabindex="-1">
     <h1>{{ tr('Editor.CompositionComparisonFinished', 'Comparison finished') }}</h1>

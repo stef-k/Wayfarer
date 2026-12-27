@@ -51,7 +51,19 @@ export function useCompositionDraft(account: string, slot: string, read: () => s
     /** A later tab or local edit can win while the current owner read is pending. */
     owns: async (generation: string): Promise<boolean> => {
       await queue;
-      return (await readLifecycleDraft(account, slot))?.generation === generation;
+      const stored = await readLifecycleDraft(account, slot);
+      if (stored?.settledFrom === generation && revision === generation) {
+        revision = stored.generation;
+        return true;
+      }
+      return stored?.generation === generation;
+    },
+    /** Recover the exact excluded selection after settlement without restoring a submitted parent. */
+    excluded: async () => {
+      const current = await readLifecycleDraft(account, slot);
+      if (!current?.body || current.generation !== revision) return undefined;
+      const body = JSON.parse(current.body);
+      return (body.view ?? body).excluded;
     },
     ready: () => queue
   };
