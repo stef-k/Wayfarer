@@ -87,6 +87,8 @@ public sealed partial class NativePlanningPostgresTests
         Assert.Equal(HttpStatusCode.InternalServerError, lost.StatusCode);
         Assert.Equal(200, writerStatus);
         var replaced = await verify.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
+        Assert.NotEqual(trip.ReplacementId, replaced.ReplacementId);
+        Assert.Equal(trip.TripInstanceId, replaced.TripInstanceId);
         // A physical child rebuild preserves this logical Schedule key through the retained root.
         using var opened = await client.PostAsJsonAsync("/api/trips/planning/schedule/v1/open", new
         {
@@ -124,6 +126,8 @@ public sealed partial class NativePlanningPostgresTests
         Assert.Equal("Independent owner edit", current.Name);
         Assert.Equal("<p>Later Notes</p>", current.Notes);
         Assert.Equal(laterFreshness, current.UpdatedAt);
+        Assert.Equal(replaced.ReplacementId, current.ReplacementId);
+        Assert.DoesNotContain(replaced.ReplacementId.ToString(), saved.GetRawText());
         using var altered = await SendImportAsync(client, permit, Multipart([.. bytes, (byte)'\n'], trip.Id, approval));
         Assert.Equal(HttpStatusCode.Conflict, altered.StatusCode);
         Assert.Equal("trip-attempt-digest-mismatch", (await altered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());

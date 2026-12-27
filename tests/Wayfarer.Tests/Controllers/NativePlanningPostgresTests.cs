@@ -166,6 +166,7 @@ public sealed partial class NativePlanningPostgresTests(PostgresImportTestFixtur
         var approval = new NativeImportApproval(review.Token, [removed.Choices.Single().Token]);
         Assert.Equal("import_loss_consent_required", (await Assert.ThrowsAsync<NativeImportReviewException>(() => service.ImportReviewedNativeAsync(File(xml), trip.UserId, new(review.Token, [])))).Code);
         Assert.Equal("import_review_stale", (await Assert.ThrowsAsync<NativeImportReviewException>(() => service.ImportReviewedNativeAsync(File(xml + "\n"), trip.UserId, approval))).Code);
+        Assert.Equal(trip.ReplacementId, (await db.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id)).ReplacementId);
         await db.Trips.Where(t => t.Id == trip.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.Notes, "New current Notes"));
         Assert.Equal("import_review_stale", (await Assert.ThrowsAsync<NativeImportReviewException>(() => service.ImportReviewedNativeAsync(File(xml), trip.UserId, approval))).Code);
         review = await service.ReviewNativeAsync(File(xml), trip.UserId);
@@ -287,6 +288,7 @@ public sealed partial class NativePlanningPostgresTests(PostgresImportTestFixtur
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ImportReviewedNativeAsync(File(xml), trip.UserId, new(review.Token, [use])));
         Assert.True(failure.Rebuilt); Assert.Empty(db.ChangeTracker.Entries());
         await using var verify = fixture.CreateContext();
+        Assert.Equal(trip.ReplacementId, (await verify.Trips.SingleAsync(t => t.Id == trip.Id)).ReplacementId);
         Assert.Equal(before.Kml, (await Exporter(verify).GeneratePersonalNativeAsync(trip.Id, trip.UserId, true)).Kml);
         Assert.False(await verify.Tags.AnyAsync(t => t.Slug == slug));
     }
