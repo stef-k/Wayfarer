@@ -39,7 +39,7 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     if (restoring || !row.value) return;
     for (const key of notesGroup(row.value.fields)) {
       const field = row.value.fields[key];
-      if (!field?.attribution || field.reviewReason) continue;
+      if (!field?.attribution) continue;
       const inputs = Object.keys(field.desired) as (keyof typeof state.draft)[];
       if (inputs.some(input => JSON.stringify(state.draft[input]) !== JSON.stringify(field.desired[input])))
         edited.set(key, field.generation);
@@ -117,7 +117,8 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     const fields: DraftFields = { ...view.fields };
     for (const field of changed) {
       const value = live[field];
-      if (value) fields[field] = value;
+      // A live edit overlays input, not the durable participant's adoption history.
+      if (value) fields[field] = { ...value, attribution: view.fields[field]?.attribution };
       else delete fields[field];
     }
     return fields;
@@ -296,14 +297,14 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   /** Explicitly adopts the comparison value the user reviewed. */
   async function adopt(field: SettingsField): Promise<void> {
     const current = recoveryVisit('trip-editor-app');
+    const displayed = row.value;
+    const owner = comparison.value;
+    if (!owner || !displayed?.fields[field]) return;
     editingBlocked.value = true;
     try {
-      await ready();
-      if (!comparison.value || !row.value?.fields[field]) return;
-      const view = row.value;
-      const owner = comparison.value;
+      const view = await ready();
       project(await adoptMetadata(view, owner, props.editorEndpoint, field,
-        () => current() && row.value === view && owner === comparison.value), owner);
+        () => current() && row.value === view && owner === comparison.value, displayed), owner);
       feedback.value = '';
     } catch (error) { report(error); }
     finally { editingBlocked.value = false; }

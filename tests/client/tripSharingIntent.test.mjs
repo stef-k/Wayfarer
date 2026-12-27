@@ -458,6 +458,8 @@ test('a reviewed Name stays with Notes through a rapid edit and a persisted retu
     await owner.persist();
     assert.deepEqual(custody.read(account, trip).fields.name.attribution, before.fields.name.attribution);
     draft.name = 'Different';
+    // The visible comparison still says Trip until the pending edit reaches storage.
+    await owner.adopt('name');
     await editor.save(false);
     const held = custody.read(account, trip);
     assert.ok(held.review.includes('name'));
