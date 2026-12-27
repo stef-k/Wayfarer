@@ -1,3 +1,4 @@
+import { recoveryVisit } from '../../../../wwwroot/js/Areas/User/Trip/recoveryAccess.js';
 import { computed, inject, nextTick, ref, shallowRef, watch } from 'vue';
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import { EditorValidationError } from '../api/tripEditorApi';
@@ -171,11 +172,12 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   /** Authorizes the captured branch only while every selected field still has its submitted generation. */
   async function submit(branch: CapturedSave['branches'][number], generation: number) {
     if (!account) throw new Error(custodyMessage('storage'));
+    const current = recoveryVisit('trip-editor-app');
     const view = await ready();
     if (branch.fields.some(field => !view.fields[field] || view.fields[field].generation > generation))
       return { metadata: null, continueSave: false };
     try {
-      await authorize(view, branch.fields);
+      await authorize(view, branch.fields, undefined, current);
       if (branch.fields.includes('notesHtml')) {
         const owner = await readOwnerMetadata(props.editorEndpoint, account, view.tripId);
         if (!matchesBase(view, branch.fields, owner.replacementBase) ||
@@ -184,12 +186,15 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
           throw new CustodyRefusal('review');
         }
       }
+      if (!current()) throw new CustodyRefusal('stale');
       const permit = await issuePermit(props.editorEndpoint, props.antiforgeryToken, account, view.tripId, branch.body, branch.kind)
         .catch(() => { throw new Error(custodyMessage('issuance')); });
       await ready();
-      const attempt = await authorize(view, branch.fields, { permit, body: branch.body });
+      const attempt = await authorize(view, branch.fields, { permit, body: branch.body }, current);
       if (!attempt) throw new Error(custodyMessage('storage'));
       row.value = { ...view, attempts: [...view.attempts, attempt] };
+      // If the visit ended during commit, leave exact custody for lookup and never send.
+      if (!current()) throw new CustodyRefusal('stale');
       return await execute(view, attempt);
     } catch (error) {
       if (error instanceof CustodyRefusal) {
@@ -255,6 +260,7 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
 
   /** Explicitly adopts the comparison value the user reviewed. */
   async function adopt(field: SettingsField): Promise<void> {
+    const current = recoveryVisit('trip-editor-app');
     editingBlocked.value = true;
     try {
       await ready();
@@ -262,7 +268,7 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
       const view = row.value;
       const owner = comparison.value;
       project(await adoptMetadata(view, owner, props.editorEndpoint, field,
-        () => row.value === view && owner === comparison.value), owner);
+        () => current() && row.value === view && owner === comparison.value), owner);
       feedback.value = '';
     } catch (error) { report(error); }
     finally { editingBlocked.value = false; }

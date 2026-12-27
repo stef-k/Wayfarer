@@ -135,12 +135,14 @@ onMounted(() => {
   window.addEventListener('focus', refresh);
   window.addEventListener(structureCustodyChanged, refresh);
   window.addEventListener(structureOwnerLost, hideComparison);
+  window.addEventListener('trip-recovery-withdraw', hideComparison);
 });
 onUnmounted(() => {
   mounted = false;
   window.removeEventListener('focus', refresh);
   window.removeEventListener(structureCustodyChanged, refresh);
   window.removeEventListener(structureOwnerLost, hideComparison);
+  window.removeEventListener('trip-recovery-withdraw', hideComparison);
 });
 </script>
 

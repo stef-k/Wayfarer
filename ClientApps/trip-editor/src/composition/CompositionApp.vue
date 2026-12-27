@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { recoveryVisit } from '../../../../wwwroot/js/Areas/User/Trip/recoveryAccess.js';
 import { preserveExcluded } from './compositionModel';
 import { selectedReuse, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
@@ -116,6 +117,7 @@ async function searchCandidates(): Promise<void> {
 }
 /** Explicit review replaces only comparison originals. Names, typed Notes, destinations and selected actions remain. */
 async function reviewCurrent(): Promise<void> {
+  const visiting = recoveryVisit('trip-composition-app');
   const retained = draft.value;
   if (state.pending || state.loading || !retained && !state.needsInspection) return;
   if (!await refresh() || !state.workspace) return;
@@ -124,13 +126,13 @@ async function reviewCurrent(): Promise<void> {
   try {
     const approval = retained && await selectionRevision(props.account, shown, retained, true);
     if (!await confirm({ title: tr('Editor.CompositionReviewCurrentC', 'Review current C?'), message: tr('Editor.CompositionKeepYourChoicesAndUseCurrent', 'Keep your choices and use current C as the new comparison. Inspect the updated differences and placement before applying; this does not save the choices.'), confirmLabel: tr('Editor.CompositionReviewCurrentOriginals', 'Review current originals'), cancelLabel: tr('Editor.CompositionKeepPriorOriginals', 'Keep prior originals') })) return;
-    if (disposed || state.workspace !== shown || input !== store.retain()) return;
+    if (!visiting() || disposed || state.workspace !== shown || input !== store.retain()) return;
     if (retained && draft.value === retained) {
       if (approval) {
         const latest = await api.read(props.compositionId);
         store.validateWorkspace(latest);
         requireSelection(approval, await selectionRevision(props.account, latest, retained, true));
-        if (input !== store.retain() || disposed || state.workspace !== shown) throw changedSelection();
+        if (!visiting() || input !== store.retain() || disposed || state.workspace !== shown) throw changedSelection();
       }
       preserveExcluded(state.view, retained);
       reviewAgainstCurrent(shown, retained);
@@ -155,7 +157,8 @@ async function apply(): Promise<void> {
   let reviewed: typeof retained.approval;
   let ownsSavedDraft = true;
   const root = document.getElementById('trip-composition-app');
-  const live = () => !disposed && props.account === account && props.compositionId === compositionId &&
+  const visiting = recoveryVisit('trip-composition-app');
+  const live = () => visiting() && !disposed && props.account === account && props.compositionId === compositionId &&
     root?.isConnected === true && root.dataset.accountId === account && state.workspace?.tripId === trip;
   await store.submit(retained, action, async frozen => {
     if (!live() || !selected() || store.retain() !== retainedBody) throw new CompositionError(lifecycleMessage({ code: 'stale' }), 409, 'stale');
@@ -250,7 +253,8 @@ async function finish(): Promise<void> {
   const { account, compositionId } = props;
   const tripId = state.workspace.tripId;
   const authored = store.retain();
-  const live = () => !disposed && account === props.account && compositionId === props.compositionId && state.workspace?.tripId === tripId;
+  const visiting = recoveryVisit('trip-composition-app');
+  const live = () => visiting() && !disposed && account === props.account && compositionId === props.compositionId && state.workspace?.tripId === tripId;
   if (!await confirm({ title: tr('Editor.CompositionFinishComparison2', 'Finish comparison?'), message: tr('Editor.CompositionKeepCItsCurrentVisibilitySaved', 'Keep C, its current visibility, saved content and credits. Remove this comparison’s source snapshots and workspace decisions permanently. The historical comparison cannot reopen. Unapplied local choices will not be applied. You can continue ordinary editing and publication.'), confirmLabel: tr('Editor.CompositionFinishComparison', 'Finish comparison'), cancelLabel: tr('Editor.CompositionContinueComparison', 'Continue comparison'), variant: 'warning' })) return;
   finishing.value = true; lifecycleError.value = '';
   const current = () => live() && store.retain() === authored;

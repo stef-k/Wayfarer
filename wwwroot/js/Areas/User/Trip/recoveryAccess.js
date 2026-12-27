@@ -14,7 +14,7 @@ export async function signedInHere(account) {
 }
 
 /** Each visit owns its callbacks. Hiding or changing accounts immediately withdraws the previous presentation. */
-export function guardRecovery(root, account, reveal, withdraw = () => {}, qualify = async () => true) {
+export function guardRecovery(root, account, reveal, withdraw = () => {}, qualify = async () => true, unavailable = () => {}) {
     let visit = 0;
     const hide = () => {
         visit++;
@@ -33,7 +33,8 @@ export function guardRecovery(root, account, reveal, withdraw = () => {}, qualif
             root.inert = false;
             root.hidden = false;
             reveal();
-        } catch { /* Leave unavailable content hidden until the next authenticated visit. */ }
+        } catch { /* Keep unavailable content hidden until the next authenticated visit. */ }
+        finally { if (current === visit && root.isConnected && root.hidden) unavailable(); }
     };
     const restore = event => { if (event.persisted) void refresh(); };
     window.addEventListener('focus', refresh);
@@ -48,4 +49,12 @@ export function guardRecovery(root, account, reveal, withdraw = () => {}, qualif
         window.removeEventListener('pagehide', hide);
         document.removeEventListener('visibilitychange', refresh);
     };
+}
+
+/** A delayed gesture cannot acquire the authority of a later visit, even for the same subject. */
+export function recoveryVisit(rootId) {
+    const root = document.getElementById(rootId);
+    const visit = root?.dataset.recoveryVisit;
+    return () => visit !== '' && !!root && root.isConnected !== false &&
+        document.getElementById(rootId) === root && root.dataset.recoveryVisit === visit;
 }

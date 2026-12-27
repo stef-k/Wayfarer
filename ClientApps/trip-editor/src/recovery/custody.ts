@@ -120,9 +120,10 @@ export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTr
   });
 
 /** Freezes the attempt with its submitted generation before data can reach fetch. */
-export const authorize = (view: Custody, fields: string[], frozen?: { permit: Permit; body: string }): Promise<Attempt | null> =>
+export const authorize = (view: Custody, fields: string[], frozen?: { permit: Permit; body: string }, current = () => true): Promise<Attempt | null> =>
   access(view.account, view.tripId, row => {
     requireGeneration(row, view.generation);
+    if (!current()) throw new CustodyRefusal('stale');
     const effects = overlapping(fields);
     if (heldFields(row).some(key => effects.includes(key))) throw new CustodyRefusal('held');
     if (row.review.some(key => fields.includes(key))) throw new CustodyRefusal('review');

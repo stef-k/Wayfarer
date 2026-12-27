@@ -63,7 +63,11 @@ function mountWorkspace(): void {
 const workspace = compositionElement ?? mountElement;
 if (workspace) {
   let started = false;
+  const fallback = document.createElement('p');
+  fallback.setAttribute('role', 'status');
+  workspace.after(fallback);
   guardRecovery(workspace, workspace.dataset.accountId, () => {
+    fallback.replaceChildren();
     if (!started) mountWorkspace();
     started = true;
   }, () => window.dispatchEvent(new Event('trip-recovery-withdraw')), async () => {
@@ -72,6 +76,11 @@ if (workspace) {
     const url = workspace.dataset.previewEndpoint ?? editorEndpoint ?? (compositionId ? '/api/trip-compositions/' + encodeURIComponent(compositionId) : undefined);
     if (!url) return true;
     const reply = await fetch(url, { headers: { 'X-Wayfarer-Trip-Replacement': '1' }, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
-    return reply.ok && !reply.redirected;
+    return reply.ok && !reply.redirected && reply.headers.get('Content-Type')?.includes('application/json') === true;
+  }, () => {
+    const link = document.createElement('a');
+    link.href = new URL('User/Trip', new URL(document.documentElement.dataset.applicationRoot ?? '/', location.origin)).href;
+    link.textContent = localize('Editor.MyTrips', 'My Trips');
+    fallback.replaceChildren(localize('Editor.ReceiptOwnerUnavailable', 'Current Trip values are unavailable. Your draft and save history are retained.'), ' ', link);
   });
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { recoveryVisit } from '../../../../wwwroot/js/Areas/User/Trip/recoveryAccess.js';
 import { preserveExcluded } from './compositionModel';
 import { selectedReuse, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
@@ -160,6 +161,7 @@ async function load(mode: 'manual' | 'startup' = 'manual'): Promise<void> {
 }
  /** Adopt only the displayed pair and exact input after checking both source access and destination facts. */
 async function usePreview(): Promise<void> {
+  const visiting = recoveryVisit('trip-composition-app');
   const prior = pendingComparison.value;
   const shown = preview.value;
   const review = draft.value;
@@ -175,7 +177,7 @@ async function usePreview(): Promise<void> {
         JSON.stringify(updated.source) !== JSON.stringify(shown.source)) throw changedSelection();
     requireSelection(prior, await selectionRevision(props.account,
       { ...workspace, current: updated.current, replacementBase: updated.replacementBase }, review, true));
-    if (disposed || readDraft() !== body || shown !== preview.value || pendingComparison.value !== prior) throw changedSelection();
+    if (!visiting() || disposed || readDraft() !== body || shown !== preview.value || pendingComparison.value !== prior) throw changedSelection();
     preserveExcluded(state.value.view, review);
     reviewAgainstCurrent(workspace, review);
     review.approval = prior;
@@ -208,7 +210,8 @@ async function apply(): Promise<void> {
   let ownsSavedDraft = true;
   const account = props.account;
   const root = document.getElementById('trip-composition-app');
-  const live = () => !disposed && props.account === account && root?.isConnected === true &&
+  const visiting = recoveryVisit('trip-composition-app');
+  const live = () => visiting() && !disposed && props.account === account && root?.isConnected === true &&
     root.dataset.accountId === account && store === owned && sourceId.value === submittedPreview.sourceTripId &&
     destinationId.value === submittedPreview.tripId;
   try {
