@@ -11,6 +11,7 @@ export function tripCustodyFixture() {
     if (!records.has(name)) records.set(name, new Map());
     return records.get(name);
   };
+  let failCommit = false;
   let transactions = 0;
   let writes = 0;
   const connection = {
@@ -53,6 +54,7 @@ export function tripCustodyFixture() {
           work();
         }
         if (aborted) return;
+        if (failCommit) { failCommit = false; tx.abort(); return; }
         for (const write of staged) { write(); writes++; }
         tx.oncomplete?.();
       });
@@ -61,6 +63,7 @@ export function tripCustodyFixture() {
   };
 
   return {
+    abortNext: () => { failCommit = true; },
     indexedDB: { open() {
       const request = { result: connection };
       queueMicrotask(() => request.onsuccess());

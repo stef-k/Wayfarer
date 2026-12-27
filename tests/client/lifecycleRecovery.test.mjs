@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mountLifecycleRecovery, importHoldKey } from '../../wwwroot/js/Areas/User/Trip/lifecycleRecovery.js';
 import { createTripImporter } from '../../wwwroot/js/Areas/User/Trip/tripImportClient.js';
-import { reserveLifecycle, captureLifecycleScopes, listLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
-import { deleteInput, lookupLifecycle, sendRetainedLifecycle, lifecycleMessage } from '../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
+import { reserveLifecycle, captureLifecycleScopes, listLifecycle, readLifecycleDraft, persistLifecycleDraft, settleLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
+import { deleteInput, issueLifecycle, lookupLifecycle, sendRetainedLifecycle, lifecycleMessage } from '../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { allPlanning } from '../../wwwroot/js/Areas/User/Trip/planningPreflight.js';
 import { tripCustodyFixture } from './tripCustodyFixture.mjs';
 
@@ -342,4 +342,98 @@ test('fresh public Clone still waits for ordinary confirmation and shows a direc
   await confirm();
   assert.deepEqual(calls, [endpoint('clone') + '/operations', endpoint('clone') + '/write']);
   assert.deepEqual(alert, ['danger', feedback]);
+});
+
+/** Exercise the real custody transaction with a shared actual pair and a different opening view. */
+test('Copy exclusion has no usable proof and exact retirement cannot release another operation', async () => {
+  const db = tripCustodyFixture();
+  globalThis.indexedDB = db.indexedDB;
+  const scope = [instance, trip];
+  const slot = JSON.stringify(['copy', scope]);
+  const input = { kind: 'copy', shape: 'json', scope, body: JSON.stringify({
+    replacementBase: 'r1.' + 'a'.repeat(64) + '.' + trip, items: [
+      { kind: 'place', decision: 'reuse', destinationId: instance, fields: { notes: { operation: 'edit', value: 'Private' } } }
+    ] }) };
+  const permit = permitFor('copy', scope);
+  const scopes = [[trip, ['place/' + instance]]];
+  const attempt = { account, operationId: permit.operationId, input, permit, scopes, slot,
+    resultTripId: trip, scopeGenerations: await captureLifecycleScopes(account, scopes) };
+  await reserveLifecycle(attempt, () => true);
+  const projection = db.attempts().find(item => item.account === account);
+  assert.equal(projection.slot, slot);
+  assert.notEqual(projection.operationId, permit.operationId);
+  assert.equal(projection.permit.proof, undefined);
+  assert.equal(projection.input, undefined);
+  assert.equal(db.legacy(account, trip).structure.dependents[0].id, projection.operationId);
+  const later = permitFor('copy', scope);
+  const next = { ...attempt, operationId: later.operationId, permit: later };
+  await assert.rejects(reserveLifecycle(next, () => true), /attempt-held/);
+  const { proof, ...identity } = permit;
+  const retired = { ...identity, state: 'retired', historicalOutcome: 'unknown', futureEffects: false,
+    observedAtUtc: '2099-03-01T00:00:00Z' };
+  await assert.rejects(lookupLifecycle(permit, async () => reply({ ...retired, result: null })), { code: 'unknown' });
+  await assert.rejects(lookupLifecycle(permit, async () => reply(retired, 409)), { code: 'unknown' });
+  const verified = await lookupLifecycle(permit, async () => reply(retired));
+  await settleLifecycle(attempt, verified);
+  next.scopeGenerations = await captureLifecycleScopes(account, scopes);
+  await reserveLifecycle(next, () => true);
+  await settleLifecycle(attempt, verified);
+  assert.equal(db.legacy(account, trip).structure.dependents.length, 1);
+  const current = await listLifecycle(account);
+  assert.equal(current.find(entry => entry.operationId === permit.operationId).permit.proof, proof);
+  assert.equal(current.find(entry => entry.operationId === later.operationId).evidence, undefined);
+});
+
+/** A successful Region-only submission consumes the Region and leaves excluded Notes on their own base. */
+test('lost Apply settles effective membership with no graph and leaves excluded Notes recoverable', async () => {
+  const db = tripCustodyFixture();
+  globalThis.indexedDB = db.indexedDB;
+  const draftSlot = 'compose/' + instance;
+  const key = 'b/region/R';
+  const base = 'r1.' + 'a'.repeat(64) + '.' + trip;
+  const child = { kind: 'place', sourceId: 'P', destinationId: 'Q', decision: 'reuse',
+    fields: { notes: { operation: 'edit', value: 'Private harbour' } }, children: [] };
+  const region = { kind: 'region', sourceId: 'R', decision: 'reuse', destinationId: 'D',
+    fields: { notes: { operation: 'edit', value: 'Submitted region' } } };
+  const review = { baseline: { graph: { id: trip } }, replacementBase: base, side: 'b',
+    items: [{ ...region, children: [child], withChildren: false }] };
+  const view = { selection: { side: 'b', kind: 'region', id: 'R' }, drafts: { [key]: review }, block: null };
+  const generation = await persistLifecycleDraft(account, draftSlot, undefined, JSON.stringify(view));
+  const permit = permitFor('compose-apply', [instance]);
+  const input = { kind: 'compose-apply', shape: 'json', scope: [instance],
+    body: JSON.stringify({ replacementBase: base, items: [region] }) };
+  const scopes = [[trip, ['region/D']]];
+  const attempt = { account, operationId: permit.operationId, input, permit, scopes, resultTripId: trip,
+    draftSlot, generation, slot: JSON.stringify([permit.kind, permit.scope]), scopeGenerations: await captureLifecycleScopes(account, scopes) };
+  await reserveLifecycle(attempt, () => true);
+  const { proof, ...identity } = permit;
+  const success = { ...identity, state: 'applied', historicalOutcome: 'applied', futureEffects: false,
+    completedAtUtc: '2099-01-01T00:00:00Z', result: { outcome: 'compositionApplied', format: 1, compositionId: instance, tripId: trip } };
+  const stored = (await listLifecycle(account))[0];
+  const result = await lookupLifecycle(stored.permit, async () => reply(success));
+  await settleLifecycle(stored, result);
+  const recovered = JSON.parse((await readLifecycleDraft(account, draftSlot)).body);
+  assert.equal(recovered.drafts[key], undefined);
+  assert.deepEqual(recovered.excluded[0].items, [child]);
+  assert.equal(recovered.excluded[0].replacementBase, base);
+  assert.equal(JSON.stringify(recovered).includes('Submitted region'), false);
+  assert.equal(db.legacy(account, trip).structure.dependents.length, 0);
+});
+
+/** A successful unextended issuer and a noncanonical numeric echo both fail closed. */
+test('affected selections require a canonical positive echo before any write', async () => {
+  const scope = [instance, trip];
+  const input = { kind: 'copy', shape: 'json', scope, body: JSON.stringify({
+    replacementBase: 'r1.' + 'a'.repeat(64) + '.' + trip,
+    items: [{ decision: 'reuse', destinationId: instance, fields: { notes: { operation: 'clear' } } }]
+  }) };
+  for (const echo of ['', ',"replacementCheck":1.0', ',"replacementCheck":1,"replacementCheck":1']) {
+    await assert.rejects(issueLifecycle(account, 'token', input, async (url, init) => {
+      assert.equal(url, endpoint('copy') + '/operations');
+      const check = JSON.parse(init.body);
+      assert.equal(check.replacementCheck, 1);
+      const permit = { ...permitFor('copy', scope), requestDigest: check.requestDigest };
+      return new Response(JSON.stringify(permit).slice(0, -1) + echo + '}');
+    }));
+  }
 });

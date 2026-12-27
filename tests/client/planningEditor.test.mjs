@@ -11,7 +11,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   export { default as Value } from './PlanningValueInput.vue'; export * from './planningState';
   export { default as Recovery } from '../recovery/PlanningRecoveryPanel.vue';
   export { acceptDispatchVersion, structureRoute } from '../recovery/structureRoutes';
-  export { recoverPlanning, adoptPlanning } from '../recovery/planningCustody';
+  export { recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot } from '../recovery/planningCustody';
   export { releaseUnsentStructure } from '../recovery/structureCustody';
   export { touchPlanning } from '../recovery/planningOverlap';`, loader: 'ts',
   resolveDir: 'ClientApps/trip-editor/src/planning' }, bundle: true, write: false, format: 'esm', platform: 'node', external: ['vue'],
@@ -28,7 +28,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
 const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
-  recoverPlanning, adoptPlanning, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+  recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
 const mount = (component, props, workspace) => {
@@ -267,4 +267,43 @@ test('publication and adoption check the durable overlap after transient typed s
     db.seed(next);
     await assert.rejects(adoptPlanning(scope, placeTarget, fresh.comparison), { reason: 'stale' });
   }
+});
+
+/** A failed no-operation comparison owns a distinct legacy Delete exclusion until exact adoption. */
+test('a review with no attempted save survives restart, abort and transfer, then releases only on adoption', async () => {
+  const db = newFixture();
+  const key = 'place/' + place;
+  const scope = { account, tripId: trip, endpoint, current: () => true };
+  const draft = { target: placeTarget, generation: 1, request: { expected: { parentId: parent, planning: null }, operation: 'clear' } };
+  db.seed({ account, tripId: trip, generation: 1,
+    planning: { drafts: { [key]: draft }, outcomes: {}, revisions: {}, revision: 0 } });
+  globalThis.fetch = async (_, options) => { assert.notEqual(options.method, 'POST'); return floor(); };
+  globalThis.readPlanningOwner = async () => { throw new Error('unavailable'); };
+  const held = await recoverPlanning(scope, placeTarget, db.read(account, trip));
+  assert.equal(held.comparison, null);
+  const old = () => db.legacy(account, trip);
+  const first = old().structure.dependents[0];
+  assert.match(first.id, /^review-/);
+  assert.deepEqual(first.footprint, { target: placeTarget, effects: ['planning-' + key] });
+  assert.equal(first.version, 5);
+  assert.deepEqual(old().planning.drafts, {});
+  assert.equal(old().structure.attempts.length, 0);
+  const graph = graphWith();
+  globalThis.readPlanningOwner = async () => graph.value;
+  const reopened = await recoverPlanning(scope, placeTarget, db.read(account, trip));
+  assert.equal(old().structure.dependents[0].id, first.id);
+  const slot = planningSlot(reopened.row, key);
+  db.abortNext();
+  await assert.rejects(discardPlanning(scope, placeTarget, slot));
+  assert.equal(old().structure.dependents[0].id, first.id);
+  const updated = await persistPlanning(scope, slot, { ...draft, authored: [{ action: 'clear' }] });
+  const second = old().structure.dependents[0];
+  assert.notEqual(second.id, first.id);
+  await assert.rejects(adoptPlanning(scope, placeTarget, reopened.comparison), { reason: 'stale' });
+  await assert.rejects(discardPlanning(scope, placeTarget, slot), { reason: 'stale' });
+  assert.equal(old().structure.dependents[0].id, second.id);
+  const fresh = await recoverPlanning(scope, placeTarget, updated);
+  await adoptPlanning(scope, placeTarget, fresh.comparison);
+  assert.equal(old().structure.dependents.length, 0);
+  assert.equal(db.read(account, trip).planning.drafts[key].replacementBase, graph.value.replacementBase);
 });
