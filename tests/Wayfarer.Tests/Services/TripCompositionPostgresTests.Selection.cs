@@ -139,6 +139,47 @@ public sealed partial class TripCompositionPostgresTests
         Assert.Equal(5, (await Load(db, c.Id)).Regions.Single().Places.Count);
     }
 
+    /// <summary>Both selection adapters must compare C, even if all scalar originals and identities survive.</summary>
+    [PostgresFact]
+    public async Task ReplacedDestinationRefusesRootAndNestedReuseWithoutPublishingAnySibling()
+    {
+        var a = await Seed();
+        var b = await Seed(a.UserId);
+        await using var db = fixture.CreateContext();
+        var created = await StartSelection(db, a, b);
+        var c = await Load(db, created.TripId);
+        var preview = await CopyReview(db, a.UserId, b.Id, c.Id);
+        var workspace = await db.Set<TripComposition>().AsNoTracking().SingleAsync(w => w.Id == created.CompositionId);
+        var source = b.Regions.Single();
+        var destination = c.Regions.Single();
+        var child = destination.Places.First();
+        var notes = new TripCompositionItem("place", source.Places.First().Id, "reuse", DestinationId: child.Id,
+            ExpectedParentId: destination.Id, Fields: new(Notes: new("edit", E(child.Notes), E("<p>Private pier</p>"))));
+        var parent = new TripCompositionItem("region", source.Id, "reuse", DestinationId: destination.Id,
+            Fields: new(Name: new("edit", E(destination.Name), E("Parent rename"))), Children: [notes,
+                .. source.Places.Skip(1).Select(p => new TripCompositionItem("place", p.Id, "skip")),
+                .. source.Areas.Select(area => new TripCompositionItem("area", area.Id, "skip"))]);
+        var root = new TripCompositionItem("trip", b.Id, "reuse", DestinationId: c.Id,
+            Fields: new(Name: new("edit", E(c.Name), E("Renamed")), Notes: new("edit", E(c.Notes), E(c.Notes))));
+        await db.Trips.Where(t => t.Id == c.Id).ExecuteUpdateAsync(set => set.SetProperty(t => t.ReplacementId, Guid.NewGuid()));
+        var refusal = await Assert.ThrowsAsync<TripMetadataMutationRejected>(() =>
+            new TripCompositionService(db).ApplyAsync(a.UserId, workspace.Id, new("b", [root]) { ReplacementBase = preview.ReplacementBase },
+                new(db, new(selectionProtection)), new(selectionProtection), new(selectionProtection, TimeProvider.System),
+                new HashSet<string>(), new HashSet<string>(), null));
+        Assert.Equal("mutation-base-stale", refusal.Code);
+        refusal = await Assert.ThrowsAsync<TripMetadataMutationRejected>(() => Copy(db, a.UserId, preview with { Items = [parent] }));
+        Assert.Equal("mutation-base-stale", refusal.Code);
+        var unchanged = await Load(db, c.Id);
+        Assert.Equal(c.Name, unchanged.Name);
+        Assert.Equal(destination.Name, unchanged.Regions.Single().Name);
+        Assert.Equal(child.Notes, unchanged.Regions.Single().Places.Single(p => p.Id == child.Id).Notes);
+        Assert.Equal(c.UpdatedAt, unchanged.UpdatedAt);
+        Assert.Equal(workspace.Mappings, (await db.Set<TripComposition>().AsNoTracking().SingleAsync(w => w.Id == workspace.Id)).Mappings);
+        var current = await CopyReview(db, a.UserId, b.Id, c.Id);
+        await Copy(db, a.UserId, current with { Items = [parent] });
+        Assert.Equal("<p>Private pier</p>", (await db.Places.AsNoTracking().SingleAsync(p => p.Id == child.Id)).Notes);
+    }
+
     private async Task<TripConstructionResult> StartSelection(ApplicationDbContext db, Trip a, Trip b)
     {
         var result = await new TripCompositionService(db).CreateAsync(a.UserId, a.Id, b.Id, null, null);
