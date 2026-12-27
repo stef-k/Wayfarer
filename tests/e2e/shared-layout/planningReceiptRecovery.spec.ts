@@ -137,6 +137,7 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
     expect(writes).toEqual(['POST', 'PATCH']);
     const persisted = await page.evaluate(async url => (await (await fetch(url)).json()).metadata, editor);
     expect(persisted.planning.entries.map((entry: { label: string }) => entry.label)).toEqual(['Authored C']);
+    writeFileSync(join(evidence, 'save.json'), JSON.stringify({ writes, planning: persisted.planning, notes: persisted.notesHtml }));
     expect(persisted.notesHtml ?? '').not.toContain('Keep this second draft');
     await expect(page.getByText('Keep this second draft', { exact: false }).first()).toBeVisible();
   }
@@ -188,7 +189,10 @@ test('Retained My Trips cannot display new protected content after a session cha
   await page.bringToFront();
   await page.goto(`/User/Trip/Edit/${trip}`);
   const notes = page.locator('#trip-editor-metadata-form').getByRole('textbox', { name: 'Notes', exact: true });
+  // Wait for durable recovery to finish before entering text into the mounted rich editor.
+  await expect(page.locator('#trip-editor-metadata-form')).toHaveJSProperty('inert', false);
   await notes.fill('Private harbour draft');
+  await expect(notes).toContainText('Private harbour draft');
   await expect.poll(() => page.evaluate(async id => {
     const db = await new Promise<IDBDatabase>(resolve => {
       const open = indexedDB.open('wayfarer-trip-metadata');
@@ -217,10 +221,39 @@ test('Retained My Trips cannot display new protected content after a session cha
   await context.clearCookies();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.locator('#trip-metadata-recovery')).toBeHidden();
+  const other = process.env.SECOND_LAYOUT;
+  if (other) {
+    expect(other).not.toBe(username);
+    const second = await context.newPage();
+    await second.goto('/Identity/Account/Login');
+    await second.getByLabel('Username').fill(other);
+    await second.getByLabel('Password').fill(password);
+    await Promise.all([second.waitForURL(url => !url.pathname.endsWith('/Account/Login')),
+      second.getByRole('button', { name: 'Log in' }).click()]);
+    await second.goto('/User/Trip');
+    const root = '#trip-metadata-recovery';
+    await expect(second.locator(root)).toHaveAttribute('data-account-id', other);
+    await expect(second.locator(root)).toHaveAttribute('data-v-app', '');
+    await expect(second.locator('body')).not.toContainText('Private harbour draft');
+    await page.bringToFront();
+    const check = page.waitForResponse(response => response.url().endsWith('/User/Trip') && response.status() === 200);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    expect(await (await check).text()).toContain(other);
+    await expect(page.locator(root)).toBeHidden();
+    await expect(page.locator('body')).not.toContainText('Private harbour draft');
+    await expect(old.locator('body')).not.toContainText('Private harbour draft');
+    await second.close();
+    await context.clearCookies();
+  }
   await context.addCookies(session);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByRole('button', { name: 'Review changes', exact: true }).click();
   await expect(page.locator('#trip-metadata-recovery')).toContainText('Private harbour draft');
+  const evidence = process.env.WAYFARER_REPLACEMENT_EVIDENCE;
+  if (evidence) {
+    writeFileSync(join(evidence, 'sessions.json'), JSON.stringify({ username, other, returned: true }));
+    await renderRecovery(page, source, trip, evidence);
+  }
 });
 
 /** Exercise real legacy reservation and dispatch. Synthetic issuance and lost responses never reach the server. */
@@ -255,4 +288,46 @@ function previousCopy(page: Page, source: string, trip: string, mixed: boolean) 
     } catch (error) { return { permits, writes, outcome: (error as Error).message }; }
     throw new Error('Unexpected successful transport');
   }, { source, trip, mixed });
+}
+
+
+/** Supply a retained view through the current storage owner without needing an accessible source. */
+async function renderRecovery(page: Page, source: string, trip: string, evidence: string) {
+  await page.evaluate(async ({ source, trip }) => {
+    const path = '/js/Areas/User/Trip/lifecycleCustody.js';
+    const { persistLifecycleDraft } = await import(path);
+    const account = document.querySelector<HTMLElement>('#trip-metadata-recovery')!.dataset.accountId;
+    const items = [{ operation: 'edit', value: '<p>My ferry time is 10:30</p>', fromEmpty: true },
+      { operation: 'clear' }, { operation: 'edit', value: 'Withheld inherited material' }]
+      .map(notes => ({ kind: 'place', sourceId: crypto.randomUUID(), fields: { notes }, children: [] }));
+    const saved = { source, destination: trip, reviewed: { source, destination: trip }, view: {
+      block: null, excluded: [{ side: 'b', baseline: { graph: { id: trip } }, items }] } };
+    await persistLifecycleDraft(account, 'copy/' + source + '/' + trip, undefined, JSON.stringify(saved));
+  }, { source, trip });
+  await page.reload();
+  await page.getByRole('button', { name: 'Review changes', exact: true }).click();
+  const privateText = page.locator('#trip-metadata-recovery textarea[readonly]').filter({ visible: true });
+  await expect.poll(() => privateText.evaluateAll(nodes => nodes.map(node => (node as HTMLTextAreaElement).value)))
+    .toContain('My ferry time is 10:30');
+  await expect(page.getByText('Your draft clears the Notes.', { exact: true })).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('Withheld inherited material');
+  await expect(page.locator('body')).not.toContainText('Unconfirmed earlier note');
+  await captureRecovery(page, '#trip-metadata-recovery', evidence, 'private');
+  await page.goto('/User/Trip/Copy?' + new URLSearchParams({ source, destination: trip }));
+  await expect(page.getByText('The comparison is unavailable.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Apply reviewed copy to destination' })).toHaveCount(0);
+  await captureRecovery(page, '#trip-composition-app', evidence, 'unavailable');
+}
+
+/** Record the real application route, viewport, font and available inline space. */
+async function captureRecovery(page: Page, selector: string, evidence: string, name: string) {
+  const panel = page.locator(selector);
+  await panel.evaluate(element => element.scrollIntoView({ block: 'start' }));
+  const layout = await panel.evaluate(el => ({ width: el.clientWidth, height: el.clientHeight,
+    font: getComputedStyle(el).fontFamily, language: document.documentElement.lang,
+    viewport: [innerWidth, innerHeight], route: location.pathname, overflow: el.scrollWidth > el.clientWidth }));
+  expect(layout.width).toBeGreaterThan(240);
+  expect(layout.overflow).toBe(false);
+  writeFileSync(join(evidence, name + '.json'), JSON.stringify(layout));
+  await panel.screenshot({ path: join(evidence, name + '.png') });
 }
