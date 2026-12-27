@@ -31,6 +31,14 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   const review = computed(() => comparison.value ? row.value?.review ?? [] : []);
   let pending: Promise<unknown> = Promise.resolve();
   let lastCapture: DraftFields | null = null;
+  let restoring = false;
+  let editedApproval: number | undefined;
+
+  // Two edits can cancel out before Vue flushes or a pending local write completes.
+  watch(() => state.draft.notesHtml, () => {
+    const notes = row.value?.fields.notesHtml;
+    if (!restoring && notes?.attribution && !notes.reviewReason) editedApproval = notes.generation;
+  }, { flush: 'sync' });
 
   /** Serializes local input persistence without holding a transaction across a network request. */
   const enqueue = <T>(action: () => Promise<T>): Promise<T> => {
@@ -62,11 +70,12 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   async function persistDraft(): Promise<void> {
     if (!row.value || stale.value) return;
     const fields = capture();
-    if (JSON.stringify(fields) === JSON.stringify(lastCapture)) return;
+    const revised = editedApproval !== undefined && editedApproval === row.value.fields.notesHtml?.generation;
+    if (!revised && JSON.stringify(fields) === JSON.stringify(lastCapture)) return;
     // A buffered projection keeps its comparison until the draft and review state commit together.
     const current = comparison.value ?? props.metadata;
     try {
-      row.value = await saveDraft(row.value, fields, current);
+      row.value = await saveDraft(row.value, fields, current, revised);
       lastCapture = fields;
       unavailable.value = false;
     } catch (error) { report(error); }
@@ -81,9 +90,12 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     row.value = view;
     comparison.value = current;
     const tags = current?.tags;
-    state.restore(fields ?? view.fields, current ?? props.metadata,
-      tags?.map(tag => tag.slug) ?? props.tagOrder,
-      tags ? Object.fromEntries(tags.map(tag => [tag.slug, tag])) : props.tagsBySlug);
+    restoring = true;
+    try {
+      state.restore(fields ?? view.fields, current ?? props.metadata,
+        tags?.map(tag => tag.slug) ?? props.tagOrder,
+        tags ? Object.fromEntries(tags.map(tag => [tag.slug, tag])) : props.tagsBySlug);
+    } finally { restoring = false; }
     lastCapture = fields ? null : capture();
   }
 

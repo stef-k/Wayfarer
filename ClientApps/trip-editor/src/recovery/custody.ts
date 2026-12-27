@@ -95,7 +95,8 @@ export async function listCustody(account: string): Promise<Custody[]> {
 }
 
 /** Commits only authored changes, giving changed fields the new durable revision. */
-export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTripMetadata): Promise<Custody> =>
+export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTripMetadata,
+  revisedNotes = false): Promise<Custody> =>
   access(view.account, view.tripId, row => {
     requireGeneration(row, view.generation);
     const nextFields: DraftEntries = {};
@@ -107,7 +108,8 @@ export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTr
       const fieldsOnly = { desired: value.desired, baseline: value.baseline, original: value.original, policyOriginal: value.policyOriginal };
       // Attribution persists across adoption. Editing that proposal cannot carry consent to the new revision.
       const adopted = prior?.attribution && row.fields.notesHtml && key !== 'tags' && key !== 'shareProgressEnabled';
-      const entry: DraftEntry = prior && same(fieldsOnly, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
+      const revised = key === 'notesHtml' && revisedNotes;
+      const entry: DraftEntry = prior && !revised && same(fieldsOnly, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
         ? prior : { ...fieldsOnly, reviewReason: prior?.reviewReason ?? (adopted ? 'stale' : undefined),
           attribution: prior?.attribution, replacementBase: comparison, authoredRevision: row.generation + 1,
           generation: row.generation + 1 };
