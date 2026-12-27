@@ -17,7 +17,7 @@ import type { EditorTripState } from '../types';
 export type PlanningScope = { account: string; tripId: string; endpoint: string; current: () => boolean };
 export type PlanningSlot = { review?: boolean; replacementBase?: string; generation: number | undefined; emptyRevision: number };
 export type PlanningComparison = { replacementBase?: string; destination: string; base: PlanningBase; slot: PlanningSlot; overlap: string };
-export type PlanningRecovery = { row: Custody; comparison: PlanningComparison | null };
+export type PlanningRecovery = { unsupported?: boolean; row: Custody; comparison: PlanningComparison | null };
 
 const saved = (history: PlanningHistory) => history.state === 'applied' || history.state === 'checkedNoOp';
 export const planningAttempts = (row: Custody, key?: string): PlanningAttempt[] => (row.structure?.attempts ?? [])
@@ -168,8 +168,9 @@ export async function recoverPlanning(scope: PlanningScope, target: Target, capt
     const ids = new Set(selected.map(attempt => attempt.permit.operationId));
     return { next: before, value: { selected, ids, overlap: planningOverlap(before, footprint, ids) } };
   });
-  const current = floor && !overlap.blocked ? await currentPlanning(scope, target) : null;
-  return access(scope.account, scope.tripId, row => {
+  const observed = floor && !overlap.blocked ? await currentPlanning(scope, target) : null;
+  const current = observed || null;
+  return access<PlanningRecovery>(scope.account, scope.tripId, row => {
     requireSlot(row, key, slot, scope);
     const latest = planningOverlap(row, footprint, ids);
     if (latest.signature !== overlap.signature) return { next: row, value: { row, comparison: null } };
@@ -178,7 +179,7 @@ export async function recoverPlanning(scope: PlanningScope, target: Target, capt
     syncReviews(row);
     const comparison = available ? { ...available, slot: planningSlot(row, key),
       overlap: planningOverlap(row, footprint, new Set()).signature } : null;
-    return { next: row, value: { row, comparison } };
+    return { next: row, value: { row, comparison, unsupported: observed === false } };
   });
 }
 
@@ -241,6 +242,7 @@ export function ownerPlanningBase(graph: EditorTripState, target: Target): Plann
 async function currentPlanning(scope: PlanningScope, target: Target) {
   const graph = await readStructureOwner(scope.endpoint, scope.account, scope.tripId, false, false).catch(() => null);
   const base = graph && ownerPlanningBase(graph, target);
-  if (!base || !graph || !validBase(graph.replacementBase)) return null;
+  if (!base || !graph) return null;
+  if (!validBase(graph.replacementBase)) return false as const;
   return { base, replacementBase: graph.replacementBase, destination: destinationLabel(graph, target) };
 }

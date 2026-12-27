@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { placeNotesPreviewHtml } from '../displayHelpers';
 import { computed } from 'vue';
 import { message } from '../../../../wwwroot/js/localization/messages.js';
 import { replaced, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
@@ -24,7 +25,7 @@ const labels: Record<string, string> = {
   route: message('Editor.Route', 'Route'), duration: message('Editor.EstimatedDurationMinutes', 'Estimated duration in minutes')
 };
 
-/** Use text only. Never fetch images, execute HTML, or expose a retained token. */
+/** Resolve dependency names and selected values without exposing a retained token. */
 function display(field: string, value: unknown): string {
   if (value === 'resetAutomatic' && field === 'duration') return message('Editor.UseAutomaticEstimate', 'Use automatic estimate');
   if (['fromPlaceId', 'toPlaceId', 'waypointPlaceIds'].includes(field) && typeof value === 'string')
@@ -46,12 +47,17 @@ function display(field: string, value: unknown): string {
   return value == null ? message('Editor.ReceiptNull', 'Not set') : String(value);
 }
 
+/** Only a qualified owner comparison may show rich content through the existing sanitizer. */
+function preview(key: string, value: unknown): string {
+  return key === 'notesHtml' && typeof value === 'string' ? placeNotesPreviewHtml(value, Number.MAX_SAFE_INTEGER) : '';
+}
+
 const fields = computed(() => {
   const values = { ...entity.value, ...entity.value?.originalValues } as Record<string, unknown>;
   if (entity.value && 'geometry' in entity.value) values.geometry = entity.value.geometry;
   values.duration = values.estimatedDurationMinutes;
   return Object.entries(proposedFields(props.draft)).map(([key, proposed]) =>
-    ({ key, label: labels[key], before: display(key, values[key]), after: display(key, proposed) }));
+    ({ key, label: labels[key], saved: preview(key, values[key]), proposed: preview(key, proposed), before: display(key, values[key]), after: display(key, proposed) }));
 });
 </script>
 
@@ -63,8 +69,14 @@ const fields = computed(() => {
     </p>
     <section v-for="field in fields" :key="field.key" class="my-2">
       <strong>{{ field.label }}</strong>
-      <div>{{ message('Editor.CurrentValues', 'Currently saved') }} · {{ field.before }}</div>
-      <div>{{ message('Editor.AfterSaving', 'After saving') }} · {{ field.after }}</div>
+      <div>{{ message('Editor.CurrentValues', 'Currently saved') }}
+        <div v-if="field.saved" class="overflow-auto" v-html="field.saved"></div>
+        <span v-else> · {{ field.before }}</span>
+      </div>
+      <div>{{ message('Editor.AfterSaving', 'After saving') }}
+        <div v-if="field.proposed" class="overflow-auto" v-html="field.proposed"></div>
+        <span v-else> · {{ field.after }}</span>
+      </div>
     </section>
     <p v-if="draft.route.kind === 'place-save'">{{ message('Editor.ReviewRouteEffects', 'A change of location can affect saved routes and clear location details.') }}</p>
     <ul v-if="draft.route.kind === 'place-save'">
@@ -79,5 +91,6 @@ const fields = computed(() => {
       {{ message('Editor.ReviewSave', 'Save') }}
     </button>
   </div>
+  <p v-else-if="entity">{{ message('Editor.LifecycleUpgradeRequired', 'Protected Trip saves are unavailable on this deployment. Reload after the upgrade completes.') }}</p>
   <p v-else>{{ message('Editor.ReviewUnavailable', 'No current destination is available. Your draft is kept in this browser.') }}</p>
 </template>

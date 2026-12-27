@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { recoveryVisit } from '../../../../wwwroot/js/Areas/User/Trip/recoveryAccess.js';
 import { preserveExcluded } from './compositionModel';
-import { selectedReuse, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
+import { selectedReuse, validBase, replaced } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import SourceTree from './SourceTree.vue';
@@ -300,6 +300,9 @@ function openExcluded(index: number): void {
     </div>
     <button type="button" :disabled="!startupComplete || loading || state.pending || state.needsInspection && !pairMatches || !sourceId || !destinationId" @click="load()">{{ loading ? tr('Editor.CompositionLoadingPreview', 'Loading preview…') : preview && pairMatches ? tr('Editor.CompositionRefreshAndReviewCurrentValues', 'Refresh and review current values') : tr('Editor.CompositionPreviewCopyChoices', 'Preview copy choices') }}</button>
     <div aria-live="polite"><p v-if="error || state.error" role="alert">{{ error || state.error }} <a :href="editUrl">{{ tr('Editor.CompositionInspectDestinationTrip', 'Inspect destination Trip') }}</a></p><p>{{ state.status }}</p>
+      <p v-if="draft && replaced(draft.replacementBase, state.workspace?.replacementBase)" role="status">
+        {{ tr('Editor.ReplacedTrip', 'This Trip was replaced. Review the current destination before saving.') }}
+      </p>
       <p v-if="state.needsInspection" role="status">{{ tr('Editor.CompositionTheSubmittedCopyMayStillFinish', 'The submitted copy may still finish. Review the current values for the original pair before switching language.') }}</p>
       <p v-if="state.pending">{{ tr('Editor.CompositionSavingTheSubmittedChoices', 'Saving the submitted choices…') }}</p><p v-if="preview && !pairMatches">{{ tr('Editor.CompositionTripSelectionChangedPreviewTheSelected', 'Trip selection changed. Preview the selected pair before applying choices.') }}</p></div>
     <template v-if="preview && state.workspace && draft">

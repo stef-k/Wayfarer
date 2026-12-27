@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import type { EditorTripMetadata } from '../types';
+import { placeNotesPreviewHtml } from '../displayHelpers';
 import { computed } from 'vue';
 import { replaced, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { toMetadataDraft, type MetadataDraft } from '../components/metadataDraft';
@@ -52,14 +53,21 @@ const owner = computed(() => ({ ...toMetadataDraft(props.current), tags: props.c
 <template>
   <section v-if="fields.length || group.length" role="status" class="trip-editor-form-warning">
     <strong>{{ current.name }}</strong>
+    <p v-if="group.length && !validBase(current.replacementBase)">
+      {{ localize('Editor.LifecycleUpgradeRequired', 'Protected Trip saves are unavailable on this deployment. Reload after the upgrade completes.') }}
+    </p>
     <p v-if="replaced(drafts.notesHtml?.replacementBase, current.replacementBase)">
       {{ localize('Editor.ReplacedTrip', 'This Trip was replaced. Review the current destination before saving.') }}
     </p>
     <div v-for="field in new Set([...group, ...fields])" :key="field">
       <strong>{{ localize('Editor.ReceiptCurrent', 'Current {0}', label(field)) }}</strong>
-      <pre class="text-wrap text-break">{{ display(field, owner) }}</pre>
+      <div v-if="field === 'notesHtml' && owner.notesHtml" class="text-break overflow-auto"
+        v-html="placeNotesPreviewHtml(owner.notesHtml, Number.MAX_SAFE_INTEGER)"></div>
+      <pre v-else class="text-wrap text-break">{{ display(field, owner) }}</pre>
       <strong>{{ localize('Editor.AfterSaving', 'After saving') }}</strong>
-      <pre class="text-wrap text-break">{{ display(field, drafts[field]?.desired ?? {}) }}</pre>
+      <div v-if="field === 'notesHtml' && drafts.notesHtml?.desired.notesHtml" class="text-break overflow-auto"
+        v-html="placeNotesPreviewHtml(drafts.notesHtml.desired.notesHtml, Number.MAX_SAFE_INTEGER)"></div>
+      <pre v-else class="text-wrap text-break">{{ display(field, drafts[field]?.desired ?? {}) }}</pre>
       <button v-if="!group.includes(field)" type="button" class="btn btn-outline-secondary btn-sm"
         :disabled="disabled" @click="$emit('adopt', field)">
         {{ localize('Editor.ReceiptAdopt', 'Use current {0} as comparison base', label(field)) }}

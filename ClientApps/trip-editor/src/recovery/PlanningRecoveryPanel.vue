@@ -43,7 +43,9 @@ const targets = computed(() => {
   }
   return [...found];
 });
-const history = computed(() => Object.values(row.value?.planning?.outcomes ?? {}));
+// A successful history by itself is not a request for traveller intervention.
+const history = computed(() => Object.values(row.value?.planning?.outcomes ?? {})
+  .filter(item => targets.value.some(([key]) => key === item.key) || item.state === 'retired'));
 const earlier = computed(() => (row.value?.structure?.earlierUnconfirmed ?? []).some(item => legacyPlanning(item, props.endpoint, props.tripId)));
 
 /** Acquires local custody without reading the owner's graph. */
@@ -74,6 +76,7 @@ async function check(target: Target): Promise<void> {
     if (!live.current()) return;
     row.value = found.row;
     if (found.comparison) comparison.value = { key: planningKey(target), values: found.comparison };
+    else if (found.unsupported) error.value = message('Editor.LifecycleUpgradeRequired', 'Protected Trip saves are unavailable on this deployment. Reload after the upgrade completes.');
     else error.value = message('Editor.ReceiptOwnerUnavailable', 'Current Trip values are unavailable. Your draft and save history are retained.');
   } catch {
     if (!live.current()) return;

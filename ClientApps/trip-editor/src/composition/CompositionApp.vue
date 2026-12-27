@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { recoveryVisit } from '../../../../wwwroot/js/Areas/User/Trip/recoveryAccess.js';
 import { preserveExcluded } from './compositionModel';
-import { selectedReuse, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
+import { selectedReuse, validBase, replaced } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import CompositionStart from './CompositionStart.vue';
@@ -370,6 +370,9 @@ function openExcluded(index: number): void {
     <div class="composition-feedback" aria-live="polite">
       <p v-if="state.error" role="alert">{{ state.error }} <a :href="editUrl">{{ tr('Editor.CompositionInspectSavedC', 'Inspect saved C') }}</a></p>
       <p v-if="lifecycleError" role="alert">{{ lifecycleError }} <a :href="editUrl">{{ tr('Editor.CompositionInspectSavedC', 'Inspect saved C') }}</a></p>
+      <p v-if="draft && replaced(draft.replacementBase, state.workspace?.replacementBase)" role="status">
+        {{ tr('Editor.ReplacedTrip', 'This Trip was replaced. Review the current destination before saving.') }}
+      </p>
       <p v-if="state.needsInspection" role="status">{{ tr('Editor.CompositionTheSubmittedActionMayStillFinish', 'The submitted action may still finish. Review current C before switching language.') }}</p>
       <p v-if="storageError">{{ storageError }}</p>
       <span v-if="state.loading">{{ tr('Editor.CompositionLoadingCurrentSavedC', 'Loading current saved C…') }}</span><span v-else>{{ state.status }}</span>
