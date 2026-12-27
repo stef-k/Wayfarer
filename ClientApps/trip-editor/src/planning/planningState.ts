@@ -174,7 +174,7 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
     const captured = await (staged ?? readCustody(invocation.account, invocation.tripId));
     const current = planningSlot(captured, key);
     if (!draft.slot || draft.slot.generation !== current.generation ||
-        current.generation === undefined && draft.slot.rowGeneration !== current.rowGeneration) throw new CustodyRefusal('stale');
+        current.generation === undefined && draft.slot.emptyRevision !== current.emptyRevision) throw new CustodyRefusal('stale');
     const recovered = await recoverPlanning(invocation, identity(draft), captured);
     if (!invocation.current()) return;
     const { row, comparison } = recovered;

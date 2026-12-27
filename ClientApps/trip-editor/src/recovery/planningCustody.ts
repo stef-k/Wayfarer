@@ -15,7 +15,7 @@ import { readStructureOwner } from './structureOwner';
 import type { EditorTripState } from '../types';
 
 export type PlanningScope = { account: string; tripId: string; endpoint: string; current: () => boolean };
-export type PlanningSlot = { review?: boolean; replacementBase?: string; generation: number | undefined; rowGeneration: number };
+export type PlanningSlot = { review?: boolean; replacementBase?: string; generation: number | undefined; emptyRevision: number };
 export type PlanningComparison = { replacementBase?: string; destination: string; base: PlanningBase; slot: PlanningSlot; overlap: string };
 export type PlanningRecovery = { row: Custody; comparison: PlanningComparison | null };
 
@@ -23,10 +23,10 @@ const saved = (history: PlanningHistory) => history.state === 'applied' || histo
 export const planningAttempts = (row: Custody, key?: string): PlanningAttempt[] => (row.structure?.attempts ?? [])
   .filter(attempt => attempt.permit.contract === planningContract && (key === undefined || attempt.key === key));
 
-/** Captures both the selected slot and the row generation if it was empty. */
+/** An empty target depends on its own Planning history. An unrelated metadata edit cannot invalidate it. */
 export function planningSlot(row: Custody, key: string): PlanningSlot {
   const draft = row.planning?.drafts[key];
-  return { review: draft?.review, replacementBase: draft?.replacementBase, generation: draft?.generation, rowGeneration: row.generation };
+  return { review: draft?.review, replacementBase: draft?.replacementBase, generation: draft?.generation, emptyRevision: row.planning?.revisions['planning-' + key] ?? 0 };
 }
 
 /** Checks the live mounted partition alongside the captured draft slot. */
@@ -35,7 +35,7 @@ function requireSlot(row: Custody, key: string, slot: PlanningSlot, scope: Plann
       row.planning?.drafts[key]?.generation !== slot.generation ||
       row.planning?.drafts[key]?.review !== slot.review ||
       row.planning?.drafts[key]?.replacementBase !== slot.replacementBase ||
-      slot.generation === undefined && row.generation !== slot.rowGeneration)
+      slot.generation === undefined && planningSlot(row, key).emptyRevision !== slot.emptyRevision)
     throw new CustodyRefusal('stale');
 }
 
@@ -62,6 +62,7 @@ export function discardPlanning(scope: PlanningScope, target: Target, slot: Plan
     requireSlot(row, key, slot, scope);
     if (slot.generation !== undefined) {
       delete planningState(row).drafts[key];
+      touchPlanning(row, dependentFootprint(target, true));
       row.generation++;
     }
     return { next: row, value: row };

@@ -12,6 +12,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   export { default as Recovery } from '../recovery/PlanningRecoveryPanel.vue';
   export { acceptDispatchVersion, structureRoute } from '../recovery/structureRoutes';
   export { recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot } from '../recovery/planningCustody';
+  export { readCustody, saveDraft, heldFields, authorize, remember, reconcile } from '../recovery/custody';
   export { releaseUnsentStructure } from '../recovery/structureCustody';
   export { touchPlanning } from '../recovery/planningOverlap';`, loader: 'ts',
   resolveDir: 'ClientApps/trip-editor/src/planning' }, bundle: true, write: false, format: 'esm', platform: 'node', external: ['vue'],
@@ -28,6 +29,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
 const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
+  readCustody, saveDraft, heldFields, authorize, remember, reconcile,
   recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
@@ -102,15 +104,20 @@ test('rough date and later time refinement save through the mounted Planning for
     return Response.json(receipt(issued, request));
   };
   try {
+    // Changing Trip Notes after opening Planning must not invalidate an empty Planning slot.
+    await saveDraft(await readCustody(account, trip), {
+      notesHtml: { desired: { notesHtml: 'Keep my note' }, baseline: { notesHtml: '' }, original: null }
+    }, { ...graph.value.metadata, replacementBase: graph.value.replacementBase, originalValues: { notesHtml: null } });
     editor.controls.add();
     draft.entries[0].when.value.local = '2027-03-02';
     const id = draft.entries[0].id;
     await workspace.save(draft);
+    assert.equal(draft.error, null);
     assert.equal(issued.replacementCheck, 1);
     assert.equal(request.replacementBase, graph.value.replacementBase);
     assert.equal(request.receiptContract, contract);
     assert.equal(request.expected.planning, null);
-    assert.equal(draft.error, null);
+    assert.equal(db.read(account, trip).fields.notesHtml.desired.notesHtml, 'Keep my note');
     assert.equal(draft.restricted, false);
     assert.equal(graph.value.metadata.planning.entries[0].id, id);
     assert.equal(workspace.hasChanges.value, false);

@@ -69,7 +69,10 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
   }, { times: 1 });
   const issuance = page.waitForResponse(response => response.url().endsWith(route + '/operations'), { timeout: 10_000 });
   await form.getByRole('button', { name: 'Save planning', exact: true }).click();
-  expect((await issuance).status()).toBe(200);
+  const issued = await issuance.catch(async error => {
+    throw new Error(await form.getByRole('alert').allTextContents().then(messages => messages.join(' ')), { cause: error });
+  });
+  expect(issued.status()).toBe(200);
   await committed.promise;
   const submitted = await planningCustody(page, trip);
   expect(submitted.attempts).toBe(1);
@@ -134,7 +137,7 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
     expect(writes).toEqual(['POST', 'PATCH']);
     const persisted = await page.evaluate(async url => (await (await fetch(url)).json()).metadata, editor);
     expect(persisted.planning.entries.map((entry: { label: string }) => entry.label)).toEqual(['Authored C']);
-    expect(persisted.notesHtml).not.toContain('Keep this second draft');
+    expect(persisted.notesHtml ?? '').not.toContain('Keep this second draft');
     await expect(page.getByText('Keep this second draft', { exact: false }).first()).toBeVisible();
   }
 });
