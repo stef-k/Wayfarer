@@ -4,7 +4,7 @@ import { message as localize } from '../../../../wwwroot/js/localization/message
 import { EditorValidationError } from '../api/tripEditorApi';
 import { type createMetadataDraftState } from '../components/metadataDraft';
 import type { EditorTag, EditorTripMetadata } from '../types';
-import { absentMetadata, authorize, matchesBase, ownerOriginal, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
+import { absentMetadata, authorize, matchesBase, notesGroup, ownerOriginal, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
 import { OwnerScopeUnavailable, freezeRequest, issuePermit, readOwnerMetadata, sendAttempt, type Evidence } from './receiptApi';
 import type { WebOperation } from './receiptV2';
 import { adoptMetadata } from './adoptMetadata';
@@ -32,13 +32,23 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   let pending: Promise<unknown> = Promise.resolve();
   let lastCapture: DraftFields | null = null;
   let restoring = false;
-  let editedApproval: number | undefined;
+  const edited = new Map<SettingsField, number>();
 
-  // Two edits can cancel out before Vue flushes or a pending local write completes.
-  watch(() => state.draft.notesHtml, () => {
-    const notes = row.value?.fields.notesHtml;
-    if (!restoring && notes?.attribution && !notes.reviewReason) editedApproval = notes.generation;
+  // Capture changes to any adopted input before Vue or queued persistence coalesces a reversion.
+  watch(state.draft, () => {
+    if (restoring || !row.value) return;
+    for (const key of notesGroup(row.value.fields)) {
+      const field = row.value.fields[key];
+      if (!field?.attribution || field.reviewReason) continue;
+      const inputs = Object.keys(field.desired) as (keyof typeof state.draft)[];
+      if (inputs.some(input => JSON.stringify(state.draft[input]) !== JSON.stringify(field.desired[input])))
+        edited.set(key, field.generation);
+    }
   }, { flush: 'sync' });
+
+  /** A renewed adoption or a settled field no longer owns an earlier edit. */
+  const revised = (view: Custody) => [...edited].filter(([key, generation]) =>
+    view.fields[key]?.generation === generation).map(([key]) => key);
 
   /** Serializes local input persistence without holding a transaction across a network request. */
   const enqueue = <T>(action: () => Promise<T>): Promise<T> => {
@@ -61,8 +71,6 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   /** Captures edited fields, including a return to the old original while an attempt is held. */
   const capture = (): DraftFields => {
     const held = hold.value.filter(field => row.value?.fields[field]);
-    // A temporary return to the saved value must not erase the adopted slot and its provenance.
-    if (row.value?.fields.notesHtml?.attribution) held.push('notesHtml');
     return state.capture(held);
   };
 
@@ -70,12 +78,12 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   async function persistDraft(): Promise<void> {
     if (!row.value || stale.value) return;
     const fields = capture();
-    const revised = editedApproval !== undefined && editedApproval === row.value.fields.notesHtml?.generation;
-    if (!revised && JSON.stringify(fields) === JSON.stringify(lastCapture)) return;
+    const changes = revised(row.value);
+    if (!changes.length && JSON.stringify(fields) === JSON.stringify(lastCapture)) return;
     // A buffered projection keeps its comparison until the draft and review state commit together.
     const current = comparison.value ?? props.metadata;
     try {
-      row.value = await saveDraft(row.value, fields, current, revised);
+      row.value = await saveDraft(row.value, fields, current, changes);
       lastCapture = fields;
       unavailable.value = false;
     } catch (error) { report(error); }
@@ -189,8 +197,10 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   /** Authorizes the captured branch only while every selected field still has its submitted generation. */
   async function submit(branch: CapturedSave['branches'][number], generation: number) {
     if (!account) throw new Error(custodyMessage('storage'));
-    const current = recoveryVisit('trip-editor-app');
+    const active = recoveryVisit('trip-editor-app');
     const view = await ready();
+    // A local edit may be waiting behind the authorization transaction itself.
+    const current = () => active() && !revised(view).some(field => branch.fields.includes(field));
     if (branch.fields.some(field => !view.fields[field] || view.fields[field].generation > generation))
       return { metadata: null, continueSave: false };
     try {
@@ -208,7 +218,7 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
         }
       }
       if (!current()) throw new CustodyRefusal('stale');
-      const permit = await issuePermit(props.editorEndpoint, props.antiforgeryToken, account, view.tripId, branch.body, branch.kind)
+      const permit = await issuePermit(props.editorEndpoint, props.antiforgeryToken, account, view.tripId, branch.body, branch.kind, current)
         .catch(() => { throw new Error(custodyMessage('issuance')); });
       await ready();
       const attempt = await authorize(view, branch.fields, { permit, body: branch.body }, current);

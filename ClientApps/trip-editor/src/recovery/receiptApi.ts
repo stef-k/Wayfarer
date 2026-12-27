@@ -52,9 +52,12 @@ const writeHeaders = (token: string): Record<string, string> => ({
 });
 
 /** Obtains a permit for an immutable body while keeping antiforgery outside the identity. */
-export async function issuePermit(endpoint: string, token: string, account: string, tripId: string, body: string, kind: WebOperation = 'metadata'): Promise<Permit> {
+export async function issuePermit(endpoint: string, token: string, account: string, tripId: string, body: string,
+  kind: WebOperation = 'metadata', current = () => true): Promise<Permit> {
   const check = capability(kind, JSON.parse(body));
   const digest = await requestDigest(account, tripId, body, kind);
+  // The asynchronous digest can outlive the reviewed input or the authenticated visit.
+  if (!current()) throw new Error('Trip save preparation expired');
   const response = await fetch(operationUrl(endpoint, tripId, kind), {
     method: 'POST', credentials: 'same-origin', headers: writeHeaders(token),
     body: JSON.stringify({ contract: v2Contract, requestDigest: digest, ...check })

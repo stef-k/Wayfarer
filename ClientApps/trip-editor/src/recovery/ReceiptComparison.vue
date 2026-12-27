@@ -5,7 +5,7 @@ import { placeNotesPreviewHtml } from '../displayHelpers';
 import { computed } from 'vue';
 import { replaced, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { toMetadataDraft, type MetadataDraft } from '../components/metadataDraft';
-import { type DraftEntries, type SettingsField } from './custody';
+import { notesGroup, type DraftEntries, type SettingsField } from './custody';
 
 const props = defineProps<{ drafts: DraftEntries; current: EditorTripMetadata; fields: SettingsField[]; disabled?: boolean }>();
 defineEmits<{ adopt: [field: SettingsField] }>();
@@ -26,8 +26,7 @@ const label = (field: SettingsField): string => {
   }
 };
 
-const settings = (key: string) => !['tags', 'shareProgressEnabled'].includes(key);
-const group = computed(() => props.drafts.notesHtml ? (Object.keys(props.drafts) as SettingsField[]).filter(settings) : []);
+const group = computed(() => notesGroup(props.drafts));
 const review = computed(() => props.fields.find(field => group.value.includes(field)));
 
 /** Present human-readable owner values and proposed values without injecting untrusted rich text. */

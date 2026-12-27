@@ -35,6 +35,11 @@ export class CustodyRefusal extends Error {
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const asField = (key: string): SettingsField => key as SettingsField;
 
+/** All settings displayed and adopted with Notes. Tags and sharing have separate submissions. */
+export function notesGroup(fields: DraftFields): SettingsField[] {
+  return fields.notesHtml ? Object.keys(fields).filter(key => key !== 'tags' && key !== 'shareProgressEnabled').map(asField) : [];
+}
+
 /** One IndexedDB transaction owns cross-tab generation and operation checks. */
 export async function access<T>(account: string, tripId: string, update: (row: Custody) => Change<T>, write = true): Promise<T> {
   return custodyTransaction(account, 'drafts', write ? 'readwrite' : 'readonly', ({ get, put, result }) => {
@@ -96,10 +101,11 @@ export async function listCustody(account: string): Promise<Custody[]> {
 
 /** Commits only authored changes, giving changed fields the new durable revision. */
 export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTripMetadata,
-  revisedNotes = false): Promise<Custody> =>
+  revised: readonly SettingsField[] = []): Promise<Custody> =>
   access(view.account, view.tripId, row => {
     requireGeneration(row, view.generation);
     const nextFields: DraftEntries = {};
+    const group = notesGroup(row.fields);
     let modified = Object.keys(fields).length !== Object.keys(row.fields).length;
     for (const [key, value] of Object.entries(fields)) {
       const prior = row.fields[asField(key)];
@@ -107,9 +113,8 @@ export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTr
         prior ? prior.replacementBase : current?.replacementBase;
       const fieldsOnly = { desired: value.desired, baseline: value.baseline, original: value.original, policyOriginal: value.policyOriginal };
       // Attribution persists across adoption. Editing that proposal cannot carry consent to the new revision.
-      const adopted = prior?.attribution && row.fields.notesHtml && key !== 'tags' && key !== 'shareProgressEnabled';
-      const revised = key === 'notesHtml' && revisedNotes;
-      const entry: DraftEntry = prior && !revised && same(fieldsOnly, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
+      const adopted = prior?.attribution && group.includes(asField(key));
+      const entry: DraftEntry = prior && !revised.includes(asField(key)) && same(fieldsOnly, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
         ? prior : { ...fieldsOnly, reviewReason: prior?.reviewReason ?? (adopted ? 'stale' : undefined),
           attribution: prior?.attribution, replacementBase: comparison, authoredRevision: row.generation + 1,
           generation: row.generation + 1 };
@@ -256,8 +261,11 @@ export const adoptBases = (view: Custody, accepted: DraftFields, current = () =>
     if (!current() || planningOverlap(row, footprint, new Set()).signature !== planningOverlap(view, footprint, new Set()).signature)
       throw new CustodyRefusal('stale');
     if (selected.some(([key]) => heldFields(row).includes(asField(key)))) throw new CustodyRefusal('held');
+    // A single changed original can trigger review of the entire displayed submission.
+    const group = notesGroup(row.fields);
+    const combined = group.some(key => row.review.includes(key)) && group.every(key => Object.hasOwn(accepted, key));
     for (const [key, field] of selected) {
-      if (!row.review.includes(asField(key))) throw new CustodyRefusal('stale');
+      if (!(combined && group.includes(asField(key))) && !row.review.includes(asField(key))) throw new CustodyRefusal('stale');
       const prior = row.fields[asField(key)];
       if (!prior || row.fields.notesHtml && key === 'notesHtml' && !validBase(field.replacementBase))
         throw new CustodyRefusal('review');

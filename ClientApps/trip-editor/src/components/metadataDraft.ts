@@ -2,7 +2,7 @@ import { reactive, ref } from 'vue';
 import type { ContributionPolicy, TripCredit, EditorMetadataOriginalValues, EditorMetadataConditionalRequest, EditorTag, EditorTripMetadata, EditorTripMetadataUpdateRequest } from '../types';
 import type { TripEditorMapView } from '../map/mapViewport';
 import { normalizeNotesHtml } from '../notes/notesHtml';
-import { ownerOriginal, sharingBase, tagBase, type DraftFields, type DraftValue, type SettingsField } from '../recovery/custody';
+import { notesGroup, ownerOriginal, sharingBase, tagBase, type DraftFields, type DraftValue, type SettingsField } from '../recovery/custody';
 
 /** Editable metadata values; conversion preserves the existing manual-field/API contract. */
 export type MetadataDraft = {
@@ -215,6 +215,7 @@ export function createMetadataDraftState(metadata: EditorTripMetadata, tagOrder:
   const restore = (fields: DraftFields, next: EditorTripMetadata, order: string[], tags: Record<string, EditorTag>): void => {
     const previousNotes = draft.notesHtml;
     reset(next, order, tags);
+    const group = notesGroup(fields);
     for (const [key, value] of Object.entries(fields)) {
       const field = key as SettingsField;
       Object.assign(draft, value.desired);
@@ -224,7 +225,8 @@ export function createMetadataDraftState(metadata: EditorTripMetadata, tagOrder:
       else if (value.original === undefined) delete originals[field];
       else Object.assign(originals, { [field]: value.original });
       if (field === 'isPublic') policyOriginal = value.policyOriginal;
-      if (same(value.desired, value.baseline)) retained.add(field);
+      // Returning an adopted participant to baseline cannot silently remove it from this save.
+      if (same(value.desired, value.baseline) || value.attribution && group.includes(field)) retained.add(field);
     }
     if (draft.notesHtml !== previousNotes) notesAdoption.value++;
   };
