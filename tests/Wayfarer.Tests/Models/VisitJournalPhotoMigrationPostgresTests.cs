@@ -27,7 +27,12 @@ public sealed class VisitJournalPhotoMigrationPostgresTests(PostgresMigrationTes
             var visit = new PlaceVisitEvent { Id = Guid.NewGuid(), UserId = user.Id, TripIdSnapshot = trip.Id,
                 TripNameSnapshot = trip.Name, NotesHtml = "<p>Existing Notes</p>", ArrivedAtUtc = DateTime.UtcNow.AddDays(-2),
                 LastSeenAtUtc = DateTime.UtcNow.AddDays(-2), EndedAtUtc = DateTime.UtcNow.AddDays(-2) };
-            db.AddRange(trip, visit);
+            // The historical schema predates the current model's generated ReplacementId.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO public."Trips" ("Id", "UserId", "Name", "IsPublic", "ShareProgressEnabled")
+                VALUES ({trip.Id}, {trip.UserId}, {trip.Name}, {trip.IsPublic}, {trip.ShareProgressEnabled})
+                """);
+            db.Add(visit);
             await db.SaveChangesAsync();
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO public.timeline_photo_settings VALUES ({user.Id}, {Guid.NewGuid()}, true, 100, 15)
