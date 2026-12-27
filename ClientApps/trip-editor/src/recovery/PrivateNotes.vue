@@ -3,9 +3,9 @@ import { computed } from 'vue';
 import { message } from '../../../../wwwroot/js/localization/messages.js';
 import type { DraftEntry } from './custody';
 import type { StructureDraft } from './structureCustody';
-import { privateNotes } from './privateNotes';
+import { privateNotes, type SelectionNote } from './privateNotes';
 
-const props = defineProps<{ draft: StructureDraft | DraftEntry }>();
+const props = defineProps<{ draft: StructureDraft | DraftEntry | SelectionNote }>();
 
 /** Extract copyable text in an inert template. Never attach stored links or media to the page. */
 const text = computed(() => {
@@ -24,4 +24,5 @@ const text = computed(() => {
   <label v-else-if="text" class="d-block">{{ message('Editor.DraftNotesText', 'Text you wrote') }}
     <textarea readonly class="form-control" rows="3" :value="text"></textarea>
   </label>
+  <p v-else-if="!('payload' in draft) && !('desired' in draft)">{{ message('Editor.ReviewPrivate', 'The draft includes earlier content. Check access before viewing it.') }}</p>
 </template>

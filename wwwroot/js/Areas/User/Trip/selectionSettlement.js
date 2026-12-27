@@ -1,5 +1,5 @@
 /** Parse only the two existing retained comparison shapes. Navigation is never submitted membership. */
-function read(body) {
+export function readSelection(body) {
     const saved = JSON.parse(body);
     const view = saved.view ?? saved;
     const selection = view.selection;
@@ -17,8 +17,9 @@ function authored(review) {
 
 /** Every persisted proposal change gets a new identity, including an edit back to an old value. */
 export function revisions(previous, body) {
-    const before = previous?.body ? read(previous.body).choices : {};
-    const after = read(body).choices;
+    const before = previous?.body ? readSelection(previous.body).choices : {};
+    const after = readSelection(body).choices;
+    /** @type {Record<string, string>} */
     const result = {};
     for (const [key, choice] of Object.entries(after)) {
         if (!choice) continue;
@@ -31,7 +32,7 @@ export function revisions(previous, body) {
 /** Carry only actually selected members. Dependency copies have no authority over cached input. */
 export function submittedSelection(row, attempt) {
     if (!row?.revisions) return undefined;
-    const { choices, key } = read(row.body);
+    const { choices, key } = readSelection(row.body);
     const action = JSON.parse(attempt.input.body);
     const review = choices[key];
     if (!review || !row.revisions[key] || review.baseline.graph.id !== attempt.resultTripId ||
@@ -72,7 +73,7 @@ export function separateChildren(view, review, members = []) {
 export function settleSelection(row, attempt) {
     const submission = attempt.submission;
     if (!submission || !row || row.revisions?.[submission.key] !== submission.revision) return;
-    const { view, saved, choices } = read(row.body);
+    const { view, saved, choices } = readSelection(row.body);
     const review = choices[submission.key];
     if (!review) return;
     separateChildren(view, review, submission.members);
@@ -89,8 +90,8 @@ export function settleSelection(row, attempt) {
 /** Switching Copy windows cannot discard decisions that the replacement prompt did not display. */
 export function keepExcludedCopy(previous, body) {
     if (!previous?.body || !previous.slot.startsWith('copy/')) return;
-    const { saved, view } = read(previous.body);
-    const next = read(body).saved.reviewed;
+    const { saved, view } = readSelection(previous.body);
+    const next = readSelection(body).saved.reviewed;
     if (!saved.reviewed || saved.reviewed.source === next?.source && saved.reviewed.destination === next?.destination) return;
     if (view.block) {
         preserveExcluded(view, view.block);
@@ -104,8 +105,18 @@ export function keepExcludedCopy(previous, body) {
 
 /** Only visible choices may use new originals or be discarded with their block. */
 export function preserveExcluded(view, draft) {
-    const members = draft.items.flatMap(parent => [parent, ...parent.withChildren ? parent.children : []])
+    const members = draft.items.flatMap(parent => [parent,
+        ...parent.withChildren && ['copy', 'reuse'].includes(parent.decision) ? parent.children : []])
         .filter(item => item.decision === 'reuse' || item.decision === 'copy')
         .map(item => ({ ...item, fields: Object.keys(item.fields ?? {}) }));
     separateChildren(view, draft, members);
+}
+
+/** Removing a parent never implicitly discards independently authored child Notes. */
+export function removeChoice(view, draft, index) {
+    const [item] = draft.items.splice(index, 1);
+    if (!item) return;
+    // A reselected child can also have a direct owner in the block.
+    const children = item.children.filter(child => !draft.items.includes(child));
+    preserveExcluded(view, { ...draft, items: [{ ...item, children, withChildren: false }] });
 }

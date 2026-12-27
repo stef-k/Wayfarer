@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { recoveryVisit } from '../../../../wwwroot/js/Areas/User/Trip/recoveryAccess.js';
-import { preserveExcluded } from './compositionModel';
+import { preserveExcluded, removeChoice } from '../../../../wwwroot/js/Areas/User/Trip/selectionSettlement.js';
 import { selectedReuse, validBase, replaced } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -425,7 +425,7 @@ function openExcluded(index: number): void {
               </p>
               <ChoiceControls :workspace="state.workspace" :review="draft" :choice="item" :editor-url="editUrl" :options="options" />
               <FieldChoices v-if="item.decision === 'copy' || item.decision === 'reuse' && find(draft.baseline, item.kind, item.destinationId)" :workspace="state.workspace" :review="draft" :choice="item" :editor-url="editUrl" :options="options" />
-              <button v-if="state.view.blockMode" type="button" @click="draft.items.splice(index, 1)">{{ tr('Editor.CompositionRemoveFromLocalBlock', 'Remove from local block') }}</button>
+              <button v-if="state.view.blockMode" type="button" @click="removeChoice(state.view, draft, index)">{{ tr('Editor.CompositionRemoveFromLocalBlock', 'Remove from local block') }}</button>
             </template>
             <button v-if="state.view.blockMode && draft.items.length > 1" type="button" @click="syncBlock">{{ tr('Editor.CompositionUseFirstItemSDestinationPosition', 'Use first item’s destination / position for same-type copies') }}</button>
             <button v-if="state.view.blockMode" type="button" :disabled="state.pending" @click="clearBlock">{{ tr('Editor.CompositionClearLocalBlock', 'Clear local block') }}</button>

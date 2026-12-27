@@ -37,7 +37,7 @@ export interface Candidate { destinationId: string; name: string; distanceKm: nu
   geometry: string | null; mappedChildren: number; mappedAnchors: boolean; sameMode: boolean | null; sameProfile: boolean | null }
 export interface Selection { side: Side; kind: Kind; id: string }
 export type Decision = 'copy' | 'reuse' | 'skip' | 'remove';
-export interface FieldChoice { operation: 'keep' | 'useSource' | 'edit' | 'clear'; value: unknown }
+export interface FieldChoice { fromEmpty?: boolean; revision?: string; operation: 'keep' | 'useSource' | 'edit' | 'clear'; value: unknown }
 export interface AnchorChoice { sourceId: string; destinationId: string; regionId: string; approveCopy: boolean; useSelectedCopy?: boolean }
 /** A local reviewed choice, never an operation record. Tokens are deliberately excluded from retained drafts. */
 export interface Choice {
@@ -48,7 +48,7 @@ export interface Choice {
   withChildren: boolean; children: Choice[]; anchors: AnchorChoice[]; fields: Record<string, FieldChoice>;
   places: 'keep' | 'delete'; areas: 'keep' | 'delete';
 }
-export interface ReviewDraft { approval?: { stamp: Record<string, string>; intent: string }; replacementBase?: string; side: Side; items: Choice[]; baseline: Snapshot; mappings: Mapping[] }
+export interface ReviewDraft { inspection?: 'absent' | 'uncertain' | 'retired'; approval?: { stamp: Record<string, string>; intent: string }; replacementBase?: string; side: Side; items: Choice[]; baseline: Snapshot; mappings: Mapping[] }
 export interface OrderOriginal { id: string; displayOrder: number | null }
 export interface Placement { expected: OrderOriginal[]; position: string; afterId?: string }
 /** Exact domain transport, separate from the editable controls. */

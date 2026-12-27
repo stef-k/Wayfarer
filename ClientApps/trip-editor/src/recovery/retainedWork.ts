@@ -1,11 +1,15 @@
+import { readSelection, revisions } from '../../../../wwwroot/js/Areas/User/Trip/selectionSettlement.js';
+import type { ReviewDraft } from '../composition/compositionTypes';
+import type { RetainedView } from '../composition/compositionState';
+import type { SelectionNote } from './privateNotes';
 import { custodyTransaction } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
 import { access, CustodyRefusal, requireGeneration, type Alternative, type Custody } from './custody';
 import { isId } from './structureRoutes';
 
-type View = { slot: string; generation: string; body: string; alternatives?: View[] };
+type View = { slot: string; generation: string; body: string; revisions?: Record<string, string>; alternatives?: View[] };
 type Selection = { items?: unknown[]; baseline?: { graph?: { id?: string } } };
 type ChoiceView = { drafts?: Record<string, Selection>; block?: Selection; excluded?: Selection[] };
-export type Link = { slot: string; trip: string; generation: string; href: string; parked?: string };
+export type Link = { slot: string; trip: string; generation: string; href: string; notes: SelectionNote[]; uncertain: boolean; parked?: string };
 type Work = { views: Map<string, View>; attempts: Map<string, { draftSlot?: string; evidence?: unknown }> };
 
 /** No cached source titles, originals, Notes or picker values belong in the Trip index. */
@@ -29,7 +33,15 @@ export function retainedLinks(account: string): Promise<Link[]> {
         '/User/Trip/Copy?' + new URLSearchParams({ source: first, destination: second });
       for (const value of [view, ...view.alternatives ?? []]) {
         const trip = destination(value.body);
-        if (isId(trip)) links.push({ slot: view.slot, trip, generation: view.generation, href,
+        if (!isId(trip)) continue;
+        const { view: retained } = readSelection(value.body);
+        const notes = noteOwners(retained).map(({ field }) => ({
+          revision: field.revision,
+          text: field.operation === 'clear' || field.value === '' ? '' :
+            field.fromEmpty && typeof field.value === 'string' ? field.value : undefined
+        }));
+        links.push({ slot: view.slot, trip, generation: view.generation, href, notes,
+          uncertain: !!retained.excluded?.some((draft: ReviewDraft) => draft.inspection === 'uncertain'),
           parked: value === view ? undefined : value.generation });
       }
     }
@@ -69,4 +81,38 @@ export function openAlternative(view: Custody, id: string, current: () => boolea
 /** An older tab never replaces a surviving generation, including an equally worded draft. */
 export function slots(row: Custody, item: Alternative): Record<string, Alternative['draft']> | undefined {
   return item.family === 'metadata' ? row.fields : row[item.family]?.drafts;
+}
+
+/** Enumerate the same scoped owners for projection and conditional discard, including hidden edits. */
+function noteOwners(view: RetainedView) {
+  const reviews = [view.block, ...Object.values(view.drafts ?? {}), ...view.excluded ?? []];
+  return reviews.flatMap(review => (review?.items ?? []).flatMap(parent => [parent, ...parent.children ?? []]
+    .flatMap(item => [item.fields?.notes, item.omittedNotes].flatMap(field =>
+      field && (field.operation === 'edit' || field.operation === 'clear') ? [{ review, item, field }] : []))));
+}
+
+/** One displayed revision can be discarded without a live workspace or any change to operation history. */
+export function discardSelectionNote(account: string, link: Link, index: number, current: () => boolean): Promise<void> {
+  return custodyTransaction(account, ({ views }: Work) => {
+    const root = views.get(link.slot);
+    const row = link.parked ? root?.alternatives?.find(value => value.generation === link.parked) : root;
+    if (!current() || !root || !row || root.generation !== link.generation) throw new CustodyRefusal('stale');
+    const { saved, view } = readSelection(row.body);
+    const owner = noteOwners(view)[index];
+    if (!owner || owner.field.revision !== link.notes[index]?.revision) throw new CustodyRefusal('stale');
+    const { review, item, field } = owner;
+    if (item.omittedNotes === field) delete item.omittedNotes;
+    else delete item.fields.notes;
+    // Detached Notes have no pending parent. Drop an empty recovery group only.
+    if (review && view.excluded?.includes(review) && !review.inspection && !item.omittedNotes &&
+        !Object.values(item.fields).some(value => value.operation !== 'keep')) {
+      review.items = review.items.filter(entry => entry !== item);
+      if (!review.items.length) view.excluded = view.excluded.filter((entry: ReviewDraft) => entry !== review);
+    }
+    const body = JSON.stringify(saved);
+    row.revisions = revisions(row, body);
+    row.body = body;
+    row.generation = crypto.randomUUID();
+    if (row !== root) root.generation = crypto.randomUUID();
+  });
 }

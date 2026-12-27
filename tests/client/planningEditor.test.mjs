@@ -15,7 +15,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   export { acceptDispatchVersion, structureRoute } from '../recovery/structureRoutes';
   export { recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot } from '../recovery/planningCustody';
   export { readCustody, saveDraft, heldFields, authorize, remember, reconcile, absentMetadata, adoptBases } from '../recovery/custody';
-  export { openAlternative, retainedLinks } from '../recovery/retainedWork';
+  export { openAlternative, retainedLinks, discardSelectionNote } from '../recovery/retainedWork';
   export { privateNotes } from '../recovery/privateNotes';
   export { approved, reviewStructure } from '../recovery/structureReview';
   export { persistStructure, releaseUnsentStructure } from '../recovery/structureCustody';
@@ -34,7 +34,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
 const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
-  openAlternative, retainedLinks, privateNotes, approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile, absentMetadata, adoptBases,
+  openAlternative, retainedLinks, discardSelectionNote, privateNotes, approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile, absentMetadata, adoptBases,
   recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
@@ -412,9 +412,19 @@ test('a late legacy edit survives independently and Copy is indexed under its re
   assert.equal(recovered.fields.notesHtml.replacementBase, undefined);
   const slot = 'copy/' + parent + '/' + place;
   await persistLifecycleDraft(account, slot, undefined, JSON.stringify({ view: {
-    block: { baseline: { graph: { id: trip } }, items: [{ decision: 'reuse' }] } } }));
+    block: { baseline: { graph: { id: trip } }, items: [{ decision: 'reuse' }] },
+    excluded: [{ baseline: { graph: { id: trip } }, items: [
+      { fields: { notes: { operation: 'edit', value: 'Gate A', fromEmpty: true, revision: 'one' } } },
+      { fields: { notes: { operation: 'edit', value: 'Protected original and edit' } } },
+      { fields: { notes: { operation: 'clear' } } }
+    ] }] } }));
   const [link] = await retainedLinks(account);
   assert.equal(link.trip, trip);
+  assert.deepEqual(link.notes.map(note => note.text), ['Gate A', undefined, '']);
+  assert.doesNotMatch(JSON.stringify(link), /Protected original/);
+  await discardSelectionNote(account, link, 0, () => true);
+  await assert.rejects(discardSelectionNote(account, link, 1, () => true), { reason: 'stale' });
+  assert.deepEqual((await retainedLinks(account))[0].notes.map(note => note.text), [undefined, '']);
   assert.equal(link.href, '/User/Trip/Copy?source=' + parent + '&destination=' + place);
 });
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { recoveryVisit } from '../../../../wwwroot/js/Areas/User/Trip/recoveryAccess.js';
-import { preserveExcluded } from './compositionModel';
+import { preserveExcluded, removeChoice } from '../../../../wwwroot/js/Areas/User/Trip/selectionSettlement.js';
 import { selectedReuse, validBase, replaced } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -329,7 +329,7 @@ function openExcluded(index: number): void {
             <summary>{{ index + 1 }} · {{ tripKind(item.kind) }} · {{ displayLabel(find(preview.source, item.kind, item.sourceId), item.kind) }}</summary>
             <button type="button" :disabled="index === 0" @click="[draft.items[index - 1], draft.items[index]] = [draft.items[index], draft.items[index - 1]]">{{ tr('Editor.MoveUp', 'Move up') }}</button>
             <button type="button" :disabled="index === draft.items.length - 1" @click="[draft.items[index], draft.items[index + 1]] = [draft.items[index + 1], draft.items[index]]">{{ tr('Editor.MoveDown', 'Move down') }}</button>
-            <button type="button" @click="draft.items.splice(index, 1)">{{ tr('Editor.CompositionRemoveLocalChoice', 'Remove local choice') }}</button>
+            <button type="button" @click="removeChoice(state.view, draft, index)">{{ tr('Editor.CompositionRemoveLocalChoice', 'Remove local choice') }}</button>
             <ChoiceControls :workspace="state.workspace" :review="draft" :choice="item" :editor-url="editUrl" :options="options" existing-trip />
             <FieldChoices v-if="item.decision === 'copy' || item.decision === 'reuse' && find(draft.baseline, item.kind, item.destinationId)" :workspace="state.workspace" :review="draft" :choice="item" :editor-url="editUrl" :options="options" existing-trip />
           </details>

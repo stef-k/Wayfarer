@@ -35,7 +35,11 @@ const planningEffect = computed(() => {
   return { current: before?.entries ?? [], proposed: source?.entries.map(item => ({ ...item, id: 'new-' + item.id })) ?? [] };
 });
 const fieldChoice = (key: string): FieldChoice => props.choice.fields[key] ??= { operation: 'keep', value: null };
-const notes = computed({ get: () => String(fieldChoice('notes').value ?? ''), set: value => { fieldChoice('notes').value = value; } });
+const notes = computed({ get: () => String(fieldChoice('notes').value ?? ''), set: value => {
+  const field = fieldChoice('notes');
+  if (value !== field.value) field.revision = crypto.randomUUID();
+  field.value = value;
+} });
 /** An explicit edit adopts a value once; local RichNotes echoes never advance adoptionRevision. */
 function select(key: string, operation: FieldChoice['operation']): void {
   const field = fieldChoice(key);
@@ -53,7 +57,13 @@ function select(key: string, operation: FieldChoice['operation']): void {
     const value = field.operation === 'useSource' ? captured(key) : field.operation === 'clear' ? null
       : props.choice.decision === 'reuse' ? original(key) : captured(key);
     field.value = copy(value);
-    if (key === 'notes') { field.value = value ?? ''; adoption.value++; }
+    if (key === 'notes') {
+      // Only a known empty starting document proves that all subsequent text is independent.
+      field.fromEmpty = value === null || value === '';
+      field.revision = crypto.randomUUID();
+      field.value = value ?? '';
+      adoption.value++;
+    }
     if (['name', 'title', 'cover', 'iconName', 'markerColor', 'fillHex'].includes(key)) field.value = value ?? '';
     if (key === 'tags') field.value = [...(props.choice.decision === 'reuse' && field.operation !== 'useSource'
       ? props.review.baseline.graph.tags : source.value.graph.tags) ?? []].map(t => t.name).join(', ');
@@ -61,6 +71,7 @@ function select(key: string, operation: FieldChoice['operation']): void {
     if (key === 'viewport') field.value ??= { centerLat: null, centerLon: null, zoom: null };
     if (key === 'address') field.value = { address: (value as { address?: string } | null)?.address ?? '' };
   }
+  if (key === 'notes' && operation === 'clear') field.revision = crypto.randomUUID();
   field.operation = operation;
 }
 /** Uses the established hr/min labels, retaining fractional seconds from saved ticks without estimating. */

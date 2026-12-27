@@ -1028,3 +1028,41 @@ test('confirmed Apply removes the exact live proposal even if the graph refresh 
     assert.match(app.state.status, /Saved earlier/);
     assert.equal(app.state.needsInspection, false);
   }));
+
+/** Parent removal has no authority over a hidden child, even across a cold reopen. */
+test('remove local Region leaves excluded child Notes with their own comparison and revision', async () => {
+  const reuse = { custody: tripCustodyFixture() };
+  let revision;
+  await withWorkspace(async ({ captured, host }) => {
+    const app = captured.CopyToTrip;
+    app.select({ side: 'b', kind: 'region', id: 'BR' });
+    await flush();
+    const owner = captured.ChoiceControls;
+    owner.scope({ target: { checked: true } });
+    await flush();
+    const child = app.draft.value.items[0].children[0];
+    child.decision = 'reuse';
+    child.destinationId = 'CP';
+    await flush();
+    captured.FieldChoices.select('notes', 'edit');
+    await flush();
+    globalThis.compositionNotes.visible = 'Meet at the ferry';
+    globalThis.compositionNotes.change();
+    await flush();
+    revision = child.fields.notes.revision;
+    assert.ok(revision);
+    owner.scope({ target: { checked: false } });
+    await flush();
+    descendants(host).find(n => n.tagName === 'BUTTON' && /Remove local choice/.test(textOf(n))).props.onClick();
+    await flush();
+    assert.equal(app.draft.value.items.length, 0);
+  }, true, CopyToTrip, reuse);
+  await withWorkspace(async ({ captured }) => {
+    const { block, excluded } = captured.CopyToTrip.state.value.view;
+    assert.equal(block.items.length, 0);
+    assert.equal(excluded[0].items[0].fields.notes.value, 'Meet at the ferry');
+    assert.equal(excluded[0].items[0].fields.notes.revision, revision);
+    assert.equal(excluded[0].baseline.graph.regions[0].places[0].notes, '<p>Original</p>');
+    assert.equal(excluded[0].replacementBase, replacementBase);
+  }, true, CopyToTrip, reuse);
+});

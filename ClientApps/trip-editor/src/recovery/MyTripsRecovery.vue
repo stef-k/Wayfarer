@@ -10,7 +10,7 @@ import ReceiptComparison from './ReceiptComparison.vue';
 import StructureRecoveryPanel from './StructureRecoveryPanel.vue';
 import PlanningRecoveryPanel from './PlanningRecoveryPanel.vue';
 import { legacyRegionHoldKey } from './structureMutation';
-import { retainedLinks, openAlternative, openSelection, slots, type Link } from './retainedWork';
+import { discardSelectionNote, retainedLinks, openAlternative, openSelection, slots, type Link } from './retainedWork';
 import { isId } from './structureRoutes';
 
 const props = defineProps<{ account: string; editorUrl: string }>();
@@ -113,6 +113,15 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
   }
 }
 
+/** Private recovery stays available after Finish and permanent source or destination loss. */
+async function discardChoice(entry: Recovery, link: Link, index: number): Promise<void> {
+  try {
+    await discardSelectionNote(props.account, link, index, () =>
+      mounted && opened.value === entry.row.tripId && entries.value.includes(entry) && links.value.includes(link));
+    await refresh();
+  } catch { error.value = custodyMessage('stale'); }
+}
+
 /** Discard only the opened Notes generation, retaining immutable attempts and sibling input. */
 async function discardNotes(entry: Recovery): Promise<void> {
   if (!entries.value.includes(entry) || opened.value !== entry.row.tripId) return;
@@ -143,6 +152,14 @@ async function discardNotes(entry: Recovery): Promise<void> {
         </button>
         <a v-else :href="link.href">{{ link.slot.startsWith('copy/') ? localize('Editor.CompositionCopyToExistingTrip', 'Copy to existing Trip')
           : localize('Editor.CompositionTripComparisonWorkspace', 'Trip comparison workspace') }}</a>
+        <p v-if="link.uncertain" role="status">{{ localize('Editor.SelectionUncertain', 'An earlier save succeeded. Some choices may already be included. Inspect the destination before applying them again.') }}</p>
+        <section v-for="(note, index) in link.notes" :key="link.generation + index" class="border-start ps-3 mb-2">
+          <strong>{{ localize('Editor.ReceiptDraftNotes', 'Retained Notes draft') }} {{ index + 1 }}</strong>
+          <PrivateNotes :draft="note" />
+          <button type="button" class="btn btn-link btn-sm" @click="discardChoice(entry, link, index)">
+            {{ localize('Editor.DiscardNotesOnly', 'Discard only this Notes draft') }}
+          </button>
+        </section>
       </div>
       <div v-for="item in entry.row.alternatives" :key="item.id">
         <p v-if="slots(entry.row, item)?.[item.key]">{{ localize('Editor.StoredOtherDraft', 'Another window saved a separate draft. Resolve this draft first to open it.') }}</p>

@@ -5065,4 +5065,10 @@
   <data name="Editor.DraftNotesText" xml:space="preserve">
     <value>Κείμενο που γράψατε</value>
   </data>
+  <data name="Editor.SelectionUncertain" xml:space="preserve">
+    <value>Η προηγούμενη αποθήκευση ολοκληρώθηκε. Ορισμένες επιλογές μπορεί να έχουν ήδη εφαρμοστεί. Ελέγξτε τον προορισμό πριν τις εφαρμόσετε ξανά.</value>
+  </data>
+  <data name="Editor.ComparisonUnavailable" xml:space="preserve">
+    <value>Η σύγκριση δεν είναι διαθέσιμη. Ανακτήστε τις δικές σας σημειώσεις από την ενότητα «Τα ταξίδια μου».</value>
+  </data>
 </root>
