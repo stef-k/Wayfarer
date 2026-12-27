@@ -4,7 +4,7 @@ import test from 'node:test';
 import { tripCustodyFixture } from './tripCustodyFixture.mjs';
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 import { build } from 'esbuild';
-import { createRenderer, nextTick, proxyRefs } from 'vue';
+import { createRenderer, nextTick, proxyRefs, toRaw } from 'vue';
 
 // Qualify the actual App -> TripSidebar -> MetadataEditor using the existing mounted production-client seam.
 const bundle = await build({ stdin: { contents: 'export { default } from "./App.vue"; export { metadataAccount } from "./recovery/recoverMetadata"; export { captureMutationPublication } from "./api/tripEditorApi";', loader: 'ts',
@@ -25,7 +25,7 @@ const bundle = await build({ stdin: { contents: 'export { default } from "./App.
       if (/SegmentEditorSurface\.vue$/.test(args.path)) return { contents: `export default { setup(_, context) {
         context.expose({ focusNotes() {}, focusRouteAction: () => false }); return () => null;
       } };` };
-      if (!/(?:App|TripSidebar|MetadataEditor|EditorSurface|RegionManager|RegionEditorSurface|SegmentManager|PlanningEditor|PlanningValueInput)\.vue$/.test(args.path)) return { contents: 'export default { render: () => null };' };
+      if (!/(?:App|TripSidebar|TripCreditsEditor|MetadataEditor|EditorSurface|RegionManager|RegionEditorSurface|SegmentManager|PlanningEditor|PlanningValueInput)\.vue$/.test(args.path)) return { contents: 'export default { render: () => null };' };
       const { descriptor } = parse(await readFile(args.path, 'utf8'), { filename: args.path });
       const script = compileScript(descriptor, { id: args.path, genDefaultAs: '__component' });
       const template = compileTemplate({ source: descriptor.template.content, filename: args.path, id: args.path,
@@ -415,24 +415,30 @@ test('late comparison review cannot exchange an original after the target is del
   assert.equal(parent.planningWorkspace.hasChanges.value, true);
 }));
 
+/** Review the pending settings together with Notes after a replacement. */
+async function adoptWithNotes({ draft, custody: owner }, custody) {
+  draft.notesHtml = 'Ferry';
+  await owner.persist();
+  const calls = [];
+  globalThis.fetch = async (_, init) => {
+    calls.push(init.method ?? 'GET');
+    return Response.json({ subjectId: account, replacementBase: 'r1.' + 'b'.repeat(64) + '.' + trip,
+      metadata: metadata(), tags: [] });
+  };
+  await owner.recover();
+  await owner.adopt('notesHtml');
+  const before = custody.read(account, trip);
+  assert.deepEqual(before.review, []);
+  return { before, calls };
+}
+
 /** The mounted editor must catch edits even when persistence only sees the reversion. */
 test('a reviewed Name stays with Notes through a rapid edit and a persisted return to baseline', () =>
   withApp(async ({ editor, custody }) => {
     const { draft, custody: owner } = editor;
     await waitFor(() => owner.ready.value && !owner.busy.value);
     draft.name = 'Port';
-    draft.notesHtml = 'Ferry';
-    await owner.persist();
-    const calls = [];
-    globalThis.fetch = async (_, init) => {
-      calls.push(init.method ?? 'GET');
-      return Response.json({ subjectId: account, replacementBase: 'r1.' + 'b'.repeat(64) + '.' + trip,
-        metadata: metadata(), tags: [] });
-    };
-    await owner.recover();
-    await owner.adopt('notesHtml');
-    const before = custody.read(account, trip);
-    assert.deepEqual(before.review, []);
+    const { before, calls } = await adoptWithNotes(editor, custody);
     assert.ok(before.fields.name.attribution);
     // New settings stay ordinary until they appear in the next adopted comparison.
     draft.coverImageRawUrl = 'https://example.test/cover.jpg';
@@ -466,4 +472,50 @@ test('a reviewed Name stays with Notes through a rapid edit and a persisted retu
     assert.equal(held.fields.name.desired.name, 'Different');
     assert.deepEqual(held.attempts, []);
     assert.deepEqual(calls, ['GET', 'GET', 'GET']);
+  }, true));
+
+/** In-place contributor edits must not change the proposal used to detect a reversal. */
+test('a contributor reversal while a tag write is queued requires renewed Notes review', () =>
+  withApp(async ({ editor, custody }) => {
+    const { draft, custody: owner } = editor;
+    await waitFor(() => owner.ready.value && !owner.busy.value);
+    draft.credits.push({ contributor: 'Ariadne', sourceTitle: 'Guide', licence: 'CC0', licenceUrl: null,
+      notices: null, modifications: null, sourceUrl: null });
+    const { before, calls } = await adoptWithNotes(editor, custody);
+    assert.ok(before.fields.credits.attribution);
+    calls.length = 0;
+
+    // Hold the tag write at open so the two input turns precede the next durable capture.
+    const pending = {};
+    globalThis.indexedDB = { open: () => pending };
+    draft.tags = ['Sailing'];
+    await waitFor(() => pending.onsuccess);
+    globalThis.indexedDB = custody.indexedDB;
+    draft.credits[0].contributor = 'Ariadne2';
+    await new Promise(resolve => setImmediate(resolve));
+    const retained = owner.drafts.value.credits;
+    assert.deepEqual(retained, before.fields.credits);
+    assert.notEqual(toRaw(draft.credits), retained.desired.credits);
+    draft.credits[0].contributor = 'Ariadne';
+    const request = custody.indexedDB.open();
+    request.onsuccess = () => {
+      pending.result = request.result;
+      pending.onsuccess();
+    };
+
+    await editor.save(false);
+    const held = custody.read(account, trip);
+    assert.ok(held.fields.credits.authoredRevision > before.fields.credits.authoredRevision);
+    assert.deepEqual(held.review, ['credits']);
+    assert.deepEqual(held.fields.tags.desired.tags, ['Sailing']);
+    assert.deepEqual(held.attempts, []);
+    assert.deepEqual(calls, []);
+
+    await owner.adopt('credits');
+    await owner.persist();
+    const renewed = custody.read(account, trip);
+    assert.deepEqual(renewed.review, []);
+    assert.equal(renewed.fields.credits.authoredRevision, held.fields.credits.authoredRevision);
+    assert.notEqual(toRaw(draft.tags), owner.drafts.value.tags.desired.tags);
+    assert.deepEqual(calls, ['GET']);
   }, true));
