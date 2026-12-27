@@ -1,24 +1,12 @@
+import { savedTrip } from './tripCustody';
 import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** Exposes actual durable state to bound asynchronous tab steps without sleeping or changing custody. */
 async function notesGeneration(page: Page, tripId: string): Promise<{ desired: string; original: string | null } | null> {
-  return page.evaluate(id => new Promise((resolve, reject) => {
-    const connection = indexedDB.open('wayfarer-trip-metadata');
-    connection.onerror = () => reject(connection.error);
-    connection.onsuccess = () => {
-      const db = connection.result;
-      const account = document.querySelector<HTMLElement>('#trip-editor-app')?.dataset.accountId;
-      const entry = db.transaction('drafts').objectStore('drafts').get([account!, id]);
-      entry.onerror = () => { db.close(); reject(entry.error); };
-      entry.onsuccess = () => {
-        const field = entry.result?.fields.notesHtml;
-        db.close();
-        resolve(field ? { desired: field.desired.notesHtml, original: field.original } : null);
-      };
-    };
-  }), tripId);
+  const field = (await savedTrip(page, tripId))?.fields.notesHtml;
+  return field ? { desired: field.desired.notesHtml!, original: field.original as string | null } : null;
 }
 
 const form = (page: Page) => page.locator('#trip-editor-metadata-form');
@@ -42,7 +30,8 @@ test('Trip receipts recover from My Trips without replacing a newer Notes genera
   await page.goto(path);
   await expect(form(page)).not.toHaveAttribute('inert', '');
   const token = await page.locator('#trip-editor-antiforgery input').inputValue();
-  const { metadata: original } = await (await page.request.get(metadata)).json();
+  const { metadata: original, replacementBase } = await (await page.request.get(metadata,
+    { headers: { 'X-Wayfarer-Trip-Replacement': '1' } })).json();
   const expected = original.originalValues.notesHtml;
   await notes(page).fill('Submitted B');
   await expect.poll(() => notesGeneration(page, tripId)).toEqual({ desired: '<p>Submitted B</p>', original: expected });
@@ -89,7 +78,7 @@ test('Trip receipts recover from My Trips without replacing a newer Notes genera
   expect(writes).toHaveLength(2); // Permit and first PATCH.
   const contract = 'trip-metadata-receipt-2';
   const subject = await page.locator('#trip-editor-app').getAttribute('data-account-id');
-  const body = JSON.stringify({ receiptContract: contract,
+  const body = JSON.stringify({ receiptContract: contract, replacementBase,
     expected: { notesHtml: '<p>Submitted B</p>' }, changes: { notesHtml: '<p>Fresh owner D</p>' } });
   const hash = createHash('sha256');
   for (const value of [contract, 'metadata', 'web', subject!, tripId, body]) {
@@ -99,10 +88,11 @@ test('Trip receipts recover from My Trips without replacing a newer Notes genera
     hash.update(prefix).update(bytes);
   }
   const issued = await page.request.post(metadata + '/operations', {
-    headers: { RequestVerificationToken: token }, data: { contract, requestDigest: 'sha256:' + hash.digest('hex') }
+    headers: { RequestVerificationToken: token }, data: { contract, replacementCheck: 1, requestDigest: 'sha256:' + hash.digest('hex') }
   });
   expect(issued.ok(), await issued.text()).toBeTruthy();
   const permit = await issued.json();
+  expect(permit.replacementCheck).toBe(1);
   const changed = await page.request.patch(metadata, {
     headers: { RequestVerificationToken: token, 'Content-Type': 'application/json', 'X-Wayfarer-Trip-Attempt': permit.proof },
     data: body
@@ -114,7 +104,7 @@ test('Trip receipts recover from My Trips without replacing a newer Notes genera
   await recovery.goto(path);
   await expect(recovery.getByText('Trip Editor unavailable')).toBeVisible();
   await recovery.getByRole('link', { name: 'Recover Trip saves and drafts' }).click();
-  await expect(recovery.getByText('Newer C before owner read', { exact: false })).toBeVisible();
+  await expect(recovery.getByRole('button', { name: 'Review changes', exact: true })).toBeVisible();
 
   const ownerRead = Promise.withResolvers<void>();
   const continueRead = Promise.withResolvers<void>();
@@ -124,13 +114,13 @@ test('Trip receipts recover from My Trips without replacing a newer Notes genera
     await continueRead.promise;
     await route.fulfill({ response: reply });
   }, { times: 1 });
-  await recovery.getByRole('button', { name: 'Recover Trip save', exact: true }).click();
+  await recovery.getByRole('button', { name: 'Review changes', exact: true }).click();
   await ownerRead.promise;
   await notes(page).fill('Newest C during owner read');
   await expect.poll(() => notesGeneration(page, tripId)).toEqual({ desired: '<p>Newest C during owner read</p>', original: expected });
   continueRead.resolve();
-  await expect(recovery.getByText('<p>Newest C during owner read</p>', { exact: true })).toBeVisible();
-  await expect(recovery.getByText('<p>Fresh owner D</p>', { exact: true })).toBeVisible();
+  await expect(recovery.getByText('Newest C during owner read', { exact: true })).toBeVisible();
+  await expect(recovery.getByText('Fresh owner D', { exact: true })).toBeVisible();
   await expect(recovery.getByText('The earlier Trip save was confirmed.', { exact: true })).toBeVisible();
   await recovery.locator('#trip-metadata-recovery').screenshot({
     path: process.env.WAYFARER_1019_RECOVERY_SCREENSHOT || testInfo.outputPath('my-trips-recovery.png')
@@ -141,11 +131,11 @@ test('Trip receipts recover from My Trips without replacing a newer Notes genera
   // Editor reload independently restores the dirty generation and does not run the old Save & Exit continuation.
   await page.reload();
   await expect(notes(page)).toHaveText('Newest C during owner read');
-  await expect(page.getByText('<p>Fresh owner D</p>', { exact: true })).toBeVisible();
+  await expect(page.getByText('Fresh owner D', { exact: true })).toBeVisible();
   await expect(page.locator('.trip-editor-save-state').filter({ hasText: 'Unsaved changes' }).first()).toBeVisible();
   expect(writes).toHaveLength(2);
 
-  await recovery.getByRole('button', { name: 'Use current Notes as comparison base', exact: true }).click();
+  await recovery.getByRole('button', { name: 'Use this comparison', exact: true }).click();
   await expect.poll(() => notesGeneration(page, tripId)).toEqual({ desired: '<p>Newest C during owner read</p>', original: '<p>Fresh owner D</p>' });
   expect(writes).toHaveLength(2);
 });

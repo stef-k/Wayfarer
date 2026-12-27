@@ -1,28 +1,14 @@
+import { savedTrip } from './tripCustody';
 import { expect, test, type Page } from '@playwright/test';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** Observes actual committed browser custody before allowing the lost response or subsequent reload. */
 async function regionCustody(page: Page, tripId: string, id: string) {
-  return page.evaluate(({ tripId, id }) => new Promise<{
-    name: string | null; originals: Record<string, unknown> | null; generation: number; attempts: number;
-  }>((resolve, reject) => {
-    const open = indexedDB.open('wayfarer-trip-metadata');
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const db = open.result;
-      const account = document.querySelector<HTMLElement>('#trip-editor-app')?.dataset.accountId;
-      const read = db.transaction('drafts').objectStore('drafts').get([account!, tripId]);
-      read.onerror = () => { db.close(); reject(read.error); };
-      read.onsuccess = () => {
-        const structure = read.result?.structure;
-        const key = JSON.stringify(['region-fields', 'region', id]);
-        const draft = structure?.drafts[key];
-        resolve({ name: draft?.payload.changes.name ?? null, originals: draft?.payload.expected ?? null,
-          generation: draft?.generation ?? 0, attempts: structure?.attempts.length ?? 0 });
-        db.close();
-      };
-    };
-  }), { tripId, id });
+  const structure = (await savedTrip(page, tripId))?.structure;
+  const draft = structure?.drafts[JSON.stringify(['region-fields', 'region', id])];
+  const payload = draft?.payload as { changes: { name?: string }; expected: Record<string, unknown> } | undefined;
+  return { name: payload?.changes.name ?? null, originals: payload?.expected ?? null,
+    generation: draft?.generation ?? 0, attempts: structure?.attempts.length ?? 0 };
 }
 
 test('typed Region recovery after reload keeps the newer draft and sends zero recovery writes', async ({ page, context }, info) => {

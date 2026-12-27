@@ -1,3 +1,4 @@
+import { savedTrip } from './tripCustody';
 import { appendFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import type { StructureAttempt, StructureDraft } from '../../../ClientApps/trip-editor/src/recovery/structureCustody';
@@ -8,28 +9,11 @@ type PlaceDraft = Omit<StructureDraft, 'payload'> & {
 };
 
 /** Reads the real IndexedDB draft slots and reservations without changing custody. */
-function placeCustody(page: Page, tripId: string, id: string) {
-  return page.evaluate(({ tripId, id }) => new Promise<{
-    draft: PlaceDraft | null; legacyScalar: PlaceDraft | null; attempts: StructureAttempt[];
-  }>((resolve, reject) => {
-    const open = indexedDB.open('wayfarer-trip-metadata');
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const db = open.result;
-      const account = document.querySelector<HTMLElement>('#trip-editor-app')!.dataset.accountId;
-      const read = db.transaction('drafts').objectStore('drafts').get([account, tripId]);
-      read.onerror = () => { db.close(); reject(read.error); };
-      read.onsuccess = () => {
-        const state = read.result?.structure;
-        resolve({
-          draft: state?.drafts[JSON.stringify(['place-save', 'place', id])] ?? null,
-          legacyScalar: state?.drafts[JSON.stringify(['place-fields', 'place', id])] ?? null,
-          attempts: state?.attempts ?? []
-        });
-        db.close();
-      };
-    };
-  }), { tripId, id });
+async function placeCustody(page: Page, tripId: string, id: string) {
+  const state = (await savedTrip(page, tripId))?.structure;
+  return { draft: state?.drafts[JSON.stringify(['place-save', 'place', id])] as PlaceDraft ?? null,
+    legacyScalar: state?.drafts[JSON.stringify(['place-fields', 'place', id])] as PlaceDraft ?? null,
+    attempts: state?.attempts ?? [] };
 }
 
 /** Reviews and discards the first draft before starting the second form's own generation. */

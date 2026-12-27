@@ -1,3 +1,4 @@
+import { savedTrip } from './tripCustody';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
@@ -35,10 +36,15 @@ async function prepare(page: Page, token: string, subject: string, url: string, 
     hash.update(frame).update(bytes);
   }
   const issued = await page.request.post(url + '/operations', {
-    data: { contract, requestDigest: 'sha256:' + hash.digest('hex') }, headers: { RequestVerificationToken: token }
+    data: { contract, ...('replacementBase' in payload ? { replacementCheck: 1 } : {}), requestDigest: 'sha256:' + hash.digest('hex') }, headers: { RequestVerificationToken: token }
   });
   expect(issued.ok(), await issued.text()).toBeTruthy();
-  return { permit: await issued.json(), body };
+  const permit = await issued.json();
+  if ('replacementBase' in payload) {
+    expect(permit.replacementCheck).toBe(1);
+    delete permit.replacementCheck;
+  }
+  return { permit, body };
 }
 
 /** Dispatches one prepared cookie operation without going through a second UI writer. */
@@ -52,16 +58,9 @@ async function dispatch(page: Page, token: string, url: string, method: string, 
 
 /** Reads the account/Trip record from Chromium's real object store. */
 async function custody(page: Page, subject: string): Promise<Custody> {
-  return page.evaluate(({ account, id }) => new Promise((resolve, reject) => {
-    const request = indexedDB.open('wayfarer-trip-metadata');
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      const entry = db.transaction('drafts').objectStore('drafts').get([account, id]);
-      entry.onsuccess = () => { db.close(); resolve(entry.result); };
-      entry.onerror = () => { db.close(); reject(entry.error); };
-    };
-  }), { account: subject, id: trip });
+  const row = await savedTrip(page, trip, subject);
+  if (!row) throw new Error('Trip custody is missing');
+  return row;
 }
 
 test.beforeAll(async () => {
@@ -180,11 +179,11 @@ test('Trip controls retain a v1 attempt through blocked custody migration', asyn
     deletion.onsuccess = () => resolve();
     deletion.onerror = () => reject(deletion.error);
   }));
-  const snapshot = await (await page.request.get(metadata)).json();
+  const snapshot = await (await page.request.get(metadata, { headers: { 'X-Wayfarer-Trip-Replacement': '1' } })).json();
   const old = snapshot.metadata.originalValues.notesHtml;
   const desired = '<p>V1 retained Notes</p>';
   const frozen = await prepare(page, token, snapshot.subjectId, metadata, 'metadata', v1,
-    { expected: { notesHtml: old }, changes: { notesHtml: desired } });
+    { replacementBase: snapshot.replacementBase, expected: { notesHtml: old }, changes: { notesHtml: desired } });
   await page.evaluate(({ account, id, old, desired, frozen }) => new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('wayfarer-trip-metadata', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('drafts', { keyPath: ['account', 'tripId'] }).createIndex('account', 'account');
@@ -277,7 +276,7 @@ test('Trip controls recover the lost middle branch and retain later tags and pri
     const recovery = await context.newPage();
     await recovery.goto('/User/Trip');
     const panel = recovery.locator('#trip-metadata-recovery');
-    await panel.getByRole('button', { name: 'Recover Trip save', exact: true }).click();
+    await panel.getByRole('button', { name: 'Review changes', exact: true }).click();
     await expect(panel.getByText('The earlier Trip save was confirmed.', { exact: true })).toBeVisible();
     await expect(panel.getByText('Newer tag draft', { exact: false })).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Use current Tags as comparison base' })).toBeVisible();
