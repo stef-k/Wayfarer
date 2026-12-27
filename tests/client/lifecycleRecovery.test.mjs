@@ -145,7 +145,7 @@ async function pendingClone(executeBeforeUtc = '2026-01-01T00:15:00Z') {
 }
 
 const refusal = { state: 'terminalUnapplied', historicalOutcome: 'unapplied', futureEffects: false,
-  code: 'clone-attribution-invalid', completedAtUtc: '2026-01-01T00:00:00.123456Z', receiptRetainUntilUtc: '2026-02-01T00:15:00Z' };
+  code: 'clone-attribution-invalid', completedAtUtc: '2026-01-01T00:00:00.123456Z', receiptRetainUntilUtc: '2099-02-01T00:15:00Z' };
 const retired = { state: 'retired', historicalOutcome: 'unknown', futureEffects: false, observedAtUtc: '2026-03-01T00:00:00Z' };
 const feedback = 'No copy was created. Wayfarer can’t include all required credits for this Trip.';
 
@@ -389,11 +389,19 @@ test('Copy reserves the actual pair and exact retirement cannot release another 
   const refused = { ...identity, operationId: later.operationId, ...refusal, code: 'mutation-base-stale' };
   const send = (value, status = 409) => sendRetainedLifecycle(next, 'token', async () => reply(value, status));
   for (const change of [{ result: { tripId: trip } }, { completedAtUtc: undefined }, { futureEffects: true },
-    { receiptRetainUntilUtc: undefined }, { historicalOutcome: 'applied' }, { code: undefined }]) {
+    { receiptRetainUntilUtc: undefined }, { receiptRetainUntilUtc: '2098-12-31T23:59:59Z' },
+    { historicalOutcome: 'applied' }, { code: undefined }, { code: 'trip-attempt-in-flight' },
+    { code: 'trip-attempt-awaiting-retirement' }]) {
     const invalid = { ...refused, ...change };
     await assert.rejects(send(invalid), { code: 'unknown' });
     await assert.rejects(lookupLifecycle(later, async () => reply(invalid)), { code: 'unknown' });
   }
+  const malformed = { ...refused, state: 'applied', historicalOutcome: 'applied', code: undefined,
+    result: { format: 1, outcome: 'copied', tripId: trip, sourceTripId: instance, updatedAtUtc: refusal.completedAtUtc,
+      continuation: 'none', mediaOmitted: false, effects: [null] } };
+  await assert.rejects(send(malformed, 200), { code: 'unknown' });
+  await assert.rejects(lookupLifecycle(later, async () => reply(malformed)), { code: 'unknown' });
+  await assert.rejects(captureLifecycleScopes(account, scopes), /held/);
   await assert.rejects(send(refused, 200), { code: 'unknown' });
   assert.deepEqual(await listLifecycle(account), current);
   assert.equal(db.read(account, trip).structure.dependents[0].id, later.operationId);

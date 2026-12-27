@@ -24,6 +24,8 @@ export function utc(value) {
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
+// These observations never establish a recorded refusal, even on a client-error response.
+const unresolvedCodes = new Set(['trip-attempt-in-flight', 'trip-attempt-awaiting-retirement']);
 const refusalStatus = new Map([
     ['clone-attribution-invalid', 400], ['mutation-contention', 409], ['mutation-scope-unavailable', 404]
 ]);
@@ -42,7 +44,7 @@ export function coherentLifecycle(value, status, lookup, correlation) {
     if (state === 'terminalUnapplied') {
         // Domain validation and deletion can produce different client-error statuses.
         const direct = clone ? status === refusalStatus.get(code) : [400, 403, 404, 409, 422].includes(status);
-        return typeof code === 'string' && !!code.trim() && (!clone || refusalStatus.has(code)) &&
+        return typeof code === 'string' && !!code.trim() && !unresolvedCodes.has(code) && (!clone || refusalStatus.has(code)) &&
             (lookup ? status === 200 : direct && (code !== 'mutation-base-stale' || status === 409)) &&
             historicalOutcome === 'unapplied' && futureEffects === false && completed(value) &&
             only('code', 'completedAtUtc', 'receiptRetainUntilUtc');
@@ -57,7 +59,7 @@ export function coherentLifecycle(value, status, lookup, correlation) {
         return foreignClone(value);
     }
     if (historicalOutcome !== 'unknown' || !utc(value.observedAtUtc) || !only('observedAtUtc', 'code')) return false;
-    if (state === 'unresolved') return futureEffects === null && ['trip-attempt-in-flight', 'trip-attempt-awaiting-retirement'].includes(code);
+    if (state === 'unresolved') return futureEffects === null && unresolvedCodes.has(code);
     if ('code' in value) return false;
     return state === 'retired' ? lookup && futureEffects === false : state === 'unobserved' && futureEffects === true;
 }
@@ -65,11 +67,11 @@ export function coherentLifecycle(value, status, lookup, correlation) {
 // Compare validated UTC strings at the full seven-digit precision of the wire.
 const instant = value => value.slice(0, 19) + value.slice(20, -1).padEnd(7, '0');
 
-/** The admitted server sample must precede both bounds, independent of observation time. */
+/** History must outlive the execution window. Compare wire instants without consulting the browser clock. */
 function completed({ completedAtUtc, executeBeforeUtc, receiptRetainUntilUtc }) {
     if (!utc(completedAtUtc) || !utc(receiptRetainUntilUtc)) return false;
-    const completion = instant(completedAtUtc);
-    return completion < instant(executeBeforeUtc) && completion < instant(receiptRetainUntilUtc);
+    const deadline = instant(executeBeforeUtc);
+    return instant(completedAtUtc) < deadline && deadline < instant(receiptRetainUntilUtc);
 }
 
 // Format 1 shares the common lifecycle identity checks in evidenceFor.
@@ -87,8 +89,10 @@ function selectionResult({ kind, result, manifest }) {
     if (result?.continuation !== 'none' || typeof result.mediaOmitted !== 'boolean' || !utc(result.updatedAtUtc) ||
         !onlyFields(result, [...resultFields, identity, 'mediaOmitted', 'updatedAtUtc', 'fallbackRegionId', 'effects']) ||
         ('fallbackRegionId' in result && !isLifecycleId(result.fallbackRegionId))) return false;
-    return manifest === undefined ? Array.isArray(result.effects) && result.effects.length <= rowsPerPage :
-        !('effects' in result) && validManifest(manifest);
+    if (manifest !== undefined) return !('effects' in result) && validManifest(manifest);
+    // Historical effect families have different payloads but every row has a kind.
+    return Array.isArray(result.effects) && result.effects.length <= rowsPerPage &&
+        result.effects.every(row => typeof row?.kind === 'string' && row.kind.trim().length > 0);
 }
 
 /** Foreign Clone has no origin, workspace or owned Planning projection. */
