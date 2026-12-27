@@ -61,6 +61,12 @@ public static class ImageProxyHelper
     {
         // Route literals match case-insensitively in MVC, so the exclusion must do the same.
         var segments = Uri.UnescapeDataString(uri.AbsolutePath).ToLowerInvariant().Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return IsLiveTripPhotoPath(segments);
+    }
+
+    /// <summary>Match one complete, lowercased image route after the caller has resolved its deployment prefix.</summary>
+    internal static bool IsLiveTripPhotoPath(ReadOnlySpan<string> segments)
+    {
         return segments is ["api", "mobile", "photos", "v1", "preview"] ||
             segments is ["timeline-photos", "owner", "preview"] ||
             segments is ["visit-photos", "visitor", var journalTrip, "image", var journalPhoto] &&

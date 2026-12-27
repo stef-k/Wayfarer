@@ -711,8 +711,8 @@ static void ConfigureMiddleware(WebApplication app)
     // Fixed application ceiling; admin upload policy is applied after endpoint authorization.
     app.UseMiddleware<DynamicRequestSizeMiddleware>();
 
-    // Force HTTPS in the app
-    app.UseHttpsRedirection();
+    // Offline bearer acquisition refuses insecure transport directly, without redirecting the credential.
+    app.UseWhen(context => !BrowserResponsePolicyMiddleware.IsOfflineTrip(context), branch => branch.UseHttpsRedirection());
 
     // Own /thumbs before routing can select a compiled legacy static-asset endpoint.
     app.Services.GetRequiredService<TripThumbnailStorage>().MapStaticFiles(app);

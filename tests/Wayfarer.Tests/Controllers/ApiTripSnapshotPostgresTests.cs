@@ -22,7 +22,7 @@ namespace Wayfarer.Tests.Controllers;
 
 /// <summary>Routed PostgreSQL witnesses for coherent full Trip reads and their bearer authority.</summary>
 [Collection(PostgresImportTestCollection.Name)]
-public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixture fixture) : TestBase
+public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixture fixture, Xunit.Abstractions.ITestOutputHelper output) : TestBase
 {
     /// <summary>A committed Web move cannot mix old root metadata with new membership, position or route.</summary>
     [PostgresFact]
@@ -152,7 +152,9 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
     [PostgresTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task InterruptedRead_CleansTransactionAndContextWithoutWrites(bool databaseFailure)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task InterruptedRead_CleansTransactionAndContextWithoutWrites(bool databaseFailure, bool offline = false)
     {
         var trip = await SeedAsync();
         var gate = new ReadGate { TripId = trip.Id };
@@ -160,12 +162,18 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
         await using var app = await StartAsync(db, gate);
         using var client = app.GetTestClient();
         using var cancellation = new CancellationTokenSource();
-        var pending = client.GetAsync($"/api/trips/{trip.Id}", cancellation.Token);
+        var path = $"/api/trips/{trip.Id}";
+        if (offline)
+        {
+            await SelectOfflineAsync(client, db, trip);
+            path += "/offline";
+        }
+        var pending = client.GetAsync(path, cancellation.Token);
         try
         {
             await gate.Reached.Task.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.Equal(System.Data.IsolationLevel.RepeatableRead, gate.Isolation);
-            Assert.Equal("on", gate.ReadOnly);
+            Assert.Equal(offline ? "off" : "on", gate.ReadOnly);
             Assert.Equal("30s", gate.Timeout);
             if (databaseFailure)
             {
@@ -176,7 +184,8 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
                 Assert.Equal(true, await terminate.ExecuteScalarAsync());
                 gate.Release.TrySetResult();
                 using var failure = await pending.WaitAsync(TimeSpan.FromSeconds(15));
-                Assert.Equal(HttpStatusCode.InternalServerError, failure.StatusCode);
+                if (offline) await AssertErrorAsync(failure, 503, "unavailable");
+                else Assert.Equal(HttpStatusCode.InternalServerError, failure.StatusCode);
                 Assert.DoesNotContain(Place(trip).Id.ToString(), await failure.Content.ReadAsStringAsync());
             }
             else
@@ -190,9 +199,10 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
             await gate.Completed.Task.WaitAsync(TimeSpan.FromSeconds(15));
             await AssertNoTransactionAsync(gate.BackendPid);
             Assert.All(gate.Contexts, context => Assert.Throws<ObjectDisposedException>(() => context.Model));
-            using var fresh = await client.GetAsync($"/api/trips/{trip.Id}");
+            using var fresh = await client.GetAsync(path);
             using var json = await ReadJsonAsync(fresh);
-            Assert.Equal(trip.UpdatedAt, json.RootElement.GetProperty("updatedAt").GetDateTime());
+            var graph = offline ? json.RootElement.GetProperty("trip") : json.RootElement;
+            Assert.Equal(trip.UpdatedAt, graph.GetProperty("updatedAt").GetDateTime());
             AssertNoWrites(gate);
             await using var clean = fixture.CreateConnection();
             await clean.OpenAsync();
@@ -251,7 +261,7 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
                 catch (Exception exception) { gate.Failure = exception; throw; }
                 finally
                 {
-                    if (context.Request.Path == $"/api/trips/{gate.TripId}") gate.Completed.TrySetResult();
+                    if (context.Request.Path.StartsWithSegments($"/api/trips/{gate.TripId}")) gate.Completed.TrySetResult();
                 }
             });
         });
@@ -356,7 +366,7 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
     }
 
     /// <summary>Schedules real SQL without altering commands or results; both paths support the red-first action.</summary>
-    private sealed class ReadGate(bool identity = false, bool pause = true) : DbCommandInterceptor
+    private sealed class ReadGate(bool identity = false, bool pause = true, string? before = null) : DbCommandInterceptor
     {
         internal int Saves;
         internal Guid TripId;
@@ -396,8 +406,8 @@ public sealed partial class ApiTripSnapshotPostgresTests(PostgresImportTestFixtu
         private async Task PauseAsync(DbCommand command, CancellationToken cancellationToken)
         {
             Commands.Add(command.CommandText);
-            if (!pause || Reached.Task.IsCompleted || !(identity ? command.CommandText.Contains("FROM \"AspNetUsers\"")
-                : command.CommandText.Contains("JOIN \"Regions\""))) return;
+            var boundary = before ?? (identity ? "FROM \"AspNetUsers\"" : "JOIN \"Regions\"");
+            if (!pause || Reached.Task.IsCompleted || !command.CommandText.Contains(boundary)) return;
             BackendPid = ((NpgsqlConnection)command.Connection!).ProcessID;
             Isolation = command.Transaction?.IsolationLevel;
             await using var settings = new NpgsqlCommand(

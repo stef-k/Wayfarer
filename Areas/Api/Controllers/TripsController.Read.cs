@@ -90,6 +90,9 @@ public partial class TripsController
             // No entity or deferred projection survives the database boundary.
             var bytes = JsonSerializer.SerializeToUtf8Bytes(dto, jsonOptions.JsonSerializerOptions);
             token.ThrowIfCancellationRequested();
+            // Selection follows the same public detail snapshot, even after live cover admission waits.
+            if (trip.IsPublic && !ownerPrivate && dto is ApiTripDto)
+                Response.Headers[OfflineHeader] = OfflineSource(trip.Id, trip.TripInstanceId, trip.UserId);
             return File(bytes, "application/json; charset=utf-8");
         }
         catch (Exception exception) when (exception is InvalidDataException or JsonException or NotSupportedException or ArgumentException)

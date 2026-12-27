@@ -1219,7 +1219,12 @@ Holding a token does not supply User cookie authority for the Vue editor.
 
 Full detail reads use a fresh context and one read-only PostgreSQL Repeatable Read
 snapshot for the root, all children and private bearer token/account resolution.
-Public detail skips token lookup; its 200 response does not prove bearer identity.
+Public detail skips token lookup. Its 200 response adds the opaque
+`X-Wayfarer-Offline-Source` selector from the same snapshot. It proves neither
+bearer identity nor storage permission. Use a separate authenticated
+`GET /api/trips/{id}/offline` for a deliberate read-only download or refresh.
+See [Public Trip downloads](mobile-public-trip-offline.md) for wire fields,
+saved route checks, permanent retention, omission rules and failure handling.
 A concurrent visibility change can leave an in-flight read authorized for the old
 public snapshot, but cannot expose later private children through that authority.
 Absent Trips remain 404 before token lookup; private denials remain 401. Lookup
@@ -1232,7 +1237,9 @@ unusable Area/custom-route geometry or projection failure gives a whole-read 500
 collections, unlocated Places, nullable endpoints/orders, Area holes, cross-Region
 waypoints, fractional measurements and null legacy provenance remain supported.
 `centerLat` and `centerLon` remain independently numeric or null, including both
-asymmetric combinations. GET performs no repair, domain save or provider fetch.
+asymmetric combinations. The graph read performs no repairs or domain saves.
+Public detail can check live cover previews after the snapshot. Offline
+acquisition skips all provider work.
 
 A linked 30-second budget covers connection acquisition, queries, projection and
 JSON preparation, with transaction-local `transaction_timeout = '30s'` as a server

@@ -227,6 +227,7 @@ public sealed partial class ApiTripSnapshotPostgresTests
             bearer is "owner" or "revoked" or "inactive" ? trip.UserId : bearer == "other" ? other.Id : "invalid");
         using var response = await client.GetAsync($"/api/trips/{(bearer == "absent" ? Guid.NewGuid() : trip.Id)}");
         Assert.Equal((HttpStatusCode)status, response.StatusCode);
+        Assert.Equal(isPublic && status == 200, response.Headers.Contains(Selector));
         if (status == 200)
         {
             using var json = await ReadJsonAsync(response);
@@ -399,7 +400,15 @@ public sealed partial class ApiTripSnapshotPostgresTests
         using var response = await client.GetAsync($"/api/trips/{trip.Id}");
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.DoesNotContain("partial-private", await response.Content.ReadAsStringAsync());
+        Assert.False(response.Headers.Contains(Selector));
         Assert.Equal(1, converter.Passes);
+
+        // A failure after beginning JSON preparation cannot leak a partial authorized graph.
+        using var download = app.GetTestClient();
+        await SelectOfflineAsync(download, db, trip);
+        using var unavailable = await download.GetAsync($"/api/trips/{trip.Id}/offline");
+        await AssertErrorAsync(unavailable, 503, "unavailable");
+        Assert.Equal(2, converter.Passes);
         AssertNoWrites(gate);
     }
 
