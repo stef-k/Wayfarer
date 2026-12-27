@@ -10,7 +10,8 @@ public sealed partial class TripCompositionService
 {
     /// <summary>Returns an authorized coherent live preview and per-object originals without persisting a workspace.</summary>
     public async Task<object> PreviewCopyAsync(string owner, Guid sourceTripId, Guid destinationTripId,
-        Func<CancellationToken, Task<bool>>? credential = null, CancellationToken token = default)
+        Func<CancellationToken, Task<bool>>? credential = null, CancellationToken token = default,
+        bool includeReplacement = false)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
         var (source, current) = await CopyContextAsync(owner, sourceTripId, destinationTripId, [], credential, token);
@@ -18,8 +19,15 @@ public sealed partial class TripCompositionService
         var omitted = !own && TripCopyMedia.OmitUnqualified(source);
         var projection = TripCompositionSnapshot.Project(source, own, omitted);
         var originals = TripCopyOriginals.Capture(source, own, projection);
-        return new { sourceTripId, tripId = current.Id, source = System.Text.Json.JsonSerializer.SerializeToElement(projection, TripCompositionSnapshot.Json),
-            current = TripCompositionSnapshot.Project(current, true), context = originals.Context, originals = originals.Objects };
+        var savedSource = System.Text.Json.JsonSerializer.SerializeToElement(projection, TripCompositionSnapshot.Json);
+        var destination = TripCompositionSnapshot.Project(current, true);
+        // Original comparisons describe the live source. Replacement always refers to the owned destination.
+        var replacementBase = await TripReplacement.ReadAsync(db, current, includeReplacement, token);
+        return replacementBase == null
+            ? new { sourceTripId, tripId = current.Id, source = savedSource, current = destination,
+                context = originals.Context, originals = originals.Objects }
+            : new { sourceTripId, tripId = current.Id, source = savedSource, current = destination,
+                context = originals.Context, originals = originals.Objects, replacementBase };
     }
 
     /// <summary>Copies/adopts the complete reviewed selection through the composition core, committing dependencies and credits together.</summary>

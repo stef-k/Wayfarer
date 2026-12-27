@@ -9,6 +9,10 @@ namespace Wayfarer.Models.Dtos.Editor;
 /// </summary>
 public sealed record EditorTripStateDto
 {
+    /// <summary>Optional comparison from this authorized edit-start snapshot.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReplacementBase { get; init; }
+
     /// <summary>Identifier of the trip loaded into the editor workspace.</summary>
     public Guid TripId { get; init; }
 

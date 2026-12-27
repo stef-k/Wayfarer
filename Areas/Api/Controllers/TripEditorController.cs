@@ -154,7 +154,11 @@ public sealed partial class TripEditorController : ControllerBase
                 progressPublicUrl,
                 segment => _segmentMutations.IssueEditorTokens(userId, tripId, segment),
                 segment => routingCapabilities.GetValueOrDefault(segment.Id));
-            return Ok(state with { SegmentReceiptOriginals = SegmentOwnerOriginals.Web(trip, SegmentTokens()) });
+            return Ok(state with
+            {
+                SegmentReceiptOriginals = SegmentOwnerOriginals.Web(trip, SegmentTokens()),
+                ReplacementBase = await TripReplacement.ReadAsync(_dbContext, trip, TripReplacement.Requested(Request), cancellationToken)
+            });
         }
         catch (EditorInvalidAreaGeometryException ex)
         {

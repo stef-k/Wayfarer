@@ -29,7 +29,9 @@ public partial class TripsController
         var user = await authority.ResolveAsync(HttpContext, token);
         if (user == null) return Unauthorized();
         await using var snapshot = await _dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        if (!await _dbContext.Trips.AnyAsync(row => row.Id == tripId && row.UserId == user.Id, token)) return NotFound();
+        var root = await _dbContext.Trips.Where(row => row.Id == tripId && row.UserId == user.Id)
+            .Select(row => new { row.TripInstanceId, row.ReplacementId }).SingleOrDefaultAsync(token);
+        if (root == null) return NotFound();
         var segments = await SegmentReceiptEffects.WithRoute(_dbContext.Segments)
             .Where(row => row.TripId == tripId).ToArrayAsync(token);
         if (segments.Any(row => row.UserId != user.Id || !SegmentReceiptEffects.OwnsAnchors(row))) return NotFound();
@@ -37,7 +39,9 @@ public partial class TripsController
         {
             await TripMetadataOperations.RequireActiveAsync(_dbContext, user.Id,
                 (_, ct) => authority.RevalidateMutationAsync(HttpContext, user.Id, ct), token);
-            return Ok(SegmentOwnerOriginals.Bearer(user.Id, tripId, segments, SegmentTokens()));
+            var replacementBase = await TripReplacement.ReadAsync(_dbContext, tripId, root.TripInstanceId,
+                root.ReplacementId, TripReplacement.Requested(Request), token);
+            return Ok(SegmentOwnerOriginals.Bearer(user.Id, tripId, segments, SegmentTokens(), replacementBase));
         }
         catch (TripMetadataMutationRejected error) { return error.ToActionResult(); }
     }

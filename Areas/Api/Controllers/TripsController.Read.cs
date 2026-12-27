@@ -9,6 +9,7 @@ using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
 using Wayfarer.Services;
 using Wayfarer.Services.TripPhotos;
+using Wayfarer.Services.TripMetadataReceipts;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
@@ -75,7 +76,8 @@ public partial class TripsController
                     : NotFound();
 
             var dto = ownerComparisons
-                ? TripStructureOwnerSnapshot.Project(trip, read, token)
+                ? TripStructureOwnerSnapshot.Project(trip, read, token,
+                    await TripReplacement.ReadAsync(read, trip, TripReplacement.Requested(Request), token))
                 : await ProjectFullTripAsync(trip, read, ownerPrivate, photoOwner != null, token);
             if (trip.IsPublic && !ownerPrivate && dto is ApiTripDto publicTrip)
             {
@@ -131,7 +133,7 @@ public partial class TripsController
     }
 
     /// <summary>Preserves the private Planning shape and filters legacy cover links only on the public DTO.</summary>
-    private static async Task<object> ProjectFullTripAsync(Trip trip, ApplicationDbContext read, bool ownerPrivate,
+    private async Task<object> ProjectFullTripAsync(Trip trip, ApplicationDbContext read, bool ownerPrivate,
         bool photos, CancellationToken token)
     {
         var dto = trip.ToFullApiDto(read, token);
@@ -142,7 +144,10 @@ public partial class TripsController
             foreach (var region in dto.Regions ?? [])
                 region.CoverImageUrl = PublicAuthoredCover(region.CoverImageUrl);
         }
-        return ownerPrivate ? new { trip = dto, planning = PlanningOwnerSnapshot.FromTrip(trip) } : dto;
+        if (!ownerPrivate) return dto;
+        var planning = PlanningOwnerSnapshot.FromTrip(trip);
+        var replacementBase = await TripReplacement.ReadAsync(read, trip, TripReplacement.Requested(Request), token);
+        return replacementBase == null ? new { trip = dto, planning } : new { trip = dto, planning, replacementBase };
     }
 
     /// <summary>Retains ordinary legacy lookup failures as null, while preserving cancellation and admission.</summary>

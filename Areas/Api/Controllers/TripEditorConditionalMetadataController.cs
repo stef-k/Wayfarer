@@ -55,6 +55,10 @@ public sealed partial class TripEditorController
     {
         var failure = RequireEditorUser(out var userId);
         if (failure != null) return failure;
+        // Only the extended shape needs a second query for proof authority.
+        var requested = TripReplacement.Requested(Request);
+        await using var snapshot = requested && _dbContext.Database.IsRelational()
+            ? await _dbContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token) : null;
         var query = _dbContext.Trips.AsNoTracking();
         var v2 = Request.Query["contract"] == TripMetadataIdentity.Version2;
         if (v2) query = query.Include(trip => trip.Tags).AsSingleQuery();
@@ -62,10 +66,15 @@ public sealed partial class TripEditorController
         if (trip == null) return NotFound();
         var metadata = EditorTripStateMapper.ToMetadata(trip, trip.IsPublic ? GeneratePublicTripUrl(tripId) : null,
             trip.IsPublic && trip.ShareProgressEnabled ? GenerateProgressPublicTripUrl(tripId) : null);
-        if (!v2) return Ok(new { subjectId = userId, metadata });
+        var replacementBase = await TripReplacement.ReadAsync(_dbContext, trip, requested, token);
+        if (!v2) return replacementBase == null
+            ? Ok(new { subjectId = userId, metadata })
+            : Ok(new { subjectId = userId, metadata, replacementBase });
         var tags = trip.Tags.OrderBy(tag => tag.Slug, StringComparer.Ordinal)
             .ThenBy(tag => tag.Id).Select(tag => new TripTagDto(tag.Id, tag.Name, tag.Slug)).ToArray();
-        return Ok(new { subjectId = userId, metadata, tags });
+        return replacementBase == null
+            ? Ok(new { subjectId = userId, metadata, tags })
+            : Ok(new { subjectId = userId, metadata, tags, replacementBase });
     }
 
     /// <summary>Applies the current cookie and User authority to receipt routes.</summary>
