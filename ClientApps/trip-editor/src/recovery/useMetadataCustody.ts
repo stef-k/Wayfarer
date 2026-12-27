@@ -51,7 +51,12 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   }
 
   /** Captures edited fields, including a return to the old original while an attempt is held. */
-  const capture = (): DraftFields => state.capture(hold.value.filter(field => row.value?.fields[field]));
+  const capture = (): DraftFields => {
+    const held = hold.value.filter(field => row.value?.fields[field]);
+    // A temporary return to the saved value must not erase the adopted slot and its provenance.
+    if (row.value?.fields.notesHtml?.attribution) held.push('notesHtml');
+    return state.capture(held);
+  };
 
   /** Captures at execution time so an older queued write cannot resurrect fields settled by recovery. */
   async function persistDraft(): Promise<void> {
@@ -184,6 +189,10 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
             branch.fields.some(field => JSON.stringify(ownerOriginal(owner, field)) !== JSON.stringify(view.fields[field]?.original))) {
           await recover();
           throw new CustodyRefusal('review');
+        }
+        if (view.fields.notesHtml?.attribution) {
+          await ready();
+          await authorize(view, branch.fields, undefined, current);
         }
       }
       if (!current()) throw new CustodyRefusal('stale');

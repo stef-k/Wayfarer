@@ -105,8 +105,12 @@ export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTr
       const comparison = ['tags', 'shareProgressEnabled'].includes(key) ? undefined :
         prior ? prior.replacementBase : current?.replacementBase;
       const fieldsOnly = { desired: value.desired, baseline: value.baseline, original: value.original, policyOriginal: value.policyOriginal };
-      const entry = prior && same(fieldsOnly, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
-        ? prior : { ...fieldsOnly, reviewReason: prior?.reviewReason, ...(prior?.attribution && { attribution: prior.attribution }), replacementBase: comparison, authoredRevision: row.generation + 1, generation: row.generation + 1 };
+      // Attribution persists across adoption. Editing that proposal cannot carry consent to the new revision.
+      const adopted = prior?.attribution && row.fields.notesHtml && key !== 'tags' && key !== 'shareProgressEnabled';
+      const entry: DraftEntry = prior && same(fieldsOnly, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
+        ? prior : { ...fieldsOnly, reviewReason: prior?.reviewReason ?? (adopted ? 'stale' : undefined),
+          attribution: prior?.attribution, replacementBase: comparison, authoredRevision: row.generation + 1,
+          generation: row.generation + 1 };
       nextFields[asField(key)] = entry;
       modified ||= entry !== prior;
     }
@@ -125,7 +129,7 @@ export const authorize = (view: Custody, fields: string[], frozen?: { permit: Pe
     if (!current()) throw new CustodyRefusal('stale');
     const effects = overlapping(fields);
     if (heldFields(row).some(key => effects.includes(key))) throw new CustodyRefusal('held');
-    if (row.review.some(key => fields.includes(key))) throw new CustodyRefusal('review');
+    if (row.review.some(key => fields.includes(key)) || fields.some(key => row.fields[asField(key)]?.reviewReason)) throw new CustodyRefusal('review');
     if (!frozen) return { next: row, value: null };
     if (fields.includes('notesHtml') && !matchesBase(row, fields, JSON.parse(frozen.body).replacementBase))
       throw new CustodyRefusal('review');

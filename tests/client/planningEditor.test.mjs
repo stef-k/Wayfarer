@@ -203,6 +203,17 @@ test('lost Planning reply preserves newer authored intent and restricts recovery
     assert.equal(second.draft.original.entries[0].label, 'Current D');
     assert.equal(second.draft.entries[0].label, 'Authored C');
     assert.equal(patches, 1);
+    // Adoption belongs to C as reviewed. Changing back cannot reuse that approval.
+    const approved = second.draft.slot.generation;
+    second.draft.entries[0].label = 'Changed after adoption';
+    second.draft.entries[0].label = 'Authored C';
+    await waitFor(() => second.draft.slot.generation >= approved + 2);
+    const previousPermit = issued;
+    await second.workspace.save(second.draft);
+    assert.equal(issued, previousPermit);
+    assert.equal(patches, 1);
+    assert.equal(second.draft.needsReview, true);
+    assert.deepEqual(db.read(account, trip).planning.drafts[key].attributionBase, original);
   } finally { second.dispose(); }
 });
 
@@ -454,10 +465,18 @@ test('unchanged metadata requires deliberate review after absence and verified r
   const returned = (await reconcile(missing, owner)).row;
   await assert.rejects(authorize(returned, ['notesHtml']), { reason: 'review' });
   const adopted = await adoptBases(returned, { notesHtml: { ...fields.notesHtml, replacementBase: owner.replacementBase } });
-  const attempt = await authorize(adopted, ['notesHtml'], {
+  const changed = await saveDraft(adopted, { notesHtml: { ...fields.notesHtml, desired: { notesHtml: 'Later ferry' } } }, owner);
+  const reverted = await saveDraft(changed, fields, owner);
+  await assert.rejects(authorize(reverted, ['notesHtml']), { reason: 'review' });
+  await assert.rejects(authorize(reverted, ['notesHtml'], {
+    permit: { operationId: crypto.randomUUID() }, body: JSON.stringify({ replacementBase: owner.replacementBase })
+  }), { reason: 'review' });
+  assert.deepEqual(reverted.fields.notesHtml.attribution, adopted.fields.notesHtml.attribution);
+  const renewed = await adoptBases(reverted, { notesHtml: { ...fields.notesHtml, replacementBase: owner.replacementBase } });
+  const attempt = await authorize(renewed, ['notesHtml'], {
     permit: { operationId: crypto.randomUUID() }, body: JSON.stringify({ replacementBase: owner.replacementBase })
   });
-  const newer = await saveDraft(adopted, { notesHtml: { ...fields.notesHtml, desired: { notesHtml: 'Later ferry' } } }, owner);
+  const newer = await saveDraft(renewed, { notesHtml: { ...fields.notesHtml, desired: { notesHtml: 'Later ferry' } } }, owner);
   const retired = await remember(newer, attempt, { state: 'retired', futureEffects: false });
   const { row } = await reconcile(retired, owner);
   assert.equal(row.fields.notesHtml.desired.notesHtml, 'Later ferry');

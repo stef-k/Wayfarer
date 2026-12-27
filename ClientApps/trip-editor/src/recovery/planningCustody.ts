@@ -48,10 +48,11 @@ export function persistPlanning(scope: PlanningScope, slot: PlanningSlot, input:
     const prior = drafts[key];
     if (prior && prior.replacementBase !== intent.replacementBase) throw new CustodyRefusal('stale');
     if (!prior || !equalPlanning(prior.request, intent.request) || !equalPlanning(prior.authored, intent.authored)) {
-      drafts[key] = { ...intent, review: prior?.review, destination: prior?.destination,
+      // Only adoption records a destination. Its consent ends at the first new authored revision.
+      const review = prior?.review || prior?.destination !== undefined;
+      drafts[key] = { ...intent, review, destination: prior?.destination,
         generation: ++row.generation, authoredRevision: row.generation };
-      // The new generation takes over the same review exclusion.
-      if (prior?.review) touchPlanning(row, dependentFootprint(intent.target, true));
+      if (review) touchPlanning(row, dependentFootprint(intent.target, true));
     }
     return { next: row, value: row };
   });
@@ -109,6 +110,8 @@ export async function submitPlanning(scope: PlanningScope, captured: Custody, ta
   const current = await currentPlanning(scope, target);
   if (!current || draft.replacementBase !== current.replacementBase || !equalPlanning(current.base, draft.request.expected) ||
       draft.destination !== undefined && draft.destination !== current.destination) throw new CustodyRefusal('review');
+  // Another editor can change the adopted revision during the current-owner read.
+  if (draft.destination !== undefined) requireSlot(await readCustody(scope.account, scope.tripId), key, slot, scope);
   if (!scope.current()) throw new CustodyRefusal('stale');
   const dispatch = await issueStructure(route, scope.account, scope.tripId, token,
     { replacementBase: draft.replacementBase, ...draft.request });
