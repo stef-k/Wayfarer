@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PrivateNotes from './PrivateNotes.vue';
 import NotesComparison from './NotesComparison.vue';
 import { affected } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { available, reviewStructure } from './structureReview';
@@ -288,6 +289,7 @@ onUnmounted(() => {
     <details v-for="[key, draft] in drafts" :key="key" class="mb-2">
       <summary>{{ message('Editor.StructureDraft', 'Retained draft') }} · {{ affected(draft.route.kind, draft.payload) ? message('Shell.Notes', 'Notes') : targetName(draft.route.target.type, draft.route.target.id) }}</summary>
       <template v-if="affected(draft.route.kind, draft.payload)">
+        <PrivateNotes v-if="!graph || !targetRow(graph, draft.route.target.type, draft.route.target.id)" :draft="draft" />
         <NotesComparison v-if="graph && row" :graph="graph" :draft="draft" :blocked="busy || !available(row, draft)"
           @review="save => act(key, save)" />
         <p v-else>{{ message('Editor.ReviewCheck', 'Check the current Trip to review this draft.') }}</p>

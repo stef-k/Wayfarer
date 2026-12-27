@@ -56,7 +56,7 @@ export function persistStructure(scope: Scope, route: StructureRoute, payload: o
     const matches = expectedGeneration === undefined ? prior === undefined : prior?.generation === expectedGeneration;
     if (!matches || !!prior?.review !== reviewed) throw new StaleStructureDraft();
     if (reviewed || !prior || prior.route.kind !== route.kind || JSON.stringify(prior.payload) !== frozen)
-      drafts[key] = { route, localId, payload: JSON.parse(frozen) as object,
+      drafts[key] = { route, localId, ...(prior?.original && { original: prior.original }), payload: JSON.parse(frozen) as object,
         replacementBase: route.kind.endsWith('-fields') || ['place-save', 'segment-save'].includes(route.kind)
           ? prior && !reviewed ? prior.replacementBase : scope.replacementBase : undefined,
         authoredRevision: row.generation + 1, generation: ++row.generation };

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PrivateNotes from './PrivateNotes.vue';
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import { saveDraft, CustodyRefusal, heldFields, knownHistory, listCustody, type SettingsField } from './custody';
@@ -152,6 +153,7 @@ async function discardNotes(entry: Recovery): Promise<void> {
       <p v-if="entry.row.fields.notesHtml" class="mb-1">
         {{ localize('Editor.ReceiptDraftNotes', 'Retained Notes draft') }}
       </p>
+      <PrivateNotes v-if="!entry.current && entry.row.fields.notesHtml" :draft="entry.row.fields.notesHtml" />
       <button v-if="entry.row.fields.notesHtml" class="btn btn-link btn-sm" type="button" :disabled="!!busy"
         @click="discardNotes(entry)">{{ localize('Editor.DiscardNotesOnly', 'Discard only this Notes draft') }}</button>
       <p v-if="entry.row.fields.tags">{{ localize('Editor.Tags', 'Tags') }} · {{ entry.row.fields.tags.desired.tags?.join(', ') }}</p>

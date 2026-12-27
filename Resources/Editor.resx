@@ -5060,4 +5060,10 @@
   <data name="Editor.PrepareRouteAgain" xml:space="preserve">
     <value>This route preview needs to be renewed in the Segment editor. Keep your Notes here until you have copied them.</value>
   </data>
+  <data name="Editor.DraftClearNotes" xml:space="preserve">
+    <value>Your draft clears the Notes.</value>
+  </data>
+  <data name="Editor.DraftNotesText" xml:space="preserve">
+    <value>Text you wrote</value>
+  </data>
 </root>

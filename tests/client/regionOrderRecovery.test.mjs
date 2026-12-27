@@ -14,7 +14,7 @@ const bundled = await build({ stdin: { contents: `
 `, resolveDir: 'ClientApps/trip-editor/src', loader: 'ts' },
   bundle: true, write: false, format: 'esm', platform: 'node', external: ['vue'],
   plugins: [{ name: 'region-order-panel', setup(builder) {
-    builder.onLoad({ filter: /(?:NotesComparison|StructureRecoveryPanel)\.vue$/ }, async ({ path }) => {
+    builder.onLoad({ filter: /(?:PrivateNotes|NotesComparison|StructureRecoveryPanel)\.vue$/ }, async ({ path }) => {
       const { descriptor } = parse(await readFile(path, 'utf8'), { filename: path });
       return { contents: compileScript(descriptor, { id: 'region-order-recovery' }).content, loader: 'ts' };
     });

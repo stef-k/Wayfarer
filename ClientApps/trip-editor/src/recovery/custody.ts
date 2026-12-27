@@ -8,7 +8,7 @@ import type { PlanningCustody } from './planningDraft';
 import type { StructureCustody } from './structureCustody';
 
 export type SettingsField = keyof EditorMetadataOriginalValues | 'tags' | 'shareProgressEnabled';
-export type DraftValue = { replacementBase?: string; authoredRevision?: number; desired: Partial<MetadataDraft>; baseline: Partial<MetadataDraft>; original?: unknown; policyOriginal?: unknown };
+export type DraftValue = { attribution?: { original?: unknown; replacementBase?: string }; replacementBase?: string; authoredRevision?: number; desired: Partial<MetadataDraft>; baseline: Partial<MetadataDraft>; original?: unknown; policyOriginal?: unknown };
 export type DraftFields = Partial<Record<SettingsField, DraftValue>>;
 export type DraftEntry = DraftValue & { generation: number };
 export type DraftEntries = Partial<Record<SettingsField, DraftEntry>>;
@@ -110,7 +110,7 @@ export const saveDraft = (view: Custody, fields: DraftFields, current?: EditorTr
         prior ? prior.replacementBase : current?.replacementBase;
       const fieldsOnly = { desired: value.desired, baseline: value.baseline, original: value.original, policyOriginal: value.policyOriginal };
       const entry = prior && same(fieldsOnly, { desired: prior.desired, baseline: prior.baseline, original: prior.original, policyOriginal: prior.policyOriginal })
-        ? prior : { ...fieldsOnly, replacementBase: comparison, authoredRevision: row.generation + 1, generation: row.generation + 1 };
+        ? prior : { ...fieldsOnly, ...(prior?.attribution && { attribution: prior.attribution }), replacementBase: comparison, authoredRevision: row.generation + 1, generation: row.generation + 1 };
       nextFields[asField(key)] = entry;
       modified ||= entry !== prior;
     }
@@ -231,7 +231,9 @@ export const adoptBases = (view: Custody, accepted: DraftFields, current = () =>
       const prior = row.fields[asField(key)];
       if (!prior || row.fields.notesHtml && key === 'notesHtml' && !validBase(field.replacementBase))
         throw new CustodyRefusal('review');
-      row.fields[asField(key)] = { ...field, authoredRevision: prior.authoredRevision ?? prior.generation,
+      row.fields[asField(key)] = { ...field,
+        attribution: prior.attribution ?? { original: prior.original, replacementBase: prior.replacementBase },
+        authoredRevision: prior.authoredRevision ?? prior.generation,
         generation: ++row.generation };
     }
     row.review = row.review.filter(key => !Object.hasOwn(accepted, key));

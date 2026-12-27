@@ -15,6 +15,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   export { recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot } from '../recovery/planningCustody';
   export { readCustody, saveDraft, heldFields, authorize, remember, reconcile } from '../recovery/custody';
   export { openAlternative, retainedLinks } from '../recovery/retainedWork';
+  export { privateNotes } from '../recovery/privateNotes';
   export { approved, reviewStructure } from '../recovery/structureReview';
   export { persistStructure, releaseUnsentStructure } from '../recovery/structureCustody';
   export { touchPlanning } from '../recovery/planningOverlap';`, loader: 'ts',
@@ -32,7 +33,7 @@ const result = await build({ stdin: { contents: `export { default as Editor } fr
   } }] });
 const code = result.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
 const { Editor, Value, Recovery, createPlanningWorkspace, planningWorkspaceKey, acceptDispatchVersion, structureRoute,
-  openAlternative, retainedLinks, approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile,
+  openAlternative, retainedLinks, privateNotes, approved, reviewStructure, persistStructure, readCustody, saveDraft, heldFields, authorize, remember, reconcile,
   recoverPlanning, adoptPlanning, persistPlanning, discardPlanning, planningSlot, touchPlanning } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const target = { key: 'metadata', identity: 'metadata', kind: 'metadata', mode: 'edit' };
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => ({}), nextSibling: () => null });
@@ -371,6 +372,11 @@ test('Segment comparison survives newly protected tokens but expires on a change
   const draft = (await readCustody(account, trip)).structure.drafts[key];
   assert.equal(approved(graph, draft), true);
   assert.equal(draft.payload.value.originalRouteToken, 'second');
+  // The new empty comparison cannot turn an inherited document into entirely authored input.
+  assert.equal(privateNotes(draft), undefined);
+  const local = { ...draft, original: { payload: { expected: { notesHtml: null } } } };
+  assert.equal(privateNotes(local), 'Ferry');
+  assert.equal(privateNotes({ ...draft, payload: { changes: { notesHtml: '' } } }), '');
   graph.segmentsById[place].route = { type: 'LineString', coordinates: [[11, 12], [13, 14]] };
   assert.equal(approved(graph, draft), false);
 });

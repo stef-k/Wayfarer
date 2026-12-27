@@ -5059,4 +5059,10 @@
   <data name="Editor.PrepareRouteAgain" xml:space="preserve">
     <value>Χρειάζεται νέα προεπισκόπηση διαδρομής στην επεξεργασία σκέλους. Κρατήστε τις σημειώσεις σας εδώ μέχρι να τις αντιγράψετε.</value>
   </data>
+  <data name="Editor.DraftClearNotes" xml:space="preserve">
+    <value>Το πρόχειρό σας διαγράφει τις σημειώσεις.</value>
+  </data>
+  <data name="Editor.DraftNotesText" xml:space="preserve">
+    <value>Κείμενο που γράψατε</value>
+  </data>
 </root>
