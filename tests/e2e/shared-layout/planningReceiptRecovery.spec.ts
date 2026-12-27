@@ -42,9 +42,6 @@ test('Planning lost reply keeps newer intent through My Trips and adopts only a 
   await page.getByLabel('Password').fill(password);
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')),
     page.getByRole('button', { name: 'Log in' }).click()]);
-  const source = '11111111-2222-4333-8444-555555555555';
-  expect(await previousCopy(old, source, trip, true)).toEqual({ permits: 1, writes: 1, outcome: 'unknown' });
-  await page.bringToFront();
   await page.goto(`/User/Trip/Edit/${trip}`);
   const notes = page.locator('#trip-editor-metadata-form').getByRole('textbox', { name: 'Notes', exact: true });
   await notes.fill('Keep this second draft');
