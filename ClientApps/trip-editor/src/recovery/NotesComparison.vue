@@ -6,7 +6,7 @@ import { replaced, validBase } from '../../../../wwwroot/js/Areas/User/Trip/trip
 import type { EditorTripState } from '../types';
 import { targetRow, type StructureDraft } from './structureCustody';
 import { destinationLabel } from './destinationLabel';
-import { approved, proposedFields, relatedSegments } from './structureReview';
+import { approved, proposedFields, relatedSegments, requiresProposal } from './structureReview';
 
 const props = defineProps<{ graph: EditorTripState; draft: StructureDraft; blocked: boolean }>();
 defineEmits<{ review: [save: boolean] }>();
@@ -84,7 +84,10 @@ const fields = computed(() => {
         {{ segment.title }} · {{ display('fromPlaceId', segment.fromPlaceId) }} → {{ display('toPlaceId', segment.toPlaceId) }}
       </li>
     </ul>
-    <button v-if="!approved(graph, draft)" type="button" class="btn btn-outline-primary btn-sm me-1" :disabled="blocked" @click="$emit('review', false)">
+    <p v-if="requiresProposal(draft)" role="status">
+      {{ message('Editor.PrepareRouteAgain', 'This route preview needs to be renewed in the Segment editor. Keep your Notes here until you have copied them.') }}
+    </p>
+    <button v-else-if="!approved(graph, draft)" type="button" class="btn btn-outline-primary btn-sm me-1" :disabled="blocked" @click="$emit('review', false)">
       {{ message('Editor.UseComparison', 'Use this comparison') }}
     </button>
     <button v-else type="button" class="btn btn-primary btn-sm me-1" :disabled="blocked" @click="$emit('review', true)">

@@ -5056,4 +5056,7 @@
   <data name="Editor.SavedEarlierUnavailable" xml:space="preserve">
     <value>Αποθηκεύτηκε νωρίτερα. Το στοιχείο δεν είναι διαθέσιμο τώρα.</value>
   </data>
+  <data name="Editor.PrepareRouteAgain" xml:space="preserve">
+    <value>Χρειάζεται νέα προεπισκόπηση διαδρομής στην επεξεργασία σκέλους. Κρατήστε τις σημειώσεις σας εδώ μέχρι να τις αντιγράψετε.</value>
+  </data>
 </root>

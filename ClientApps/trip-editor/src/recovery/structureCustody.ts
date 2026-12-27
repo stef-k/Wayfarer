@@ -3,12 +3,14 @@ import { access, CustodyRefusal, readCustody, requireGeneration, type Custody } 
 import type { Evidence, TerminalState } from './receiptApi';
 import { lookupStructure, type StructureDispatch } from './receiptStructure';
 import { footprintsOverlap, structureFootprint, type Footprint } from './structureFootprint';
-import { planningReviewHeld, touchPlanning } from './planningOverlap';
+import { planningOverlap, planningReviewHeld, touchPlanning } from './planningOverlap';
 import { planningContract, segmentContract, type StructureRoute } from './structureRoutes';
 import { object } from './receiptStructureResults';
 import type { EditorTripState } from '../types';
 
-export type StructureDraft = { comparison?: string; replacementBase?: string; authoredRevision?: number; adopted?: boolean; destination?: string; route: StructureRoute; localId?: string; payload: object; generation: number; review?: boolean };
+export type StructureDraft = {
+  original?: { payload: object; replacementBase?: string };
+  comparison?: string; replacementBase?: string; authoredRevision?: number; adopted?: boolean; destination?: string; route: StructureRoute; localId?: string; payload: object; generation: number; review?: boolean };
 export type StructureDraftVersion = { key: string; generation: number };
 export type StructureAttempt = StructureDispatch & { key: string; generation: number; footprint: Footprint };
 export type DependentReservation = { version?: 3 | 4; id: string; path: string; method: string; footprint: Footprint };
@@ -91,6 +93,8 @@ export function reserveStructure(view: Custody, key: string, frozen: StructureDi
     if (draft.review) throw new CustodyRefusal('review');
     const footprint = structureFootprint(route, draft.payload);
     if (possible(custody).some(prior => footprintsOverlap(footprint, prior))) throw new CustodyRefusal('held');
+    if (draft.adopted && planningOverlap(row, footprint, new Set()).signature !== planningOverlap(view, footprint, new Set()).signature)
+      throw new CustodyRefusal('stale');
     const attempt = { ...frozen, key, generation: draft.generation, footprint };
     if (planningReviewHeld(row, footprint)) throw new CustodyRefusal('review');
     custody.attempts.push(attempt);

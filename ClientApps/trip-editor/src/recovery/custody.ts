@@ -1,4 +1,4 @@
-import { touchPlanning } from './planningOverlap';
+import { planningOverlap, touchPlanning } from './planningOverlap';
 import { validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { custodyTransaction } from '../../../../wwwroot/js/Areas/User/Trip/tripCustodyDb.js';
 import type { EditorMetadataOriginalValues, EditorTag, EditorTripMetadata } from '../types';
@@ -217,10 +217,14 @@ function fieldsForReview(row: Custody, current: EditorTripMetadata, blocked: Rea
 }
 
 /** Updates only explicitly adopted comparison bases, preserving the desired values. */
-export const adoptBases = (view: Custody, accepted: DraftFields): Promise<Custody> =>
+export const adoptBases = (view: Custody, accepted: DraftFields, current = () => true): Promise<Custody> =>
   access(view.account, view.tripId, row => {
     requireGeneration(row, view.generation);
     const selected = Object.entries(accepted);
+    const effects = overlapping(Object.keys(accepted)).map(key => 'metadata/' + key);
+    const footprint = { effects, target: { type: 'trip' as const, id: view.tripId } };
+    if (!current() || planningOverlap(row, footprint, new Set()).signature !== planningOverlap(view, footprint, new Set()).signature)
+      throw new CustodyRefusal('stale');
     if (selected.some(([key]) => heldFields(row).includes(asField(key)))) throw new CustodyRefusal('held');
     for (const [key, field] of selected) {
       if (!row.review.includes(asField(key))) throw new CustodyRefusal('stale');

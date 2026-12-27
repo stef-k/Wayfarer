@@ -5057,4 +5057,7 @@
   <data name="Editor.SavedEarlierUnavailable" xml:space="preserve">
     <value>Saved earlier. Current item unavailable.</value>
   </data>
+  <data name="Editor.PrepareRouteAgain" xml:space="preserve">
+    <value>This route preview needs to be renewed in the Segment editor. Keep your Notes here until you have copied them.</value>
+  </data>
 </root>

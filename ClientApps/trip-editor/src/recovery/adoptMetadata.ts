@@ -21,5 +21,5 @@ export async function adoptMetadata(view: Custody, current: EditorTripMetadata, 
     return [key, adoptedDraft(key, value, fresh)];
   });
   if (!accepted.length) throw new CustodyRefusal('stale');
-  return adoptBases(view, Object.fromEntries(accepted));
+  return adoptBases(view, Object.fromEntries(accepted), active);
 }
