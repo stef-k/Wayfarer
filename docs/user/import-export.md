@@ -470,8 +470,20 @@ titled object requires consent. New independent imports are private and inherit
 source terms without selecting the new owner's publication policy. Older Wayfarer
 readers refuse v5; upgrade before importing it.
 
-Google output includes typed and readable attribution; supported generic import
-preserves it or refuses the file. Third-party Google edits/re-export may lose
-custom data. PDF includes readable actual credits. Clone reports omitted covers
+Google My Maps KML includes readable and machine-readable credits. Importing
+an unchanged, supported Wayfarer download preserves the terms and their exact
+line breaks. Editing or exporting again in another application, including
+Google My Maps, may lose custom data.
+
+If a character cannot be written in KML, open **Trip settings** and retype
+the indicated part of the name or numbered field under **Sources & credits**.
+Keep all required credits, notices and licence terms. Save and download again,
+or ask the owner for a corrected copy.
+
+Wayfarer rejects conflicting credits, including in some older exports. If the
+original Trip is available, download it again after upgrading Wayfarer or ask
+the owner for a fresh copy. Avoid editing the claims to force a match.
+
+PDF includes readable actual credits. Clone reports omitted covers
 and embedded images when transferable permission is unavailable; select permitted
 images in the copy. Reachable proxy URLs do not establish permission to reuse.

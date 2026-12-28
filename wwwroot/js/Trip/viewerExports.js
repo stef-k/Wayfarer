@@ -106,13 +106,19 @@ export const initViewerExports = () => {
     //------------------------------------------------------------------
     // (A) fast-path – fetch into memory → Blob → <a download>
     //------------------------------------------------------------------
-    async function fetchAndSave(url, fallbackName = 'download', signal = null) {
+    async function fetchAndSave(url, signal, google) {
         const resp = await fetch(url, {credentials: 'include', signal});
-        if (!resp.ok) throw new ExportReplyError(resp.status);
+        if (!resp.ok) throw new ExportReplyError(resp.status, resp);
+        // Cookie challenges may finish on an HTML page with status 200.
+        if (google && !resp.headers.get('Content-Type')?.startsWith('application/vnd.google-earth.kml+xml')) {
+            throw new ExportReplyError(403);
+        }
 
         const cd = resp.headers.get('Content-Disposition') ?? '';
         const m = cd.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
-        const fileName = m ? decodeURIComponent(m[1]) : fallbackName;
+        // Prefer the UTF-8 parameter for Google titles, including literal percent signs.
+        const encoded = google && cd.match(/filename\*=UTF-8''([^;]+)/i);
+        const fileName = encoded ? decodeURIComponent(encoded[1]) : m ? decodeURIComponent(m[1]) : 'download';
 
         const chunks = [];
         const reader = resp.body.getReader();
@@ -154,7 +160,7 @@ export const initViewerExports = () => {
         });
     }
 
-    async function smartDownload(url, signal = null) {
+    async function smartDownload(url, signal = null, google = false) {
         // HEAD request to know size (falls back to iframe if HEAD fails)
         let isBig = false;
         try {
@@ -169,15 +175,16 @@ export const initViewerExports = () => {
 
         if (!isBig) {
             try {           // fast path first
-                await fetchAndSave(url, 'download', signal);
+                await fetchAndSave(url, signal, google);
                 return;     // success → exit
             } catch (e) {
                 // If aborted, re-throw to let caller handle it
                 if (e.name === 'AbortError' || e instanceof ExportReplyError) throw e;
-                console.warn('Blob download failed, switching to iframe:', e);
+                console.warn('Blob download failed, switching to browser download.');
             }
         }
-        // large or fetch failed → iframe streaming (cannot abort iframe downloads)
+        // A streamed Google response can be a refusal. Keep it visible with Back available.
+        if (google) return window.location.assign(url);
         await iframeDownload(url);
     }
 
@@ -260,10 +267,11 @@ export const initViewerExports = () => {
                 await showModal(waitModal);
 
                 try {
-                    await smartDownload(btn.href);
+                    await smartDownload(btn.href, null, id === 'export-mymaps');
                 } catch (err) {
-                    wayfarer.showAlert('danger', downloadFailure(err));
-                    console.error(err);
+                    const guidance = id === 'export-mymaps' && err.status === 422
+                        ? await googleGuidance(err.response) : null;
+                    wayfarer.showAlert('danger', guidance || downloadFailure(err));
                 } finally {
                     await hideModal(waitModal);
                 }
@@ -275,11 +283,22 @@ export const initViewerExports = () => {
 
 /** Carries an explicit HTTP rejection through the download fallback boundary. */
 class ExportReplyError extends Error {
-    constructor(status) {
+    constructor(status, response) {
         super(`HTTP ${status}`);
         this.status = status;
+        this.response = response;
     }
 }
+
+/** Read only the marked refusal as text after the download fallback has ended. */
+const googleGuidance = async response => {
+    try {
+        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+        return page.getElementById('google-export-error')?.textContent.trim();
+    } catch {
+        return null;
+    }
+};
 
 /** Maps actionable HTTP outcomes without rendering remote diagnostics. */
 const downloadFailure = (error, pdf = false) => {

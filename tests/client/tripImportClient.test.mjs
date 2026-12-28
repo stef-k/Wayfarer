@@ -164,3 +164,18 @@ for (const malformed of [
     assert.ok(mounted.storage.getItem(key));
     assert.deepEqual(mounted.redirects, []);
 });
+
+/** Inconsistent older files need a new copy. A refusal leaves selection and retry available. */
+test('invalid KML explains recovery and accepts a corrected selection', async () => {
+    const mounted = mount({ write: ({ permit }) => {
+        if (writes(mounted).length > 1) return reply(receipt(permit));
+        const { proof, ...identity } = permit;
+        return reply({ ...identity, state: 'terminalUnapplied', historicalOutcome: 'unapplied', futureEffects: false,
+            completedAtUtc: '2026-12-01T00:00:00Z', receiptRetainUntilUtc: '2099-02-01T00:00:00Z', code: 'invalid_kml' }, 400);
+    } });
+    await mounted.importer.upload(file);
+    assert.match(mounted.errors.at(-1), /corrected copy.*older Wayfarer export.*owner/);
+    assert.equal(mounted.importer.state.file, file);
+    await mounted.importer.upload(new File(['fresh bytes'], 'corrected.kml'));
+    assert.equal(mounted.redirects.length, 1);
+});
