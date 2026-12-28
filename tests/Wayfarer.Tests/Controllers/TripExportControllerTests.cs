@@ -216,9 +216,10 @@ public class TripExportControllerTests : TestBase
 
     /// <summary>A cached/preflight grant cannot authorize KML delivery after the generation callback revokes it.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task FinalKmlDeliveryRechecksPolicy(bool google)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task FinalKmlDeliveryRechecksPolicy(bool google, bool refusal)
     {
         using var db = CreateDbContext();
         var owner = TestDataFixtures.CreateUser(id: "source-owner");
@@ -227,7 +228,10 @@ public class TripExportControllerTests : TestBase
         var service = new Mock<ITripExportService>();
         string Revoke()
         {
-            trip.ContributionPolicy = "view-only"; db.SaveChanges(); return "<kml/>";
+            trip.ContributionPolicy = "view-only";
+            db.SaveChanges();
+            if (refusal) throw new TripExportService.InvalidGoogleText("Editor.Notices", 1);
+            return "<kml/>";
         }
         service.Setup(s => s.GenerateWayfarerKml(trip.Id)).Returns(Revoke);
         service.Setup(s => s.GenerateGoogleMyMapsKml(trip.Id)).Returns(Revoke);

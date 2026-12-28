@@ -734,4 +734,9 @@
   <data name="Viewer.ScheduleguideRejected" xml:space="preserve"><value>Μια προηγούμενη αλλαγή δεν εφαρμόστηκε.</value></data>
   <data name="Viewer.ScheduleguideError" xml:space="preserve"><value>Δεν έγινε επιβεβαίωση. Ανοίξτε ξανά τον έλεγχο για την τελευταία έκδοση.</value></data>
   <data name="Viewer.ScheduleguideSaved" xml:space="preserve"><value>Το πρόγραμμα ενημερώθηκε</value></data>
+  <data name="Viewer.GoogleTripName" xml:space="preserve"><value>Όνομα ταξιδιού</value></data>
+  <data name="Viewer.GoogleUnsupported" xml:space="preserve"><value>Το αρχείο KML για το Google My Maps δεν υποστηρίζει έναν χαρακτήρα στο πεδίο «{0}».</value></data>
+  <data name="Viewer.GoogleCorrectName" xml:space="preserve"><value>Ανοίξτε τις Ρυθμίσεις ταξιδιού και πληκτρολογήστε ξανά το σχετικό κείμενο. Διατηρήστε όλες τις υποχρεωτικές αναφορές δημιουργών και τους όρους άδειας, αποθηκεύστε και δοκιμάστε ξανά.</value></data>
+  <data name="Viewer.GoogleCorrectCredit" xml:space="preserve"><value>Στις Ρυθμίσεις ταξιδιού → Πηγές και αναφορές δημιουργών πληκτρολογήστε ξανά το σχετικό κείμενο. Διατηρήστε όλες τις υποχρεωτικές αναφορές δημιουργών και τους όρους άδειας, αποθηκεύστε και δοκιμάστε ξανά.</value></data>
+  <data name="Viewer.GoogleContactOwner" xml:space="preserve"><value>Επικοινωνήστε με τον κάτοχο του ταξιδιού για να λάβετε διορθωμένο αρχείο.</value></data>
 </root>

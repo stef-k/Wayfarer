@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Web;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -130,6 +131,7 @@ namespace Wayfarer.Parsers
             var doc = new XElement(k + "Document",
                 new XElement(k + "name", trip.Name));
 
+            VerifyGoogleAttribution(trip);
             var attribution = TripCreditCodec.WriteAttribution(trip);
             doc.Add(new XElement(k + "ExtendedData", new XElement(k + "Data",
                 new XAttribute("name", "WayfarerAttribution"), new XElement(k + "value", attribution))));
@@ -281,9 +283,48 @@ namespace Wayfarer.Parsers
                 new XAttribute(XNamespace.Xmlns + "wf", wf),
                 doc);
 
-            return new XDocument(
-                new XDeclaration("1.0", "utf-8", "yes"),
-                kml).ToString();
+            // Emit CR references before XML line-end normalization can change the readable claim.
+            var output = new System.Text.StringBuilder();
+            using (var writer = XmlWriter.Create(output, new XmlWriterSettings
+            {
+                OmitXmlDeclaration = true,
+                Indent = true,
+                NewLineHandling = NewLineHandling.Entitize
+            }))
+                kml.WriteTo(writer);
+            return output.ToString();
+        }
+
+        /// <summary>Reports only the safe editor label and position, never the rejected text.</summary>
+        internal sealed class InvalidGoogleText(string label, int? credit = null) : Exception
+        {
+            public string Label { get; } = label;
+            public int? Credit { get; } = credit;
+        }
+
+        /// <summary>Check the name before portable encoding and every stored field used in either claim.</summary>
+        private static void VerifyGoogleAttribution(Trip trip)
+        {
+            static void Check(string? value, string label, int? number = null)
+            {
+                if (value == null) return;
+                try { XmlConvert.VerifyXmlChars(value); }
+                catch (XmlException) { throw new InvalidGoogleText(label, number); }
+            }
+
+            Check(trip.Name, "Viewer.GoogleTripName");
+            for (var index = 0; index < trip.Credits.Count; index++)
+            {
+                var credit = trip.Credits[index];
+                var number = index + 1;
+                Check(credit.Contributor, "Editor.Contributor", number);
+                Check(credit.SourceTitle, "Editor.SourceDescription", number);
+                Check(credit.Licence, "Editor.InheritedLicenceTerms", number);
+                Check(credit.LicenceUrl, "Editor.LicenceURL", number);
+                Check(credit.Notices, "Editor.Notices", number);
+                Check(credit.Modifications, "Editor.Modifications", number);
+                Check(credit.SourceUrl, "Editor.PublicSourceURL", number);
+            }
         }
 
     }
