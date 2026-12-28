@@ -29,7 +29,14 @@ public sealed class ManagedUpdateTests
         var evidence = target.Target("fixture");
         Assert.Throws<UsageException>(() => TripDispatchIngress.RequireRestoreTarget(root.Path, new Deployment(), evidence));
         TripDispatchIngress.RequireRestoreTarget(root.Path, fresh, evidence);
-        Assert.Equal(capable, await TripDispatchIngress.PrepareAsync(root.Path, fresh, default, fresh: true));
+        // VSTest itself may live in a runner-owned SDK. Exercise promotion against protected release bytes.
+        Task<string?> Promote(string path) => TripDispatchIngress.PrepareAsync(root.Path, fresh, default,
+            fresh: true, executable: path);
+        var untrusted = Path.Combine(root.Path, "untrusted");
+        ProtectedFiles.Create(untrusted, "foreign operator", owner: 1654);
+        await Assert.ThrowsAsync<UsageException>(() => Promote(untrusted));
+        await Assert.ThrowsAsync<IOException>(() => Promote(Path.Combine(source.Directory, "wayfarerctl")));
+        Assert.Equal(capable, await Promote(Path.Combine(target.Directory, "wayfarerctl")));
         Assert.Equal(fresh.Release, TripDispatchIngress.PlanningOwner(root.Path));
         var fallback = new Deployment { Release = ReleaseAuthority.From(source), IngressOperator = fresh.Release };
         Assert.Equal(closed, await TripDispatchIngress.PrepareAsync(root.Path, fallback, default, initialize: false));

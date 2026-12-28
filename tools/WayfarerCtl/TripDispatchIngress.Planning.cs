@@ -94,10 +94,12 @@ internal static partial class TripDispatchIngress
     }
 
     /// <summary>Commits policy and owner under the host lock after the old writer has been fenced and drained.</summary>
-    internal static async Task PromotePlanningAsync(string root, Deployment config, ReleaseBundle owner, CancellationToken token)
+    internal static async Task PromotePlanningAsync(string root, Deployment config, ReleaseBundle owner, CancellationToken token,
+        string? executable = null)
     {
         RequirePlanningOperator(owner.Manifest);
-        ReleaseDispatch.RequireExecutable(owner);
+        // Hosted fixtures supply a protected operator path. Native callers bind to the running process.
+        ReleaseDispatch.RequireExecutable(owner, executable);
         var authority = ReleaseAuthority.From(owner);
         if (HasPlanningFloor(root))
         {

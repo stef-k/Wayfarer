@@ -72,7 +72,7 @@ internal static partial class TripDispatchIngress
 
     /// <summary>Verifies the protected floor before public exposure. Only activation may initialize a new floor.</summary>
     internal static async Task<string?> PrepareAsync(string root, Deployment config, CancellationToken token, bool initialize = true,
-        bool fresh = false)
+        bool fresh = false, string? executable = null)
     {
         var manifest = config.Release is { } release ? ReleaseStore.Select(root, release).Manifest : null;
         if (HasPlanningFloor(root))
@@ -84,7 +84,7 @@ internal static partial class TripDispatchIngress
             if (!fresh || !initialize || Exists(floor) || config.IngressOperator is not null)
                 throw new IOException("Planning writer requires a completed floor-five promotion.");
             var bundle = ReleaseStore.Select(root, config.Release!);
-            await PromotePlanningAsync(root, config, bundle, token);
+            await PromotePlanningAsync(root, config, bundle, token, executable);
             return await PreparePlanningAsync(root, config, manifest, token);
         }
         if (HasPlanningStaging(root) || config.IngressOperator is { } owner &&
