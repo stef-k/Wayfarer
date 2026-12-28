@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.DataProtection;
@@ -103,9 +104,18 @@ public sealed partial class PersonalRouteSavePostgresTests
     {
         await using var db = fixture.CreateContext();
         using var body = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new
-            { expected = new { notesHtml = original }, changes = new { notesHtml = desired } }));
+            { replacementBase = await ReplacementAsync(segment.Id), expected = new { notesHtml = original }, changes = new { notesHtml = desired } }));
         await new SegmentNotesConditionalMutationService(db).ApplyAsync(segment.TripId, segment.Id, segment.UserId,
             body, true, null, CancellationToken.None);
+    }
+
+    /// <summary>Capture the same owner comparison before freezing either Notes dialect.</summary>
+    private async Task<string?> ReplacementAsync(Guid segmentId)
+    {
+        await using var db = fixture.CreateContext();
+        var trip = await db.Trips.SingleAsync(t => db.Segments.Any(s => s.Id == segmentId && s.TripId == t.Id));
+        var admission = await new TripMetadataReceiptStore(db).AdmissionAsync(default);
+        return TripReplacement.Format(admission.Authority, trip.Id, trip.TripInstanceId, trip.ReplacementId);
     }
 
     /// <summary>Uses the existing effective proposal draft with the strict route dialect and optional authored Notes.</summary>
@@ -120,6 +130,7 @@ public sealed partial class PersonalRouteSavePostgresTests
         request["originalRouteToken"] = token;
         if (desired != null)
         {
+            request["replacementBase"] = await ReplacementAsync(segmentId);
             request["expected"] = new JsonObject { ["notesHtml"] = original };
             request["changes"] = new JsonObject { ["notesHtml"] = desired };
         }

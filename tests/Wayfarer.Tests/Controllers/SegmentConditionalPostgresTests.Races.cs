@@ -232,8 +232,9 @@ public sealed partial class SegmentConditionalPostgresTests
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db, new CancelAfterNotes(cancellation));
         using var bearer = Bearer(app, seed.UserId);
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(bearer, seed.TripId, false);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => bearer.PatchAsJsonAsync(BearerPatchUrl(seed),
-            new { expected = new { notes = "original notes" }, changes = new { notes = "Cancelled" } }, cancellation.Token));
+            new { replacementBase, expected = new { notes = "original notes" }, changes = new { notes = "Cancelled" } }, cancellation.Token));
         Assert.Equal(before, await SnapshotAsync(seed));
         Assert.Empty(_warmup.Invocations);
     }

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using Wayfarer.Services;
+using Wayfarer.Services.TripMetadataReceipts;
 
 namespace Wayfarer.Areas.Api.Controllers;
 
@@ -50,11 +51,13 @@ public sealed class TripCompositionController(ApplicationDbContext db) : Control
 
     /// <summary>Resumes the same C with its current content and captured comparison inputs.</summary>
     [HttpGet("{id:guid}")]
-    public Task<IActionResult> Read(Guid id, CancellationToken token) => Execute(owner => new TripCompositionService(db).ReadAsync(owner, id, token));
+    public Task<IActionResult> Read(Guid id, CancellationToken token) => Execute(owner => new TripCompositionService(db).ReadAsync(owner, id, token,
+            includeReplacement: TripReplacement.Requested(Request)));
 
     /// <summary>Reads saved C and its comparison status without reconciling mappings or returning captured sources.</summary>
     [HttpGet("{id:guid}/current")]
-    public Task<IActionResult> ReadCurrent(Guid id, CancellationToken token) => Execute(owner => new TripCompositionService(db).ReadCurrentAsync(owner, id, token));
+    public Task<IActionResult> ReadCurrent(Guid id, CancellationToken token) => Execute(owner => new TripCompositionService(db).ReadCurrentAsync(owner, id, token,
+            includeReplacement: TripReplacement.Requested(Request)));
 
     /// <summary>Returns bounded captured-source suggestions or manual current-C search; never confirms a match.</summary>
     [HttpGet("{id:guid}/candidates")]
@@ -74,7 +77,8 @@ public sealed class TripCompositionController(ApplicationDbContext db) : Control
     /// <summary>Previews currently eligible source objects and an existing owned destination without creating a workspace.</summary>
     [HttpGet("copy-preview")]
     public Task<IActionResult> CopyPreview(Guid sourceTripId, Guid destinationTripId, CancellationToken token) => Execute(owner =>
-        new TripCompositionService(db).PreviewCopyAsync(owner, sourceTripId, destinationTripId, token: token));
+        new TripCompositionService(db).PreviewCopyAsync(owner, sourceTripId, destinationTripId, token: token,
+            includeReplacement: TripReplacement.Requested(Request)));
 
     /// <summary>Saves the reviewed live-source selection through the shared atomic apply operation.</summary>
     [HttpPost("copy"), ValidateAntiForgeryToken, RequestSizeLimit(10485760), RejectLegacyWebLifecycle]
@@ -131,7 +135,8 @@ public partial class TripsController
     /// <summary>Reads the saved comparison and independently editable current C.</summary>
     [HttpGet("compositions/{id:guid}")]
     public Task<IActionResult> ReadComposition(Guid id, CancellationToken token) => CompositionRequest(
-        (owner, check) => new TripCompositionService(_dbContext).ReadAsync(owner, id, token, check), token);
+        (owner, check) => new TripCompositionService(_dbContext).ReadAsync(owner, id, token, check,
+            includeReplacement: TripReplacement.Requested(Request)), token);
 
     /// <summary>Bearer suggestions use immutable inputs and only current owned destination counterparts.</summary>
     [HttpGet("compositions/{id:guid}/candidates")]
@@ -150,7 +155,8 @@ public partial class TripsController
     /// <summary>Bearer preview shares live source authority and redaction with the Web operation.</summary>
     [HttpGet("copy-preview")]
     public Task<IActionResult> CopyPreview(Guid sourceTripId, Guid destinationTripId, CancellationToken token) => CompositionRequest(
-        (owner, check) => new TripCompositionService(_dbContext).PreviewCopyAsync(owner, sourceTripId, destinationTripId, check, token), token);
+        (owner, check) => new TripCompositionService(_dbContext).PreviewCopyAsync(owner, sourceTripId, destinationTripId, check, token,
+            includeReplacement: TripReplacement.Requested(Request)), token);
 
     /// <summary>Bearer copy checks the incoming credential after waits and uses the same atomic reviewed apply core.</summary>
     [HttpPost("copy"), RequestSizeLimit(10485760)]

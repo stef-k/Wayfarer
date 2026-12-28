@@ -11,6 +11,7 @@ export type { EditorMetadataOriginalValues, EditorMetadataConditionalRequest, Ed
 export type Guid = string;
 
 export interface EditorTripState {
+  replacementBase?: string;
   tripId: Guid;
   /** Private snapshot identity fences the one bounded device-local check setup. */
   ownerId?: string;
@@ -41,6 +42,7 @@ export interface TripCredit {
 export type ContributionPolicy = 'CC-BY-4.0' | 'CC0-1.0' | 'view-only';
 
 export interface EditorTripMetadata {
+  replacementBase?: string;
   /** Saved target lifetime for the photo panel, supplied by the editor snapshot. */
   photoInstanceId?: Guid;
   /** Present only on the graph-free version-two owner snapshot. */

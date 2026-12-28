@@ -27,6 +27,12 @@ namespace Wayfarer.Models
         [BindNever, ValidateNever]
         public Guid TripInstanceId { get; private set; }
 
+        /// <summary>Private database marker refreshed only by committed native replacement.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        [BindNever, ValidateNever]
+        public Guid ReplacementId { get; private set; }
+
         /// <summary>User identifier from ASP.NET Identity.</summary>
         [ValidateNever]      // Don’t try to validate or bind this from the form
         [BindNever]         // Don’t even attempt to bind it in model binding

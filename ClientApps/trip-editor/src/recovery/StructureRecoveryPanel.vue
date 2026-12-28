@@ -1,6 +1,10 @@
 <script setup lang="ts">
+import PrivateNotes from './PrivateNotes.vue';
+import NotesComparison from './NotesComparison.vue';
+import { affected } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
+import { available, reviewStructure } from './structureReview';
 import { computed, inject, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import { message } from '../../../../wwwroot/js/localization/messages.js';
+import { message, plural } from '../../../../wwwroot/js/localization/messages.js';
 import { readCustody, type Custody } from './custody';
 import { metadataWorkspaceError, receiptStatus } from './recoverMetadata';
 import { discardStructure, emptyStructure, observeStructure, settleStructure, targetRow } from './structureCustody';
@@ -19,6 +23,13 @@ const legacy = ref<string | null>(null);
 const error = ref('');
 const busy = ref(false);
 let mounted = true;
+let visit = 0;
+/** Invalidate all pending owner publications before hiding the current browser visit. */
+function withdraw(): void {
+  visit++;
+  graph.value = null;
+  busy.value = false;
+}
 let custodyChannel: BroadcastChannel | null = null;
 
 const custody = computed(() => {
@@ -52,7 +63,8 @@ const visible = computed(() => !!error.value || legacy.value !== null || histori
 /** Refreshes browser records without contacting the server or changing generations. */
 async function refresh(): Promise<void> {
   const { account, tripId, endpoint } = props;
-  const current = (): boolean => mounted && props.account === account && props.tripId === tripId && props.endpoint === endpoint;
+  const ticket = visit;
+  const current = (): boolean => mounted && visit === ticket && props.account === account && props.tripId === tripId && props.endpoint === endpoint;
   try {
     const hold = legacyRegionHold(account, tripId);
     const stored = await readCustody(account, tripId);
@@ -89,8 +101,10 @@ async function checkServer(): Promise<void> {
   busy.value = true;
   error.value = '';
   const { account, tripId, endpoint } = props;
-  const current = (): boolean => mounted && props.account === account && props.tripId === tripId && props.endpoint === endpoint;
+  const ticket = visit;
+  const current = (): boolean => mounted && visit === ticket && props.account === account && props.tripId === tripId && props.endpoint === endpoint;
   try {
+    graph.value = null;
     let before = await readCustody(account, tripId);
     before = await observeStructure(before, endpoint);
     if (!current()) return;
@@ -109,6 +123,32 @@ async function checkServer(): Promise<void> {
     error.value = message('Editor.ReceiptOwnerUnavailable', 'Current Trip values are unavailable. Your draft and save history are retained.');
   } finally {
     busy.value = false;
+  }
+}
+
+/** Adoption and dispatch have separate gestures and each qualifies its displayed evidence. */
+async function act(key: string, save: boolean): Promise<void> {
+  const before = graph.value;
+  const ticket = visit;
+  const current = () => mounted && visit === ticket && graph.value === before;
+  const token = document.querySelector<HTMLInputElement>('#trip-editor-antiforgery input, #browser-antiforgery input')?.value;
+  if (!row.value || !before || busy.value || !token) return;
+  busy.value = true;
+  try {
+    await reviewStructure(row.value, key, before, props.endpoint, current, save, token, async routes =>
+      routes !== undefined ? window.confirm(message('Editor.ReviewPlaceSaveDetail',
+        'Review the current dependency base for {0}. {1} Changed coordinates clear retained enrichment; Address changes only when explicitly edited. Your authored values remain as submitted.',
+        before.placesById[row.value!.structure!.drafts[key].route.target.id].name,
+        plural('Editor.ReviewPlaceAffectedRoutes', routes, 'This save affects {0} route.', 'This save affects {0} routes.'))) :
+      window.confirm(message('Editor.ReviewClearRoute', 'Saving will clear the current route. Continue?')));
+    if (!current()) return;
+    busy.value = false;
+    await checkServer();
+  } catch {
+    if (!current()) return;
+    busy.value = false;
+    await checkServer();
+    error.value = message('Editor.SavedChanges', 'Check your saved Trip changes before saving.');
   }
 }
 
@@ -189,6 +229,7 @@ function historicalOrders(result: Record<string, unknown>): { label: string; ids
 onMounted(() => {
   void refresh();
   window.addEventListener(structureCustodyChanged, refresh);
+  window.addEventListener('trip-recovery-withdraw', withdraw);
   window.addEventListener(structureOwnerLost, hideOwner);
   window.addEventListener('focus', refresh);
   if (typeof BroadcastChannel !== 'undefined') {
@@ -199,6 +240,7 @@ onMounted(() => {
 onUnmounted(() => {
   mounted = false;
   window.removeEventListener(structureCustodyChanged, refresh);
+  window.removeEventListener('trip-recovery-withdraw', withdraw);
   window.removeEventListener(structureOwnerLost, hideOwner);
   window.removeEventListener('focus', refresh);
   custodyChannel?.close();
@@ -225,7 +267,10 @@ onUnmounted(() => {
         </dl>
       </details>
     </div>
-    <p v-if="custody.dependents.length" class="mb-1">
+    <p v-if="custody.dependents.some(item => item.version === 5 && item.method === 'POST')" class="mb-1">
+      {{ message('Editor.LifecycleUnconfirmed', 'The Trip save is unconfirmed. Use Save Recovery to check its outcome.') }}
+    </p>
+    <p v-if="custody.dependents.some(item => item.version !== 5)" class="mb-1">
       {{ message('Editor.StructureDependentHeld', 'An earlier Planning or Segment save is still unconfirmed.') }}
     </p>
     <p v-for="entry in custody.earlierUnconfirmed" :key="entry.id" class="mb-1">
@@ -245,7 +290,14 @@ onUnmounted(() => {
       </button>
     </p>
     <details v-for="[key, draft] in drafts" :key="key" class="mb-2">
-      <summary>{{ message('Editor.StructureDraft', 'Retained draft') }} · {{ targetName(draft.route.target.type, draft.route.target.id) }}</summary>
+      <summary>{{ message('Editor.StructureDraft', 'Retained draft') }} · {{ affected(draft.route.kind, draft.payload) ? message('Shell.Notes', 'Notes') : targetName(draft.route.target.type, draft.route.target.id) }}</summary>
+      <template v-if="affected(draft.route.kind, draft.payload)">
+        <PrivateNotes v-if="!graph || !targetRow(graph, draft.route.target.type, draft.route.target.id)" :draft="draft" />
+        <NotesComparison v-if="graph && row" :graph="graph" :draft="draft" :blocked="busy || !available(row, draft)"
+          @review="save => act(key, save)" />
+        <p v-else>{{ message('Editor.ReviewCheck', 'Check the current Trip to review this draft.') }}</p>
+      </template>
+      <template v-else>
       <p v-if="graph && !draft.route.kind.endsWith('-create') && draft.route.target.type !== 'trip'
         && !targetRow(graph, draft.route.target.type, draft.route.target.id)" class="mb-1">
         {{ message('Editor.StructureTargetUnavailable', 'The original target is no longer available.') }}
@@ -256,6 +308,7 @@ onUnmounted(() => {
         {{ originalParent(draft.payload) }} → {{ currentParent(draft.route.target.type, draft.route.target.id) }}
       </p>
       <pre class="text-wrap text-break">{{ JSON.stringify(desired(draft.payload), null, 2) }}</pre>
+      </template>
       <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="busy" @click="discard(key)">
         {{ message('Editor.StructureDiscard', 'Discard local draft') }}
       </button>

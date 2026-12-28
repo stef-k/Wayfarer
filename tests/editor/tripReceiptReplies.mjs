@@ -22,11 +22,13 @@ export function tripReceiptReplies(owner, write, { lookup, next } = {}) {
         operationId: crypto.randomUUID()
       };
       permits.set(permit.operationId, permit);
-      return Response.json({ ...permit, proof: permit.operationId });
+      const check = JSON.parse(init.body).replacementCheck;
+      return Response.json({ ...permit, proof: permit.operationId, ...(check === 1 ? { replacementCheck: 1 } : {}) });
     }
     if (operation) return lookup(permits.get(operation.slice(1)));
     if (!init?.method || init.method === 'GET')
-      return Response.json({ subjectId: 'account', metadata, tags: [] });
+      return Response.json({ subjectId: 'account', metadata, tags: [],
+        ...(init.headers?.['X-Wayfarer-Trip-Replacement'] === '1' ? { replacementBase: metadata.replacementBase } : {}) });
     const permit = permits.get(init.headers['X-Wayfarer-Trip-Attempt']);
     if (!permit || permit.kind !== kind || JSON.parse(init.body).receiptContract !== contract)
       throw new Error('Expected a receipt-authorized write');

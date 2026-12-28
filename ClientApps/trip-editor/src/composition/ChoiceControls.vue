@@ -11,7 +11,7 @@ const scopeError = ref('');
 const destinationName = computed(() => props.existingTrip ? tr('Editor.CompositionDestination', 'destination') : 'C');
 const source = computed(() => sourceSnapshot(props.workspace, props.review.side));
 const captured = computed(() => find(source.value, props.choice.kind, props.choice.sourceId)!);
-const current = computed(() => props.review.baseline);
+const current = computed(() => props.workspace.current);
 const destinations = computed(() => contents(current.value, props.choice.kind));
 const regions = computed(() => ordered(current.value, 'region').filter(r => props.choice.kind !== 'area' || r.name !== 'Unassigned Places'));
 const previous = computed(() => props.review.mappings.filter(m => m.source === props.review.side && m.kind === props.choice.kind && m.sourceId === props.choice.sourceId));
@@ -49,7 +49,10 @@ const excludedAnchor = (id: string): boolean => props.review.mappings.some(m => 
 </script>
 
 <template>
-  <fieldset class="composition-choice">
+  <p v-if="!captured || choice.destinationId && ['reuse', 'remove'].includes(choice.decision) && !find(current, choice.kind, choice.destinationId)" role="status">
+    {{ tr('Editor.CompositionCounterpartUnavailable', 'Counterpart unavailable') }}
+  </p>
+  <fieldset v-else class="composition-choice">
     <legend>{{ tripKind(choice.kind) }} · {{ displayLabel(captured, choice.kind) }}</legend>
     <label v-if="previous.length > 1" class="composition-field">{{ tr('Editor.CompositionSavedCounterpartDecision', 'Saved counterpart decision') }}
       <select v-model="choice.mappingId" @change="choice.destinationId = choice.mappingId">

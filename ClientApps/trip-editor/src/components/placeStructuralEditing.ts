@@ -70,7 +70,7 @@ export const placeOrderOriginals = (state: EditorTripState): Record<string, { id
     }).sort((a, b) => a.id.localeCompare(b.id))]));
 
 /** Selects authored fields; move uses the entire moved-target base and exact source/destination sets. */
-export const placeStructureRequest = (current: EditorPlaceSaveRequest, before: EditorPlaceSaveRequest,
+export const placeStructureRequest = (current: Partial<EditorPlaceSaveRequest>, before: Partial<EditorPlaceSaveRequest>,
   original: PlaceMaterialOriginal, orders: ReturnType<typeof placeOrderOriginals>): PlaceStructureRequest => {
   const changes: Partial<EditorPlaceSaveRequest> = {};
   for (const key of Object.keys(current) as (keyof EditorPlaceSaveRequest)[])

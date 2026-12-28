@@ -136,7 +136,7 @@ test('a correlated Upsert refusal retains the file and selections for a delibera
         if (init.body.get('mode') !== 'Upsert') return reply(receipt(marker.permit, 'duplicate'));
         const { proof, ...permit } = marker.permit;
         return reply({ ...permit, state: 'terminalUnapplied', historicalOutcome: 'unapplied', futureEffects: false,
-            code: 'import_review_stale' }, 409);
+            completedAtUtc: '2026-12-01T00:00:00Z', receiptRetainUntilUtc: '2099-02-01T00:00:00Z', code: 'import_review_stale' }, 409);
     } });
     const { importer } = mounted;
     await importer.upload(file); await importer.update();

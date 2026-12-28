@@ -16,17 +16,19 @@ internal static class SegmentOwnerOriginals
     };
 
     /// <summary>Publishes only the private scalar originals and duration state needed by the bearer adapter.</summary>
-    internal static object Bearer(string subjectId, Guid tripId, Segment[] segments, SegmentReceiptTokens tokens) => new
+    internal static object Bearer(string subjectId, Guid tripId, Segment[] segments, SegmentReceiptTokens tokens,
+        string? replacementBase)
     {
-        contract = TripMetadataIdentity.SegmentVersion,
-        subjectId,
-        tripId,
-        segments = segments.OrderBy(row => row.DisplayOrder).ThenBy(row => row.Id).Select(segment => new
+        const string contract = TripMetadataIdentity.SegmentVersion;
+        var rows = segments.OrderBy(row => row.DisplayOrder).ThenBy(row => row.Id).Select(segment => new
         {
             segment.Id, segment.Title, notes = RichNotes.Normalize(segment.Notes),
             hasPlanning = segment.Planning != null, materialToken = tokens.Material(segment),
             duration = SegmentDuration.Original(segment, tokens)
-        }).ToArray(),
-        segmentOrder = SegmentReceiptEffects.Order(segments)
-    };
+        }).ToArray();
+        var segmentOrder = SegmentReceiptEffects.Order(segments);
+        return replacementBase == null
+            ? new { contract, subjectId, tripId, segments = rows, segmentOrder }
+            : new { contract, subjectId, tripId, segments = rows, segmentOrder, replacementBase };
+    }
 }

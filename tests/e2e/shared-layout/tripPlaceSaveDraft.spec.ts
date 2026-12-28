@@ -1,3 +1,4 @@
+import { savedTrip } from './tripCustody';
 import { appendFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import type { StructureAttempt, StructureDraft } from '../../../ClientApps/trip-editor/src/recovery/structureCustody';
@@ -8,28 +9,11 @@ type PlaceDraft = Omit<StructureDraft, 'payload'> & {
 };
 
 /** Reads the real IndexedDB draft slots and reservations without changing custody. */
-function placeCustody(page: Page, tripId: string, id: string) {
-  return page.evaluate(({ tripId, id }) => new Promise<{
-    draft: PlaceDraft | null; legacyScalar: PlaceDraft | null; attempts: StructureAttempt[];
-  }>((resolve, reject) => {
-    const open = indexedDB.open('wayfarer-trip-metadata');
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const db = open.result;
-      const account = document.querySelector<HTMLElement>('#trip-editor-app')!.dataset.accountId;
-      const read = db.transaction('drafts').objectStore('drafts').get([account, tripId]);
-      read.onerror = () => { db.close(); reject(read.error); };
-      read.onsuccess = () => {
-        const state = read.result?.structure;
-        resolve({
-          draft: state?.drafts[JSON.stringify(['place-save', 'place', id])] ?? null,
-          legacyScalar: state?.drafts[JSON.stringify(['place-fields', 'place', id])] ?? null,
-          attempts: state?.attempts ?? []
-        });
-        db.close();
-      };
-    };
-  }), { tripId, id });
+async function placeCustody(page: Page, tripId: string, id: string) {
+  const state = (await savedTrip(page, tripId))?.structure;
+  return { draft: state?.drafts[JSON.stringify(['place-save', 'place', id])] as PlaceDraft ?? null,
+    legacyScalar: state?.drafts[JSON.stringify(['place-fields', 'place', id])] as PlaceDraft ?? null,
+    attempts: state?.attempts ?? [] };
 }
 
 /** Reviews and discards the first draft before starting the second form's own generation. */
@@ -142,4 +126,74 @@ test('Place Save shares one draft generation across combined and scalar routes',
     operationId: issued.operationId, frozenBody: reservation!.body, proofMatched: true,
     savedAfter: { name: actual.name, location: actual.location }, settled: await readDrafts()
   }) + '\n');
+});
+
+/** Change only the authenticated owner read to model deletion elsewhere and an identical same-ID return. */
+test('editor return withdraws a missing Place and retains its exact Notes for review', async ({ page }) => {
+  const config = loadSharedLayoutConfig();
+  const tripId = process.env.WAYFARER_E2E_TRIP_ID!;
+  const endpoint = `/api/trips/${tripId}/editor`;
+  await page.route('**/tiles/**', route => route.abort());
+  await page.goto('/Identity/Account/Login');
+  await page.getByLabel('Username').fill(config.username);
+  await page.getByLabel('Password').fill(config.password);
+  await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')),
+    page.getByRole('button', { name: 'Log in' }).click()]);
+  await page.goto(`/User/Trip/Edit/${tripId}`);
+  const root = page.locator('#trip-editor-app');
+  const card = page.locator('[data-place-id]').first();
+  const id = (await card.getAttribute('data-place-id'))!;
+  const form = page.locator('#trip-editor-place-form');
+  const markers = root.locator('.leaflet-marker-pane .leaflet-marker-icon');
+  const draft = async () => (await placeCustody(page, tripId, id)).draft;
+  await card.getByRole('button', { name: 'Edit', exact: true }).click();
+  const notes = form.getByRole('textbox', { name: 'Notes', exact: true });
+  await notes.fill('Meet at the ferry gate');
+  await expect.poll(async () => JSON.stringify(await draft())).toContain('Meet at the ferry gate');
+  const original = await draft();
+  await expect(markers.first()).toBeAttached();
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes(endpoint) && request.method() !== 'GET') writes.push(request.method());
+  });
+  const resume = async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    await expect(root).toBeHidden();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(root).toBeVisible();
+  };
+  await resume();
+  await expect(notes).toContainText('Meet at the ferry gate');
+  await page.route('**' + endpoint, async route => {
+    const response = await route.fetch();
+    const graph = await response.json();
+    const parent = graph.placesById[id].regionId;
+    delete graph.placesById[id];
+    graph.visitProgress = { totalPlaces: 0, visitedPlaces: 0, percentVisited: 0, placeSummariesByPlaceId: {}, historyRows: [] };
+    graph.segmentReceiptOriginals.anchors = graph.segmentReceiptOriginals.anchors.filter((a: { placeId: string }) => a.placeId !== id);
+    graph.placeOrderByRegionId[parent] = graph.placeOrderByRegionId[parent].filter((key: string) => key !== id);
+    await route.fulfill({ response, json: graph });
+  });
+  await resume();
+  const folder = process.env.WAYFARER_REPLACEMENT_EVIDENCE;
+  if (folder) {
+    const observed = { route: new URL(page.url()).pathname, viewport: page.viewportSize(), id, original,
+      visible: await form.isVisible(), cards: await card.count(), markers: await markers.count(),
+      layout: await root.evaluate(el => [getComputedStyle(el).fontFamily, el.clientWidth, el.scrollWidth]),
+      retained: await draft() };
+    appendFileSync(folder + '/resume.jsonl', JSON.stringify(observed) + '\n');
+    await page.screenshot({ path: folder + '/resume.png' });
+  }
+  await expect(card).toHaveCount(0);
+  await expect(markers).toHaveCount(0);
+  await expect(form).toHaveCount(0);
+  await expect(root).not.toContainText('Browser place');
+  expect(await draft()).toEqual({ ...original, review: true });
+  await page.unroute('**' + endpoint);
+  await resume();
+  await expect(card).toBeVisible();
+  await expect(form).toHaveCount(0);
+  expect(await draft()).toEqual({ ...original, review: true });
+  expect(writes).toEqual([]);
+  if (folder) appendFileSync(folder + '/resume.jsonl', JSON.stringify({ returned: await draft(), writes }) + '\n');
 });

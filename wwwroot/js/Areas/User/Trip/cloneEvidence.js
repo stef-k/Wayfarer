@@ -18,39 +18,48 @@ export async function readCloneJson(reply) {
 }
 
 /** Require the server UTC shape and reject dates JavaScript would normalize into another day. */
-function utc(value) {
+export function utc(value) {
     if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7})?Z$/.test(value)) return false;
     const date = new Date(value);
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
+// These observations never establish a recorded refusal, even on a client-error response.
+const unresolvedCodes = new Set(['trip-attempt-in-flight', 'trip-attempt-awaiting-retirement']);
 const refusalStatus = new Map([
     ['clone-attribution-invalid', 400], ['mutation-contention', 409], ['mutation-scope-unavailable', 404]
 ]);
 
-/** Validate the Web Clone variants after exact echo comparison and before any custody change. */
-export function coherentClone(value, status, lookup, correlation) {
+/** Clone, Copy and Apply share completion bounds and mutually exclusive lifecycle envelopes. */
+export function coherentLifecycle(value, status, lookup, correlation) {
+    const clone = value.kind === 'clone';
     const { state, historicalOutcome, futureEffects, code, result, scope } = value;
+    const selection = value.kind === 'copy' || value.kind === 'compose-apply';
     if (value.contract !== contract || value.adapter !== 'web' || typeof value.subjectId !== 'string' || !value.subjectId
-        || !isLifecycleId(value.operationId) || !Array.isArray(scope) || scope.length !== 1 || !isLifecycleId(scope[0]) || !utc(value.executeBeforeUtc)
+        || !isLifecycleId(value.operationId) || !Array.isArray(scope) || !utc(value.executeBeforeUtc)
+        || (clone || selection) && (scope.length !== (value.kind === 'copy' ? 2 : 1) || !scope.every(isLifecycleId))
         || !digest(value.requestDigest)) return false;
     const only = (...fields) => Object.keys(value).every(key => correlation.includes(key) ||
         ['state', 'historicalOutcome', 'futureEffects', ...fields].includes(key));
     if (state === 'terminalUnapplied') {
-        return refusalStatus.has(code) && status === (lookup ? 200 : refusalStatus.get(code)) &&
+        // Domain validation and deletion can produce different client-error statuses.
+        const direct = clone ? status === refusalStatus.get(code) : [400, 403, 404, 409, 422].includes(status);
+        return typeof code === 'string' && !!code.trim() && !unresolvedCodes.has(code) && (!clone || refusalStatus.has(code)) &&
+            (lookup ? status === 200 : direct && (code !== 'mutation-base-stale' || status === 409)) &&
             historicalOutcome === 'unapplied' && futureEffects === false && completed(value) &&
             only('code', 'completedAtUtc', 'receiptRetainUntilUtc');
     }
     if (status !== 200) return false;
     if (state === 'applied' || state === 'checkedNoOp') {
         if (!completed(value) || !only('completedAtUtc', 'receiptRetainUntilUtc', 'result', 'manifest')) return false;
+        if (!clone) return selectionResult(value);
         if (result?.continuation !== 'edit') return false;
         if (state === 'checkedNoOp') return result.outcome === 'alreadyOwned' && !('manifest' in value) &&
             onlyFields(result, resultFields);
         return foreignClone(value);
     }
     if (historicalOutcome !== 'unknown' || !utc(value.observedAtUtc) || !only('observedAtUtc', 'code')) return false;
-    if (state === 'unresolved') return futureEffects === null && ['trip-attempt-in-flight', 'trip-attempt-awaiting-retirement'].includes(code);
+    if (state === 'unresolved') return futureEffects === null && unresolvedCodes.has(code);
     if ('code' in value) return false;
     return state === 'retired' ? lookup && futureEffects === false : state === 'unobserved' && futureEffects === true;
 }
@@ -58,11 +67,16 @@ export function coherentClone(value, status, lookup, correlation) {
 // Compare validated UTC strings at the full seven-digit precision of the wire.
 const instant = value => value.slice(0, 19) + value.slice(20, -1).padEnd(7, '0');
 
-/** The admitted server sample must precede both bounds, independent of observation time. */
+/** History must outlive the execution window. Compare wire instants without consulting the browser clock. */
 function completed({ completedAtUtc, executeBeforeUtc, receiptRetainUntilUtc }) {
     if (!utc(completedAtUtc) || !utc(receiptRetainUntilUtc)) return false;
-    const completion = instant(completedAtUtc);
-    return completion < instant(executeBeforeUtc) && completion < instant(receiptRetainUntilUtc);
+    const deadline = instant(executeBeforeUtc);
+    if (instant(completedAtUtc) >= deadline) return false;
+    // The ledger retains receipts for at least 30 days after the deadline. Date.parse
+    // drops sub-millisecond digits, so compare those separately at the boundary.
+    const elapsed = Date.parse(receiptRetainUntilUtc) - Date.parse(executeBeforeUtc);
+    const minimum = 30 * 86400000;
+    return elapsed > minimum || elapsed === minimum && instant(receiptRetainUntilUtc).slice(-4) >= deadline.slice(-4);
 }
 
 // Format 1 shares the common lifecycle identity checks in evidenceFor.
@@ -73,6 +87,18 @@ const digest = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.tes
 // Display orders and manifest counts are Int32 in the server projection.
 const int32 = value => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
 const rowsPerPage = 128;
+
+/** A selection has exactly one effect projection. Paged effects are verified before settlement. */
+function selectionResult({ kind, result, manifest }) {
+    const identity = kind === 'copy' ? 'sourceTripId' : 'compositionId';
+    if (result?.continuation !== 'none' || typeof result.mediaOmitted !== 'boolean' || !utc(result.updatedAtUtc) ||
+        !onlyFields(result, [...resultFields, identity, 'mediaOmitted', 'updatedAtUtc', 'fallbackRegionId', 'effects']) ||
+        ('fallbackRegionId' in result && !isLifecycleId(result.fallbackRegionId))) return false;
+    if (manifest !== undefined) return !('effects' in result) && validManifest(manifest);
+    // Historical effect families have different payloads but every row has a kind.
+    return Array.isArray(result.effects) && result.effects.length <= rowsPerPage &&
+        result.effects.every(row => typeof row?.kind === 'string' && row.kind.trim().length > 0);
+}
 
 /** Foreign Clone has no origin, workspace or owned Planning projection. */
 function foreignClone(envelope) {

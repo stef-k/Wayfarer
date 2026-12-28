@@ -18,7 +18,7 @@ internal sealed partial class TripMetadataMutationService(ApplicationDbContext d
             throw MissingTrip();
         var request = await TripMetadataConditionalRequest.ReadAsync(body, web, token);
         var execution = await CommitAsync(tripId, userId, null, revalidateCredential, async (trip, _) =>
-            MetadataEffect(await CompareAndApplyAsync(trip, request, token), request, null), token);
+            MetadataEffect(await CompareAndApplyAsync(trip, request, false, token), request, null), token);
         return execution.Mutation ?? throw new InvalidOperationException("Trip metadata commit did not return a mutation.");
     }
 
@@ -38,13 +38,16 @@ internal sealed partial class TripMetadataMutationService(ApplicationDbContext d
             if (identity.Kind != TripMetadataIdentity.OperationKind)
                 return await ApplyControlAsync(trip, identity, await TripControlRequest.ReadAsync(body, identity, token), readmission, token);
             var request = await TripMetadataConditionalRequest.ReadAsync(body, identity.Adapter == "web", token, identity.Contract);
-            return MetadataEffect(await CompareAndApplyAsync(trip, request, token), request, identity.Contract);
+            return MetadataEffect(await CompareAndApplyAsync(trip, request, true, token), request, identity.Contract);
         }, token);
     }
 
     /// <summary>Compares the complete selection before applying any field or derived effect.</summary>
-    private async Task<TripMetadataMutationResult> CompareAndApplyAsync(Trip trip, TripMetadataConditionalRequest request, CancellationToken token)
+    private async Task<TripMetadataMutationResult> CompareAndApplyAsync(Trip trip, TripMetadataConditionalRequest request,
+        bool receipt, CancellationToken token)
     {
+        if (request.Changes.ContainsKey("notes"))
+            await TripReplacement.RequireAsync(db, trip, request.ReplacementBase, receipt, token);
         var current = Values(trip);
         if (request.Expected.Any(field => !Equals(field.Value, current[field.Key])))
             throw new TripMetadataMutationRejected(409, "mutation-base-stale",

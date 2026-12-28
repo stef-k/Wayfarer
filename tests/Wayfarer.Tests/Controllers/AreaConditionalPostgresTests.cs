@@ -250,12 +250,13 @@ public sealed partial class AreaConditionalPostgresTests(PostgresImportTestFixtu
     }
 
     /// <summary>Adds the independently retained original Region identity to each routed field request.</summary>
-    private static Task<HttpResponseMessage> PatchAsync(HttpClient client, Area area, bool web, object expected, object changes)
+    private static async Task<HttpResponseMessage> PatchAsync(HttpClient client, Area area, bool web, object expected, object changes)
     {
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, area.Region.TripId, web);
         var originals = JsonSerializer.SerializeToElement(expected).EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value);
         originals["regionId"] = area.RegionId;
-        return web ? DispatchAreaFieldsAsync(client, area, JsonSerializer.Serialize(new { expected = originals, changes }, JsonSerializerOptions.Web))
-            : client.PatchAsJsonAsync($"/api/trips/{area.Region.TripId}/conditional/areas/{area.Id}", new { expected = originals, changes });
+        return web ? await DispatchAreaFieldsAsync(client, area, JsonSerializer.Serialize(new { replacementBase, expected = originals, changes }, JsonSerializerOptions.Web))
+            : await client.PatchAsJsonAsync($"/api/trips/{area.Region.TripId}/conditional/areas/{area.Id}", new { replacementBase, expected = originals, changes });
     }
 
     /// <summary>Exercises the production permit and typed Area writer, including raw invalid bodies.</summary>

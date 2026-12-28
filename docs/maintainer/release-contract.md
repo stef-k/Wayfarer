@@ -165,3 +165,12 @@ reinstates a v3 writer after the dispatch floor was installed, the installation
 retains the capable operator separately from its application release. Older
 operators reject the new installation field. The restored proxy retains the
 closed policy and the TLS volumes associated with the restored release.
+
+The first public floor-five promotion includes Trip replacement. Require
+`20261227092853_TripReplacement` alongside the Segment basis, exact build,
+operator and [qualified recovery policies](qualification.md#trip-replacement-evidence).
+Version alone cannot authorize it. Keep protocol 2 from public v1.9.22 and
+protocol 3 only for the authorized same-proxy Planning pair described in the
+[operator reference](../self-hosting/wayfarerctl.md#first-planning-receipt-upgrade).
+If another floor-five build ships first, reassess that exact predecessor and
+its retained owner before activation.

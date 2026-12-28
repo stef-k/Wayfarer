@@ -35,6 +35,7 @@ public sealed class TripTimestampPostgresTests(PostgresImportTestFixture fixture
         using var web = app.GetTestClient();
         UserConnectionTokenHttpTests.Cookie(web, app.Services, region.UserId);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(web);
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(web, region.TripId, web: true);
         var place = new Place { Id = Guid.NewGuid(), RegionId = region.Id, UserId = region.UserId, Name = "New child" };
         Assert.Empty(db.ChangeTracker.Entries<Trip>());
         if (trackedRegionUpdate)
@@ -48,7 +49,7 @@ public sealed class TripTimestampPostgresTests(PostgresImportTestFixture fixture
         try
         {
             await gate.Reached.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            var expected = await EditWebMetadataAsync(web, region.TripId);
+            var expected = await EditWebMetadataAsync(web, region.TripId, replacementBase);
             gate.Release.TrySetResult();
             await pending.WaitAsync(TimeSpan.FromSeconds(15));
 
@@ -89,11 +90,12 @@ public sealed class TripTimestampPostgresTests(PostgresImportTestFixture fixture
         using var web = app.GetTestClient();
         UserConnectionTokenHttpTests.Cookie(web, app.Services, region.UserId);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(web);
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(web, region.TripId, web: true);
         var pending = db.SaveChangesAsync();
         try
         {
             await gate.Reached.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            var expected = await EditWebMetadataAsync(web, trip.Id);
+            var expected = await EditWebMetadataAsync(web, trip.Id, replacementBase);
             gate.Release.TrySetResult();
             await pending.WaitAsync(TimeSpan.FromSeconds(15));
 
@@ -183,10 +185,11 @@ public sealed class TripTimestampPostgresTests(PostgresImportTestFixture fixture
     });
 
     /// <summary>Commits an authored cookie/antiforgery draft with its retained starting values, then rereads persistence.</summary>
-    private async Task<RootMetadata> EditWebMetadataAsync(HttpClient web, Guid tripId)
+    private async Task<RootMetadata> EditWebMetadataAsync(HttpClient web, Guid tripId, string replacementBase)
     {
         var operation = TripControlWrite.Create(tripId, "editor/metadata/conditional", HttpMethod.Patch, "metadata", true, new
         {
+            replacementBase,
             expected = new { name = "Before", notesHtml = "Before notes", isPublic = true,
                 coverImage = new { rawUrl = "https://example.test/before.jpg" },
                 center = new { latitude = 1, longitude = 2 }, zoom = 3 },

@@ -80,10 +80,12 @@ const segment = { id: 'segment', tripId: 'trip', fromPlaceId: 'place', toPlaceId
   mode: 'walk', transportProfileId: null, hasCustomRoute: true, estimatedDistanceKm: 1, estimatedDurationMinutes: 10,
   estimatedDurationSource: 'Manual', notesHtml: original, route, effectiveRoute: route, originalRouteToken: 'route',
   aggregateConcurrencyToken: 'aggregate', displayOrder: 1, capabilities, originalValues: { notesHtml: original } };
-const metadata = { id: 'trip', name: 'Trip', notesHtml: original, isPublic: false, shareProgressEnabled: false, coverImage: null,
+// The mounted owner GET and its later field-only comparison refer to one saved lifetime.
+const replacementBase = 'r1.' + 'a'.repeat(64) + '.aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+const metadata = { replacementBase, id: 'trip', name: 'Trip', notesHtml: original, isPublic: false, shareProgressEnabled: false, coverImage: null,
   center: null, zoom: null, updatedAt: '2026-11-03T00:00:00Z', contributionPolicy: null, credits: [],
   originalValues: { name: 'Trip', notesHtml: original, isPublic: false, coverImage: null, center: null, zoom: null, contributionPolicy: null, credits: [] } };
-const state = { tripId: 'trip', metadata, regionsById: { region }, regionOrder: ['region'], placesById: { place }, placeOrderByRegionId: { region: ['place'] },
+const state = { replacementBase, tripId: 'trip', metadata, regionsById: { region }, regionOrder: ['region'], placesById: { place }, placeOrderByRegionId: { region: ['place'] },
   areasById: { area }, areaOrderByRegionId: { region: ['area'] }, segmentsById: { segment }, segmentOrder: ['segment'], tagsBySlug: {}, tagOrder: [],
   options: { transportModes: [{ value: 'walk', label: 'Walk' }], iconNames: ['marker'], markerColorClasses: ['bg-blue'],
     areaDefaults: { name: 'Area', fillHex: '#ff6600' }, tag: { maxCount: 10, maxNameLength: 20, suggestions: [] } },
@@ -197,7 +199,7 @@ test('coalesced reversal then authoritative refresh adopts Notes in every Trip o
         assert.deepEqual(result.reversal, { displayed: '<p>A</p>', draft: '<p>A</p>', undo: true });
         assert.deepEqual(result.adopted, { displayed: '<p><strong>A</strong></p>', draft: '<p><strong>A</strong></p>', undo: false, redo: false });
         assert.deepEqual(result.typed, { displayed: '<p><strong>AC</strong></p>', draft: '<p><strong>AC</strong></p>' });
-        assert.deepEqual(result.call, { method: 'PATCH', body: { ...(kind === 'metadata' ? { receiptContract: 'trip-metadata-receipt-2' } : {}),
+        assert.deepEqual(result.call, { method: 'PATCH', body: { ...(kind === 'metadata' ? { receiptContract: 'trip-metadata-receipt-2', replacementBase } : {}),
           expected: { ...(kind === 'place' || kind === 'area' ? { regionId: 'region' } : {}),
           notesHtml: '<p><strong>A</strong></p>' }, changes: { notesHtml: '<p><strong>AC</strong></p>' } } });
       } finally { await page.close(); }
@@ -308,9 +310,11 @@ test('actual Vue Notes emissions retain all five Trip owner contracts', async t 
             calls.push({ url, method: init.method, body: JSON.parse(init.body) });
             return new Promise(resolve => { settle = resolve; dispatched(); });
           };
-          window.fetch = kind === 'metadata' ? Probe.tripReceiptReplies(() => savedEnvelope.data,
+          let saved = entity;
+          window.fetch = kind === 'metadata' ? Probe.tripReceiptReplies(() => saved,
             async (url, init, permit) => {
               await write(url, init);
+              saved = savedEnvelope.data;
               return Response.json(Probe.tripReceipt(permit, 'applied', { fieldDigests: { notes: 'sha256:' + 'a'.repeat(64) } }));
             }) : write;
           const saving = owner[save](false);

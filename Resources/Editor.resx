@@ -4955,4 +4955,115 @@
   </data>
   <data name="Editor.Schedulereview" xml:space="preserve"><value>Review &amp; sync</value></data>
   <data name="Editor.Schedulepending" xml:space="preserve"><value>Private differences</value></data>
+  <data name="Editor.SavedChanges" xml:space="preserve">
+    <value>Check your saved Trip changes before saving.</value>
+  </data>
+  <data name="Editor.ReviewChanged" xml:space="preserve">
+    <value>The Trip changed. Review your saved changes before saving.</value>
+  </data>
+  <data name="Editor.ReplacedTrip" xml:space="preserve">
+    <value>This Trip was replaced. Review the current destination before saving.</value>
+  </data>
+  <data name="Editor.ReviewChanges" xml:space="preserve">
+    <value>Review changes</value>
+  </data>
+  <data name="Editor.Later" xml:space="preserve">
+    <value>Later</value>
+  </data>
+  <data name="Editor.RetiredSelection" xml:space="preserve">
+    <value>An earlier copy may already exist. Review the destination before saving again.</value>
+  </data>
+  <data name="Editor.ExcludedNotes" xml:space="preserve">
+    <value>Notes left out of the last selection are still here. Review them separately.</value>
+  </data>
+  <data name="Editor.CurrentValues" xml:space="preserve">
+    <value>Currently saved</value>
+  </data>
+  <data name="Editor.AfterSaving" xml:space="preserve">
+    <value>After saving</value>
+  </data>
+  <data name="Editor.RemovePlanning" xml:space="preserve">
+    <value>Saving will remove this entry.</value>
+  </data>
+  <data name="Editor.AddPlanning" xml:space="preserve">
+    <value>New entry</value>
+  </data>
+  <data name="Editor.EmptyPlanning" xml:space="preserve">
+    <value>No planned entries</value>
+  </data>
+  <data name="Editor.ReviewSave" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="Editor.UseComparison" xml:space="preserve">
+    <value>Use this comparison</value>
+  </data>
+  <data name="Editor.ReviewInEditor" xml:space="preserve">
+    <value>Review the route or move in the Trip editor before saving.</value>
+  </data>
+  <data name="Editor.ReviewUnavailable" xml:space="preserve">
+    <value>No current destination is available. Your draft is kept in this browser.</value>
+  </data>
+  <data name="Editor.ReviewPrivate" xml:space="preserve">
+    <value>The draft includes earlier content. Check access before viewing it.</value>
+  </data>
+  <data name="Editor.MinutesAllocated" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="Editor.ReviewCoordinates" xml:space="preserve">
+    <value>Coordinates</value>
+  </data>
+  <data name="Editor.ReviewGeocode" xml:space="preserve">
+    <value>Look up the address</value>
+  </data>
+  <data name="Editor.ReviewClearRoute" xml:space="preserve">
+    <value>Saving will clear the current route. Continue?</value>
+  </data>
+  <data name="Editor.ReviewCheck" xml:space="preserve">
+    <value>Check the current Trip to review this draft.</value>
+  </data>
+  <data name="Editor.ReviewPrepared" xml:space="preserve">
+    <value>Comparison accepted. Save when ready.</value>
+  </data>
+  <data name="Editor.ReviewRouteEffects" xml:space="preserve">
+    <value>A change of location can affect saved routes and clear location details.</value>
+  </data>
+  <data name="Editor.DiscardNotesOnly" xml:space="preserve">
+    <value>Discard only this Notes draft</value>
+  </data>
+  <data name="Editor.RemovedValue" xml:space="preserve">
+    <value>Value removed</value>
+  </data>
+  <data name="Editor.OffsetSeconds" xml:space="preserve">
+    <value>UTC offset in seconds {0}</value>
+  </data>
+  <data name="Editor.KnownTime" xml:space="preserve">
+    <value>Known time</value>
+  </data>
+  <data name="Editor.ClearPlan" xml:space="preserve">
+    <value>Remove all entries</value>
+  </data>
+  <data name="Editor.ReorderPlan" xml:space="preserve">
+    <value>Entry order changed</value>
+  </data>
+  <data name="Editor.ReviewVia" xml:space="preserve">
+    <value>Via</value>
+  </data>
+  <data name="Editor.OpenOtherDraft" xml:space="preserve">
+    <value>Open a draft from another window</value>
+  </data>
+  <data name="Editor.SavedEarlierUnavailable" xml:space="preserve">
+    <value>Saved earlier. Current item unavailable.</value>
+  </data>
+  <data name="Editor.PrepareRouteAgain" xml:space="preserve">
+    <value>This route preview needs to be renewed in the Segment editor. Keep your Notes here until you have copied them.</value>
+  </data>
+  <data name="Editor.DraftClearNotes" xml:space="preserve">
+    <value>Your draft clears the Notes.</value>
+  </data>
+  <data name="Editor.DraftNotesText" xml:space="preserve">
+    <value>Text you wrote</value>
+  </data>
+  <data name="Editor.ComparisonUnavailable" xml:space="preserve">
+    <value>The comparison is unavailable. Recover your own Notes in My Trips.</value>
+  </data>
 </root>

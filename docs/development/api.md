@@ -1347,6 +1347,108 @@ visibility and provider gates. These are limited API contracts, not unrestricted
 account access or full Web editor parity; Web invitations, provider backfill,
 account/admin tools and editor mutations keep their cookie/role/antiforgery rules.
 
+## Trip replacement protection
+
+An owner updating an existing Trip from a personal native file starts a new
+comparison even if IDs and text survive unchanged. Ordinary saves keep the
+comparison. The database supplies a marker for new Trips and rotates it on
+each committed native replacement. Exact historical replay does not rotate it.
+The private `replacementBase` combines this marker with a scope bound to the Trip,
+its lifetime and the installation's proof authority. Never put it in export
+files or use it for authorization, freshness or proof of consent.
+
+### Capture with the displayed originals
+
+Send exactly one `X-Wayfarer-Trip-Replacement: 1` on these authorized GETs.
+A supporting response includes one top-level `replacementBase` in the same
+private, non-cacheable snapshot, including for empty collections. Here
+`T` means `/api/trips/{tripId}` and `C` means `/api/trip-compositions`.
+
+| Editor | Qualified reads |
+|---|---|
+| Web owner | `T/editor`, `T/editor/metadata/conditional` (both contracts) |
+| Bearer owner | `T/planning` (also with photo context), `T/planning?contract=trip-region-place-area-receipt-1`, `T/conditional/segments/originals` |
+| Destination of Apply or Copy | Web `C/{id}`, `C/{id}/current`, `C/copy-preview`. Bearer `/api/trips/compositions/{id}`, `/api/trips/copy-preview` |
+
+Require `r1.`, 64 lowercase hex characters, a dot and a lowercase nonzero
+hyphenated UUID. Compare the whole string exactly. Equal scope with a different
+marker identifies replacement. A changed or unavailable scope means continuity
+is unknown. Neither a public read nor a preview of a move, route, Schedule or
+Check plan establishes this comparison. Combine originals only with matching
+bases and compatible context. Recheck source access separately for Copy.
+
+### First execution and recovery
+
+These rules extend the field contracts below, including their older examples
+and session-only descriptions. First-party editors use receipts. Retained
+plain conditional calls still need the same base for affected changes.
+
+* Protect selected Notes on Trip, Region, Place, Area and Segment, including
+  explicit clears, mixed metadata, moves and combined saves. Preserve field
+  spelling (`notes` on bearer scalars, `notesHtml` on Web). An independent
+  route with no Notes intent stays independent. A complete Segment aggregate
+  can replace even nullable Notes. Protect every Planning Set or Clear.
+* Protect Apply and Copy when reusing an existing destination object with a
+  Notes or Planning choice, including edits, clears, nested selections and
+  Apply's Trip root. Keep the destination base alongside the original context.
+  New objects and unselected fields remain independent. Native import itself
+  keeps its own review, consent and receipt rules.
+* Freeze exactly one top-level `replacementBase` alongside `receiptContract`
+  in the affected JSON body before hashing. Retain all original values,
+  dependencies, confirmations and size limits. Use the existing operation
+  identity, digest and scope. Add exactly `"replacementCheck":1` to the issue
+  JSON. Require that literal numeric echo and the complete validated 200 permit
+  before dispatch. Strip only the validated echo for existing permit readers.
+  Unknown or duplicate keys, invalid versions and malformed values fail closed.
+  Use current authorization, Web antiforgery and dispatch requirements, and
+  `X-Wayfarer-Trip-Attempt` with the original proof. Plain calls omit the
+  receipt and issuance steps.
+* For a valid affected first attempt a missing or unequal base yields private
+  HTTP 409 `mutation-base-stale` with correlated terminal unapplied evidence.
+  This includes no-ops and older permits. No sibling change applies. Plain
+  calls get 409 `trip-write-upgrade-required` for omission or
+  `mutation-base-stale` for mismatch, without a receipt. Existing access,
+  missing-target and retired-route rules still apply. Stale alone cannot
+  identify the cause. Retain the draft for explicit review and a new Save.
+* For uncertain delivery use the original proof on GET at the issuance path
+  plus `/{operationId}`. Issue at the write path plus `/operations`, or beside
+  lifecycle `/write`. Current-authority history precedes graph, expiry and
+  new intent checks on exact replay. Match the entire identity and settle only
+  that submitted generation, even after disappearance. Keep later input.
+  A saved result describes the past. Read current values separately. Expiry,
+  refusal by an older server and lost replies do not establish non-execution.
+  Retirement only rules out future effects. After database restore prior
+  proofs cannot settle or authorize retries against the new authority.
+
+### Kotlin client example
+
+For bearer subject `u`, use Trip `11111111-1111-4111-8111-111111111111` and
+PATCH `T/planning/place/22222222-2222-4222-8222-222222222222/receipt`.
+This illustrative Clear has no trailing newline.
+
+~~~json
+{"receiptContract":"trip-planning-receipt-1","replacementBase":"r1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.44444444-4444-4444-8444-444444444444","expected":{"parentId":"33333333-3333-4333-8333-333333333333","planning":null},"operation":"clear"}
+~~~
+
+Hash each UTF-8 frame prefixed by its four-byte big-endian byte count in
+order of contract, `planning-save`, `bearer`, subject, Trip ID, `place`, target
+ID and exact body. POST the following to the PATCH path plus `/operations`.
+
+~~~json
+{"contract":"trip-planning-receipt-1","requestDigest":"sha256:7cf16533a0bfc6ed3823e8fed67f2f1772ef4328164d2f99c888543fc1cd3162","replacementCheck":1}
+~~~
+
+WayfarerApp owns offline custody and device qualification separately. Decode
+strictly before mapping JSON to Kotlin types that collapse duplicate keys.
+Keep the original owner envelope with the draft, scoped by installation and
+account. Persist the exact encoded bytes, route, permit and generation before
+sending. Never rebuild them from a refreshed DTO. Without a supported read
+or issuance echo, browse and keep input unsent. Never downgrade. Preserve
+drafts and uncertain attempts across omission, restart and sign-out, isolating
+other accounts. Distinguish missing content from deliberate discard. Recheck
+ownership and show current versus proposed values before explicit adoption.
+An intervening change invalidates that review.
+
 ## Protected Trip metadata (#853 Slice 3)
 
 Two opt-in routes share one PostgreSQL original-value comparison and dirty-field
@@ -1358,7 +1460,7 @@ form; it does not qualify other entity mutations or finish #853.
 | Bearer | `PATCH /api/trips/{tripId}/conditional` | `name`, `notes`; current active incoming token and Trip owner. Cookie alone is insufficient. |
 | Web settings | `PATCH /api/trips/{tripId}/editor/metadata/conditional` | `name`, `notesHtml`, `isPublic`, `coverImage`, `center`, `zoom`; active User cookie, ownership and antiforgery. |
 
-Send `{ "expected": { ... }, "changes": { ... } }`. Include only authored
+Send `expected` and `changes` with the [applicable comparison](#trip-replacement-protection). Include only authored
 fields, with a separately present **original** value for every effective changed
 field. Unknown, duplicate, wrongly cased or malformed keys and empty effective
 changes return 400 `mutation-request-invalid`. New names are trimmed and contain
@@ -1373,7 +1475,7 @@ PATCH /api/trips/{tripId}/conditional
 Authorization: Bearer <token>
 Content-Type: application/json
 
-{"expected":{"notes":null},"changes":{"notes":""}}
+{"replacementBase":"r1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.44444444-4444-4444-8444-444444444444","expected":{"notes":null},"changes":{"notes":""}}
 ~~~
 
 Web metadata responses add `originalValues`, preserving normalized nullable
@@ -1447,7 +1549,7 @@ authorization, unavailable-route/scope and conditional-conflict rejections from
 this endpoint are definitive no-write failures and remain correctable. No
 automatic retry or synthesized originals are used.
 
-**Leave without saving** explicitly abandons retained metadata and other unsaved
+In the older session-only workflow, **Leave without saving** abandons retained metadata and other unsaved
 edits after a warning: the earlier request may still finish, and leaving does
 not undo it. Staying retains the hold. Refresh/reset is not abandonment. This
 state exists only in the mounted editor; leaving/reloading loses it, with no
@@ -1525,7 +1627,7 @@ field needs its pinned original in `expected`. `UpdatedAt` is not a condition.
 For example, changing Notes without replaying an untouched Name, cover or center:
 
 ~~~json
-{"expected":{"notes":null},"changes":{"notes":"<p>New notes</p>"}}
+{"replacementBase":"r1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.44444444-4444-4444-8444-444444444444","expected":{"notes":null},"changes":{"notes":"<p>New notes</p>"}}
 ~~~
 
 Omitted/null desired Notes means Unchanged; present `""` means Clear. Originals
@@ -1558,9 +1660,9 @@ warm-up policy; Web Region saves retain their existing lack of external warm-up.
 Bearer success returns `contract: "bd2-1"`, `success`, `applied` and a canonical
 `region` DTO. An already equal desired value can return `applied:false`. Web keeps
 `EditorMutationResult` with the changed Region in `data` and `affected.regions`.
-These are committed operation results, without durable receipts. Lost replies and
+These plain responses have no durable receipts. Current Web writes use the receipt route. Lost replies and
 cancellation remain uncertain to the client and never authorize blind replay.
-Within the current Region editor session, an uncertain save holds the draft and
+For a plain Region call, an uncertain save holds the draft and
 further saves until explicit review/reset or discard. It supplies no durable
 receipt, cross-reload recovery or settlement of the separate Trip-sharing debt.
 
@@ -1582,7 +1684,7 @@ boundary. Supply original Region identity and only authored dirty fields:
 | Current Web form | `PATCH /api/trips/{tripId}/editor/areas/{areaId}/conditional` | `name`, `notesHtml`, `fillHex`, `geometry`; active User cookie, current ownership and antiforgery. |
 
 ~~~json
-{"expected":{"regionId":"original-region-guid","notes":null},"changes":{"notes":"<p>Authored notes</p>"}}
+{"replacementBase":"r1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.44444444-4444-4444-8444-444444444444","expected":{"regionId":"original-region-guid","notes":null},"changes":{"notes":"<p>Authored notes</p>"}}
 ~~~
 
 Each effective changed field requires an independently present original. Notes
@@ -1655,6 +1757,7 @@ mobile qualification is included; #853 remains incomplete and open.
 
 ~~~json
 {
+  "replacementBase": "r1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.44444444-4444-4444-8444-444444444444",
   "expected": {
     "regionId": "f948ab48-615c-4eb4-abbb-fbf226402281",
     "notes": null,
@@ -1740,7 +1843,7 @@ independent review and maintainer acceptance remain separate gates.
 | Rejected bearer writer | `PUT /api/trips/segments/{segmentId}` | 409 `mutation-originals-required`; no mutation. Use the protected Notes PATCH. |
 
 ~~~json
-{"expected":{"notes":null},"changes":{"notes":"<p>Authored notes</p>"}}
+{"replacementBase":"r1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.44444444-4444-4444-8444-444444444444","expected":{"notes":null},"changes":{"notes":"<p>Authored notes</p>"}}
 ~~~
 
 Both PATCH routes use the same server-owned compare/apply authority. Originals

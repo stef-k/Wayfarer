@@ -195,9 +195,13 @@ public partial class TripImportService : ITripImportService
     {
         if (_dbContext.Database.IsRelational())
         {
-            // Native replacement retains the root row but never its guide or outstanding previews.
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE public.\"Trips\" SET guide = NULL, guide_revision = gen_random_uuid() WHERE \"Id\" = {mapped.Id}", cancellationToken);
+            // The locked root keeps its lifetime. Even an identical file starts a new comparison.
+            var updated = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public."Trips"
+                SET guide = NULL, guide_revision = gen_random_uuid(), "ReplacementId" = gen_random_uuid()
+                WHERE "Id" = {mapped.Id} AND "UserId" = {mapped.UserId}
+                """, cancellationToken);
+            if (updated != 1) throw new InvalidOperationException("The locked replacement Trip is unavailable.");
             await _dbContext.Segments.Where(segment => segment.TripId == mapped.Id).ExecuteDeleteAsync(cancellationToken);
             await _dbContext.Areas.Where(area => area.Region.TripId == mapped.Id).ExecuteDeleteAsync(cancellationToken);
             await _dbContext.Places.Where(place => place.Region.TripId == mapped.Id).ExecuteDeleteAsync(cancellationToken);

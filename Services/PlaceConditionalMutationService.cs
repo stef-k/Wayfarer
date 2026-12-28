@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -12,12 +13,14 @@ internal sealed class PlaceConditionalMutationService(ApplicationDbContext db, I
 {
     /// <summary>Locks child before parents, compares fresh scope/originals and commits only intended columns plus Trip freshness.</summary>
     internal async Task<PlaceConditionalResult> ApplyAsync(Guid tripId, Guid placeId, string userId, Stream body, bool web,
-        Func<CancellationToken, Task<bool>>? revalidateBearer, CancellationToken token, bool protectedWrite = false)
+        Func<CancellationToken, Task<bool>>? revalidateBearer, CancellationToken token, bool protectedWrite = false,
+        string? replacementBase = null)
     {
         if (!await db.Places.AsNoTracking().AnyAsync(a => a.Id == placeId && a.Region.TripId == tripId
                 && a.UserId == userId && a.Region.UserId == userId && a.Region.Trip.UserId == userId, token)) throw Unavailable();
         var request = await PlaceConditionalRequest.ReadAsync(body, web, IconNames(),
             (colors.GetAvailableColors()?.Backgrounds ?? []).ToHashSet(StringComparer.Ordinal), token, protectedWrite);
+        replacementBase ??= request.ReplacementBase;
         // Protected callers already hold the account/operation fence in their outer transaction.
         await using var transaction = protectedWrite ? null
             : await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
@@ -28,6 +31,9 @@ internal sealed class PlaceConditionalMutationService(ApplicationDbContext db, I
             // This operation takes only their Place/Region/Trip suffix and never requests an earlier lock.
             var place = await db.Places.FromSqlInterpolated($"SELECT * FROM public.\"Places\" WHERE \"Id\" = {placeId} FOR UPDATE")
                 .AsNoTracking().SingleOrDefaultAsync(token);
+            if (place == null && request.Changes.ContainsKey("notes"))
+                await TripReplacement.RefuseReturnedAsync(db, tripId, userId, new("place", placeId),
+                    replacementBase, protectedWrite, revalidateBearer, token);
             if (place == null || place.UserId != userId) throw Unavailable();
             var region = await db.Regions.FromSqlInterpolated($"SELECT * FROM public.\"Regions\" WHERE \"Id\" = {place.RegionId} FOR UPDATE")
                 .AsNoTracking().SingleOrDefaultAsync(token);
@@ -39,6 +45,8 @@ internal sealed class PlaceConditionalMutationService(ApplicationDbContext db, I
                 .AsNoTracking().ToListAsync(token);
             if (active.Count == 0 || revalidateBearer != null && !await revalidateBearer(token))
                 throw new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
+            if (region.TripId == tripId && request.Changes.ContainsKey("notes"))
+                await TripReplacement.RequireAsync(db, trip, replacementBase, protectedWrite, token);
             if (region.TripId != tripId || place.RegionId != request.RegionId)
                 throw new TripMetadataMutationRejected(409, "mutation-scope-stale", "The Place parent changed. Keep your draft and review its current Region.");
             if (request.Expected.Any(field => !Equals(field.Value, Current(place, field.Key)))

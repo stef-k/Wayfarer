@@ -44,6 +44,7 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         using var client = app.GetTestClient();
         var publicBytes = await client.GetByteArrayAsync($"/api/trips/{trip.Id}");
         UserConnectionTokenHttpTests.Cookie(client, app.Services, trip.UserId);
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Replacement", "1");
         var path = $"/api/trips/{trip.Id}/editor/planning/check";
         using var csrf = await client.PostAsJsonAsync(path, new PlanningCheckSetup());
         Assert.Equal(HttpStatusCode.BadRequest, csrf.StatusCode);
@@ -55,6 +56,7 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         Assert.True(response.Headers.CacheControl.NoStore);
         Assert.Null(response.Headers.ETag);
         var review = (await response.Content.ReadFromJsonAsync<PlanningCheckResult>())!;
+        Assert.DoesNotContain("replacementBase", await response.Content.ReadAsStringAsync());
         Assert.Equal("planning-check-1", review.Contract);
         Assert.Equal(trip.UserId, review.OwnerId);
         Assert.Equal(2, review.Inventory.Count);
@@ -102,16 +104,17 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         var segment = trip.Segments.Single();
         var before = await client.GetByteArrayAsync($"/api/trips/{trip.Id}");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", trip.UserId);
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, trip.Id, false);
         var entries = Plan();
         foreach (var (kind, id, parent) in new[] { ("trip", trip.Id, trip.Id), ("region", region.Id, trip.Id),
             ("place", place.Id, region.Id), ("area", area.Id, region.Id), ("segment", segment.Id, trip.Id) })
         {
             var url = $"/api/trips/{trip.Id}/planning/{kind}/{id}";
-            using var saved = await client.PatchAsJsonAsync(url, new { expected = new { parentId = parent, planning = (object?)null }, operation = "set", value = entries });
+            using var saved = await client.PatchAsJsonAsync(url, new { replacementBase, expected = new { parentId = parent, planning = (object?)null }, operation = "set", value = entries });
             Assert.True(saved.StatusCode == HttpStatusCode.OK, string.Join("\n", logs.Entries.Select(e => e.Exception?.ToString())));
             Assert.True(saved.Headers.CacheControl!.NoStore);
             Assert.True(saved.Headers.CacheControl.Private);
-            using var stale = await client.PatchAsJsonAsync(url, new { expected = new { parentId = parent, planning = (object?)null }, operation = "clear" });
+            using var stale = await client.PatchAsJsonAsync(url, new { replacementBase, expected = new { parentId = parent, planning = (object?)null }, operation = "clear" });
             Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
             using var missing = await client.PatchAsJsonAsync(url, new { operation = "clear" });
             Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
@@ -139,13 +142,16 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         Assert.Equal(before, await client.GetByteArrayAsync($"/api/trips/{trip.Id}"));
         await using var verify = fixture.CreateContext();
         var persisted = await verify.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
+        Assert.Equal(trip.ReplacementId, persisted.ReplacementId);
         Assert.Equal(JsonDocument.Parse(before).RootElement.GetProperty("updatedAt").GetDateTime(), persisted.UpdatedAt);
         Assert.False(JsonSerializer.SerializeToElement(persisted).TryGetProperty("Planning", out _));
         Assert.All(await verify.Places.Where(p => p.Region.TripId == trip.Id).ToArrayAsync(), p => Assert.Equal(tiedPlaceOrder, p.DisplayOrder));
         var clone = await new TripCloneCoordinator(verify).CloneAsync(trip.Id, other.Id);
         fixture.RegisterTrip(clone.ClonedTripId!.Value);
         verify.ChangeTracker.Clear();
-        Assert.Null((await verify.Trips.SingleAsync(t => t.Id == clone.ClonedTripId)).Planning);
+        var cloned = await verify.Trips.SingleAsync(t => t.Id == clone.ClonedTripId);
+        Assert.Null(cloned.Planning);
+        Assert.NotEqual(persisted.ReplacementId, cloned.ReplacementId);
         Assert.All(await verify.Places.Where(p => p.Region.TripId == clone.ClonedTripId).ToArrayAsync(), p => Assert.Null(p.Planning));
     }
 
@@ -159,22 +165,23 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         await using var app = await HostAsync(db);
         using var client = app.GetTestClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", trip.UserId);
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, trip.Id, false);
         var url = $"/api/trips/{trip.Id}/planning/place/{place.Id}";
         var plan = Plan();
-        using var saved = await client.PatchAsJsonAsync(url, new { expected = new { parentId = place.RegionId, planning = (object?)null }, operation = "set", value = plan });
+        using var saved = await client.PatchAsJsonAsync(url, new { replacementBase, expected = new { parentId = place.RegionId, planning = (object?)null }, operation = "set", value = plan });
         Assert.True(saved.StatusCode == HttpStatusCode.OK, string.Join("\n", logs.Entries.Select(e => e.Exception?.ToString())));
         using var notes = await client.PatchAsJsonAsync($"/api/trips/{trip.Id}/conditional/places/{place.Id}",
-            new { expected = new { regionId = place.RegionId, notes = (string?)null }, changes = new { notes = "independent notes" } });
+            new { replacementBase, expected = new { regionId = place.RegionId, notes = (string?)null }, changes = new { notes = "independent notes" } });
         Assert.True(notes.StatusCode == HttpStatusCode.OK, string.Join("\n", logs.Entries.Select(e => e.Exception?.ToString())));
         var invalid = new PlanningAggregate(1, [new(Guid.NewGuid(), new("period",
             Start: new("known", new("date", "2027-04-02")), End: new("known", new("date", "2027-03-02"))))]);
-        using var rejected = await client.PatchAsJsonAsync(url, new { expected = new { parentId = place.RegionId, planning = plan }, operation = "set", value = invalid });
+        using var rejected = await client.PatchAsJsonAsync(url, new { replacementBase, expected = new { parentId = place.RegionId, planning = plan }, operation = "set", value = invalid });
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
         await using var verify = fixture.CreateContext();
         var actual = await verify.Places.AsNoTracking().SingleAsync(p => p.Id == place.Id);
         Assert.True(PlanningCodec.Equal(plan, actual.Planning));
         Assert.Equal("independent notes", actual.Notes);
-        using var clear = await client.PatchAsJsonAsync(url, new { expected = new { parentId = place.RegionId, planning = plan }, operation = "clear" });
+        using var clear = await client.PatchAsJsonAsync(url, new { replacementBase, expected = new { parentId = place.RegionId, planning = plan }, operation = "clear" });
         Assert.Equal(HttpStatusCode.OK, clear.StatusCode);
         Assert.Null((await verify.Places.AsNoTracking().SingleAsync(p => p.Id == place.Id)).Planning);
     }
@@ -223,7 +230,7 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         UserConnectionTokenHttpTests.Cookie(client, app.Services, trip.UserId);
         var path = $"/api/trips/{trip.Id}/editor";
         var plan = Plan();
-        var request = new { expected = new { parentId = region.Id, planning = (object?)null }, operation = "set", value = plan };
+        var request = new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, trip.Id, true), expected = new { parentId = region.Id, planning = (object?)null }, operation = "set", value = plan };
         IdentityRouteHost.UseTripDispatchV4(client);
         using var retired = await client.PatchAsJsonAsync($"{path}/planning/place/{place.Id}", request);
         Assert.Equal(HttpStatusCode.Conflict, retired.StatusCode);
@@ -267,7 +274,7 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
     {
         var path = $"/api/trips/{trip.Id}/editor";
         using var areaPlan = await SendPlanningAsync(client, trip, true, "area", area.Id,
-            new { expected = new { parentId = area.RegionId, planning = (object?)null }, operation = "set", value = plan });
+            new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, trip.Id, true), expected = new { parentId = area.RegionId, planning = (object?)null }, operation = "set", value = plan });
         Assert.Equal(HttpStatusCode.OK, areaPlan.StatusCode);
         var areaPath = $"{path}/areas/{area.Id}";
         Task<HttpResponseMessage> DeleteAsync(object body) =>
@@ -326,10 +333,11 @@ public sealed partial class PlanningPostgresTests(PostgresImportTestFixture fixt
         var first = Plan();
         var second = Plan();
         var url = $"/api/trips/{trip.Id}/planning/trip/{trip.Id}";
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, trip.Id, false);
         var responses = await Task.WhenAll(client.PatchAsJsonAsync(url,
-                new { expected = new { parentId = trip.Id, planning = (object?)null }, operation = "set", value = first }),
+                new { replacementBase, expected = new { parentId = trip.Id, planning = (object?)null }, operation = "set", value = first }),
             client.PatchAsJsonAsync(url,
-                new { expected = new { parentId = trip.Id, planning = (object?)null }, operation = "set", value = second }));
+                new { replacementBase, expected = new { parentId = trip.Id, planning = (object?)null }, operation = "set", value = second }));
         try
         {
             Assert.Single(responses, r => r.StatusCode == HttpStatusCode.OK);

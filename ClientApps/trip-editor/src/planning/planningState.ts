@@ -18,6 +18,7 @@ export const samePlanning = equalPlanning;
 
 /** Workspace-lifetime draft; held attempts survive disclosure/target/dock changes. */
 export interface PlanningDraft {
+  replacementBase?: string;
   kind: Target['type']; id: string; parentId: string; original: PlanningAggregate | null; entries: PlanningEntry[];
   loaded: boolean; slot?: PlanningSlot; attributionBase?: PlanningAggregate | null; authored?: AuthoredChange[];
   restricted?: boolean; needsReview?: boolean; comparison?: PlanningComparison;
@@ -101,6 +102,7 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
     draft.needsReview = stored?.review === true;
     draft.authored = stored?.authored ?? (stored ? undefined : []);
     if (stored) {
+      draft.replacementBase = stored.replacementBase;
       draft.original = copy(stored.request.expected.planning);
       draft.parentId = stored.request.expected.parentId;
       draft.entries = copy(stored.request.value?.entries ?? []);
@@ -122,10 +124,11 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
     const authored = attributionBase === undefined ? undefined : authoredPlanning(attributionBase, desired);
     draft.authored = authored;
     draft.comparison = undefined;
+    const replacementBase = draft.replacementBase;
     const captured = draft.slot;
     const queue = (queues.get(draft) ?? Promise.resolve(null)).then(previous =>
       persistPlanning(partitionScope, previous ? planningSlot(previous, keyOf(draft)) : captured,
-        { target, request, authored, attributionBase }));
+        { target, request, authored, attributionBase, replacementBase }));
     queues.set(draft, queue);
     void queue.then(row => {
       if (!partitionScope.current()) return;
@@ -146,7 +149,7 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
     if (existing) {
       return existing;
     }
-    drafts[key] = { kind: next.kind, id: next.entity.id, parentId: next.parent,
+    drafts[key] = { replacementBase: state.value?.replacementBase, kind: next.kind, id: next.entity.id, parentId: next.parent,
       original: copy(next.entity.planning ?? null), entries: copy(next.entity.planning?.entries ?? []),
       attributionBase: copy(next.entity.planning ?? null), loaded: false,
       pending: false, uncertain: false, error: null, confirmed: false };
@@ -171,7 +174,7 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
     const captured = await (staged ?? readCustody(invocation.account, invocation.tripId));
     const current = planningSlot(captured, key);
     if (!draft.slot || draft.slot.generation !== current.generation ||
-        current.generation === undefined && draft.slot.rowGeneration !== current.rowGeneration) throw new CustodyRefusal('stale');
+        current.generation === undefined && draft.slot.emptyRevision !== current.emptyRevision) throw new CustodyRefusal('stale');
     const recovered = await recoverPlanning(invocation, identity(draft), captured);
     if (!invocation.current()) return;
     const { row, comparison } = recovered;
@@ -184,6 +187,7 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
     draft.comparison = comparison ?? undefined;
     if (comparison && !stored && !planningAttempts(row, key).length) {
       draft.loaded = false;
+      draft.replacementBase = comparison.replacementBase;
       draft.original = copy(comparison.base.planning);
       draft.parentId = comparison.base.parentId;
       draft.entries = copy(comparison.base.planning?.entries ?? []);
@@ -218,6 +222,7 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
       if (invocation.current()) draft.confirmed = !draft.uncertain && !draft.restricted && draft.slot?.generation === undefined;
     } catch (error) {
       if (error instanceof CustodyRefusal && error.reason === 'held') draft.uncertain = true;
+      if (error instanceof CustodyRefusal && error.reason === 'review') await review(draft, active).catch(() => null);
       draft.error = failureText(error);
     } finally { draft.pending = false; notify(); }
   };
@@ -241,8 +246,21 @@ export const createPlanningWorkspace = (state: Ref<EditorTripState | null>, endp
     }
   };
   /** Authoritative deletion keeps authored intent reachable; it never settles an in-flight or unknown attempt. */
-  const reconcileDeleted = (ids: { regions: string[]; places: string[]; areas: string[]; segments: string[] }): void => {
-    // Deleted identities stay absent for this mounted session, even after their recovery draft is discarded.
+  const reconcileDeleted = (ids: { regions: string[]; places: string[]; areas: string[]; segments: string[] }, graph?: EditorTripState): void => {
+    // Only a fresh authorized graph can readmit a previously missing identity.
+    if (graph) {
+      for (const key of deletedTargets) {
+        const [type, id] = key.split('/') as [Target['type'], string];
+        if (!ownerPlanningBase(graph, { type, id })) continue;
+        deletedTargets.delete(key);
+        const draft = drafts[key];
+        if (draft?.deleted) {
+          draft.deleted = false;
+          draft.needsReview = true;
+          queues.delete(draft);
+        }
+      }
+    }
     for (const [kind, values] of [['region', ids.regions], ['place', ids.places], ['area', ids.areas], ['segment', ids.segments]] as const) {
       for (const id of values) deletedTargets.add(`${kind}/${id}`);
     }

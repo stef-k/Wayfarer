@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
@@ -24,6 +25,37 @@ namespace Wayfarer.Tests.Controllers;
 public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigrationTestFixture fixture) : TestBase, IClassFixture<PostgresMigrationTestFixture>
 {
     private readonly Mock<ICacheWarmupScheduler> _warmup = new();
+
+    /// <summary>Even failed authority SQL must leave the already authorized Segment projection usable.</summary>
+    [PostgresFact]
+    public async Task OwnerComparisonSurvivesUnavailableAuthorityAndChangesAfterRestore()
+    {
+        var trip = await SeedAsync();
+        await using var db = fixture.CreateContext();
+        await using var app = await StartAsync(db, new DatabaseClock(), new WriteGate());
+        using var client = Client(app, trip);
+        client.DefaultRequestHeaders.Add("X-Wayfarer-Trip-Replacement", "1");
+        var path = $"/api/trips/{trip.Id}/conditional/segments/originals";
+        var first = await client.GetFromJsonAsync<JsonElement>(path);
+        var original = first.GetProperty("replacementBase").GetString();
+        Assert.EndsWith(trip.ReplacementId.ToString(), original);
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE public.trip_metadata_proof_authority RENAME TO held_authority");
+        try
+        {
+            var ordinary = await client.GetFromJsonAsync<JsonElement>(path);
+            Assert.Equal(trip.Id, ordinary.GetProperty("tripId").GetGuid());
+            Assert.False(ordinary.TryGetProperty("replacementBase", out _));
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE public.held_authority RENAME TO trip_metadata_proof_authority");
+        }
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.trip_metadata_proof_authority SET authority_id = {Guid.NewGuid()}");
+        var fresh = await client.GetFromJsonAsync<JsonElement>(path);
+        var rotated = fresh.GetProperty("replacementBase").GetString();
+        Assert.EndsWith(trip.ReplacementId.ToString(), rotated);
+        Assert.NotEqual(original, rotated);
+    }
 
     /// <summary>Checks the deadline after an actual Trip lock wait and distinguishes elapsed from durably retired.</summary>
     [PostgresFact]
@@ -85,7 +117,9 @@ public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigration
         await using var db = fixture.CreateContext(clock);
         await using var app = await StartAsync(db, clock, gate, root);
         using var client = Client(app, trip);
-        var body = Body(new { notes = trip.Notes }, new { notes = "Admitted before deadline" });
+        var body = JsonSerializer.Serialize(new { receiptContract = Contract,
+            replacementBase = await ComparisonAsync(client, trip.Id, false),
+            expected = new { notes = trip.Notes }, changes = new { notes = "Admitted before deadline" } });
         var permit = await PermitAsync(client, trip, body);
         var store = new TripMetadataReceiptStore(db);
         var pending = SendAsync(client, trip, permit, body);
@@ -163,6 +197,11 @@ public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigration
         // A bearer token uses its primary-key-generated model ID. Copy the exact authorizing token value.
         copy.ApiTokens.Add(new ApiToken { UserId = trip.UserId, User = null!, Name = "Restored credential", TokenHash = ApiTokenService.HashToken(trip.UserId) });
         await copy.SaveChangesAsync();
+        // A real restored copy has the same root lifetime and replacement marker, unlike an EF insert.
+        await copy.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE public."Trips" SET "TripInstanceId" = {trip.TripInstanceId}, "ReplacementId" = {trip.ReplacementId}
+            WHERE "Id" = {trip.Id}
+            """);
         await copy.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.trip_metadata_proof_authority SET authority_id = {snapshot.Authority}, retired_through = {snapshot.Cutoff}");
     }
 
@@ -171,11 +210,19 @@ public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigration
         JsonElement permit, string body)
     {
         var restoreId = Guid.NewGuid();
-        await ApplyActivationAsync(candidate, restoreId, true);
         await using var db = candidate.CreateContext(clock);
+        var before = await TripReplacement.ReadAsync(db, trip, true, default);
+        await ApplyActivationAsync(candidate, restoreId, true);
         var store = new TripMetadataReceiptStore(db);
         var activated = await store.AdmissionAsync(default);
         Assert.Equal(restoreId, activated.Authority);
+        var restored = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
+        Assert.Equal(trip.ReplacementId, restored.ReplacementId);
+        Assert.Equal(trip.TripInstanceId, restored.TripInstanceId);
+        Assert.NotNull(before);
+        var after = await TripReplacement.ReadAsync(db, restored, true, default);
+        Assert.Equal(TripReplacement.Format(restoreId, trip.Id, trip.TripInstanceId, trip.ReplacementId), after);
+        Assert.NotEqual(before, after);
         Assert.True(activated.Now < permit.GetProperty("executeBeforeUtc").GetDateTime());
         await ApplyActivationAsync(candidate, restoreId, true);
         await ApplyActivationAsync(candidate, restoreId, false);
@@ -201,6 +248,8 @@ public sealed class TripMetadataReceiptRetirementPostgresTests(PostgresMigration
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(WayfarerCtl.RestoreTripProofAuthority.BuildSql(operation, rotate), connection);
         await command.ExecuteNonQueryAsync();
+        command.CommandText = WayfarerCtl.TripDispatchIngress.ReplacementPostflight;
+        Assert.True(Assert.IsType<bool>(await command.ExecuteScalarAsync()));
     }
 
     /// <summary>Creates a private owner and an incoming credential within the isolated candidate.</summary>

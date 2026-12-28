@@ -65,6 +65,9 @@ public sealed partial class TripMetadataConditionalPostgresTests
 
         var replacement = await ConfirmAsync(web, original.Id);
         Assert.NotEqual(instance, replacement);
+        var recreatedRoot = await verify.Trips.AsNoTracking().SingleAsync(t => t.Id == original.Id);
+        Assert.NotEqual(original.ReplacementId, recreatedRoot.ReplacementId);
+        Assert.NotEqual(Guid.Empty, recreatedRoot.ReplacementId);
         using var stale = await SendFormLifecycleAsync(web, "trip-delete", stalePermit, staleBody);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         var refused = await stale.Content.ReadFromJsonAsync<JsonElement>();

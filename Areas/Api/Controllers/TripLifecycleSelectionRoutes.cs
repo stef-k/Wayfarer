@@ -52,8 +52,8 @@ internal sealed class TripLifecycleSelectionRoutes(ApplicationDbContext db, ISer
     private (Guid?[] Scope, Guid? Workspace, TripCompositionAction? Action, TripCopyRequest? Copy) Read(byte[] body)
     {
         var root = Copy
-            ? TripLifecycleWire.ReadObject(body, "receiptContract", "sourceTripId", "destinationTripId", "context", "originals", "items")
-            : TripLifecycleWire.ReadObject(body, "receiptContract", "compositionId", "source", "items");
+            ? TripLifecycleWire.ReadObject(body, "receiptContract", "replacementBase", "sourceTripId", "destinationTripId", "context", "originals", "items")
+            : TripLifecycleWire.ReadObject(body, "receiptContract", "replacementBase", "compositionId", "source", "items");
         if (TripLifecycleWire.ReadString(root, "receiptContract") != TripLifecycleWire.Contract) throw TripLifecycleWire.Invalid();
         var original = JsonNode.Parse(root.GetRawText())!.AsObject();
         original.Remove("receiptContract");

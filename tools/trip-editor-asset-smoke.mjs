@@ -137,8 +137,12 @@ async function checkEditorRequests(manifest, visited, buildOutputDir) {
       const url = request.url();
       if (url === documentUrl && request.isNavigationRequest()) {
         return route.fulfill({ contentType: 'text/html', body:
-          `<div id="trip-editor-app"></div><script type="module" src="${base + entry.file}"></script>` });
+          `<div id="trip-editor-app" data-account-id="asset-smoke"></div><script type="module" src="${base + entry.file}"></script>` });
       }
+      // Match the authenticated mount's same-origin subject check before requesting the lazy editor.
+      if (url === origin + '/User/Trip' && request.method() === 'GET')
+        return route.fulfill({ contentType: 'text/html', body:
+          '<html data-application-root="/"><body><div id="trip-metadata-recovery" data-account-id="asset-smoke"></div></body></html>' });
       // The application API and map are outside this asset-only check.
       if (!['script', 'stylesheet'].includes(request.resourceType())) return route.abort();
       requested.add(url);

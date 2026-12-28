@@ -176,11 +176,13 @@ public sealed partial class PlaceConditionalPostgresTests(PostgresImportTestFixt
     }
 
     /// <summary>Uses established routing/identity fixtures and fresh scoped database contexts; only external work is mocked.</summary>
-    private Task<WebApplication> StartAsync(ApplicationDbContext db, IInterceptor[]? interceptors = null, TimeProvider? clock = null) =>
+    private Task<WebApplication> StartAsync(ApplicationDbContext db, IInterceptor[]? interceptors = null, TimeProvider? clock = null,
+        Func<ApplicationDbContext, Wayfarer.Parsers.ReverseGeocodingService>? reverse = null) =>
         IdentityRouteHost.StartAsync(db, CreateTestDirectory(), services =>
         {
             services.AddScoped(_ => fixture.CreateContext(interceptors ?? []));
             services.AddSingleton(_warmup.Object);
+            if (reverse != null) services.AddScoped(sp => reverse(sp.GetRequiredService<ApplicationDbContext>()));
             if (clock != null) services.AddScoped(sp => new LifecycleDependencyConfirmation(
                 sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), clock));
             var webRoot = CreateTestDirectory();
@@ -213,12 +215,13 @@ public sealed partial class PlaceConditionalPostgresTests(PostgresImportTestFixt
     }
 
     /// <summary>Adds the independently retained original Region identity to each routed field request.</summary>
-    private static Task<HttpResponseMessage> PatchAsync(HttpClient client, Place place, bool web, object expected, object changes)
+    private static async Task<HttpResponseMessage> PatchAsync(HttpClient client, Place place, bool web, object expected, object changes)
     {
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, place.Region.TripId, web);
         var originals = JsonSerializer.SerializeToElement(expected).EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value);
         originals["regionId"] = place.RegionId;
-        return web ? DispatchPlaceFieldsAsync(client, place, JsonSerializer.Serialize(new { expected = originals, changes }, JsonSerializerOptions.Web))
-            : client.PatchAsJsonAsync($"/api/trips/{place.Region.TripId}/conditional/places/{place.Id}", new { expected = originals, changes });
+        return web ? await DispatchPlaceFieldsAsync(client, place, JsonSerializer.Serialize(new { replacementBase, expected = originals, changes }, JsonSerializerOptions.Web))
+            : await client.PatchAsJsonAsync($"/api/trips/{place.Region.TripId}/conditional/places/{place.Id}", new { replacementBase, expected = originals, changes });
     }
 
     /// <summary>Exercises the production permit and typed Place writer, including raw invalid bodies.</summary>
@@ -228,9 +231,10 @@ public sealed partial class PlaceConditionalPostgresTests(PostgresImportTestFixt
     }
 
     /// <summary>Issues the exact field permit before the fixture acquires unrelated row locks.</summary>
-    private static Task<Func<Task<HttpResponseMessage>>> PreparePlaceFieldsAsync(HttpClient client, Place place, object expected, object changes) =>
-        TripMetadataReceiptHttp.PrepareTypedAsync(client, PlaceFieldsIdentity(place), HttpMethod.Patch, $"/api/trips/{place.Region.TripId}/editor/places/{place.Id}/conditional/receipt",
-            JsonSerializer.Serialize(new { expected, changes }, JsonSerializerOptions.Web));
+    private static async Task<Func<Task<HttpResponseMessage>>> PreparePlaceFieldsAsync(HttpClient client, Place place, object expected, object changes) =>
+        await TripMetadataReceiptHttp.PrepareTypedAsync(client, PlaceFieldsIdentity(place), HttpMethod.Patch, $"/api/trips/{place.Region.TripId}/editor/places/{place.Id}/conditional/receipt",
+            JsonSerializer.Serialize(new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, place.Region.TripId, true),
+                expected, changes }, JsonSerializerOptions.Web));
 
     /// <summary>Supplies the same narrow target and adapter for issuance and dispatch.</summary>
     private static TripMetadataIdentity PlaceFieldsIdentity(Place place) =>

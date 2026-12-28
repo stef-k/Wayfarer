@@ -167,7 +167,8 @@ public sealed partial class TripMetadataConditionalPostgresTests
         await using var app = await StartAsync(db, [probe, failCommit]);
         using var web = await WebAsync(app, trip.UserId);
         var write = TripControlWrite.Create(trip.Id, "editor/metadata/conditional", HttpMethod.Patch, "metadata", true,
-            new { expected = new { name = trip.Name, isPublic = true, notesHtml = trip.Notes },
+            new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(web, trip.Id, true),
+                expected = new { name = trip.Name, isPublic = true, notesHtml = trip.Notes },
                 changes = new { name = "Uncommitted", isPublic = false, notesHtml = "<p>Uncommitted</p>" } });
         var permit = await write.PermitAsync(web, trip);
         failCommit.FailNext = true;

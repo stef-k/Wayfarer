@@ -69,6 +69,8 @@ public sealed record UpdateOptions(string? Bundle = null, bool Plan = false, str
             throw new UsageException("Unsupported migration prefix or reference seeding boundary.");
         ReleaseContract.RequireUse(next, ReleaseCommands.OperatorVersion);
         var protocol = Protocol(source, next, replacement);
+        // Protocol 1 retains the installed operator and cannot repair a pre-replacement floor.
+        if (PlanningIngressPolicy.Supports(source)) TripDispatchIngress.RequirePlanningOperator(source);
         if (PlanningIngressPolicy.Supports(next)) TripDispatchIngress.RequirePlanningOperator(next);
         if (TripDispatchIngress.Capable(next)) TripDispatchIngress.RequireOperator(next);
         if (TripDispatchIngress.Capable(source) && !TripDispatchIngress.Capable(next))

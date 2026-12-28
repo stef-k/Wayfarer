@@ -12,7 +12,7 @@ internal sealed class TripStructureScalars(ApplicationDbContext db)
     {
         using var body = Body(write.Payload);
         var result = await new RegionConditionalMutationService(db).ApplyAsync(write.TripId, write.TargetId,
-            write.Subject, body, write.Web, write.Readmit, write.Token, protectedWrite: true);
+            write.Subject, body, write.Web, write.Readmit, write.Token, protectedWrite: true, replacementBase: write.ReplacementBase);
         return new(result.Applied, new
         {
             id = result.Region.Id, regionId = (Guid?)null,
@@ -25,7 +25,7 @@ internal sealed class TripStructureScalars(ApplicationDbContext db)
     {
         using var body = Body(write.Payload);
         var result = await new PlaceConditionalMutationService(db, environment, colors).ApplyAsync(write.TripId, write.TargetId,
-            write.Subject, body, write.Web, write.Readmit, write.Token, protectedWrite: true);
+            write.Subject, body, write.Web, write.Readmit, write.Token, protectedWrite: true, replacementBase: write.ReplacementBase);
         var place = await db.Places.AsNoTracking().SingleAsync(item => item.Id == result.Place.Id, write.Token);
         var fieldDigests = Fields(write.Payload).ToDictionary(field => field, field => TripStructureDigests.Place(place, field));
         return new(result.Applied, write.Web
@@ -53,7 +53,7 @@ internal sealed class TripStructureScalars(ApplicationDbContext db)
 
         using var body = Body(payload);
         var result = await new AreaConditionalMutationService(db).ApplyAsync(write.TripId, write.TargetId,
-            write.Subject, body, write.Web, write.Readmit, write.Token, protectedWrite: true);
+            write.Subject, body, write.Web, write.Readmit, write.Token, protectedWrite: true, replacementBase: write.ReplacementBase);
         return new(result.Applied, new
         {
             result.Area.Id, result.Area.RegionId,

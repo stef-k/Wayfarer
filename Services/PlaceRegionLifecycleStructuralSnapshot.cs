@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
 using Wayfarer.Models.Dtos;
@@ -8,7 +9,7 @@ public sealed partial class PlaceRegionLifecycleService
 {
     /// <summary>Reads only the operation's material scope, without ownership-filtering malformed dependencies away.</summary>
     private async Task<PlaceStructuralSnapshot> ReadPlaceStructureAsync(Guid tripId, Guid targetId, string userId,
-        PlaceStructuralRequest request, CancellationToken token)
+        PlaceStructuralRequest request, CancellationToken token, bool checkReplacement = false)
     {
         var trip = await _dbContext.Trips.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tripId && t.UserId == userId, token);
         if (trip == null) throw PlaceStructureUnavailable();
@@ -17,6 +18,9 @@ public sealed partial class PlaceRegionLifecycleService
         {
             place = await _dbContext.Places.AsNoTracking().Include(p => p.Region).SingleOrDefaultAsync(p => p.Id == targetId, token);
             if (place == null || place.UserId != userId || place.Region.TripId != tripId || place.Region.UserId != userId) throw PlaceStructureUnavailable();
+            // The prepare endpoint has no comparison. Recheck both before provider work and under the final locks.
+            if (checkReplacement && request.WritesNotes)
+                await TripReplacement.RequireAsync(_dbContext, trip, request.ReplacementBase, true, token);
         }
         var regionIds = request.Operation == "order" ? new[] { targetId }
             : new[] { place!.RegionId, request.Destination ?? place.RegionId }.Distinct().Order().ToArray();

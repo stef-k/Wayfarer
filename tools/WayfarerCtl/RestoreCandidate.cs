@@ -116,6 +116,7 @@ public sealed class RestoreCandidate(IProcessRunner runner)
         using var actual = JsonDocument.Parse(output);
         var expected = JsonSerializer.Deserialize<WayfarerRecovery.SourceIdentity>(File.ReadAllText(Path.Combine(directory, "source.json")))!;
         var facts = actual.RootElement;
+        TripDispatchIngress.RequireRestoreTarget(root, candidate, expected);
         if (facts.GetProperty("ApplicationVersion").GetString() != expected.ApplicationVersion ||
             facts.GetProperty("ApplicationName").GetString() != "Wayfarer" || !QuartzMatches(facts, expected) ||
             !facts.GetProperty("ExpectedMigrations").Deserialize<string[]>()!.SequenceEqual(expected.ExpectedMigrations) ||

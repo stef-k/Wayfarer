@@ -372,7 +372,9 @@ review comment. For each cutover record the following sequence.
    `native_evidence.refusal_routes` order, with actual path, status and JSON
    body for each POST. Require 409 and `trip-write-upgrade-required`.
    In closed mode also record `protected` for the same refusal on
-   `/api/trip-lifecycle/web/trip-create/operations`.
+   `/api/trip-lifecycle/web/trip-create/operations`. Include `fallbackWrites`
+   in `native_evidence.fallback_routes()` order with method, path, status, JSON
+   body and `cache` equal to `private, no-store`.
 4. Record `writerStarted` only after verifying the marker and refusals.
    The restored closed writer must precede the forward archive and the
    accepted forward writer must follow it.
@@ -438,3 +440,32 @@ Preflight uses the separate recovery results.
 Publication calls `require` and `revalidate` against the bound references.
 Missing evidence stops dependent work. #1063 R7 owns actual hosted access
 and propagation, #1064 the demonstrations and #1067 final reconciliation.
+
+## Trip replacement evidence
+
+On each supported architecture bind observations to exact images, retained
+operator, migration inventory and proxy files. Rehearse the [single writer
+cutover](../self-hosting/operations.md#trip-replacement-cutover) on disposable
+installations. Measure lock wait, storage and full migration time. Verify owner
+opt-in, permit echo, marked Notes and persisted readback after fresh setup
+and forward recovery. Capture managed `replacement` and `fallbackWrites`
+observations. The pinned earlier Planning rehearsal proves only its historical
+transition. Verify both incapable modes, admission after interruption and the
+external HTTPS sequence. Include alternate routes and direct listener exclusion.
+
+Check a safe independent edit, a native replacement, delayed old first delivery,
+unmarked refusal, stale review, exact historical lookup and restore with the
+same content but changed authority. Confirm the same restore UUID on resume.
+Keep any acknowledged intervening work. Record separate public installation
+results after publication. Candidate evidence cannot establish public acceptance.
+
+[Paired qualification #1060](https://github.com/stef-k/Wayfarer/issues/1060)
+owns final Android and iOS pairs with [#1085](https://github.com/stef-k/Wayfarer/issues/1085).
+Verify retained public tabs with unsaved input before recommending reload.
+For released WayfarerMobile 1.3.1 and v1.9.22 exercise direct and queued
+Trip, Region, Place, Area and Segment PUTs against known text, including
+clears. A null clear can retain text despite success. The newer backend
+already refuses those unconditional writes with `mutation-originals-required`.
+Inspect rejected and retained queues, interruption, cold restart, readback
+and recoverability before refresh or storage transition. Record unsupported
+pairs. Never assume rejected edits retry or transfer to WayfarerApp.

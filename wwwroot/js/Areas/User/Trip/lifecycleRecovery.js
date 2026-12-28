@@ -1,3 +1,5 @@
+import { guardRecovery } from './recoveryAccess.js';
+import { affectedSelection } from './lifecycleCustody.js';
 import { message as tr } from '../../../localization/messages.js';
 import { acknowledgeRetiredClone, listLifecycle, requireLifecycleRetry, settleLifecycle } from './lifecycleCustody.js';
 import { confirmTripInstance, lifecycleEffects, lifecycleMessage, lookupLifecycle, requireResultTrip, sendRetainedLifecycle, terminalLifecycle } from './lifecycleClient.js';
@@ -49,6 +51,10 @@ async function showOutcome(status, actions, attempt, evidence, current) {
             return;
         }
         if (attempt.evidence?.state === 'retired' && attempt.permit.kind === 'clone') return;
+        if (evidence.state === 'retired' && ['copy', 'compose-apply'].includes(attempt.permit.kind)) {
+            status.textContent = tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.');
+            return;
+        }
         const refused = evidence.state === 'terminalUnapplied';
         const attribution = attempt.permit.kind === 'clone' && evidence.code === 'clone-attribution-invalid';
         status.textContent = lifecycleMessage({ code: refused ? (attribution ? evidence.code : 'refused') : 'unknown' });
@@ -120,6 +126,7 @@ export function mountLifecycleRecovery(root, filter = () => true) {
     let mounted = true;
     const active = () => mounted && root.isConnected && scope.current();
     const refresh = async () => {
+        if (root.inert) return;
         const observed = ++generation;
         let unavailable = false;
         let raw;
@@ -129,7 +136,7 @@ export function mountLifecycleRecovery(root, filter = () => true) {
         if (!active() || generation !== observed) return;
         root.replaceChildren();
         if (unavailable) root.textContent = lifecycleMessage({ code: 'storage' });
-        for (const attempt of entries.filter(filter)) root.append(recoveryRow(attempt, null, scope, active, root.dataset.readOnly !== undefined));
+        for (const attempt of entries.filter(filter)) root.append(recoveryRow(attempt, null, scope, () => active() && generation === observed, root.dataset.readOnly !== undefined));
         const importer = readImportHold(raw);
         if (importer && filter(importer)) root.append(recoveryRow(importer, raw, scope, active, true));
         else if (raw && !importer && root.dataset.import !== undefined) {
@@ -138,10 +145,16 @@ export function mountLifecycleRecovery(root, filter = () => true) {
             root.append(note);
         }
     };
-    window.addEventListener('focus', refresh);
+    const guarded = !!document.documentElement?.dataset.applicationRoot;
+    const release = guarded ? guardRecovery(root, scope.account, refresh, () => {
+        generation++;
+        root.replaceChildren();
+    }) : null;
+    if (!guarded) window.addEventListener('focus', refresh);
     window.addEventListener('trip-lifecycle-change', refresh);
-    void refresh();
+    if (!guarded) void refresh();
     return () => {
+        release?.();
         mounted = false;
         ++generation;
         window.removeEventListener('focus', refresh);
@@ -162,6 +175,15 @@ function recoveryRow(attempt, importRaw, scope, active, readOnly) {
             const evidence = await lookupLifecycle(attempt.permit);
             if (!current()) return;
             requireResultTrip(attempt, evidence);
+            if (evidence.manifest && ['compose-apply', 'copy'].includes(attempt.permit.kind)) {
+                await lifecycleEffects(attempt.permit, evidence);
+                if (!current()) return;
+            }
+            if (evidence.state === 'retired' && affectedSelection(attempt) && !importRaw) {
+                await settleLifecycle(attempt, evidence);
+                status.textContent = tr('Editor.RetiredSelection', 'An earlier copy may already exist. Review the destination before saving again.');
+                return;
+            }
             if (terminalLifecycle(evidence) && !importRaw) await settleLifecycle(attempt, evidence);
             if (terminalLifecycle(evidence) && importRaw && sessionStorage.getItem(importHoldKey(scope.account)) === importRaw) {
                 // Let the mounted importer reconcile its own hold. Keep this result inspectable across reload.
@@ -170,7 +192,7 @@ function recoveryRow(attempt, importRaw, scope, active, readOnly) {
             }
             if (!current()) return;
             await showOutcome(status, actions, attempt, evidence, current);
-            if (!readOnly && attempt.permit.kind !== 'trip-delete' && evidence.state === 'unobserved' && evidence.futureEffects === true && !attempt.evidence) {
+            if (!readOnly && !affectedSelection(attempt) && attempt.permit.kind !== 'trip-delete' && evidence.state === 'unobserved' && evidence.futureEffects === true && !attempt.evidence) {
                 actions.append(button(tr('Editor.LifecycleExactRetry', 'Retry the original submission'), async () => {
                     try {
                         if (!current() || !window.confirm(tr('Editor.LifecycleRetryConfirmation', 'Send the original Trip submission with its earlier choices?'))) return;

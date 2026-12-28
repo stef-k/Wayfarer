@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mountLifecycleRecovery, importHoldKey } from '../../wwwroot/js/Areas/User/Trip/lifecycleRecovery.js';
 import { createTripImporter } from '../../wwwroot/js/Areas/User/Trip/tripImportClient.js';
-import { reserveLifecycle, captureLifecycleScopes, listLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
-import { deleteInput, lookupLifecycle, sendRetainedLifecycle, lifecycleMessage } from '../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
+import { reserveLifecycle, captureLifecycleScopes, listLifecycle, readLifecycleDraft, persistLifecycleDraft, settleLifecycle } from '../../wwwroot/js/Areas/User/Trip/lifecycleCustody.js';
+import { deleteInput, issueLifecycle, lookupLifecycle, sendRetainedLifecycle, lifecycleMessage } from '../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { allPlanning } from '../../wwwroot/js/Areas/User/Trip/planningPreflight.js';
 import { tripCustodyFixture } from './tripCustodyFixture.mjs';
 
@@ -14,7 +14,7 @@ const endpoint = kind => '/api/trip-lifecycle/web/' + kind;
 const reply = (value, status = 200) => Response.json(value, { status });
 const permitFor = (kind, scope) => ({
   contract: 'trip-lifecycle-receipt-1', subjectId: account, adapter: 'web', kind, scope,
-  requestDigest: 'sha256:original', operationId: crypto.randomUUID(),
+  requestDigest: 'sha256:' + 'a'.repeat(64), operationId: crypto.randomUUID(),
   executeBeforeUtc: '2099-01-01T00:00:00Z', proof: 'fixture-only-proof'
 });
 
@@ -145,7 +145,7 @@ async function pendingClone(executeBeforeUtc = '2026-01-01T00:15:00Z') {
 }
 
 const refusal = { state: 'terminalUnapplied', historicalOutcome: 'unapplied', futureEffects: false,
-  code: 'clone-attribution-invalid', completedAtUtc: '2026-01-01T00:00:00.123456Z', receiptRetainUntilUtc: '2026-02-01T00:15:00Z' };
+  code: 'clone-attribution-invalid', completedAtUtc: '2026-01-01T00:00:00.123456Z', receiptRetainUntilUtc: '2099-02-01T00:15:00Z' };
 const retired = { state: 'retired', historicalOutcome: 'unknown', futureEffects: false, observedAtUtc: '2026-03-01T00:00:00Z' };
 const feedback = 'No copy was created. Wayfarer can’t include all required credits for this Trip.';
 
@@ -222,7 +222,10 @@ test('Clone completion compares all UTC fractional digits on write and lookup', 
     await assert.rejects(sendRetainedLifecycle(attempt, 'token', async () =>
       reply({ ...identity, ...refusal, completedAtUtc }, 400)), { code: 'unknown' });
   }
-  const earlier = { ...identity, ...refusal, receiptRetainUntilUtc: '2026-01-01T00:00:00.123458Z' };
+  // Keep the earlier completion valid at the exact retention boundary, down to a wire tick.
+  const earlier = { ...identity, ...refusal, receiptRetainUntilUtc: '2026-01-31T00:00:00.123457Z' };
+  const short = { ...earlier, receiptRetainUntilUtc: '2026-01-31T00:00:00.1234569Z' };
+  await assert.rejects(lookupLifecycle(attempt.permit, async () => reply(short)), { code: 'unknown' });
   assert.deepEqual(await lookupLifecycle(attempt.permit, async () => reply(earlier)), earlier);
   assert.deepEqual(await sendRetainedLifecycle(attempt, 'token', async () => reply(valid)), valid.result);
   await pendingClone();
@@ -342,4 +345,140 @@ test('fresh public Clone still waits for ordinary confirmation and shows a direc
   await confirm();
   assert.deepEqual(calls, [endpoint('clone') + '/operations', endpoint('clone') + '/write']);
   assert.deepEqual(alert, ['danger', feedback]);
+});
+
+/** Exercise the real custody transaction with a shared actual pair and a different opening view. */
+test('Copy reserves the actual pair and exact retirement cannot release another operation', async () => {
+  const db = tripCustodyFixture();
+  globalThis.indexedDB = db.indexedDB;
+  const scope = [instance, trip];
+  const slot = JSON.stringify(['copy', scope]);
+  const input = { kind: 'copy', shape: 'json', scope, body: JSON.stringify({
+    replacementBase: 'r1.' + 'a'.repeat(64) + '.' + trip, items: [
+      { kind: 'place', decision: 'reuse', destinationId: instance, fields: { notes: { operation: 'edit', value: 'Private' } } }
+    ] }) };
+  const permit = permitFor('copy', scope);
+  const scopes = [[trip, ['place/' + instance]]];
+  const draftSlot = 'copy/' + crypto.randomUUID() + '/' + trip;
+  const block = { baseline: { graph: { id: trip } }, ...JSON.parse(input.body) };
+  const generation = await persistLifecycleDraft(account, draftSlot, undefined, JSON.stringify({ view: { block } }));
+  const attempt = { account, operationId: permit.operationId, input, permit, scopes, slot, draftSlot, generation,
+    resultTripId: trip, scopeGenerations: await captureLifecycleScopes(account, scopes) };
+  await reserveLifecycle(attempt, () => true);
+  assert.equal(db.read(account, trip).structure.dependents[0].id, permit.operationId);
+  const later = permitFor('copy', scope);
+  const next = { ...attempt, operationId: later.operationId, permit: later };
+  await assert.rejects(reserveLifecycle(next, () => true), /attempt-held/);
+  const { proof, ...identity } = permit;
+  const retired = { ...identity, state: 'retired', historicalOutcome: 'unknown', futureEffects: false,
+    observedAtUtc: '2099-03-01T00:00:00Z' };
+  await assert.rejects(lookupLifecycle(permit, async () => reply({ ...retired, result: null })), { code: 'unknown' });
+  await assert.rejects(lookupLifecycle(permit, async () => reply(retired, 409)), { code: 'unknown' });
+  const verified = await lookupLifecycle(permit, async () => reply(retired));
+  await settleLifecycle(attempt, verified);
+  const retained = await readLifecycleDraft(account, draftSlot);
+  assert.equal(JSON.parse(retained.body).view.block.inspection, 'retired');
+  next.generation = retained.generation;
+  next.scopeGenerations = await captureLifecycleScopes(account, scopes);
+  await reserveLifecycle(next, () => true);
+  await settleLifecycle(attempt, verified);
+  assert.deepEqual(db.read(account, trip).structure.dependents.map(item => item.id), [later.operationId]);
+  const current = await listLifecycle(account);
+  assert.equal(current.find(entry => entry.operationId === permit.operationId).permit.proof, proof);
+  const pending = current.find(entry => entry.operationId === later.operationId);
+  assert.equal(pending.evidence, undefined);
+
+  // Neither a direct reply nor Check server may settle contradictory or incomplete evidence.
+  const refused = { ...identity, operationId: later.operationId, ...refusal, code: 'mutation-base-stale' };
+  const send = (value, status = 409) => sendRetainedLifecycle(next, 'token', async () => reply(value, status));
+  for (const change of [{ result: { tripId: trip } }, { completedAtUtc: undefined }, { futureEffects: true },
+    { receiptRetainUntilUtc: undefined }, { receiptRetainUntilUtc: '2098-12-31T23:59:59Z' },
+    { historicalOutcome: 'applied' }, { code: undefined }, { code: 'trip-attempt-in-flight' },
+    { code: 'trip-attempt-awaiting-retirement' }]) {
+    const invalid = { ...refused, ...change };
+    await assert.rejects(send(invalid), { code: 'unknown' });
+    await assert.rejects(lookupLifecycle(later, async () => reply(invalid)), { code: 'unknown' });
+  }
+  const malformed = { ...refused, state: 'applied', historicalOutcome: 'applied', code: undefined,
+    result: { format: 1, outcome: 'copied', tripId: trip, sourceTripId: instance, updatedAtUtc: refusal.completedAtUtc,
+      continuation: 'none', mediaOmitted: false, effects: [null] } };
+  await assert.rejects(send(malformed, 200), { code: 'unknown' });
+  await assert.rejects(lookupLifecycle(later, async () => reply(malformed)), { code: 'unknown' });
+  await assert.rejects(captureLifecycleScopes(account, scopes), /held/);
+  await assert.rejects(send(refused, 200), { code: 'unknown' });
+  assert.deepEqual(await listLifecycle(account), current);
+  assert.equal(db.read(account, trip).structure.dependents[0].id, later.operationId);
+  assert.deepEqual(await lookupLifecycle(later, async () => reply(refused)), refused);
+  await assert.rejects(send(refused), { code: 'mutation-base-stale' });
+  assert.deepEqual(await readLifecycleDraft(account, draftSlot), retained);
+  assert.equal(db.read(account, trip).structure.dependents.length, 0);
+});
+
+/** Lost success consumes submitted siblings but leaves newer excluded Notes on their own base. */
+test('lost Apply settles effective membership with no graph and leaves excluded Notes recoverable', async () => {
+  const db = tripCustodyFixture();
+  globalThis.indexedDB = db.indexedDB;
+  const draftSlot = 'compose/' + instance;
+  const key = 'b/region/R';
+  const base = 'r1.' + 'a'.repeat(64) + '.' + trip;
+  const child = { kind: 'place', sourceId: 'P', destinationId: 'Q', decision: 'reuse',
+    fields: { notes: { operation: 'edit', value: 'Private harbour' } }, children: [] };
+  const region = { kind: 'region', sourceId: 'R', decision: 'reuse', destinationId: 'D',
+    fields: { notes: { operation: 'edit', value: 'Submitted region' } } };
+  const sibling = { kind: 'area', sourceId: 'A', decision: 'copy', fields: { notes: { operation: 'edit', value: 'Gate 7' } } };
+  const review = { baseline: { graph: { id: trip } }, replacementBase: base, side: 'b',
+    items: [{ ...region, children: [child], withChildren: false }, { ...sibling, destinationId: 'unused picker' }] };
+  const view = { selection: { side: 'b', kind: 'region', id: 'R' }, drafts: { [key]: review }, block: null };
+  const generation = await persistLifecycleDraft(account, draftSlot, undefined, JSON.stringify(view));
+  const permit = permitFor('compose-apply', [instance]);
+  const input = { kind: 'compose-apply', shape: 'json', scope: [instance],
+    body: JSON.stringify({ replacementBase: base, items: [region, sibling] }) };
+  const scopes = [[trip, ['region/D']]];
+  const attempt = { account, operationId: permit.operationId, input, permit, scopes, resultTripId: trip,
+    draftSlot, generation, slot: JSON.stringify([permit.kind, permit.scope]), scopeGenerations: await captureLifecycleScopes(account, scopes) };
+  await assert.rejects(reserveLifecycle({ ...attempt, draftSlot: undefined }, () => true), /stale/);
+  db.abortNext();
+  await assert.rejects(reserveLifecycle(attempt, () => true));
+  assert.equal(db.read(account, trip), undefined);
+  assert.deepEqual(await listLifecycle(account), []);
+  await reserveLifecycle(attempt, () => true);
+  child.fields.notes.value = 'Newer private harbour';
+  await persistLifecycleDraft(account, draftSlot, generation, JSON.stringify(view));
+  const { proof, ...identity } = permit;
+  const success = { ...identity, state: 'applied', historicalOutcome: 'applied', futureEffects: false,
+    completedAtUtc: refusal.completedAtUtc, receiptRetainUntilUtc: refusal.receiptRetainUntilUtc,
+    result: { outcome: 'compositionApplied', format: 1, compositionId: instance, tripId: trip,
+      continuation: 'none', mediaOmitted: false, updatedAtUtc: refusal.completedAtUtc, effects: [] } };
+  const stored = (await listLifecycle(account))[0];
+  assert.deepEqual(stored.submission.members.map(item => item.sourceId), ['R', 'A']);
+  const result = await lookupLifecycle(stored.permit, async () => reply(success));
+  db.abortNext();
+  await assert.rejects(settleLifecycle(stored, result));
+  assert.equal(db.read(account, trip).structure.dependents[0].id, attempt.operationId);
+  assert.deepEqual(JSON.parse((await readLifecycleDraft(account, draftSlot)).body), view);
+  await settleLifecycle(stored, result);
+  const recovered = JSON.parse((await readLifecycleDraft(account, draftSlot)).body);
+  assert.equal(recovered.drafts[key], undefined);
+  assert.deepEqual(recovered.excluded[0].items, [child]);
+  assert.equal(recovered.excluded[0].replacementBase, base);
+  assert.equal(JSON.stringify(recovered).includes('Submitted region'), false);
+  assert.equal(db.read(account, trip).structure.dependents.length, 0);
+});
+
+/** A successful unextended issuer and a noncanonical numeric echo both fail closed. */
+test('affected selections require a canonical positive echo before any write', async () => {
+  const scope = [instance, trip];
+  const input = { kind: 'copy', shape: 'json', scope, body: JSON.stringify({
+    replacementBase: 'r1.' + 'a'.repeat(64) + '.' + trip,
+    items: [{ decision: 'reuse', destinationId: instance, fields: { notes: { operation: 'clear' } } }]
+  }) };
+  for (const echo of ['', ',"replacementCheck":1.0', ',"replacementCheck":1,"replacementCheck":1']) {
+    await assert.rejects(issueLifecycle(account, 'token', input, async (url, init) => {
+      assert.equal(url, endpoint('copy') + '/operations');
+      const check = JSON.parse(init.body);
+      assert.equal(check.replacementCheck, 1);
+      const permit = { ...permitFor('copy', scope), requestDigest: check.requestDigest };
+      return new Response(JSON.stringify(permit).slice(0, -1) + echo + '}');
+    }));
+  }
 });

@@ -130,6 +130,7 @@ public sealed class RestorePreparation(IProcessRunner runner)
         }
         else expected = config.Backup?.Source ?? throw new UsageException("Independent --target-evidence is required.");
         ArchiveContract.ValidateSource(expected);
+        TripDispatchIngress.RequireRestoreTarget(root, config, expected);
         var capture = options.Has("--capture-payload") ? options.Get("--capture-payload") : config.Backup?.Payload
             ?? throw new UsageException("Trusted capture payload evidence is required.");
         if (expected.Platform != config.RuntimePlatform || expected.Kind != "compose" || expected.PayloadFingerprint != BackupPolicy.Fingerprint(capture) ||

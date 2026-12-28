@@ -1,3 +1,5 @@
+import { footprintsOverlap, structureFootprint } from './structureFootprint';
+import { affected, validBase } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import type { EditorMutationResult, EditorTripState } from '../types';
 import { CustodyRefusal, readCustody } from './custody';
 import { issueStructure, KnownUnsentStructure, sendStructure } from './receiptStructure';
@@ -55,7 +57,22 @@ export async function sendStructureMutation<T>(endpoint: string, token: string, 
       ? await readStagedStructure(scope, route, intent, await staged)
       : await stageNewSubmission(scope, route, intent, localId);
     if (!canDispatch()) throw new CustodyRefusal('stale');
-    const frozen = await issueStructure(route, scope.account, scope.tripId, token, payload, options?.clearHeader);
+    const draft = row.structure?.drafts[key];
+    let request = payload;
+    if (affected(route.kind, payload)) {
+      const footprint = structureFootprint(route, payload);
+      if ([...(row.structure?.attempts ?? []), ...(row.structure?.dependents ?? [])]
+          .some(hold => footprintsOverlap(footprint, hold.footprint))) throw new CustodyRefusal('held');
+      const owner = await readStructureOwner(endpoint, scope.account, scope.tripId, route.kind.startsWith('segment-'));
+      if (!canDispatch() || !draft || !validBase(owner.replacementBase) || draft.replacementBase !== owner.replacementBase ||
+          !targetRow(owner, route.target.type, route.target.id)) {
+        await settleStructure(row, owner, canDispatch);
+        notifyStructureCustody();
+        throw new CustodyRefusal('review');
+      }
+      request = { replacementBase: draft.replacementBase, ...payload };
+    }
+    const frozen = await issueStructure(route, scope.account, scope.tripId, token, request, options?.clearHeader);
     attempt = await reserveStructure(row, key, frozen, canDispatch, options?.reviewed);
   } catch (error) {
     if (!(error instanceof CustodyRefusal) || error.reason !== 'stale') throw error;

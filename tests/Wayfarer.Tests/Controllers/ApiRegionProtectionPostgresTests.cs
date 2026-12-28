@@ -93,8 +93,9 @@ public sealed class ApiRegionProtectionPostgresTests(PostgresImportTestFixture f
         using var client = app.GetTestClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", original.UserId);
 
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, original.TripId, web: false);
         using var notes = await client.PatchAsJsonAsync($"/api/trips/{original.TripId}/conditional/regions/{original.Id}",
-            new { expected = new { notes = original.Notes }, changes = new { notes = "<p>Partial</p>" } });
+            new { replacementBase, expected = new { notes = original.Notes }, changes = new { notes = "<p>Partial</p>" } });
         Assert.Equal(HttpStatusCode.OK, notes.StatusCode);
         await using var verify = fixture.CreateContext();
         var updated = await verify.Regions.Include(item => item.Trip).SingleAsync(item => item.Id == original.Id);

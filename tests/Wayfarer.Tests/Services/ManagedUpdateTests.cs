@@ -1,3 +1,4 @@
+using Wayfarer.Tests.Infrastructure;
 using WayfarerCtl;
 using WayfarerRecovery;
 using System.Text.Json;
@@ -9,6 +10,43 @@ namespace Wayfarer.Tests.Services;
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
 public sealed class ManagedUpdateTests
 {
+    /// <summary>Resume partial setup, restore older bytes and reject changed or missing recovery policy on restart.</summary>
+    [Fact]
+    [Trait("Category", "RequiresRoot")]
+    public async Task PlanningFloorBindsTheOriginalOwnerAndEveryFallback()
+    {
+        using var root = new TestDirectory();
+        using var releases = new ReleaseBundleTests();
+        File.SetUnixFileMode(root.Path, ProtectedFiles.PrivateDirectory);
+        var source = releases.RetainOperator(root.Path, "1.9.22", runningOperator: false);
+        var target = releases.RetainOperator(root.Path, "1.9.24", runningOperator: true,
+            migrations: [TripDispatchIngress.BasisMigration, "20261227092853_TripReplacement"]);
+        var fresh = new Deployment { Release = ReleaseAuthority.From(target) };
+        var closed = Path.Combine(root.Path, PlanningIngressPolicy.Closed + ".Caddyfile");
+        var capable = Path.Combine(root.Path, PlanningIngressPolicy.Capable + ".Caddyfile");
+        ProtectedFiles.Create(capable, PlanningIngressPolicy.Render(PlanningIngressPolicy.Capable));
+        await Assert.ThrowsAsync<IOException>(() => TripDispatchIngress.PrepareAsync(root.Path, fresh, default, initialize: false));
+        var evidence = target.Target("fixture");
+        Assert.Throws<UsageException>(() => TripDispatchIngress.RequireRestoreTarget(root.Path, new Deployment(), evidence));
+        TripDispatchIngress.RequireRestoreTarget(root.Path, fresh, evidence);
+        // VSTest itself may live in a runner-owned SDK. Exercise promotion against protected release bytes.
+        Task<string?> Promote(string path) => TripDispatchIngress.PrepareAsync(root.Path, fresh, default,
+            fresh: true, executable: path);
+        var untrusted = Path.Combine(root.Path, "untrusted");
+        ProtectedFiles.Create(untrusted, "foreign operator", owner: 1654);
+        await Assert.ThrowsAsync<UsageException>(() => Promote(untrusted));
+        await Assert.ThrowsAsync<IOException>(() => Promote(Path.Combine(source.Directory, "wayfarerctl")));
+        Assert.Equal(capable, await Promote(Path.Combine(target.Directory, "wayfarerctl")));
+        Assert.Equal(fresh.Release, TripDispatchIngress.PlanningOwner(root.Path));
+        var fallback = new Deployment { Release = ReleaseAuthority.From(source), IngressOperator = fresh.Release };
+        Assert.Equal(closed, await TripDispatchIngress.PrepareAsync(root.Path, fallback, default, initialize: false));
+        await Assert.ThrowsAsync<IOException>(() => TripDispatchIngress.PrepareAsync(root.Path,
+            fallback with { IngressOperator = null }, default));
+        File.AppendAllText(closed, "# changed");
+        await Assert.ThrowsAsync<IOException>(() => TripDispatchIngress.PrepareAsync(root.Path, fresh, default, initialize: false));
+        await Assert.ThrowsAsync<IOException>(() => TripDispatchIngress.PrepareAsync(root.Path, fallback, default, initialize: false));
+    }
+
     /// <summary>A schema success or single current generation cannot authorize target activation.</summary>
     [Theory]
     [InlineData(true, true, true)]

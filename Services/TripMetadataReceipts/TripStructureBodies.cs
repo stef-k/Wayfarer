@@ -11,12 +11,22 @@ internal static class TripStructureBodies
     /// <summary>Removes the transport marker only after the caller has verified the frozen digest.</summary>
     internal static JsonElement ReadWrite(byte[] body, string contract = TripMetadataIdentity.StructureVersion)
     {
+        return ReadWrite(body, contract, null).Payload;
+    }
+
+    /// <summary>Separates the comparison from domain inputs without changing the bytes used for identity.</summary>
+    internal static TripStructureInput ReadWrite(byte[] body, string contract, string? kind)
+    {
         var root = ReadObject(body);
         if (!root.TryGetProperty("receiptContract", out var marker) || marker.ValueKind != JsonValueKind.String
             || marker.GetString() != contract)
             throw Invalid();
-        return JsonSerializer.SerializeToElement(root.EnumerateObject()
-            .Where(property => property.Name != "receiptContract").ToDictionary(property => property.Name, property => property.Value));
+        var comparison = TripReplacement.Parse(root);
+        if (comparison != null && (kind == null || !TripReplacement.Supports(kind))) throw Invalid();
+        var payload = JsonSerializer.SerializeToElement(root.EnumerateObject()
+            .Where(property => property.Name is not ("receiptContract" or "replacementBase"))
+            .ToDictionary(property => property.Name, property => property.Value));
+        return new(payload, comparison);
     }
 
     /// <summary>Validates one UTF-8 object with no BOM, malformed Unicode or duplicate decoded member names.</summary>
@@ -61,3 +71,6 @@ internal static class TripStructureBodies
     internal static TripMetadataMutationRejected Invalid() =>
         new(400, "mutation-request-invalid", "Protected Trip edits require one strict UTF-8 JSON object.");
 }
+
+/// <summary>Validated transport data passed to provider preflight and final execution.</summary>
+internal sealed record TripStructureInput(JsonElement Payload, string? ReplacementBase);

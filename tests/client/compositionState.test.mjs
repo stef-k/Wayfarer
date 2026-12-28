@@ -6,14 +6,14 @@ import { build } from 'esbuild';
 const bundle = await build({ stdin: { contents: `export * from './compositionState'; export * from './compositionApi';`,
   resolveDir: 'ClientApps/trip-editor/src/composition', loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'esm', external: ['vue'] });
 const code = bundle.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
-const { createCompositionState, draftKey, compositionApi, editorUrl } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { createCompositionState, compositionApi, editorUrl } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const snapshot = id => ({ graph: { id, name: id, regions: [], segments: [], credits: [] }, regionOrder: [], placeOrder: {}, areaOrder: {} });
 const workspace = () => ({ compositionId: 'workspace', tripId: 'C', sourceA: snapshot('A'), sourceB: snapshot('B'), current: snapshot('C'), mappings: [] });
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const setup = async () => {
   const store = createCompositionState('account', 'workspace'); await store.read(async () => workspace());
   store.state.view.selection = { side: 'b', kind: 'place', id: 'place' };
-  const draft = { side: 'b', items: [{ name: 'Initial' }], baseline: {}, mappings: [] }; store.state.view.drafts['b/place/place'] = draft;
+  const draft = { side: 'b', items: [{ kind: 'trip', sourceId: 'B', name: 'Initial' }], baseline: {}, mappings: [] }; store.state.view.drafts['b/place/place'] = draft;
   return { store, draft: store.state.view.drafts['b/place/place'] };
 };
 
@@ -63,13 +63,11 @@ test('read generations, response identity and retired context cannot replace ano
   assert.notEqual(store.state.workspace.current.graph.name, 'Latest');
 });
 
-test('ordinary edit/return restores drafts, selection, expansion and drawer only in the exact server/account/comparison partition', async () => {
+test('ordinary edit/return restores drafts, selection, expansion and drawer', async () => {
   const { store, draft } = await setup(); draft.items[0].name = 'Retained draft'; store.state.view.expanded = ['b/region']; store.state.view.drawer = 60;
   const value = store.retain(); const restored = createCompositionState('account', 'workspace'); restored.restore(value);
   assert.equal(restored.state.view.drafts['b/place/place'].items[0].name, 'Retained draft'); assert.deepEqual([...restored.state.view.expanded], ['b/region']);
   assert.equal(restored.state.view.drawer, 60); assert.equal(restored.state.view.selection.id, 'place');
-  assert.notEqual(draftKey('server', 'A', 'workspace'), draftKey('server', 'B', 'workspace'));
-  assert.notEqual(draftKey('server', 'A', 'workspace'), draftKey('another', 'A', 'workspace'));
   assert.equal(value.includes('sourceA'), false); assert.equal(value.includes('conditionToken'), false);
   assert.equal(editorUrl('C', 'workspace'), '/User/Trip/Edit/C?composition=workspace');
 });

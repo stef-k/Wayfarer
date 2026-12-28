@@ -73,6 +73,10 @@ Region/Place/Area/Segment dictionaries, TZDB version and owner-only diagnostics.
 There is no public fallback. The cookie editor's existing GET returns each
 entity's aggregate/diagnostics with its graph in one repeatable-read transaction.
 
+Use [Trip replacement protection](api.md#trip-replacement-protection) on
+every Set and Clear. Opt in on the owner read, freeze its top-level base and
+request the issuance echo. The plain bearer route also requires the base.
+
 Set/Clear routes:
 
 | Audience | PATCH route |
@@ -88,6 +92,7 @@ are bounded to 256 KiB. A protected Set request is:
 ```json
 {
   "receiptContract": "trip-planning-receipt-1",
+  "replacementBase": "r1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.44444444-4444-4444-8444-444444444444",
   "expected": { "parentId": "22222222-2222-4222-8222-222222222222", "planning": null },
   "operation": "set",
   "value": { "format": 1, "entries": [{

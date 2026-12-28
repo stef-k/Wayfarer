@@ -13,6 +13,20 @@ internal static class TripMetadataReceiptHttp
 {
     internal const string Contract = "trip-metadata-receipt-1";
 
+    /// <summary>Starts a test edit from the private owner read without changing later unqualified reads.</summary>
+    internal static async Task<string> ComparisonAsync(HttpClient client, Guid tripId, bool web)
+    {
+        var path = web ? "editor/metadata/conditional" : "conditional/segments/originals";
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/trips/{tripId}/{path}");
+        request.Headers.Add("X-Wayfarer-Trip-Replacement", "1");
+        using var response = await client.SendAsync(request);
+        // Access-denial cases still exercise the actual write with no obtainable comparison.
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound) return "";
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return Assert.IsType<string>(body.GetProperty("replacementBase").GetString());
+    }
+
     /// <summary>Locates the existing adapter writer and its additive operation routes.</summary>
     internal static string Route(Trip trip, bool web = false) =>
         $"/api/trips/{trip.Id}/" + (web ? "editor/metadata/conditional" : "conditional");

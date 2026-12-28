@@ -2,7 +2,7 @@ import { reactive, ref } from 'vue';
 import type { ContributionPolicy, TripCredit, EditorMetadataOriginalValues, EditorMetadataConditionalRequest, EditorTag, EditorTripMetadata, EditorTripMetadataUpdateRequest } from '../types';
 import type { TripEditorMapView } from '../map/mapViewport';
 import { normalizeNotesHtml } from '../notes/notesHtml';
-import { ownerOriginal, sharingBase, tagBase, type DraftFields, type DraftValue, type SettingsField } from '../recovery/custody';
+import { notesGroup, ownerOriginal, sharingBase, tagBase, type DraftFields, type DraftValue, type SettingsField } from '../recovery/custody';
 
 /** Editable metadata values; conversion preserves the existing manual-field/API contract. */
 export type MetadataDraft = {
@@ -100,11 +100,11 @@ type MetadataField = typeof metadataFields[number];
 const settingsFields = [...metadataFields, 'tags', 'shareProgressEnabled'] as const;
 const same = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
 
-/** Copies one logical API field, keeping a coordinate pair together. */
-function assignField(target: Partial<MetadataDraft>, source: MetadataDraft, field: SettingsField): void {
+/** Copies one logical field from a full draft or its stored projection, keeping coordinates together. */
+function assignField(target: Partial<MetadataDraft>, source: Partial<MetadataDraft>, field: SettingsField): void {
   switch (field) {
     case 'credits': target.credits = JSON.parse(JSON.stringify(source.credits)); break;
-    case 'tags': target.tags = [...source.tags]; break;
+    case 'tags': target.tags = source.tags?.slice(); break;
     case 'coverImage': target.coverImageRawUrl = source.coverImageRawUrl; break;
     case 'center': target.centerLatitude = source.centerLatitude; target.centerLongitude = source.centerLongitude; break;
     default: Object.assign(target, { [field]: source[field] });
@@ -215,16 +215,19 @@ export function createMetadataDraftState(metadata: EditorTripMetadata, tagOrder:
   const restore = (fields: DraftFields, next: EditorTripMetadata, order: string[], tags: Record<string, EditorTag>): void => {
     const previousNotes = draft.notesHtml;
     reset(next, order, tags);
+    const group = notesGroup(fields);
     for (const [key, value] of Object.entries(fields)) {
       const field = key as SettingsField;
-      Object.assign(draft, value.desired);
-      Object.assign(baseline, value.baseline);
+      // In-place edits must leave the adopted proposal intact for synchronous change detection.
+      assignField(draft, value.desired, field);
+      assignField(baseline, value.baseline, field);
       if (field === 'tags') tagsOriginal = value.original;
       else if (field === 'shareProgressEnabled') sharingOriginal = value.original;
       else if (value.original === undefined) delete originals[field];
       else Object.assign(originals, { [field]: value.original });
       if (field === 'isPublic') policyOriginal = value.policyOriginal;
-      if (same(value.desired, value.baseline)) retained.add(field);
+      // Returning an adopted participant to baseline cannot silently remove it from this save.
+      if (same(value.desired, value.baseline) || value.attribution && group.includes(field)) retained.add(field);
     }
     if (draft.notesHtml !== previousNotes) notesAdoption.value++;
   };
@@ -257,6 +260,7 @@ export function normalizeTagNameKey(value: string): string {
 export function adoptedDraft(field: SettingsField, entry: DraftValue, current: EditorTripMetadata): DraftValue {
   const baseline: Partial<MetadataDraft> = {};
   assignField(baseline, { ...toMetadataDraft(current), tags: current.tags?.map(tag => tag.name) ?? [] }, field);
-  return { desired: entry.desired, baseline, original: ownerOriginal(current, field),
+  return { desired: entry.desired, baseline,
+    ...(!['tags', 'shareProgressEnabled'].includes(field) ? { replacementBase: current.replacementBase } : {}), original: ownerOriginal(current, field),
     ...(field === 'isPublic' && entry.desired.isPublic ? { policyOriginal: current.originalValues?.contributionPolicy } : {}) };
 }

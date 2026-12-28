@@ -10,16 +10,16 @@ internal static class TripStructureOwnerSnapshot
     internal const string Contract = "trip-region-place-area-receipt-1";
 
     /// <summary>Projects all comparison rows before presentation validation or GeoJSON serialization.</summary>
-    internal static object Project(Trip trip, ApplicationDbContext db, CancellationToken token)
+    internal static object Project(Trip trip, ApplicationDbContext db, CancellationToken token, string? replacementBase)
     {
         if (!db.Entry(trip).Collection(item => item.Regions).IsLoaded || trip.Id == Guid.Empty
             || trip.Regions.Count(region => region.Name == "Unassigned Places") > 1)
             throw InvalidSnapshot();
-        return new
-        {
-            contract = Contract, subjectId = trip.UserId, tripId = trip.Id,
-            regions = trip.Regions.OrderBy(region => region.Id).Select(region => ProjectRegion(trip, region, db, token)).ToArray()
-        };
+        var regions = trip.Regions.OrderBy(region => region.Id)
+            .Select(region => ProjectRegion(trip, region, db, token)).ToArray();
+        return replacementBase == null
+            ? new { contract = Contract, subjectId = trip.UserId, tripId = trip.Id, regions }
+            : new { contract = Contract, subjectId = trip.UserId, tripId = trip.Id, regions, replacementBase };
     }
 
     /// <summary>Validates the loaded owned chain before projecting any of the child comparisons.</summary>

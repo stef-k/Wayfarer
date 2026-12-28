@@ -67,6 +67,7 @@ public sealed partial class PersonalRouteSavePostgresTests
         var durationToken = JsonSerializer.SerializeToElement(SegmentDuration.Original(segment, originalDuration))
             .GetProperty("durationToken").GetString();
         var save = await HostedBodyAsync(segment, tokens, generated, new { kind = "setManual", minutes = 1.125 }, durationToken);
+        save["replacementBase"] = await ReplacementAsync(segment.Id);
         var specification = new TripMetadataIdentity(TripMetadataIdentity.SegmentVersion, user.Id, "web", "segment-save",
             seed.TripId, "", Guid.Empty, default) { Target = new("segment", seed.SegmentId) };
         var body = JsonSerializer.Serialize(save, JsonSerializerOptions.Web);

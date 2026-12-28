@@ -17,7 +17,8 @@ internal sealed class TripLifecycleOperations(ApplicationDbContext db, TripMetad
     internal async Task<Dictionary<string, object?>> IssueAsync(byte[] body, Func<Guid?[], CancellationToken, Task> eligibility,
         CancellationToken token)
     {
-        var request = TripLifecycleWire.ReadObject(body, "contract", "requestDigest", "scope");
+        var request = TripLifecycleWire.ReadObject(body, "contract", "requestDigest", "scope", "replacementCheck");
+        var check = TripReplacement.CheckRequested(request, kind);
         var digest = TripLifecycleWire.ReadString(request, "requestDigest");
         if (TripLifecycleWire.ReadString(request, "contract") != TripLifecycleWire.Contract
             || !TripMetadataIdentity.IsDigest(digest) || !request.TryGetProperty("scope", out var scope)
@@ -40,6 +41,7 @@ internal sealed class TripLifecycleOperations(ApplicationDbContext db, TripMetad
             LifecycleScope = JsonSerializer.Serialize(ids)
         };
         var result = identity.Envelope();
+        if (check) result.Add("replacementCheck", 1);
         result.Add("proof", proofs.Protect(identity, sample.Authority));
         await tx.CommitAsync(token);
         return result;

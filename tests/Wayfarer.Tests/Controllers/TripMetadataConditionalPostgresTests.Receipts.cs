@@ -42,7 +42,8 @@ public sealed partial class TripMetadataConditionalPostgresTests
         var field = web ? "notesHtml" : "notes";
         var before = new Dictionary<string, string?> { [field] = null };
         var after = new Dictionary<string, string?> { [field] = "" };
-        var body = Body(before, after);
+        var replacementBase = await ComparisonAsync(client, trip.Id, web);
+        var body = JsonSerializer.Serialize(new { receiptContract = Contract, replacementBase, expected = before, changes = after });
         var permit = await PermitAsync(client, trip, body, web);
 
         using var lost = await SendAsync(client, trip, permit, body, web);
@@ -57,7 +58,7 @@ public sealed partial class TripMetadataConditionalPostgresTests
         using var changed = await SendAsync(client, trip, permit, body + "\n", web);
         Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
         Assert.Equal("trip-attempt-digest-mismatch", (await changed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
-        var noop = Body(after, after);
+        var noop = JsonSerializer.Serialize(new { receiptContract = Contract, replacementBase, expected = after, changes = after });
         using var noopReply = await SendAsync(client, trip, await PermitAsync(client, trip, noop, web), noop, web);
         Assert.Equal("checkedNoOp", (await noopReply.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("state").GetString());
         Assert.Single(probe.Updates);
@@ -77,7 +78,8 @@ public sealed partial class TripMetadataConditionalPostgresTests
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db);
         using var client = Bearer(app, trip.UserId);
-        var body = Body(new { name = "Stale name", notes = trip.Notes }, new { name = "Independent value", notes = "Must not commit" });
+        var replacementBase = await ComparisonAsync(client, trip.Id, false);
+        var body = JsonSerializer.Serialize(new { receiptContract = Contract, replacementBase, expected = new { name = "Stale name", notes = trip.Notes }, changes = new { name = "Independent value", notes = "Must not commit" } });
         var permit = await PermitAsync(client, trip, body);
         using var refusal = await SendAsync(client, trip, permit, body);
         await EvidenceAsync(refusal, permit, "terminalUnapplied", 409);
@@ -113,7 +115,8 @@ public sealed partial class TripMetadataConditionalPostgresTests
         await using var db = fixture.CreateContext();
         await using var app = await StartAsync(db, [commitFailure]);
         using var client = await WebAsync(app, trip.UserId);
-        var body = Body(new { name = trip.Name, notesHtml = trip.Notes }, new { name = "Must roll back", notesHtml = "Must also roll back" });
+        var replacementBase = await ComparisonAsync(client, trip.Id, true);
+        var body = JsonSerializer.Serialize(new { receiptContract = Contract, replacementBase, expected = new { name = trip.Name, notesHtml = trip.Notes }, changes = new { name = "Must roll back", notesHtml = "Must also roll back" } });
         var permit = await PermitAsync(client, trip, body, true);
         commitFailure.FailNext = true;
         using var failed = await SendAsync(client, trip, permit, body, true);

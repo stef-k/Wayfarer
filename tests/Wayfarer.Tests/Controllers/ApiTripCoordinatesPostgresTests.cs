@@ -174,13 +174,14 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
             .Select(item => new { id = item.Id, displayOrder = item.DisplayOrder, isCanonical = item.Name == "Unassigned Places" })
             .ToArrayAsync();
         var tripId = original.Region.TripId;
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(web, tripId, web: true);
         using var regionResponse = await TripMetadataReceiptHttp.DispatchWebStructureAsync(web, original.Region.UserId, tripId,
             new("trip", tripId), "region-create", HttpMethod.Post, $"/api/trips/{tripId}/editor/regions/conditional/receipt",
             new { expected = new { regions }, value = new { name = "Optional", notesHtml = (string?)null, coverImage = (object?)null, center = (object?)null } });
         var createdRegionId = (await TripMetadataReceiptHttp.StructureResultAsync(regionResponse)).GetProperty("id").GetGuid();
         var createdId = await CreateUnlocatedBearerPlaceAsync(client, db, original.Region);
 
-        using var placeUpdate = await PatchWebPlaceAsync(web, original.Region, original.Place.Id,
+        using var placeUpdate = await PatchWebPlaceAsync(web, original.Region, replacementBase, original.Place.Id,
             new { regionId = original.Place.RegionId, name = original.Place.Name, notesHtml = original.Place.Notes },
             new { name = "Partial", notesHtml = "<p>Partial <strong>rich</strong></p><script>alert('x')</script>" });
         Assert.Equal(original.Place.Id, (await TripMetadataReceiptHttp.StructureResultAsync(placeUpdate)).GetProperty("id").GetGuid());
@@ -203,7 +204,7 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         await AssertReviewedUnchangedCoordinatesAsync(client, original, coordinates);
 
         // Metadata-only updates preserve absent positions and omitted nullable Notes/Address without coercion (#853 Slice 2).
-        using var absentUpdate = await PatchWebPlaceAsync(web, original.Region, createdId,
+        using var absentUpdate = await PatchWebPlaceAsync(web, original.Region, replacementBase, createdId,
             new { regionId = original.Region.Id, name = "Optional" }, new { name = "Optional edited" });
         Assert.Equal(createdId, (await TripMetadataReceiptHttp.StructureResultAsync(absentUpdate)).GetProperty("id").GetGuid());
         editor = await web.GetFromJsonAsync<JsonElement>($"/api/trips/{tripId}/editor");
@@ -221,7 +222,7 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         // A Notes-only Web edit supplies its genuine original and omits center intent to preserve the stored pair.
         using var regionUpdate = await TripMetadataReceiptHttp.DispatchWebStructureAsync(web, original.Region.UserId, tripId,
             new("region", original.Region.Id), "region-fields", HttpMethod.Patch, $"/api/trips/{tripId}/editor/regions/{original.Region.Id}/conditional/receipt",
-            new { expected = new { notesHtml = RichNotes.Normalize(original.Region.Notes) }, changes = new { notesHtml = "Partial" } });
+            new { replacementBase, expected = new { notesHtml = RichNotes.Normalize(original.Region.Notes) }, changes = new { notesHtml = "Partial" } });
         Assert.Equal(original.Region.Id, (await TripMetadataReceiptHttp.StructureResultAsync(regionUpdate)).GetProperty("id").GetGuid());
         await AssertOptionalCoordinatesPersistedAsync(original, createdRegionId, createdId);
     }
@@ -344,7 +345,8 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
         UserConnectionTokenHttpTests.Cookie(client, app.Services, original.Region.UserId);
         await UserConnectionTokenHttpTests.AddAntiforgeryAsync(client);
 
-        using var response = await PatchWebPlaceAsync(client, original.Region, historical.Id,
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, original.Region.TripId, web: true);
+        using var response = await PatchWebPlaceAsync(client, original.Region, replacementBase, historical.Id,
             new { regionId = historical.RegionId, name = historical.Name, notesHtml = historical.Notes },
             new { name = "Historical edited", notesHtml = "<p>Updated <strong>history</strong></p><script>alert('x')</script>" });
         Assert.Equal(historical.Id, (await TripMetadataReceiptHttp.StructureResultAsync(response)).GetProperty("id").GetGuid());
@@ -380,9 +382,10 @@ public sealed class ApiTripCoordinatesPostgresTests(PostgresImportTestFixture fi
     }
 
     /// <summary>Writes selected Place fields through the typed owner without a coordinate selection.</summary>
-    private static Task<HttpResponseMessage> PatchWebPlaceAsync(HttpClient client, Region region, Guid placeId, object expected, object changes) =>
+    private static Task<HttpResponseMessage> PatchWebPlaceAsync(HttpClient client, Region region, string replacementBase,
+        Guid placeId, object expected, object changes) =>
         TripMetadataReceiptHttp.DispatchWebStructureAsync(client, region.UserId, region.TripId, new("place", placeId), "place-fields",
-            HttpMethod.Patch, $"/api/trips/{region.TripId}/editor/places/{placeId}/conditional/receipt", new { expected, changes });
+            HttpMethod.Patch, $"/api/trips/{region.TripId}/editor/places/{placeId}/conditional/receipt", new { replacementBase, expected, changes });
 
     /// <summary>Checks the authenticated editor Place projection, including the private Planning fields.</summary>
     private static JsonElement AssertEditorPlaceShape(JsonElement editor, Guid placeId)

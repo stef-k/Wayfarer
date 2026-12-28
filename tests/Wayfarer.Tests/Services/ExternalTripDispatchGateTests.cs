@@ -9,7 +9,9 @@ namespace Wayfarer.Tests.Services;
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
 public sealed class ExternalTripDispatchGateTests
 {
-    /// <summary>A partial gate cannot qualify when either Create or a combined Delete alias reaches upstream.</summary>
+    private const string Id = "00000000-0000-0000-0000-000000000000";
+
+    /// <summary>A partial gate cannot qualify when any required refusal reaches upstream.</summary>
     [Theory]
     [InlineData(PlanningIngressPolicy.Capable, "/User/Trip/Create")]
     [InlineData(PlanningIngressPolicy.SegmentOnly, "/User/Trip/Create")]
@@ -17,16 +19,20 @@ public sealed class ExternalTripDispatchGateTests
     [InlineData(PlanningIngressPolicy.Capable, "/uSeR/TrIp/DeLeTe/00000000-0000-0000-0000-000000000000/")]
     [InlineData(PlanningIngressPolicy.SegmentOnly, "/uSeR/TrIp/DeLeTe/00000000-0000-0000-0000-000000000000/")]
     [InlineData(PlanningIngressPolicy.Closed, "/uSeR/TrIp/DeLeTe/00000000-0000-0000-0000-000000000000/")]
-    public async Task PlanningVerification_RejectsPartialLifecycleFence(string mode, string forwardedPath)
+    [InlineData(PlanningIngressPolicy.SegmentOnly, "/api/trips/native/import")]
+    [InlineData(PlanningIngressPolicy.Closed, "/api/trip-lifecycle/bearer/copy/operations")]
+    [InlineData(PlanningIngressPolicy.Closed, "/api/trips/" + Id + "/editor/places/" + Id + "/receipt", "PUT")]
+    [InlineData(PlanningIngressPolicy.SegmentOnly, "/api/trips/" + Id + "/conditional/regions/" + Id, "PATCH")]
+    public async Task PlanningVerification_RejectsPartialFence(string mode, string forwardedPath, string method = "POST")
     {
-        using var transport = new PartialGate(mode, forwardedPath);
+        using var transport = new PartialGate(mode, forwardedPath, method);
         using var client = new HttpClient(transport) { BaseAddress = new Uri("https://proxy.example.test") };
         await Assert.ThrowsAsync<UsageException>(() => ExternalTripDispatchGate.VerifyPlanningAsync(client, mode, default));
         Assert.True(transport.ForwardedWrite);
     }
 
     /// <summary>Simulates a gate that forwards one exact spelling to an upstream returning 401.</summary>
-    private sealed class PartialGate(string mode, string forwardedPath) : HttpMessageHandler
+    private sealed class PartialGate(string mode, string forwardedPath, string method) : HttpMessageHandler
     {
         internal bool ForwardedWrite { get; private set; }
 
@@ -35,7 +41,7 @@ public sealed class ExternalTripDispatchGateTests
         {
             var path = request.RequestUri!.AbsolutePath;
             var attestation = path == ExternalTripDispatchGate.ProbePath;
-            var forwarded = path == forwardedPath && request.Method == HttpMethod.Post;
+            var forwarded = path == forwardedPath && request.Method.Method == method;
             ForwardedWrite |= forwarded;
             var response = new HttpResponseMessage(attestation ? HttpStatusCode.OK : forwarded ? HttpStatusCode.Unauthorized : HttpStatusCode.Conflict)
             {

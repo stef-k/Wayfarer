@@ -46,6 +46,7 @@ public sealed class UpdateActivation(IProcessRunner runner)
             await owner.Required(target.Compose(root, "-f", privateOverlay, "up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", "db"), token);
             var evidence = await new UpdatePreparation(runner).InspectAsync(root, target,
                 ReleaseStore.Select(root, target.Release!), receipt.Plan.Operation, token, requireHistory: true);
+            await TripDispatchIngress.VerifyReplacementAsync(root, target, owner, token);
             receipt = (receipt with { Reconciliation = evidence }).Advance(UpdatePhase.WritesPossible);
             receipt.Save(root);
         }

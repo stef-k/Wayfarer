@@ -10,7 +10,8 @@
     bool embed = ViewBag.IsEmbed as bool? ?? false;
 }
 <!DOCTYPE html>
-<html lang="@T.Locale.Tag">
+@* Scope local Trip recovery to this application mount. *@
+<html lang="@T.Locale.Tag" data-application-root="@Url.Content("~/")">
 
     <head>
         <meta charset="utf-8" />

@@ -1,4 +1,5 @@
-import { coherentClone, readCloneJson } from './cloneEvidence.js';
+import { capability, consumeCapability } from './tripReplacement.js';
+import { coherentLifecycle, readCloneJson, utc } from './cloneEvidence.js';
 import { message } from '../../../localization/messages.js';
 import { contract, framedDigest, isLifecycleId, lifecycleForm, proofHeader, requestDigest } from './lifecycleWire.js';
 import { captureLifecycleScopes, LifecycleCustodyError, reserveLifecycle, settleLifecycle } from './lifecycleCustody.js';
@@ -50,17 +51,24 @@ async function request(send, url, init, sending = false) {
 /** Checks every issue correlation before allowing it to be retained or sent. */
 export async function issueLifecycle(account, token, input, send = fetch, fileBytes) {
     if (!account || !token) throw new LifecycleError('authority');
+    const check = input.shape === 'json' ? capability(input.kind, JSON.parse(input.body)) : {};
     const requestHash = await requestDigest(account, input, fileBytes);
     const reply = await request(send, root(input.kind) + '/operations', {
         method: 'POST', headers: { 'Content-Type': 'application/json', RequestVerificationToken: token },
-        body: JSON.stringify({ contract, scope: input.scope, requestDigest: requestHash })
+        body: JSON.stringify({ contract, scope: input.scope, requestDigest: requestHash, ...check })
     });
-    const permit = await (input.kind === 'clone' ? readCloneJson(reply) : reply.json()).catch(() => null);
+    const raw = check.replacementCheck ? await reply.clone().text() : '';
+    const permit = await (input.kind === 'clone' || check.replacementCheck ? readCloneJson(reply) : reply.json()).catch(() => null);
     if (!reply.ok) {
         if (permit?.code === 'trip-write-upgrade-required') throw new LifecycleError('unsupported');
         if (reply.status === 401 || reply.status === 403) throw new LifecycleError('authority');
         if (reply.status === 404) throw new LifecycleError('unavailable');
         throw new LifecycleError('refused');
+    }
+    if (check.replacementCheck) {
+        if (!permit || reply.status !== 200 || Object.keys(permit).length !== correlation.length + 2 ||
+            !utc(permit.executeBeforeUtc)) throw new LifecycleError('unsupported');
+        consumeCapability(raw, permit);
     }
     const identity = { contract, subjectId: account, adapter: 'web', kind: input.kind, scope: input.scope, requestDigest: requestHash };
     if (!permit || !Object.keys(identity).every(key => same(permit[key], identity[key])) || !isLifecycleId(permit.operationId)
@@ -73,9 +81,11 @@ export async function issueLifecycle(account, token, input, send = fetch, fileBy
 async function evidenceFor(reply, permit, lookup = false) {
     if (reply.status >= 500) throw new LifecycleError('unknown', true);
     const clone = permit.kind === 'clone';
-    const value = await (clone ? readCloneJson(reply) : reply.json()).catch(() => null);
+    const selection = ['copy', 'compose-apply'].includes(permit.kind);
+    const value = await readCloneJson(reply).catch(() => null);
     if (!value || !correlation.every(key => same(value[key], permit[key]))) throw new LifecycleError('unknown', true);
-    if (clone && !coherentClone(value, reply.status, lookup, correlation)) throw new LifecycleError('unknown', true);
+    if ((clone || selection || value.state === 'terminalUnapplied') && !coherentLifecycle(value, reply.status, lookup, correlation))
+        throw new LifecycleError('unknown', true);
     if (saved(value)) {
         const result = value.result;
         if (value.futureEffects !== false || value.historicalOutcome !== value.state || !time(value.completedAtUtc)
@@ -152,12 +162,14 @@ export const terminalLifecycle = evidence => evidence.futureEffects === false &&
 
 /** Saves the immutable request and reserves every participating scope before first dispatch.
  * @param {{ account: string, token: string, input: {kind: string, scope: (string|null)[], shape: string, body: string},
- * current: () => boolean, generation?: string, draftSlot?: string, retireDraft?: boolean, resultTripId?: string, scopes?: [string, string[]][], send?: typeof fetch }} submission
+ * current: () => boolean, reviewed?: Record<string, string>, generation?: string, draftSlot?: string, retireDraft?: boolean, resultTripId?: string, scopes?: [string, string[]][], send?: typeof fetch }} submission
  */
-export async function submitLifecycle({ account, token, input, current, generation = '', draftSlot, retireDraft = true, resultTripId, scopes = [], send = fetch }) {
+export async function submitLifecycle({ account, token, input, current, generation = '', draftSlot, retireDraft = true, resultTripId, scopes = [], reviewed, send = fetch }) {
     if (!current()) throw new LifecycleError('stale');
     const scopeGenerations = scopes.length ? await captureLifecycleScopes(account, scopes)
-        .catch(() => { throw new LifecycleError('storage'); }) : {};
+        .catch(error => { throw new LifecycleError(error instanceof LifecycleCustodyError ? error.message : 'storage'); }) : {};
+    if (!current() || reviewed && Object.entries(reviewed).some(([trip, revision]) => scopeGenerations[trip] !== revision))
+        throw new LifecycleError('stale');
     const permit = await issueLifecycle(account, token, input, send);
     const attempt = { account, operationId: permit.operationId, input, generation, draftSlot, retireDraft, permit, scopes, scopeGenerations, resultTripId,
         slot: JSON.stringify([input.kind, input.scope]) };
@@ -181,9 +193,11 @@ export async function sendRetainedLifecycle(attempt, token, send = fetch) {
     const evidence = await writeLifecycle(attempt.permit, attempt.input, token, send);
     requireResultTrip(attempt, evidence);
     if (terminalLifecycle(evidence)) {
-        await settleLifecycle(attempt, evidence).catch(() => { throw new LifecycleError('storage', true); });
+        if (evidence.manifest && ['compose-apply', 'copy'].includes(attempt.permit.kind))
+            await lifecycleEffects(attempt.permit, evidence, send);
+        const transition = await settleLifecycle(attempt, evidence).catch(() => { throw new LifecycleError('storage', true); });
         window.dispatchEvent(new Event('trip-lifecycle-change'));
-        if (saved(evidence)) return evidence.result;
+        if (saved(evidence)) return transition ? { ...evidence.result, transition } : evidence.result;
         throw new LifecycleError(evidence.code ?? 'refused');
     }
     throw new LifecycleError('unknown', true);

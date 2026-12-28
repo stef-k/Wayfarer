@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Text.Json;
 using Wayfarer.Services;
 using Wayfarer.Util;
@@ -8,6 +9,9 @@ namespace Wayfarer.Models.Dtos;
 internal sealed record SegmentNotesConditionalRequest(string? Expected, string? Desired,
     bool HasNotes = true, bool HasTitle = false, string? ExpectedTitle = null, string? Title = null)
 {
+    /// <summary>Original owner comparison, independent of selected fields and their originals.</summary>
+    internal string? ReplacementBase { get; init; }
+
     /// <summary>Each authored group requires its exact nullable original; explicit null title clears it.</summary>
     internal static async Task<SegmentNotesConditionalRequest> ReadAsync(Stream body, bool web, CancellationToken token)
     {
@@ -24,7 +28,7 @@ internal sealed record SegmentNotesConditionalRequest(string? Expected, string? 
     {
         try
         {
-            var root = Fields(payload, ["expected", "changes"]);
+            var root = Fields(payload, ["expected", "changes", "replacementBase"]);
             if (!root.TryGetValue("expected", out var expected) || !root.TryGetValue("changes", out var changes))
                 throw Invalid("Both expected and changes objects are required.");
             var key = web ? "notesHtml" : "notes";
@@ -39,7 +43,8 @@ internal sealed record SegmentNotesConditionalRequest(string? Expected, string? 
             if (!hasNotes && !hasTitle) throw Invalid("Select at least one field. Clear Notes with an empty string.");
             if (RichNotes.ContainsDataImageSource(notes)) throw Invalid("Notes images must use external image URLs.");
             return new(hasNotes ? Text(originals[key]) : null, RichNotes.Normalize(notes), hasNotes, hasTitle,
-                hasTitle ? Text(originals["title"]) : null, hasTitle ? TripCreditCodec.Title(Text(desired["title"])) : null);
+                hasTitle ? Text(originals["title"]) : null, hasTitle ? TripCreditCodec.Title(Text(desired["title"])) : null)
+                { ReplacementBase = TripReplacement.Parse(payload) };
         }
         catch (Exception error) when (error is JsonException or FormatException)
         { throw Invalid("The request contains invalid title or Notes data."); }

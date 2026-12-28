@@ -129,9 +129,9 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
             select new { compositionId = workspace.Id, tripId = trip.Id, trip.Name, workspace.CreatedAt }).ToArrayAsync(token);
     }
 
-    /// <summary>Reads immutable inputs and current C coherently. Missing mapped identities are removed, never reconstructed.</summary>
+    /// <summary>Reads immutable inputs and owned C. Recovery compares detached mappings without saving decisions.</summary>
     public async Task<object> ReadAsync(string owner, Guid id, CancellationToken token = default,
-        Func<CancellationToken, Task<bool>>? credential = null)
+        Func<CancellationToken, Task<bool>>? credential = null, bool includeReplacement = false)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await LocationDeletionFence.AcquireAsync(db, owner, token);
@@ -144,36 +144,39 @@ public sealed partial class TripCompositionService(ApplicationDbContext db)
         var current = await new TripCloneCoordinator(db).LoadSourceAsync(workspace.TripId, token) ?? throw Unavailable();
         var mappings = JsonSerializer.Deserialize<List<TripCompositionMapping>>(workspace.Mappings!, TripCompositionSnapshot.Json)!;
         // JSONB normalizes text formatting; persist only an actual decision change.
-        if (MarkRemoved(mappings, current))
+        if (MarkRemoved(mappings, current) && !includeReplacement)
         {
             var decisions = JsonSerializer.Serialize(mappings, TripCompositionSnapshot.Json);
             await db.Set<TripComposition>().Where(w => w.Id == id).ExecuteUpdateAsync(s => s.SetProperty(w => w.Mappings, decisions), token);
         }
-        await transaction.CommitAsync(token);
-        return new
-        {
-            compositionId = workspace.Id, tripId = current.Id, status = "inProgress",
-            sourceA = JsonSerializer.Deserialize<JsonElement>(workspace.SnapshotA!),
-            sourceB = JsonSerializer.Deserialize<JsonElement>(workspace.SnapshotB!),
-            mappings = ProjectMappings(mappings),
-            current = TripCompositionSnapshot.Project(current, true)
-        };
+        // A recovery read never commits, even when comparison authority is unavailable.
+        if (!includeReplacement) await transaction.CommitAsync(token);
+        var replacementBase = await TripReplacement.ReadAsync(db, current, includeReplacement, token);
+        var sourceA = JsonSerializer.Deserialize<JsonElement>(workspace.SnapshotA!);
+        var sourceB = JsonSerializer.Deserialize<JsonElement>(workspace.SnapshotB!);
+        var decisionsView = ProjectMappings(mappings);
+        var graph = TripCompositionSnapshot.Project(current, true);
+        return replacementBase == null
+            ? new { compositionId = workspace.Id, tripId = current.Id, status = "inProgress",
+                sourceA, sourceB, mappings = decisionsView, current = graph }
+            : new { compositionId = workspace.Id, tripId = current.Id, status = "inProgress",
+                sourceA, sourceB, mappings = decisionsView, current = graph, replacementBase };
     }
 
     /// <summary>Reads the owned open comparison and C from one snapshot without updating any decisions.</summary>
-    public async Task<object> ReadCurrentAsync(string owner, Guid id, CancellationToken token)
+    public async Task<object> ReadCurrentAsync(string owner, Guid id, CancellationToken token, bool includeReplacement = false)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         if (!await db.Users.AnyAsync(u => u.Id == owner && u.IsActive, token)) throw Unavailable();
         var workspace = await OwnedAsync(owner, id, token);
         if (workspace.FinishedAt != null) throw Closed();
-        var current = await new TripCloneCoordinator(db).LoadSourceAsync(workspace.TripId, token) ?? throw Unavailable();
-        var mappings = JsonSerializer.Deserialize<List<TripCompositionMapping>>(workspace.Mappings!, TripCompositionSnapshot.Json)!;
-        return new
-        {
-            compositionId = workspace.Id, tripId = current.Id, mappings = ProjectMappings(mappings),
-            current = TripCompositionSnapshot.Project(current, true)
-        };
+        var destination = await new TripCloneCoordinator(db).LoadSourceAsync(workspace.TripId, token) ?? throw Unavailable();
+        var mappings = ProjectMappings(JsonSerializer.Deserialize<List<TripCompositionMapping>>(workspace.Mappings!, TripCompositionSnapshot.Json)!);
+        var current = TripCompositionSnapshot.Project(destination, true);
+        var replacementBase = await TripReplacement.ReadAsync(db, destination, includeReplacement, token);
+        return replacementBase == null
+            ? new { compositionId = workspace.Id, tripId = destination.Id, mappings, current }
+            : new { compositionId = workspace.Id, tripId = destination.Id, mappings, current, replacementBase };
     }
 
     /// <summary>Exposes the same mapping fields for both saved C and deliberate comparison review.</summary>

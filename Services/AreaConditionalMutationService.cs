@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using NetTopologySuite.Geometries;
@@ -13,11 +14,13 @@ internal sealed class AreaConditionalMutationService(ApplicationDbContext db)
 {
     /// <summary>Locks child before parents, compares fresh scope/originals and commits only intended columns plus Trip freshness.</summary>
     internal async Task<AreaConditionalResult> ApplyAsync(Guid tripId, Guid areaId, string userId, Stream body, bool web,
-        Func<CancellationToken, Task<bool>>? revalidateBearer, CancellationToken token, bool protectedWrite = false)
+        Func<CancellationToken, Task<bool>>? revalidateBearer, CancellationToken token, bool protectedWrite = false,
+        string? replacementBase = null)
     {
         if (!await db.Areas.AsNoTracking().AnyAsync(a => a.Id == areaId && a.Region.TripId == tripId
                 && a.Region.UserId == userId && a.Region.Trip.UserId == userId, token)) throw Unavailable();
         var request = await AreaConditionalRequest.ReadAsync(body, web, token, protectedWrite);
+        replacementBase ??= request.ReplacementBase;
         // Protected callers already hold the account/operation fence in their outer transaction.
         await using var transaction = protectedWrite ? null
             : await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
@@ -27,6 +30,9 @@ internal sealed class AreaConditionalMutationService(ApplicationDbContext db)
             // #848 Region keep/delete locks Areas before Regions/Trip. Never reuse tracked pre-wait values.
             var area = await db.Areas.FromSqlInterpolated($"SELECT * FROM public.\"Areas\" WHERE \"Id\" = {areaId} FOR UPDATE")
                 .AsNoTracking().SingleOrDefaultAsync(token);
+            if (area == null && request.Changes.ContainsKey("notes"))
+                await TripReplacement.RefuseReturnedAsync(db, tripId, userId, new("area", areaId),
+                    replacementBase, protectedWrite, revalidateBearer, token);
             if (area == null) throw Unavailable();
             var region = await db.Regions.FromSqlInterpolated($"SELECT * FROM public.\"Regions\" WHERE \"Id\" = {area.RegionId} FOR UPDATE")
                 .AsNoTracking().SingleOrDefaultAsync(token);
@@ -38,6 +44,8 @@ internal sealed class AreaConditionalMutationService(ApplicationDbContext db)
                 .AsNoTracking().ToListAsync(token);
             if (active.Count == 0 || revalidateBearer != null && !await revalidateBearer(token))
                 throw new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
+            if (region.TripId == tripId && request.Changes.ContainsKey("notes"))
+                await TripReplacement.RequireAsync(db, trip, replacementBase, protectedWrite, token);
             if (region.TripId != tripId || area.RegionId != request.RegionId)
                 throw new TripMetadataMutationRejected(409, "mutation-scope-stale", "The Area parent changed. Keep your draft and review its current Region.");
             if (request.Expected.Any(field => !Equals(field.Value, Current(area, field.Key))))

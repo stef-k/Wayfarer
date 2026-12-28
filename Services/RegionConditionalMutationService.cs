@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using NetTopologySuite.Geometries;
@@ -14,12 +15,14 @@ internal sealed class RegionConditionalMutationService(ApplicationDbContext db)
 {
     /// <summary>Compares fresh originals after all waits, writes only requested scalars, and stamps the parent atomically.</summary>
     internal async Task<RegionConditionalResult> ApplyAsync(Guid tripId, Guid regionId, string userId, Stream body, bool web,
-        Func<CancellationToken, Task<bool>>? revalidateBearer, CancellationToken token, bool protectedWrite = false)
+        Func<CancellationToken, Task<bool>>? revalidateBearer, CancellationToken token, bool protectedWrite = false,
+        string? replacementBase = null)
     {
         if (!await db.Regions.AsNoTracking().AnyAsync(r => r.Id == regionId && r.TripId == tripId
                 && r.UserId == userId && r.Trip.UserId == userId, token))
             throw Unavailable();
         var request = await RegionConditionalRequest.ReadAsync(body, web, token, protectedWrite);
+        replacementBase ??= request.ReplacementBase;
         // Protected callers already hold the account/operation fence in their outer transaction.
         await using var transaction = protectedWrite ? null
             : await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
@@ -30,6 +33,9 @@ internal sealed class RegionConditionalMutationService(ApplicationDbContext db)
             // No tracked/preflight entity may supply the values used after either lock wait.
             var region = await db.Regions.FromSqlInterpolated($"SELECT * FROM public.\"Regions\" WHERE \"Id\" = {regionId} FOR UPDATE")
                 .AsNoTracking().SingleOrDefaultAsync(token);
+            if (region == null && request.Changes.ContainsKey("notes"))
+                await TripReplacement.RefuseReturnedAsync(db, tripId, userId, new("region", regionId),
+                    replacementBase, protectedWrite, revalidateBearer, token);
             if (region == null || region.UserId != userId) throw Unavailable();
             if (region.TripId != tripId)
                 throw new TripMetadataMutationRejected(409, "mutation-scope-stale", "The Region scope changed. Keep your draft and review its current parent.");
@@ -45,6 +51,8 @@ internal sealed class RegionConditionalMutationService(ApplicationDbContext db)
             var canonicalCenter = protectedWrite && !web && region.Name == "Unassigned Places";
             if (reserved && (web || request.Changes.Keys.Any(key => key != "notes" && !(canonicalCenter && key == "center"))))
                 throw new TripMetadataMutationRejected(403, "mutation-region-protected", "The reserved Region cannot be edited by this operation.");
+            if (request.Changes.ContainsKey("notes"))
+                await TripReplacement.RequireAsync(db, trip, replacementBase, protectedWrite, token);
             await RequireOrdinaryCoverAsync(region, request, token);
             var current = Values(region);
             if (request.Expected.Any(field => !Equals(field.Value, current[field.Key])))

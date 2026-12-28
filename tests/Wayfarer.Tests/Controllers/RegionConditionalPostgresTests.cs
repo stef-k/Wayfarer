@@ -288,10 +288,11 @@ public sealed partial class RegionConditionalPostgresTests(PostgresImportTestFix
     }
 
     /// <summary>Dispatches the new operation-specific contract through production routing.</summary>
-    private static Task<HttpResponseMessage> PatchAsync(HttpClient client, Region region, bool web, object expected, object changes)
+    private static async Task<HttpResponseMessage> PatchAsync(HttpClient client, Region region, bool web, object expected, object changes)
     {
-        return web ? DispatchRegionFieldsAsync(client, region, JsonSerializer.Serialize(new { expected, changes }, JsonSerializerOptions.Web))
-            : client.PatchAsJsonAsync($"/api/trips/{region.TripId}/conditional/regions/{region.Id}", new { expected, changes });
+        var replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, region.TripId, web);
+        return web ? await DispatchRegionFieldsAsync(client, region, JsonSerializer.Serialize(new { replacementBase, expected, changes }, JsonSerializerOptions.Web))
+            : await client.PatchAsJsonAsync($"/api/trips/{region.TripId}/conditional/regions/{region.Id}", new { replacementBase, expected, changes });
     }
 
     /// <summary>Exercises the production permit and typed Region writer, including raw invalid bodies.</summary>
@@ -301,9 +302,9 @@ public sealed partial class RegionConditionalPostgresTests(PostgresImportTestFix
     }
 
     /// <summary>Issues the exact field permit before the fixture acquires unrelated row locks.</summary>
-    private static Task<Func<Task<HttpResponseMessage>>> PrepareRegionFieldsAsync(HttpClient client, Region region, object expected, object changes) =>
-        TripMetadataReceiptHttp.PrepareTypedAsync(client, RegionFieldsIdentity(region), HttpMethod.Patch, $"/api/trips/{region.TripId}/editor/regions/{region.Id}/conditional/receipt",
-            JsonSerializer.Serialize(new { expected, changes }, JsonSerializerOptions.Web));
+    private static async Task<Func<Task<HttpResponseMessage>>> PrepareRegionFieldsAsync(HttpClient client, Region region, object expected, object changes) =>
+        await TripMetadataReceiptHttp.PrepareTypedAsync(client, RegionFieldsIdentity(region), HttpMethod.Patch, $"/api/trips/{region.TripId}/editor/regions/{region.Id}/conditional/receipt",
+            JsonSerializer.Serialize(new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(client, region.TripId, true), expected, changes }, JsonSerializerOptions.Web));
 
     /// <summary>Supplies the same narrow target and adapter for issuance and dispatch.</summary>
     private static TripMetadataIdentity RegionFieldsIdentity(Region region) =>

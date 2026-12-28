@@ -51,9 +51,11 @@ internal sealed class TripStructureReceiptRoutes(HttpRequest request, Applicatio
             var permit = await operations.VerifyAsync(tripId, ReadProof(), null, token);
             var independent = serializable ? request.HttpContext.RequestServices.GetRequiredService<IDbContextFactory<ApplicationDbContext>>() : null;
             var (evidence, newWrite) = await new TripStructureExecution(db, permit, credential, independent).ExecuteAsync(body,
-                (payload, readmit, frozen) => apply(new(subject, web, tripId, target.Id, payload, readmit, token, frozen, clearHeader, body)), token,
+                (payload, readmit, frozen) => apply(new(subject, web, tripId, target.Id, payload.Payload, readmit, token, frozen, clearHeader, body, payload.ReplacementBase)), token,
                 prepareProvider == null ? null : (payload, check) => prepareProvider(
-                    new(subject, web, tripId, target.Id, payload, _ => throw new InvalidOperationException("Provider preflight cannot admit a write."), token), check), clearHeader);
+                    new(subject, web, tripId, target.Id, payload.Payload,
+                        _ => throw new InvalidOperationException("Provider preflight cannot admit a write."), token,
+                        ReplacementBase: payload.ReplacementBase), check), clearHeader);
             if (newWrite && afterWrite != null) await afterWrite();
             return new ObjectResult(evidence.Envelope(permit.Identity))
             {

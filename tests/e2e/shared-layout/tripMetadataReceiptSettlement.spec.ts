@@ -1,23 +1,11 @@
+import { savedTrip } from './tripCustody';
 import { expect, test, type Page } from '@playwright/test';
 import type { Custody } from '../../../ClientApps/trip-editor/src/recovery/custody';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** Reads custody without waiting on the Editor's completion callback. */
 async function durableDraft(page: Page, tripId: string): Promise<Custody | null> {
-  return page.evaluate(id => new Promise((resolve, reject) => {
-    const connection = indexedDB.open('wayfarer-trip-metadata');
-    connection.onerror = () => reject(connection.error);
-    connection.onsuccess = () => {
-      const db = connection.result;
-      const account = document.querySelector<HTMLElement>('#trip-editor-app')?.dataset.accountId;
-      const entry = db.transaction('drafts').objectStore('drafts').get([account!, id]);
-      entry.onerror = () => { db.close(); reject(entry.error); };
-      entry.onsuccess = () => {
-        db.close();
-        resolve(entry.result ?? null);
-      };
-    };
-  }), tripId);
+  return savedTrip(page, tripId);
 }
 
 /** Reads the exact comparison base alongside the authored Name. */

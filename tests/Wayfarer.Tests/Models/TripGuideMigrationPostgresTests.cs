@@ -23,8 +23,11 @@ public sealed class TripGuideMigrationPostgresTests(PostgresMigrationTestFixture
         try
         {
             await migrator.MigrateAsync(previous);
-            db.Trips.Add(trip);
-            await db.SaveChangesAsync();
+            // The historical schema predates the current model's generated ReplacementId.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO public."Trips" ("Id", "UserId", "Name", "IsPublic", "ShareProgressEnabled")
+                VALUES ({trip.Id}, {trip.UserId}, {trip.Name}, {trip.IsPublic}, {trip.ShareProgressEnabled})
+                """);
             await migrator.MigrateAsync();
             Assert.True(await db.Database.SqlQuery<bool>($"""
                 SELECT guide IS NULL AND guide_revision IS NOT NULL AND "IsPublic" AND "ShareProgressEnabled" AS "Value"

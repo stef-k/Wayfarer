@@ -202,6 +202,8 @@ public sealed class Setup(IProcessRunner runner, ITerminal terminal,
             terminal.Error("Setup is already complete. Installation state was retained. Run 'wayfarerctl doctor' to check this installation.");
             return 2;
         }
+        // Resume with the exact operator even if promotion already committed before interruption.
+        _ = ReleaseDispatch.CurrentOwner(root, config);
         var progress = SetupProgress.Load(root, config);
         var preflight = new Preflight(runner);
         await preflight.DockerAsync(token);
@@ -270,7 +272,8 @@ public sealed class Setup(IProcessRunner runner, ITerminal terminal,
         }
         if (progress.Completed < 3)
             await BootstrapAsync(root, config, password, progress, checkpoint, retryAdmin, token);
-        var ingress = await TripDispatchIngress.PrepareAsync(root, config, token);
+        await TripDispatchIngress.VerifyReplacementAsync(root, config, new RestoreContainers(runner), token);
+        var ingress = await TripDispatchIngress.PrepareAsync(root, config, token, fresh: true);
         await Step("Starting Wayfarer", config.Compose(root, "up", "-d", "--wait", "--wait-timeout", "180", "wayfarer"), null, token);
         if (ingress is not null)
             await new DeploymentLifecycle(runner, terminal).StartFencedProxyAsync(root, config, ingress, token);

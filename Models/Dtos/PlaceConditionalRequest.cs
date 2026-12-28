@@ -1,3 +1,4 @@
+using Wayfarer.Services.TripMetadataReceipts;
 using System.Text.Json;
 using Wayfarer.Services;
 using Wayfarer.Util;
@@ -7,6 +8,9 @@ namespace Wayfarer.Models.Dtos;
 /// <summary>Strict Place scalar intent and original parent evidence, independent of display defaults.</summary>
 internal sealed record PlaceConditionalRequest(Guid RegionId, Dictionary<string, string?> Expected, Dictionary<string, string?> Changes, PlaceAddressOriginal? AddressOriginal = null)
 {
+    /// <summary>Original owner comparison, independent of selected fields and their originals.</summary>
+    internal string? ReplacementBase { get; init; }
+
     /// <summary>Rejects ambiguous/structural JSON and validates every selected replacement before entering the transaction.</summary>
     internal static async Task<PlaceConditionalRequest> ReadAsync(Stream body, bool web, IReadOnlySet<string> icons,
         IReadOnlySet<string> colors, CancellationToken token, bool protectedWrite = false)
@@ -14,7 +18,7 @@ internal sealed record PlaceConditionalRequest(Guid RegionId, Dictionary<string,
         try
         {
             using var document = await JsonDocument.ParseAsync(body, cancellationToken: token);
-            var root = Fields(document.RootElement, ["expected", "changes"]);
+            var root = Fields(document.RootElement, ["expected", "changes", "replacementBase"]);
             if (!root.TryGetValue("expected", out var expected) || !root.TryGetValue("changes", out var changes))
                 throw Invalid("request", "Both expected and changes objects are required.");
             string[] allowed = ["name", web ? "notesHtml" : "notes", "iconName", "markerColor"];
@@ -42,7 +46,7 @@ internal sealed record PlaceConditionalRequest(Guid RegionId, Dictionary<string,
             }
             if (originals.Keys.Except(desired.Keys).Any()) throw Invalid("expected", "Originals must correspond to requested fields.");
             if (parsed.Changes.Count == 0) throw Invalid("changes", "At least one effective field change is required.");
-            return parsed;
+            return parsed with { ReplacementBase = TripReplacement.Parse(document.RootElement) };
         }
         catch (JsonException) { throw Invalid("request", "The request must be valid JSON."); }
         catch (InvalidOperationException) { throw Invalid("request", "The request must contain valid Unicode text."); }

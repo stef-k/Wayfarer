@@ -11,7 +11,8 @@ export function planningState(row: Custody): PlanningCustody {
 
 /** Records durable compensation for transient revised operations, even after their entries disappear. */
 export function touchPlanning(row: Custody, footprint: Footprint): void {
-  const relevant = footprint.effects.filter(effect => effect.startsWith('planning-'));
+  // Composition reads the same counters for scalar, structural and Planning effects.
+  const relevant = footprint.effects;
   if (!relevant.length) return;
   const planning = planningState(row);
   const revision = ++planning.revision;

@@ -1,3 +1,5 @@
+import { readCloneJson } from '../../../../wwwroot/js/Areas/User/Trip/cloneEvidence.js';
+import { replacementHeaders } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import { photoLossMessage } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { lifecycleMessage, submitLifecycle } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleClient.js';
 import { lifecycleJson } from '../../../../wwwroot/js/Areas/User/Trip/lifecycleWire.js';
@@ -33,11 +35,11 @@ export const compositionApi = (token: string, send: typeof fetch = fetch) => {
     let response: Response;
     try {
       response = await send(url, { method, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-        headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json', RequestVerificationToken: token }) },
+        headers: { Accept: 'application/json', ...(body === undefined ? replacementHeaders : { 'Content-Type': 'application/json', RequestVerificationToken: token }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     } catch { throw new CompositionError(tr('Editor.CompositionTheActionCouldNotBeConfirmed', 'The action could not be confirmed. Inspect or refresh the saved Trip before trying again.')); }
     if (response.status === 401 || response.status === 403) throw new CompositionError(tr('Editor.CompositionYourSessionIsUnavailableSignIn', 'Your session is unavailable. Sign in again; your choices remain in this account’s draft.'), response.status);
-    const value = await response.json().catch(() => null);
+    const value = await readCloneJson(response).catch(() => null);
     if (!response.ok) throw new CompositionError(refusal(response.status, value?.code), response.status, value?.code);
     if (value === null) throw new CompositionError(tr('Editor.CompositionTheResponseCouldNotBeRead', 'The response could not be read. Inspect or refresh your saved Trip before trying again.'));
     return value as T;
@@ -48,13 +50,13 @@ export const compositionApi = (token: string, send: typeof fetch = fetch) => {
     request,
     read: (id: string) => request<Workspace>(`${root}/${encodeURIComponent(id)}`),
     /** Acknowledgement reads only saved C and its mappings, without reconciling the comparison. */
-    readCurrent: (id: string) => request<Pick<Workspace, 'compositionId' | 'tripId' | 'current' | 'mappings'>>(`${root}/${encodeURIComponent(id)}/current`),
+    readCurrent: (id: string) => request<Pick<Workspace, 'replacementBase' | 'compositionId' | 'tripId' | 'current' | 'mappings'>>(`${root}/${encodeURIComponent(id)}/current`),
     list: (a?: string, b?: string) => request<SavedComparison[]>(`${root}?${new URLSearchParams({ ...(a ? { sourceA: a } : {}), ...(b ? { sourceB: b } : {}) })}`),
     sources: (search: string, ownedOnly: boolean) => request<SourceOption[]>(`${root}/sources?${new URLSearchParams({ search, ownedOnly: String(ownedOnly) })}`),
     /** Returns the correlated historical result. Current content is read by the caller separately. */
     write: async (account: string, kind: string, scope: string[], body: object, current: () => boolean,
-      generation: string, scopes: [string, string[]][] = [], resultTripId?: string, draftSlot?: string, retireDraft = true) => {
-      try { return await submitLifecycle({ account, token, input: lifecycleJson(kind, scope, body), current, generation, scopes, resultTripId, draftSlot, retireDraft, send }); }
+      generation: string, scopes: [string, string[]][] = [], resultTripId?: string, draftSlot?: string, retireDraft = true, reviewed?: Record<string, string>) => {
+      try { return await submitLifecycle({ account, token, input: lifecycleJson(kind, scope, body), current, generation, scopes, resultTripId, draftSlot, retireDraft, reviewed, send }); }
       catch (error) {
         const failure = error as { sent?: boolean; code?: string };
         throw new CompositionError(lifecycleMessage(failure), failure.sent ? 0 : 409, failure.sent ? 'attempt-held' : failure.code);

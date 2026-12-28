@@ -130,6 +130,9 @@ public sealed class RestoreActivation(IProcessRunner runner)
         receipt.Save(root);
         await new RestoreCandidate(runner).InspectAsync(root, candidate, directory, candidate.Project + "_backend", canonicalInspector, token);
         await RestoreTripProofAuthority.PrepareAsync(owner, Compose("exec", "-T", "db"), receipt, token);
+        await TripDispatchIngress.VerifyReplacementAsync(root, candidate, owner, token);
+        // Verify the retained fallback before even a private recovered writer can start.
+        var tripFence = await TripDispatchIngress.PrepareAsync(root, candidate, token, fresh: receipt.Plan.NewInstall);
         if (receipt.Phase == RestorePhase.ActivatedStopped)
         {
             receipt = receipt.Advance(RestorePhase.WritesPossible);
@@ -138,7 +141,6 @@ public sealed class RestoreActivation(IProcessRunner runner)
         await owner.Required(Compose("up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "180", "wayfarer"), token);
         await owner.Required(Compose("exec", "-T", "wayfarer", "dotnet", "Wayfarer.dll", "healthcheck"), token);
         var exposed = Path.Combine(directory, "exposure.yaml");
-        var tripFence = await TripDispatchIngress.PrepareAsync(root, candidate, token);
         var exposure = Transition(candidate, true, tripFence);
         if (!File.Exists(exposed)) ProtectedFiles.Create(exposed, exposure);
         if (File.ReadAllText(exposed) != exposure) throw new IOException("Exposure configuration changed.");

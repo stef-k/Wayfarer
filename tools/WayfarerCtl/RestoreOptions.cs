@@ -54,7 +54,13 @@ public sealed record RestoreOptions(Dictionary<string, string> Values, string? B
         var selected = Has("--archive") ? Path.GetFileName(Get("--archive")) : Basename;
         if (selected is not null && selected != WayfarerRecovery.ArchiveContract.Name(plan.SourceInstallation, plan.Captured, plan.Archive))
             throw new UsageException("Archive selection differs from the accepted plan.");
-        foreach (var (key, expected) in new[] { ("--bundle", plan.Target.Bundle), ("--hostname", plan.Target.Hostname),
+        // Clean-host planning copies the trusted input into the release store. Verify the original
+        // argument against that exact retained identity when the paths differ.
+        if (Has("--bundle") && Get("--bundle") != plan.Target.Bundle &&
+            (!plan.NewInstall || plan.Target.Release is null ||
+             ReleaseAuthority.From(ReleaseBundle.Validate(Get("--bundle"))) != plan.Target.Release))
+            throw new UsageException("Target bundle differs from the accepted plan.");
+        foreach (var (key, expected) in new[] { ("--hostname", plan.Target.Hostname),
             ("--project", plan.Target.Project), ("--mode", plan.Target.Mode), ("--app-digest", plan.Target.AppDigest),
             ("--db-digest", plan.Target.DbDigest), ("--edge-prefix", plan.Target.EdgePrefix),
             ("--loopback-port", plan.Target.LoopbackPort.ToString(System.Globalization.CultureInfo.InvariantCulture)) })

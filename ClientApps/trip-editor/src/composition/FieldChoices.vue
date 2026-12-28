@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { message as tr, number } from '../../../../wwwroot/js/localization/messages.js';
 import { computed, ref, watch } from 'vue';
+import PlanningComparison from '../planning/PlanningComparison.vue';
+import { replaced } from '../../../../wwwroot/js/Areas/User/Trip/tripReplacement.js';
 import RichNotesEditor from '../components/RichNotesEditor.vue';
 import IconSelector from '../components/IconSelector.vue';
 import { placeNotesPreviewHtml } from '../displayHelpers';
@@ -24,16 +26,44 @@ const currentValue = (key: string): unknown => hasCurrent.value
   ? fieldValue(props.workspace.current, props.choice.kind, props.choice.destinationId, key) : null;
 const changedSinceReview = (key: string): boolean => !hasCurrent.value || JSON.stringify(original(key)) !== JSON.stringify(currentValue(key));
 const captured = (key: string): unknown => fieldValue(source.value, props.choice.kind, props.choice.sourceId, key);
+// Source adoption allocates new entry identities, even when both sets use the same local keys.
+const planningEffect = computed(() => {
+  const action = props.choice.fields.planning?.operation;
+  if (!hasCurrent.value || props.choice.decision !== 'reuse' || !['useSource', 'clear'].includes(action)) return null;
+  const before = currentValue('planning') as PlanningAggregate | null;
+  const source = action === 'useSource' ? captured('planning') as PlanningAggregate | null : null;
+  return { current: before?.entries ?? [], proposed: source?.entries.map(item => ({ ...item, id: 'new-' + item.id })) ?? [] };
+});
 const fieldChoice = (key: string): FieldChoice => props.choice.fields[key] ??= { operation: 'keep', value: null };
-const notes = computed({ get: () => String(fieldChoice('notes').value ?? ''), set: value => { fieldChoice('notes').value = value; } });
+const notes = computed({ get: () => String(fieldChoice('notes').value ?? ''), set: value => {
+  const field = fieldChoice('notes');
+  if (value !== field.value) field.revision = crypto.randomUUID();
+  field.value = value;
+} });
 /** An explicit edit adopts a value once; local RichNotes echoes never advance adoptionRevision. */
 function select(key: string, operation: FieldChoice['operation']): void {
   const field = fieldChoice(key);
+  if (key === 'notes' && field.operation === 'edit' && operation !== 'edit') {
+    props.choice.omittedNotes = copy(field);
+    field.value = null;
+  }
+  if (key === 'notes' && operation === 'edit' && props.choice.omittedNotes) {
+    props.choice.fields.notes = props.choice.omittedNotes;
+    delete props.choice.omittedNotes;
+    adoption.value++;
+    return;
+  }
   if (operation === 'edit' && field.operation !== 'edit') {
     const value = field.operation === 'useSource' ? captured(key) : field.operation === 'clear' ? null
       : props.choice.decision === 'reuse' ? original(key) : captured(key);
     field.value = copy(value);
-    if (key === 'notes') { field.value = value ?? ''; adoption.value++; }
+    if (key === 'notes') {
+      // Only a known empty starting document proves that all subsequent text is independent.
+      field.fromEmpty = value === null || value === '';
+      field.revision = crypto.randomUUID();
+      field.value = value ?? '';
+      adoption.value++;
+    }
     if (['name', 'title', 'cover', 'iconName', 'markerColor', 'fillHex'].includes(key)) field.value = value ?? '';
     if (key === 'tags') field.value = [...(props.choice.decision === 'reuse' && field.operation !== 'useSource'
       ? props.review.baseline.graph.tags : source.value.graph.tags) ?? []].map(t => t.name).join(', ');
@@ -41,6 +71,7 @@ function select(key: string, operation: FieldChoice['operation']): void {
     if (key === 'viewport') field.value ??= { centerLat: null, centerLon: null, zoom: null };
     if (key === 'address') field.value = { address: (value as { address?: string } | null)?.address ?? '' };
   }
+  if (key === 'notes' && operation === 'clear') field.revision = crypto.randomUUID();
   field.operation = operation;
 }
 /** Uses the established hr/min labels, retaining fractional seconds from saved ticks without estimating. */
@@ -128,9 +159,14 @@ function comparison(key: string, value: unknown): string {
 </script>
 
 <template>
-  <details class="composition-fields" open>
+  <details v-if="find(source, choice.kind, choice.sourceId) && (choice.decision !== 'reuse' || hasCurrent)" class="composition-fields" open>
     <summary>{{ tr('Editor.CompositionSelectedFieldsUnselectedFieldsKeep', 'Selected fields · unselected fields Keep') }}</summary>
     <p>{{ tr('Editor.CompositionNamesNotesPlanningAndRouteIntent', 'Names, Notes, planning and route intent are independent. Importing this object does not adopt unrelated Trip details.') }}</p>
+    <p v-if="choice.decision === 'reuse' && replaced(review.replacementBase, workspace.replacementBase)" role="status">
+      {{ tr('Editor.ReplacedTrip', 'This Trip was replaced. Review the current destination before saving.') }}
+    </p>
+    <PlanningComparison v-if="planningEffect" :destination="workspace.current.graph.name ?? destinationName"
+      :current="planningEffect.current" :proposed="planningEffect.proposed" />
     <fieldset v-for="key in keys.filter(k => choice.kind === 'trip' || choice.decision === 'reuse' || k !== 'name' && k !== 'title')" :key="key">
       <legend>{{ titles[key] }}</legend>
       <div class="composition-differences">

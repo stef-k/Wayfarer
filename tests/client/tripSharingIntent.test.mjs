@@ -4,10 +4,10 @@ import test from 'node:test';
 import { tripCustodyFixture } from './tripCustodyFixture.mjs';
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 import { build } from 'esbuild';
-import { createRenderer, nextTick, proxyRefs } from 'vue';
+import { createRenderer, nextTick, proxyRefs, toRaw } from 'vue';
 
 // Qualify the actual App -> TripSidebar -> MetadataEditor using the existing mounted production-client seam.
-const bundle = await build({ stdin: { contents: 'export { default } from "./App.vue"; export { captureMutationPublication } from "./api/tripEditorApi";', loader: 'ts',
+const bundle = await build({ stdin: { contents: 'export { default } from "./App.vue"; export { metadataAccount } from "./recovery/recoverMetadata"; export { captureMutationPublication } from "./api/tripEditorApi";', loader: 'ts',
   resolveDir: 'ClientApps/trip-editor/src' }, bundle: true, write: false, format: 'esm', platform: 'node', external: ['vue'],
   plugins: [{ name: 'c3-sharing-parent-tree', setup(builder) {
     // Fixture-owned fetch responses exercise publication and draft protection behind the authenticated dispatch boundary.
@@ -25,7 +25,7 @@ const bundle = await build({ stdin: { contents: 'export { default } from "./App.
       if (/SegmentEditorSurface\.vue$/.test(args.path)) return { contents: `export default { setup(_, context) {
         context.expose({ focusNotes() {}, focusRouteAction: () => false }); return () => null;
       } };` };
-      if (!/(?:App|TripSidebar|MetadataEditor|EditorSurface|RegionManager|RegionEditorSurface|SegmentManager|PlanningEditor|PlanningValueInput)\.vue$/.test(args.path)) return { contents: 'export default { render: () => null };' };
+      if (!/(?:App|TripSidebar|TripCreditsEditor|MetadataEditor|EditorSurface|RegionManager|RegionEditorSurface|SegmentManager|PlanningEditor|PlanningValueInput)\.vue$/.test(args.path)) return { contents: 'export default { render: () => null };' };
       const { descriptor } = parse(await readFile(args.path, 'utf8'), { filename: args.path });
       const script = compileScript(descriptor, { id: args.path, genDefaultAs: '__component' });
       const template = compileTemplate({ source: descriptor.template.content, filename: args.path, id: args.path,
@@ -50,7 +50,7 @@ const bundle = await build({ stdin: { contents: 'export { default } from "./App.
       export const disposeConfirmDialogHost = () => {}; export const setConfirmDialogFocusFallback = () => {};` }));
   } }] });
 const code = bundle.outputFiles[0].text.replaceAll('from "vue"', `from "${import.meta.resolve('vue')}"`);
-const { default: actualApp, captureMutationPublication } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { default: actualApp, metadataAccount, captureMutationPublication } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 
 // Self-contained client fixtures mirror the routed contract; no local database/evidence directory is needed.
 const account = 'owner';
@@ -93,7 +93,7 @@ const servePlanning = (parent, write = async () => 'applied') => {
     const request = JSON.parse(init.body);
     const state = await write(request);
     if (state === 'unknown') return Response.json({});
-    const { proof, ...identity } = permit;
+    const { proof, replacementCheck, ...identity } = permit;
     saved = request;
     return Response.json({ ...identity, state, historicalOutcome: state, futureEffects: false,
       completedAtUtc: '2026-11-30T11:59:00Z', receiptRetainUntilUtc: '2027-01-01T12:00:00Z',
@@ -123,7 +123,7 @@ const metadata = (enabled = false) => ({ contributionPolicy: 'CC-BY-4.0', credit
   shareProgressEnabled: enabled, center: null, zoom: null, coverImage: null,
   updatedAt: '2026-10-23T10:00:00Z', publicUrl: '/Public/Trips/trip', progressPublicUrl: enabled ? '/Public/Trips/trip?progress=1' : null,
   originalValues: { contributionPolicy: 'CC-BY-4.0', credits: [], name: 'Trip', notesHtml: null, isPublic: true, center: null, zoom: null, coverImage: null } });
-const initial = { ownerId: account, tripId: trip, metadata: metadata(), regionsById: {}, regionOrder: [], placesById: {}, placeOrderByRegionId: {},
+const initial = { replacementBase: 'r1.' + 'a'.repeat(64) + '.' + trip, ownerId: account, tripId: trip, metadata: metadata(), regionsById: {}, regionOrder: [], placesById: {}, placeOrderByRegionId: {},
   areasById: {}, areaOrderByRegionId: {}, segmentsById: {}, segmentOrder: [], tagsBySlug: {}, tagOrder: [],
   visitProgress: { totalPlaces: 0, visitedPlaces: 0, percentVisited: 0, placeSummariesByPlaceId: {}, historyRows: [] },
   options: { iconNames: [], markerColorClasses: [], transportModes: [], areaDefaults: { fillHex: '#ff6600' }, tag: { maxTags: 10, suggestionTake: 5 } },
@@ -135,7 +135,7 @@ const reply = (enabled, saved = metadata(enabled)) => JSON.stringify({ contract:
 // Publish refresh fixtures through the same complete-result path used by production saves.
 const publishMetadata = (parent, metadata) => parent.applyMutation(JSON.parse(reply(false, metadata)));
 // Reuse the host renderer from placeConditionalEditing; production templates and parent event scheduling run unchanged.
-const withApp = async action => {
+const withApp = async (action, authenticated = false) => {
   const previous = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, CSS: globalThis.CSS,
     Document: globalThis.Document, ShadowRoot: globalThis.ShadowRoot,
     c3Confirm: globalThis.c3Confirm, captureC3Component: globalThis.captureC3Component,
@@ -183,6 +183,7 @@ const withApp = async action => {
   const root = { children: [] };
   const componentErrors = [];
   app.config.errorHandler = error => { componentErrors.push(error.message); };
+  if (authenticated) app.provide(metadataAccount, account);
   app.mount(root);
   try {
     for (let tick = 0; tick < 20 && !captured['MetadataEditor.vue']; tick++) await new Promise(done => setImmediate(done));
@@ -341,9 +342,12 @@ test('late qualified Planning after authoritative deletion retains custody and p
     parent.applyMutation(deletion);
   });
   const stored = custody.read(account, trip);
-  assert.equal(stored.structure.attempts.length, 0);
-  assert.equal(Object.values(stored.planning.outcomes)[0].state, 'applied');
-  assert.equal(stored.planning.drafts[`area/${area}`].generation, draft.slot.generation);
+  // The missing owner keeps its refresh barrier. Exact historical success consumes the submitted proposal.
+  assert.equal(stored.structure.attempts.length, 1);
+  const attempt = stored.structure.attempts[0];
+  assert.equal(stored.planning.outcomes[attempt.permit.operationId].state, 'applied');
+  assert.equal(stored.planning.drafts[`area/${area}`], undefined);
+  assert.equal(draft.slot.generation, undefined);
   assert.equal(draft.original, null);
   assert.equal(draft.restricted, true);
   await editor.backToTrips();
@@ -410,3 +414,108 @@ test('late comparison review cannot exchange an original after the target is del
   assert.equal(draft.comparison, undefined);
   assert.equal(parent.planningWorkspace.hasChanges.value, true);
 }));
+
+/** Review the pending settings together with Notes after a replacement. */
+async function adoptWithNotes({ draft, custody: owner }, custody) {
+  draft.notesHtml = 'Ferry';
+  await owner.persist();
+  const calls = [];
+  globalThis.fetch = async (_, init) => {
+    calls.push(init.method ?? 'GET');
+    return Response.json({ subjectId: account, replacementBase: 'r1.' + 'b'.repeat(64) + '.' + trip,
+      metadata: metadata(), tags: [] });
+  };
+  await owner.recover();
+  await owner.adopt('notesHtml');
+  const before = custody.read(account, trip);
+  assert.deepEqual(before.review, []);
+  return { before, calls };
+}
+
+/** The mounted editor must catch edits even when persistence only sees the reversion. */
+test('a reviewed Name stays with Notes through a rapid edit and a persisted return to baseline', () =>
+  withApp(async ({ editor, custody }) => {
+    const { draft, custody: owner } = editor;
+    await waitFor(() => owner.ready.value && !owner.busy.value);
+    draft.name = 'Port';
+    const { before, calls } = await adoptWithNotes(editor, custody);
+    assert.ok(before.fields.name.attribution);
+    // New settings stay ordinary until they appear in the next adopted comparison.
+    draft.coverImageRawUrl = 'https://example.test/cover.jpg';
+    draft.tags = ['Sailing'];
+    draft.shareProgressEnabled = true;
+    await owner.persist();
+    assert.deepEqual(custody.read(account, trip).review, []);
+
+    // Two changes before the first capture still invalidate the approved generation.
+    draft.name = 'Port2';
+    draft.name = 'Port';
+    await editor.save(false);
+    const changed = custody.read(account, trip);
+    assert.ok(changed.review.includes('name'));
+    assert.ok(changed.fields.name.authoredRevision > before.fields.name.authoredRevision);
+    await owner.adopt('name');
+    const renewed = custody.read(account, trip);
+    assert.deepEqual(renewed.review, []);
+    assert.ok(renewed.fields.coverImage.attribution);
+    assert.equal(renewed.fields.tags.attribution, undefined);
+    assert.equal(renewed.fields.shareProgressEnabled.attribution, undefined);
+    draft.name = 'Trip';
+    await owner.persist();
+    assert.deepEqual(custody.read(account, trip).fields.name.attribution, before.fields.name.attribution);
+    draft.name = 'Different';
+    // The visible comparison still says Trip until the pending edit reaches storage.
+    await owner.adopt('name');
+    await editor.save(false);
+    const held = custody.read(account, trip);
+    assert.ok(held.review.includes('name'));
+    assert.equal(held.fields.name.desired.name, 'Different');
+    assert.deepEqual(held.attempts, []);
+    assert.deepEqual(calls, ['GET', 'GET', 'GET']);
+  }, true));
+
+/** In-place contributor edits must not change the proposal used to detect a reversal. */
+test('a contributor reversal while a tag write is queued requires renewed Notes review', () =>
+  withApp(async ({ editor, custody }) => {
+    const { draft, custody: owner } = editor;
+    await waitFor(() => owner.ready.value && !owner.busy.value);
+    draft.credits.push({ contributor: 'Ariadne', sourceTitle: 'Guide', licence: 'CC0', licenceUrl: null,
+      notices: null, modifications: null, sourceUrl: null });
+    const { before, calls } = await adoptWithNotes(editor, custody);
+    assert.ok(before.fields.credits.attribution);
+    calls.length = 0;
+
+    // Hold the tag write at open so the two input turns precede the next durable capture.
+    const pending = {};
+    globalThis.indexedDB = { open: () => pending };
+    draft.tags = ['Sailing'];
+    await waitFor(() => pending.onsuccess);
+    globalThis.indexedDB = custody.indexedDB;
+    draft.credits[0].contributor = 'Ariadne2';
+    await new Promise(resolve => setImmediate(resolve));
+    const retained = owner.drafts.value.credits;
+    assert.deepEqual(retained, before.fields.credits);
+    assert.notEqual(toRaw(draft.credits), retained.desired.credits);
+    draft.credits[0].contributor = 'Ariadne';
+    const request = custody.indexedDB.open();
+    request.onsuccess = () => {
+      pending.result = request.result;
+      pending.onsuccess();
+    };
+
+    await editor.save(false);
+    const held = custody.read(account, trip);
+    assert.ok(held.fields.credits.authoredRevision > before.fields.credits.authoredRevision);
+    assert.deepEqual(held.review, ['credits']);
+    assert.deepEqual(held.fields.tags.desired.tags, ['Sailing']);
+    assert.deepEqual(held.attempts, []);
+    assert.deepEqual(calls, []);
+
+    await owner.adopt('credits');
+    await owner.persist();
+    const renewed = custody.read(account, trip);
+    assert.deepEqual(renewed.review, []);
+    assert.equal(renewed.fields.credits.authoredRevision, held.fields.credits.authoredRevision);
+    assert.notEqual(toRaw(draft.tags), owner.drafts.value.tags.desired.tags);
+    assert.deepEqual(calls, ['GET']);
+  }, true));

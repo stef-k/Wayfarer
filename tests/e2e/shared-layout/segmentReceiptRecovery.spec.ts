@@ -1,26 +1,12 @@
+import { savedTrip } from './tripCustody';
 import { expect, test, type Page } from '@playwright/test';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** Reads the real shared IndexedDB slot without changing the submitted generation. */
 async function segmentCustody(page: Page, tripId: string, id: string) {
-  return page.evaluate(({ tripId, id }) => new Promise<{
-    generation: number; payload: unknown; attempts: number;
-  }>((resolve, reject) => {
-    const request = indexedDB.open('wayfarer-trip-metadata');
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      const account = document.querySelector<HTMLElement>('#trip-editor-app')?.dataset.accountId;
-      const read = db.transaction('drafts').objectStore('drafts').get([account!, tripId]);
-      read.onerror = () => { db.close(); reject(read.error); };
-      read.onsuccess = () => {
-        const structure = read.result?.structure;
-        const draft = structure?.drafts[JSON.stringify(['segment-edit', 'segment', id])];
-        resolve({ generation: draft?.generation ?? 0, payload: draft?.payload ?? null, attempts: structure?.attempts.length ?? 0 });
-        db.close();
-      };
-    };
-  }), { tripId, id });
+  const structure = (await savedTrip(page, tripId))?.structure;
+  const draft = structure?.drafts[JSON.stringify(['segment-edit', 'segment', id])];
+  return { generation: draft?.generation ?? 0, payload: draft?.payload ?? null, attempts: structure?.attempts.length ?? 0 };
 }
 
 test('Segment reload shows the committed combined receipt and keeps a newer scalar draft', async ({ page, context }, info) => {
@@ -103,7 +89,7 @@ test('Segment reload shows the committed combined receipt and keeps a newer scal
   expect(recovered).toMatchObject({ payload: { expected: { title: 'Receipt test Segment' }, changes: { title: 'Newer scalar intent' } }, attempts: 0 });
   expect(recovered.generation).toBeGreaterThan(submitted.generation);
   await recovery.getByText('Retained draft', { exact: false }).click();
-  await expect(recovery.locator('pre')).toContainText('Newer scalar intent');
+  await expect(recovery.locator('details').filter({ hasText: 'Retained draft' })).toContainText('Newer scalar intent');
   await expect(recovery.locator('[data-structure-current-segment]').filter({ hasText: 'Committed combined edit' }).first()).toBeVisible();
   expect(writes).toEqual([]);
   expect(await recovery.evaluate(element => getComputedStyle(element).borderTopStyle)).toBe('solid');

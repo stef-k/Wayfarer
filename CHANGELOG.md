@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Protect pending Notes and Planning edits when an imported file updates an
+  existing Trip. Review older work on the web before saving it, including
+  changes applied or copied into existing stops. Owner APIs support the same
+  comparison. Deployment checks keep affected writes closed during recovery
+  on older servers. Mobile implementation and device checks remain separate (#1109).
+
 - Support permanent read-only public Trip downloads through a dedicated bearer
   API. New downloads and refreshes check current permission. Saved copies retain
   eligible routes and credits without photos or personal data. Mobile client

@@ -393,7 +393,8 @@ public sealed partial class RegionConditionalPostgresTests
         var planningRoute = $"/api/trips/{graph.TripId}/editor/planning/{kind}/{id}/receipt";
         var identity = new TripMetadataIdentity(TripMetadataIdentity.PlanningVersion, graph.UserId, "web",
             TripMetadataIdentity.PlanningKind, graph.TripId, "", Guid.Empty, default) { Target = new(kind, id) };
-        var payload = new { expected = new { parentId = parent, planning = (object?)null }, operation = "set", value = plan };
+        var payload = new { replacementBase = await TripMetadataReceiptHttp.ComparisonAsync(web, graph.TripId, true),
+            expected = new { parentId = parent, planning = (object?)null }, operation = "set", value = plan };
         var operation = await TripMetadataReceiptHttp.PrepareCorrelatedAsync(web, identity, HttpMethod.Patch, planningRoute,
             JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
         using var saved = await operation.Send();

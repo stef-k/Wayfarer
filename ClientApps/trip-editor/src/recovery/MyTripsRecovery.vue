@@ -1,21 +1,30 @@
 <script setup lang="ts">
+import PrivateNotes from './PrivateNotes.vue';
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
-import { adoptedDraft } from '../components/metadataDraft';
-import { adoptBases, CustodyRefusal, heldFields, knownHistory, listCustody, type SettingsField } from './custody';
+import { saveDraft, CustodyRefusal, heldFields, knownHistory, listCustody, type SettingsField } from './custody';
+import { adoptMetadata } from './adoptMetadata';
 import { receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
 import { custodyMessage } from './useMetadataCustody';
 import ReceiptComparison from './ReceiptComparison.vue';
 import StructureRecoveryPanel from './StructureRecoveryPanel.vue';
 import PlanningRecoveryPanel from './PlanningRecoveryPanel.vue';
 import { legacyRegionHoldKey } from './structureMutation';
+import { discardSelectionNote, retainedLinks, openSelection, type Link } from './retainedWork';
 import { isId } from './structureRoutes';
 
 const props = defineProps<{ account: string; editorUrl: string }>();
+const links = shallowRef<Link[]>([]);
 const entries = shallowRef<Recovery[]>([]);
 const busy = ref('');
 const legacyTrips = ref<string[]>([]);
 const error = ref('');
+const opened = ref('');
+/** Postponing destroys displayed owner comparisons but keeps private custody intact. */
+function later(): void {
+  entries.value = entries.value.map(item => ({ ...item, current: null }));
+  opened.value = '';
+}
 
 const endpoint = (tripId: string): string => `/api/trips/${tripId}/editor`;
 const editUrl = (tripId: string): string => props.editorUrl.replace('00000000-0000-0000-0000-000000000000', tripId);
@@ -27,7 +36,13 @@ async function refresh(): Promise<void> {
   const account = props.account;
   try {
     const rows = await listCustody(account);
+    const views = await retainedLinks(account);
     if (!mounted || account !== props.account) return;
+    links.value = views;
+    for (const { trip } of views) {
+      if (!rows.some(row => row.tripId === trip)) rows.push({ account, tripId: trip, generation: 0,
+        fields: {}, review: [], attempts: [], outcomes: {} });
+    }
     const displayed = new Map(entries.value.map(entry => [entry.row.tripId, entry]));
     entries.value = rows.map(row => {
       const prior = displayed.get(row.tripId);
@@ -44,16 +59,20 @@ async function refresh(): Promise<void> {
   }
   catch { if (mounted && account === props.account) error.value = custodyMessage('storage'); }
 }
-onMounted(() => {
-  void refresh();
-  window.addEventListener('focus', refresh);
-});
-onUnmounted(() => {
-  mounted = false;
-  window.removeEventListener('focus', refresh);
-});
+onMounted(() => { void refresh(); });
+onUnmounted(() => { mounted = false; });
+
+/** Parked Copy views are opened only by a separate local gesture. */
+async function restore(entry: Recovery, choice: Link): Promise<void> {
+  const current = () => mounted && entries.value.includes(entry) && opened.value === entry.row.tripId;
+  try {
+    await openSelection(props.account, choice, current);
+    if (current()) location.assign(choice.href);
+  } catch { error.value = custodyMessage('stale'); }
+}
 watch(() => props.account, () => {
   entries.value = [];
+  links.value = [];
   busy.value = '';
   legacyTrips.value = [];
   void refresh();
@@ -66,7 +85,7 @@ async function recover(tripId: string): Promise<void> {
   error.value = '';
   try {
     const result = await recoverMetadata(account, tripId, endpoint(tripId));
-    if (!mounted || account !== props.account) return;
+    if (!mounted || account !== props.account || opened.value !== tripId) return;
     entries.value = entries.value.map(entry =>
       entry.row.tripId === tripId && entry.row.generation <= result.row.generation ? result : entry);
     if (!result.current && (knownHistory(result.row).length || !heldFields(result.row).length && Object.keys(result.row.fields).length))
@@ -81,11 +100,32 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
   const value = entry.row.fields[field];
   if (!value || !entry.current || !entries.value.includes(entry)) return;
   try {
-    const row = await adoptBases(entry.row, { [field]: adoptedDraft(field, value, entry.current) });
+    const row = await adoptMetadata(entry.row, entry.current, endpoint(entry.row.tripId), field,
+      () => mounted && opened.value === entry.row.tripId && entries.value.includes(entry));
     entries.value = entries.value.map(prior => prior === entry ? { ...entry, row } : prior);
   } catch (failure) {
     error.value = custodyMessage(failure instanceof CustodyRefusal ? failure.reason : 'storage');
   }
+}
+
+/** Private recovery stays available after Finish and permanent source or destination loss. */
+async function discardChoice(entry: Recovery, link: Link, index: number): Promise<void> {
+  try {
+    await discardSelectionNote(props.account, link, index, () =>
+      mounted && opened.value === entry.row.tripId && entries.value.includes(entry) && links.value.includes(link));
+    await refresh();
+  } catch { error.value = custodyMessage('stale'); }
+}
+
+/** Discard only the opened Notes generation, retaining immutable attempts and sibling input. */
+async function discardNotes(entry: Recovery): Promise<void> {
+  if (!entries.value.includes(entry) || opened.value !== entry.row.tripId) return;
+  const { notesHtml, ...rest } = entry.row.fields;
+  if (!notesHtml) return;
+  try {
+    await saveDraft(entry.row, rest, entry.current ?? undefined);
+    await refresh();
+  } catch { error.value = custodyMessage('stale'); }
 }
 </script>
 
@@ -94,18 +134,40 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
     <h3 id="trip-receipt-recovery-heading">{{ localize('Editor.ReceiptMyTrips', 'Recover Trip saves and drafts') }}</h3>
     <p v-if="error" role="status">{{ error }}</p>
     <article v-for="entry in entries" :key="entry.row.tripId" class="border rounded p-2 mb-2">
-      <strong>{{ entry.current?.name ?? entry.row.fields.name?.desired.name ?? entry.row.tripId }}</strong>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <strong>{{ entry.current?.name ?? localize('Editor.SavedChanges', 'Check your saved Trip changes before saving.') }}</strong>
+        <button v-if="opened !== entry.row.tripId" class="btn btn-outline-primary btn-sm" type="button"
+          @click="opened = entry.row.tripId; recover(entry.row.tripId)">{{ localize('Editor.ReviewChanges', 'Review changes') }}</button>
+        <button v-else type="button" class="btn btn-link btn-sm" @click="later">{{ localize('Editor.Later', 'Later') }}</button>
+      </div>
+      <template v-if="opened === entry.row.tripId">
+      <div v-for="link in links.filter(item => item.trip === entry.row.tripId)" :key="link.parked ?? link.slot">
+        <button v-if="link.parked" type="button" class="btn btn-link" @click="restore(entry, link)">
+          {{ localize('Editor.OpenOtherDraft', 'Open a draft from another window') }}
+        </button>
+        <a v-else :href="link.href">{{ link.slot.startsWith('copy/') ? localize('Editor.CompositionCopyToExistingTrip', 'Copy to existing Trip')
+          : localize('Editor.CompositionTripComparisonWorkspace', 'Trip comparison workspace') }}</a>
+        <section v-for="(note, index) in link.notes" :key="link.generation + index" class="border-start ps-3 mb-2">
+          <strong>{{ localize('Editor.ReceiptDraftNotes', 'Retained Notes draft') }} {{ index + 1 }}</strong>
+          <PrivateNotes :draft="note" />
+          <button type="button" class="btn btn-link btn-sm" @click="discardChoice(entry, link, index)">
+            {{ localize('Editor.DiscardNotesOnly', 'Discard only this Notes draft') }}
+          </button>
+        </section>
+      </div>
       <p v-if="entry.row.fields.notesHtml" class="mb-1">
         {{ localize('Editor.ReceiptDraftNotes', 'Retained Notes draft') }}
       </p>
-      <pre v-if="entry.row.fields.notesHtml" class="text-wrap text-break">{{ entry.row.fields.notesHtml.desired.notesHtml }}</pre>
+      <PrivateNotes v-if="!entry.current && entry.row.fields.notesHtml" :draft="entry.row.fields.notesHtml" />
+      <button v-if="entry.row.fields.notesHtml" class="btn btn-link btn-sm" type="button" :disabled="!!busy"
+        @click="discardNotes(entry)">{{ localize('Editor.DiscardNotesOnly', 'Discard only this Notes draft') }}</button>
       <p v-if="entry.row.fields.tags">{{ localize('Editor.Tags', 'Tags') }} · {{ entry.row.fields.tags.desired.tags?.join(', ') }}</p>
       <p v-if="entry.row.fields.shareProgressEnabled">
         {{ localize('Editor.ShareProgress', 'Share progress') }} ·
         {{ entry.row.fields.shareProgressEnabled.desired.shareProgressEnabled ? localize('Editor.Enabled', 'Enabled') : localize('Editor.Disabled', 'Disabled') }}
       </p>
       <p v-for="state in new Set([...entry.settled ?? [], ...knownHistory(entry.row)])" :key="state" role="status">{{ receiptStatus(state) }}</p>
-      <ReceiptComparison v-if="entry.current" :current="entry.current" :fields="entry.row.review"
+      <ReceiptComparison v-if="entry.current" :current="entry.current" :drafts="entry.row.fields" :fields="entry.row.review"
         :disabled="!!busy" @adopt="field => adopt(entry, field)" />
       <StructureRecoveryPanel :account="account" :trip-id="entry.row.tripId" :endpoint="endpoint(entry.row.tripId)" standalone />
       <PlanningRecoveryPanel :account="account" :trip-id="entry.row.tripId" :endpoint="endpoint(entry.row.tripId)" standalone />
@@ -113,6 +175,7 @@ async function adopt(entry: Recovery, field: SettingsField): Promise<void> {
         {{ localize('Editor.ReceiptRecover', 'Recover Trip save') }}
       </button>
       <a v-if="entry.current" :href="editUrl(entry.row.tripId)">{{ localize('Editor.EditTrip', 'Edit Trip') }}</a>
+      </template>
     </article>
     <StructureRecoveryPanel v-for="tripId in legacyTrips" :key="tripId" :account="account" :trip-id="tripId" :endpoint="endpoint(tripId)" standalone />
   </section>

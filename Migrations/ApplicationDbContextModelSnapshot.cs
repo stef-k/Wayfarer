@@ -18,7 +18,7 @@ namespace Wayfarer.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "citext");
@@ -2240,12 +2240,7 @@ namespace Wayfarer.Migrations
                         {
                             t.HasCheckConstraint("CK_Segments_EstimatedDurationSource", "\"EstimatedDurationSource\" IN (0, 1)");
 
-                            t.HasCheckConstraint("CK_Segments_ProviderDurationBasis", """
-                                ("ProviderAutomaticTicks" IS NULL AND "ProviderRouteDigest" IS NULL) OR
-                                ("ProviderAutomaticTicks" IS NOT NULL AND "ProviderRouteDigest" IS NOT NULL AND
-                                    "ProviderAutomaticTicks" >= 0 AND "ProviderAutomaticTicks" % 10 = 0 AND
-                                    "ProviderRouteDigest" ~ '^sha256:[0-9a-f]{64}$')
-                                """);
+                            t.HasCheckConstraint("CK_Segments_ProviderDurationBasis", "(\"ProviderAutomaticTicks\" IS NULL AND \"ProviderRouteDigest\" IS NULL) OR\n(\"ProviderAutomaticTicks\" IS NOT NULL AND \"ProviderRouteDigest\" IS NOT NULL AND\n    \"ProviderAutomaticTicks\" >= 0 AND \"ProviderAutomaticTicks\" % 10 = 0 AND\n    \"ProviderRouteDigest\" ~ '^sha256:[0-9a-f]{64}$')");
                         });
                 });
 
@@ -2473,6 +2468,11 @@ namespace Wayfarer.Migrations
 
                     b.Property<string>("Planning")
                         .HasColumnType("jsonb");
+
+                    b.Property<Guid>("ReplacementId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
 
                     b.Property<bool>("ShareProgressEnabled")
                         .HasColumnType("boolean");

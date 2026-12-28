@@ -13,6 +13,7 @@ using Wayfarer.Tests.Infrastructure;
 using Xunit;
 
 using Wayfarer.Services;
+using Wayfarer.Services.TripMetadataReceipts;
 
 namespace Wayfarer.Tests.Services;
 
@@ -119,8 +120,11 @@ public sealed class PortableFieldsPolicyPostgresTests(PostgresImportTestFixture 
         var trip = await Seed(null);
         var segment = trip.Segments.Single();
         await using var db = fixture.CreateContext();
+        // Retain the seeded owner comparison across disjoint edits and the stale title attempt.
+        var admission = await new TripMetadataReceiptStore(db).AdmissionAsync(default);
+        var replacementBase = TripReplacement.Format(admission.Authority, trip.Id, trip.TripInstanceId, trip.ReplacementId);
         var mutation = new TripMetadataMutationService(db);
-        await mutation.ApplyAsync(trip.Id, trip.UserId, Json(new { expected = new { notes = (string?)null }, changes = new { notes = "New notes" } }), false, null, default);
+        await mutation.ApplyAsync(trip.Id, trip.UserId, Json(new { replacementBase, expected = new { notes = (string?)null }, changes = new { notes = "New notes" } }), false, null, default);
         await mutation.ApplyAsync(trip.Id, trip.UserId, Json(new { expected = new { contributionPolicy = (string?)null, credits = trip.Credits },
             changes = new { contributionPolicy = "CC0-1.0", credits = new[] { trip.Credits.Single() with { Modifications = "Adapted" } } } }), false, null, default);
         var stale = await Assert.ThrowsAsync<TripMetadataMutationRejected>(() => mutation.ApplyAsync(trip.Id, trip.UserId,
@@ -128,9 +132,10 @@ public sealed class PortableFieldsPolicyPostgresTests(PostgresImportTestFixture 
         Assert.Contains("changed", stale.Message);
         var segments = new SegmentNotesConditionalMutationService(db);
         await segments.ApplyAsync(trip.Id, segment.Id, trip.UserId, Json(new { expected = new { title = segment.Title }, changes = new { title = "New title" } }), false, null, default);
-        await segments.ApplyAsync(trip.Id, segment.Id, trip.UserId, Json(new { expected = new { notes = (string?)null }, changes = new { notes = "Independent segment notes" } }), false, null, default);
-        await Assert.ThrowsAsync<TripMetadataMutationRejected>(() => segments.ApplyAsync(trip.Id, segment.Id, trip.UserId,
-            Json(new { expected = new { title = segment.Title, notes = "Independent segment notes" }, changes = new { title = "Stale", notes = "Must not commit" } }), false, null, default));
+        await segments.ApplyAsync(trip.Id, segment.Id, trip.UserId, Json(new { replacementBase, expected = new { notes = (string?)null }, changes = new { notes = "Independent segment notes" } }), false, null, default);
+        var staleSegment = await Assert.ThrowsAsync<TripMetadataMutationRejected>(() => segments.ApplyAsync(trip.Id, segment.Id, trip.UserId,
+            Json(new { replacementBase, expected = new { title = segment.Title, notes = "Independent segment notes" }, changes = new { title = "Stale", notes = "Must not commit" } }), false, null, default));
+        Assert.Contains("Segment fields changed", staleSegment.Message);
         var saved = await db.Trips.AsNoTracking().Include(t => t.Segments).SingleAsync(t => t.Id == trip.Id);
         Assert.Equal(trip.Name, saved.Name); Assert.Equal("New notes", saved.Notes); Assert.Equal("CC0-1.0", saved.ContributionPolicy);
         Assert.Equal("Adapted", saved.Credits.Single().Modifications);

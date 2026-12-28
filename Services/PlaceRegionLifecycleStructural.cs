@@ -42,7 +42,9 @@ public sealed partial class PlaceRegionLifecycleService
         Func<Place, Task<PlaceStructuralAddress>>? explicitAddress,
         CancellationToken token, Func<PlaceStructuralSnapshot, EditorMutationResult<object>, bool, Task>? capture = null)
     {
-        var candidates = await ReviewPlaceStructureAsync(tripId, targetId, userId, request, icons, colors, token);
+        // Every reachable combined Web save is receipt-backed. The superseded action is
+        // rejected by RequireTripStructureDispatch before binding and has no receipt grammar.
+        var candidates = await ReviewPlaceStructureAsync(tripId, targetId, userId, request, icons, colors, token, checkReplacement: capture != null);
         var address = explicitAddress == null ? null : await explicitAddress(candidates.Place!);
         var tracker = LifecycleTrackerSnapshot.Capture(_dbContext);
         var scope = new LifecycleRecoveryScope(candidates.Locks.PlaceIds, candidates.Locks.RegionIds, candidates.Locks.SegmentIds);
@@ -59,7 +61,7 @@ public sealed partial class PlaceRegionLifecycleService
                 .AsNoTracking().AnyAsync(token);
             if (!active || revalidateBearer != null && !await revalidateBearer(token))
                 throw new TripMetadataMutationRejected(401, "mutation-authority-unavailable", "Authentication is no longer valid.");
-            var current = await ReadPlaceStructureAsync(tripId, targetId, userId, request, token);
+            var current = await ReadPlaceStructureAsync(tripId, targetId, userId, request, token, checkReplacement: capture != null);
             ValidatePlaceStructure(current, request, icons, colors);
             if (current.Locks.RequiresLocksOutside(candidates.Locks)
                 || !_confirmation.MatchesPlaceStructure(request.ConditionToken, request.Operation, userId, tripId, targetId,
@@ -97,9 +99,10 @@ public sealed partial class PlaceRegionLifecycleService
 
     /// <summary>Reuses the prepared private review before a provider claim and before acquiring the final write locks.</summary>
     internal async Task<PlaceStructuralSnapshot> ReviewPlaceStructureAsync(Guid tripId, Guid targetId, string userId,
-        PlaceStructuralRequest request, IReadOnlySet<string> icons, IReadOnlySet<string> colors, CancellationToken token)
+        PlaceStructuralRequest request, IReadOnlySet<string> icons, IReadOnlySet<string> colors, CancellationToken token,
+        bool checkReplacement = true)
     {
-        var snapshot = await ReadPlaceStructureAsync(tripId, targetId, userId, request, token);
+        var snapshot = await ReadPlaceStructureAsync(tripId, targetId, userId, request, token, checkReplacement);
         ValidatePlaceStructure(snapshot, request, icons, colors);
         if (!request.Reviewed || string.IsNullOrWhiteSpace(request.ConditionToken))
             throw new TripMetadataMutationRejected(409, "mutation-review-required", "Keep your draft. Review the prepared dependency base before applying this operation.");

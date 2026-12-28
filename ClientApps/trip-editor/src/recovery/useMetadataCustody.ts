@@ -1,11 +1,13 @@
+import { recoveryVisit } from '../../../../wwwroot/js/Areas/User/Trip/recoveryAccess.js';
 import { computed, inject, nextTick, ref, shallowRef, watch } from 'vue';
 import { message as localize } from '../../../../wwwroot/js/localization/messages.js';
 import { EditorValidationError } from '../api/tripEditorApi';
-import { adoptedDraft, type createMetadataDraftState } from '../components/metadataDraft';
+import { type createMetadataDraftState } from '../components/metadataDraft';
 import type { EditorTag, EditorTripMetadata } from '../types';
-import { adoptBases, authorize, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
-import { freezeRequest, issuePermit, sendAttempt, type Evidence } from './receiptApi';
+import { absentMetadata, authorize, matchesBase, notesGroup, ownerOriginal, CustodyRefusal, heldFields, knownHistory, readCustody, remember, saveDraft, type Custody, type DraftFields, type SettingsField } from './custody';
+import { OwnerScopeUnavailable, freezeRequest, issuePermit, readOwnerMetadata, sendAttempt, type Evidence } from './receiptApi';
 import type { WebOperation } from './receiptV2';
+import { adoptMetadata } from './adoptMetadata';
 import { metadataAccount, metadataWorkspaceError, receiptStatus, recoverMetadata, type Recovery } from './recoverMetadata';
 
 type CapturedSave = { generation: number; branches: { kind: WebOperation; fields: SettingsField[]; body: string }[] };
@@ -29,6 +31,24 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   const review = computed(() => comparison.value ? row.value?.review ?? [] : []);
   let pending: Promise<unknown> = Promise.resolve();
   let lastCapture: DraftFields | null = null;
+  let restoring = false;
+  const edited = new Map<SettingsField, number>();
+
+  // Capture changes to any adopted input before Vue or queued persistence coalesces a reversion.
+  watch(state.draft, () => {
+    if (restoring || !row.value) return;
+    for (const key of notesGroup(row.value.fields)) {
+      const field = row.value.fields[key];
+      if (!field?.attribution) continue;
+      const inputs = Object.keys(field.desired) as (keyof typeof state.draft)[];
+      if (inputs.some(input => JSON.stringify(state.draft[input]) !== JSON.stringify(field.desired[input])))
+        edited.set(key, field.generation);
+    }
+  }, { flush: 'sync' });
+
+  /** A renewed adoption or a settled field no longer owns an earlier edit. */
+  const revised = (view: Custody) => [...edited].filter(([key, generation]) =>
+    view.fields[key]?.generation === generation).map(([key]) => key);
 
   /** Serializes local input persistence without holding a transaction across a network request. */
   const enqueue = <T>(action: () => Promise<T>): Promise<T> => {
@@ -49,17 +69,21 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   }
 
   /** Captures edited fields, including a return to the old original while an attempt is held. */
-  const capture = (): DraftFields => state.capture(hold.value.filter(field => row.value?.fields[field]));
+  const capture = (): DraftFields => {
+    const held = hold.value.filter(field => row.value?.fields[field]);
+    return state.capture(held);
+  };
 
   /** Captures at execution time so an older queued write cannot resurrect fields settled by recovery. */
   async function persistDraft(): Promise<void> {
     if (!row.value || stale.value) return;
     const fields = capture();
-    if (JSON.stringify(fields) === JSON.stringify(lastCapture)) return;
+    const changes = revised(row.value);
+    if (!changes.length && JSON.stringify(fields) === JSON.stringify(lastCapture)) return;
     // A buffered projection keeps its comparison until the draft and review state commit together.
     const current = comparison.value ?? props.metadata;
     try {
-      row.value = await saveDraft(row.value, fields, current);
+      row.value = await saveDraft(row.value, fields, current, changes);
       lastCapture = fields;
       unavailable.value = false;
     } catch (error) { report(error); }
@@ -74,9 +98,12 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     row.value = view;
     comparison.value = current;
     const tags = current?.tags;
-    state.restore(fields ?? view.fields, current ?? props.metadata,
-      tags?.map(tag => tag.slug) ?? props.tagOrder,
-      tags ? Object.fromEntries(tags.map(tag => [tag.slug, tag])) : props.tagsBySlug);
+    restoring = true;
+    try {
+      state.restore(fields ?? view.fields, current ?? props.metadata,
+        tags?.map(tag => tag.slug) ?? props.tagOrder,
+        tags ? Object.fromEntries(tags.map(tag => [tag.slug, tag])) : props.tagsBySlug);
+    } finally { restoring = false; }
     lastCapture = fields ? null : capture();
   }
 
@@ -90,7 +117,8 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     const fields: DraftFields = { ...view.fields };
     for (const field of changed) {
       const value = live[field];
-      if (value) fields[field] = value;
+      // A live edit overlays input, not the durable participant's adoption history.
+      if (value) fields[field] = { ...value, attribution: view.fields[field]?.attribution };
       else delete fields[field];
     }
     return fields;
@@ -121,7 +149,7 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     if (fields) await persistDraft();
 
     const history = knownHistory(latest);
-    historicalStatus.value = [...recovered.settled ?? [], ...history].map(receiptStatus);
+    historicalStatus.value = [...new Set([...recovered.settled ?? [], ...history])].map(receiptStatus);
     if (stale.value || unavailable.value) return { ...recovered, current: null };
     if (!current && (history.length || Object.keys(latest.fields).length && !hold.value.length))
       feedback.value = custodyMessage('owner');
@@ -157,7 +185,8 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
     const metadata = state.request();
     const branches: CapturedSave['branches'] = [];
     const fields = Object.keys(metadata.changes) as SettingsField[];
-    if (fields.length) branches.push({ kind: 'metadata', fields, body: freezeRequest(metadata) });
+    if (fields.length) branches.push({ kind: 'metadata', fields, body: freezeRequest(
+      fields.includes('notesHtml') ? { replacementBase: view.fields.notesHtml?.replacementBase, ...metadata } : metadata) });
     const tags = view.fields.tags?.desired.tags;
     if (tags) branches.push({ kind: 'tags-replace', fields: ['tags'], body: freezeRequest({ tags }) });
     const enabled = view.fields.shareProgressEnabled?.desired.shareProgressEnabled;
@@ -169,19 +198,41 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
   /** Authorizes the captured branch only while every selected field still has its submitted generation. */
   async function submit(branch: CapturedSave['branches'][number], generation: number) {
     if (!account) throw new Error(custodyMessage('storage'));
+    const active = recoveryVisit('trip-editor-app');
     const view = await ready();
+    // A local edit may be waiting behind the authorization transaction itself.
+    const current = () => active() && !revised(view).some(field => branch.fields.includes(field));
     if (branch.fields.some(field => !view.fields[field] || view.fields[field].generation > generation))
       return { metadata: null, continueSave: false };
     try {
-      await authorize(view, branch.fields);
-      const permit = await issuePermit(props.editorEndpoint, props.antiforgeryToken, account, view.tripId, branch.body, branch.kind)
+      await authorize(view, branch.fields, undefined, current);
+      if (branch.fields.includes('notesHtml')) {
+        const owner = await readOwnerMetadata(props.editorEndpoint, account, view.tripId);
+        if (!matchesBase(view, branch.fields, owner.replacementBase) ||
+            branch.fields.some(field => JSON.stringify(ownerOriginal(owner, field)) !== JSON.stringify(view.fields[field]?.original))) {
+          await recover();
+          throw new CustodyRefusal('review');
+        }
+        if (view.fields.notesHtml?.attribution) {
+          await ready();
+          await authorize(view, branch.fields, undefined, current);
+        }
+      }
+      if (!current()) throw new CustodyRefusal('stale');
+      const permit = await issuePermit(props.editorEndpoint, props.antiforgeryToken, account, view.tripId, branch.body, branch.kind, current)
         .catch(() => { throw new Error(custodyMessage('issuance')); });
       await ready();
-      const attempt = await authorize(view, branch.fields, { permit, body: branch.body });
+      const attempt = await authorize(view, branch.fields, { permit, body: branch.body }, current);
       if (!attempt) throw new Error(custodyMessage('storage'));
       row.value = { ...view, attempts: [...view.attempts, attempt] };
+      // If the visit ended during commit, leave exact custody for lookup and never send.
+      if (!current()) throw new CustodyRefusal('stale');
       return await execute(view, attempt);
     } catch (error) {
+      if (error instanceof OwnerScopeUnavailable && error.missing) {
+        row.value = await absentMetadata(account, view.tripId);
+        await recover();
+      }
       if (error instanceof CustodyRefusal) {
         report(error);
         throw new Error(custodyMessage(error.reason));
@@ -245,19 +296,22 @@ export function useMetadataCustody(props: Props, state: ReturnType<typeof create
 
   /** Explicitly adopts the comparison value the user reviewed. */
   async function adopt(field: SettingsField): Promise<void> {
+    const current = recoveryVisit('trip-editor-app');
+    const displayed = row.value;
+    const owner = comparison.value;
+    if (!owner || !displayed?.fields[field]) return;
     editingBlocked.value = true;
     try {
-      await ready();
-      if (!comparison.value || !row.value?.fields[field]) return;
-      const value = adoptedDraft(field, row.value.fields[field], comparison.value);
-      project(await adoptBases(row.value, { [field]: value }), comparison.value);
+      const view = await ready();
+      project(await adoptMetadata(view, owner, props.editorEndpoint, field,
+        () => current() && row.value === view && owner === comparison.value, displayed), owner);
       feedback.value = '';
     } catch (error) { report(error); }
     finally { editingBlocked.value = false; }
   }
 
   return { ready: computed(() => row.value !== null && !unavailable.value), editable: computed(() => row.value !== null),
-    hold, review, busy, stale, feedback, comparison, historicalStatus, editingBlocked, recover, captureSave, submit, discard, adopt, persist };
+    drafts: computed(() => row.value?.fields ?? {}), hold, review, busy, stale, feedback, comparison, historicalStatus, editingBlocked, recover, captureSave, submit, discard, adopt, persist };
 }
 
 /** Shared localized action feedback for the Editor and My Trips. */

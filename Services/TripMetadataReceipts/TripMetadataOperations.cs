@@ -17,7 +17,7 @@ internal sealed class TripMetadataOperations(ApplicationDbContext db, TripMetada
     internal async Task<Dictionary<string, object?>> IssueAsync(Guid tripId, Stream body, CancellationToken token, Action<string>? validateTransport = null,
         Func<CancellationToken, Task>? requireEligibility = null)
     {
-        var (contract, digest) = await ReadIssuanceAsync(body, token);
+        var (contract, digest, check) = await ReadIssuanceAsync(body, token);
         validateTransport?.Invoke(contract);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
         if (contract is TripMetadataIdentity.SegmentVersion or TripMetadataIdentity.PlanningVersion)
@@ -32,6 +32,7 @@ internal sealed class TripMetadataOperations(ApplicationDbContext db, TripMetada
         var identity = new TripMetadataIdentity(contract, subject, Adapter, kind,
             tripId, digest, Guid.NewGuid(), sample.Now.AddMinutes(15)) { Target = target };
         var envelope = identity.Envelope();
+        if (check) envelope.Add("replacementCheck", 1);
         envelope.Add("proof", proofs.Protect(identity, sample.Authority));
         await transaction.CommitAsync(token);
         return envelope;
@@ -47,20 +48,21 @@ internal sealed class TripMetadataOperations(ApplicationDbContext db, TripMetada
     }
 
     /// <summary>Checks exact issuance member names, cardinality and digest spelling.</summary>
-    private async Task<(string Contract, string Digest)> ReadIssuanceAsync(Stream body, CancellationToken token)
+    private async Task<(string Contract, string Digest, bool Check)> ReadIssuanceAsync(Stream body, CancellationToken token)
     {
         try
         {
             using var document = await JsonDocument.ParseAsync(body, cancellationToken: token);
             var root = document.RootElement;
-            if (root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() == 2
+            var check = root.ValueKind == JsonValueKind.Object && TripReplacement.CheckRequested(root, kind);
+            if (root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() == (check ? 3 : 2)
                 && root.TryGetProperty("contract", out var version) && version.ValueKind == JsonValueKind.String
                 && version.GetString() is { } contract && Supports(contract)
                 && root.TryGetProperty("requestDigest", out var digest) && digest.ValueKind == JsonValueKind.String
                 && digest.GetString() is { } value && TripMetadataIdentity.IsDigest(value))
-                return (contract, value);
+                return (contract, value, check);
         }
-        catch (JsonException) { }
+        catch (Exception error) when (error is JsonException or InvalidOperationException) { }
         throw new TripMetadataMutationRejected(400, "mutation-request-invalid", "A supported Trip save contract and request digest are required.");
     }
 

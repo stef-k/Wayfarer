@@ -215,10 +215,11 @@ public sealed partial class TripCompositionPostgresTests
 
     private static async Task<TripCopyRequest> CopyReview(ApplicationDbContext db, string owner, Guid source, Guid destination)
     {
-        var preview = JsonSerializer.SerializeToElement(await new TripCompositionService(db).PreviewCopyAsync(owner, source, destination), TripCompositionSnapshot.Json);
+        var preview = JsonSerializer.SerializeToElement(await new TripCompositionService(db).PreviewCopyAsync(owner, source, destination, includeReplacement: true), TripCompositionSnapshot.Json);
         db.ChangeTracker.Clear();
         return new(source, destination, preview.GetProperty("context").GetString()!,
-            preview.GetProperty("originals").Deserialize<TripCopyOriginal[]>(TripCompositionSnapshot.Json)!, []);
+            preview.GetProperty("originals").Deserialize<TripCopyOriginal[]>(TripCompositionSnapshot.Json)!, [])
+            { ReplacementBase = preview.GetProperty("replacementBase").GetString() };
     }
     private Task<object> Copy(ApplicationDbContext db, string owner, TripCopyRequest request, Func<CancellationToken, Task<bool>>? authority = null) =>
         new TripCompositionService(db).CopyAsync(owner, request, new(db, new(selectionProtection)), new(selectionProtection),
