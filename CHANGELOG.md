@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Clarify how to host Wayfarer at the HTTPS root of a domain or subdomain
+  and use the same public address for QR, copied and manual mobile pairing (#1110).
+
 - Protect pending Notes and Planning edits when an imported file updates an
   existing Trip. Review older work on the web before saving it, including
   changes applied or copied into existing stops. Owner APIs support the same

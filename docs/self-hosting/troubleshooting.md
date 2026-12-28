@@ -115,8 +115,9 @@ untrusted forwarding headers with authoritative values. It must preserve the
 public Host and support SSE without buffering/timeouts that cut long-lived
 connections.
 
-The operator can verify loopback readiness; public TLS and proxy behavior remain
-administrator-owned in external mode.
+If loopback is healthy, check the [external reverse proxy](index.md#external-reverse-proxy)
+at the public HTTPS address. Verify the hostname, port and required Trip policy
+even when the first page loads.
 
 ## Wayfarer is stopped or unhealthy
 

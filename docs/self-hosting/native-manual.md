@@ -519,9 +519,14 @@ sudo systemctl start wayfarer
 
 ## Configure Nginx or another reverse proxy
 
-The proxy should terminate HTTPS and forward to the local Kestrel endpoint.
+Terminate HTTPS at the [public site root](index.md#choose-a-public-address)
+and forward to the private Kestrel endpoint. The minimal Nginx example assumes
+a single public proxy on port 443. It uses `$host`, which drops an explicit
+non-default port. If you already use custom ingress, verify that Wayfarer
+receives the full public host and port [before upgrading](index.md#public-and-private-ports).
 
-Minimal Nginx shape:
+At this public edge, overwrite client-supplied forwarding headers with the
+public hostname, HTTPS scheme and actual client address.
 
 ```nginx
 server {
@@ -536,7 +541,8 @@ server {
         # Discard any client-supplied attestation on this generic proxy.
         proxy_set_header X-Wayfarer-Verified-Trip-Ingress "";
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
 
         proxy_buffering off;

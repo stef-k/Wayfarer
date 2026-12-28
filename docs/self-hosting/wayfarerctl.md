@@ -769,7 +769,10 @@ for safe recovery.
 Managed mode owns Caddy and public HTTPS. Setup requires valid public HTTPS health.
 
 External mode owns only loopback application exposure; your existing reverse proxy
-owns TLS and trusted forwarding headers.
+owns TLS and trusted forwarding headers. Check the
+[public address and ports](index.md#public-and-private-ports) before upgrading.
+Applicable [Trip policy checks](#first-planning-receipt-upgrade) also reach
+the public site.
 
 Neither mode makes PostgreSQL public.
 
