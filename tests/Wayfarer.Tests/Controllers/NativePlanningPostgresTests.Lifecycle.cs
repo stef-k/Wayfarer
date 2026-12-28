@@ -254,6 +254,11 @@ public sealed partial class NativePlanningPostgresTests
             services.AddScoped(_ => fixture.CreateContext());
             services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(new Factory(fixture));
             services.AddSingleton(Mock.Of<IIconColorProvider>());
+            // Exercise the real Google download alongside the protected Auto upload.
+            services.AddScoped<ITripExportService>(s => new TripExportService(s.GetRequiredService<ApplicationDbContext>(),
+                null!, s.GetRequiredService<IHttpContextAccessor>(), null!, null!,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<TripExportService>.Instance,
+                s.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(), null!, null!));
             services.AddSingleton(Mock.Of<ITripMapThumbnailGenerator>());
             services.AddSingleton(Mock.Of<ICacheWarmupScheduler>());
             services.AddSingleton(Mock.Of<IApplicationSettingsService>(s => s.GetSettings() == settings));
