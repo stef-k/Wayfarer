@@ -31,6 +31,26 @@ migration is not currently supported.
 You do **not** need a source checkout or host installations of .NET, Node,
 PostgreSQL, Nginx or Certbot for the supported Compose path.
 
+## Choose a public address
+
+Serve Wayfarer over HTTPS at the root of a domain or subdomain, such as
+`https://example.com/` or `https://wayfarer.example.com/`. Give travellers this
+public address for [mobile pairing](../user/mobile.md#connect-to-your-instance).
+Keep it stable through upgrades and restores so paired phones reach the same site.
+
+If your website already uses `https://example.com/`, give Wayfarer its own
+hostname, such as `wayfarer.example.com`. Your website and a blog at
+`https://example.com/blog/` can stay where they are. This requirement applies
+only to Wayfarer. You can share a server, public IP address and reverse proxy.
+Route by hostname and keep all required Wayfarer routes and access controls
+in place at the root of its site.
+
+A hostname identifies the site. The part after it, such as `/Wayfarer/`, is a
+path. Hosting Wayfarer under a path prefix such as `https://example.com/Wayfarer/`
+or `https://example.com/travel/wayfarer/` is unsupported. Even if the proxy
+serves the first page, application requests, scripts, pairing and API calls
+can go to the hostname root and reach a different application.
+
 ## Before you begin
 
 Prepare a host with:
@@ -127,6 +147,9 @@ already be present locally. `--version` and `--bundle` are mutually exclusive.
 
 ## Choose an ingress mode
 
+For either mode, enter only the public DNS hostname in `wayfarerctl`, for
+example `wayfarer.example.com`. Omit the scheme, port and path.
+
 ### Managed Caddy
 
 Managed mode is the simplest public deployment. Caddy owns the public listener and
@@ -141,14 +164,30 @@ not modify them for you.
 External mode runs no Caddy service and exposes Wayfarer only on
 `127.0.0.1:PORT` (default 8080). Your proxy must:
 
-- forward to that loopback endpoint;
+- terminate public HTTPS and forward the site from `/` to that private endpoint;
 - preserve the public Host;
 - replace untrusted forwarded headers with authoritative scheme, host and client
   identity;
 - support long-lived SSE responses.
 
-Wayfarer verifies loopback readiness, while public TLS/proxy correctness remains
-your responsibility.
+Keep `AllowedHosts` set to the public hostname and trust only the actual proxy
+hop seen by Wayfarer. You own public TLS and routing. A successful loopback
+check proves only that the app responds privately. Route every client through
+the required [Trip ingress policy](wayfarerctl.md#first-planning-receipt-upgrade).
+Where required by the target release, the operator also verifies the policy
+and rejection of obsolete writes over public HTTPS before exposure.
+
+### Public and private ports
+
+Use standard HTTPS on port 443. The loopback port connects the proxy to the
+app and never belongs in the address you give travellers.
+
+Pairing preserves an explicit public port such as `https://travel.example.org:8443/`.
+Managed HTTPS and the external Compose Trip policy checks for Wayfarer 2.0.0
+use port 443. A site reachable only on 8443 cannot satisfy those checks.
+Before upgrading a custom setup, verify the target release's public checks on
+443 and test the address travellers actually use. Success on one port does
+not verify another.
 
 ## Understand installation state
 

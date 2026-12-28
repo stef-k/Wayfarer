@@ -16,13 +16,16 @@ Mapbox key; those belong in [Personal location providers](location-providers.md)
 
 ## Get a connection token
 
-1. Sign in to the web app and open **Settings → Connect apps**.
-2. Check the account and server address. The page initially shows safe status,
-   without revealing or replacing a token.
-3. If it says **No connection token**, choose **Create connection token**.
+1. Check that you are at your Wayfarer site's public HTTPS address before
+   signing in. Open **Settings → Connect apps**.
+2. Check the account and displayed server address. If either is unexpected,
+   stop and ask your administrator before creating a token or scanning a QR code.
+   Never enter credentials at an unexpected destination.
+   Checking the status does not reveal or replace a token.
+3. If the page says **No connection token**, choose **Create connection token**.
    Otherwise choose **Replace connection token**, then **Replace token and reconnect apps**.
 4. While the new token is displayed, use **Copy token**, **Copy server address**,
-   or scan the QR with Mobile. Connect every app that needs this shared credential.
+   or scan the QR with your phone. Connect every app that needs this shared credential.
 5. Choose **Done — hide token** when finished. This clears the page's token and QR;
    your connected apps continue working.
 
@@ -45,12 +48,12 @@ If the page requires HTTPS, ask the instance operator to correct the instance or
 proxy configuration. Use the actual HTTPS address rather than guessing a scheme
 or copying an internal backend address.
 
-## Connect WayfarerMobile
+## Connect your phone
 
-Keep the one-time reveal open while you scan its QR or copy the address/token into
-the phone's setup wizard. See [Connect to your instance](mobile.md#connect-to-your-instance)
-for the published app's scanner, manual setup and reconnection controls. The
-[Mobile guide](mobile.md) also covers permissions, tracking, offline behavior and Trips.
+Keep the one-time reveal open while you follow the
+[mobile pairing steps](mobile.md#connect-to-your-instance) for WayfarerApp 2.0.0.
+The server address comes from the public HTTPS site open in your browser.
+Wayfarer 1.9.22 predates this Connect apps page.
 
 ## Use GPSLogger
 

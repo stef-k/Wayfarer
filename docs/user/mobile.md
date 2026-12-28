@@ -1,8 +1,12 @@
 ---
-title: WayfarerMobile
+title: WayfarerMobile and WayfarerApp
 ---
 
-# WayfarerMobile
+# WayfarerMobile and WayfarerApp
+
+For [pairing](#connect-to-your-instance) with the upcoming Wayfarer 2.0.0 and
+WayfarerApp 2.0.0, use the public address of your Wayfarer site. The rest of
+this guide covers the older Android app.
 
 Use WayfarerMobile to record and browse location history, follow Groups, adjust
 your own Trips and navigate on your phone. You need a reachable Wayfarer instance
@@ -12,8 +16,8 @@ and an account with the **User** role. For browser account setup, start with the
 ## Get the published app
 
 Download the Android APK from [WayfarerMobile releases](https://github.com/stef-k/WayfarerMobile/releases).
-The currently published app is [Android 1.3.0](https://github.com/stef-k/WayfarerMobile/releases/tag/1.3.0).
-There is no published iOS build. This guide describes the published Android app.
+[Android 1.3.1](https://github.com/stef-k/WayfarerMobile/releases/tag/1.3.1)
+is an earlier WayfarerMobile release.
 
 Install the APK using Android's installer; you may need to allow installation from
 the browser or file manager you used. When upgrading, install over the existing
@@ -22,20 +26,24 @@ available. Avoid uninstalling or clearing data as a troubleshooting step.
 
 ## Connect to your instance
 
-1. Open the web app's **Settings → Connect apps** and follow
-   [Get a connection token](connect-apps.md#get-a-connection-token). Keep the one-time
-   reveal open while setting up the phone.
-2. In Mobile's setup wizard, choose **Scan QR Code** and scan the Web QR.
-   Alternatively, enter the server address and connection token in the wizard,
-   then choose **Save Configuration**.
-3. Check that the address is your intended instance's HTTPS address. To reconnect,
-   open **Settings → Permissions & Setup → Rerun Setup Wizard**. When not connected,
-   **Settings → Account** also offers **Scan QR Code to Connect**.
-4. Confirm access with an authenticated action, such as loading your own Trips or
-   making a deliberate check-in and finding it in the Web Timeline. The setup
-   probe loads public server settings; it does not prove the bearer token is valid.
-5. Grant the location permissions Android requests when you enable recording.
-   Background tracking needs the applicable background permission too.
+Use the public HTTPS address your administrator
+gave you, such as `https://travel.example.org/`. The final slash is optional.
+Do not use an internal server address or a private proxy port.
+
+1. Follow [Get a connection token](connect-apps.md#get-a-connection-token).
+   Check that the displayed server address matches your Wayfarer site.
+   If it points elsewhere, stop and ask your administrator.
+2. In WayfarerApp, scan the QR code. For manual setup, paste the copied
+   server address or type the same address, then enter the connection token.
+3. Check the destination again before confirming. Never enter or send
+   credentials to an unexpected site.
+
+### Earlier Android app
+
+In WayfarerMobile 1.3.1, use **Settings → Permissions & Setup → Rerun Setup Wizard**
+to reconnect. Its QR setup checks public settings. Confirm account access by
+loading your own Trips. Grant the appropriate Android location permissions
+when enabling recording, including background permission for background tracking.
 
 A Wayfarer connection token is not a Geoapify or Mapbox key. Personal provider credentials
 are configured in the web app and stay on the server. If your token is revoked or

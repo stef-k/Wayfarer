@@ -17,8 +17,13 @@ Read `GET /api/trips/{id}` normally. On a public 200 keep the single
 anonymous and grants no storage rights. Ignore catalogue ownership hints.
 For Refresh use the value stored with the saved copy.
 
-Send `GET /api/trips/{id}/offline` to the same verified HTTPS deployment,
-including its path prefix. Use a nonzero UUID, no query string, the selected
+Send `GET /api/trips/{id}/offline` to the same verified HTTPS deployment.
+Keep the full deployment identity, including the exact case of any path
+already retained by the client. Dropping a path can change the destination and mix
+account data. This isolation rule does not imply support for hosting Wayfarer
+[under a path prefix](../self-hosting/index.md#choose-a-public-address).
+
+Use a nonzero UUID, no query string, the selected
 source header and exactly one `Authorization: Bearer <token>`. Use one nonempty
 token without whitespace or commas. Never follow redirects. Cookies cannot
 grant access. A conflicting authenticated identity fails the request.
