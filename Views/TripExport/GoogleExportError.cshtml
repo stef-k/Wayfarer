@@ -1,0 +1,25 @@
+@inject Wayfarer.Localization.WebMessages T
+@model (string Label, int? Credit, bool Owner)
+@{
+    // Keep this response self-contained for both browser navigation and the Viewer text alert.
+    Layout = null;
+    var field = Model.Credit is int number
+        ? $"{T["Editor.Credit"]} {number} · {T[Model.Label]}"
+        : T[Model.Label];
+    var guidance = !Model.Owner ? T["Viewer.GoogleContactOwner"]
+        : Model.Credit.HasValue ? T["Viewer.GoogleCorrectCredit"] : T["Viewer.GoogleCorrectName"];
+}
+<!doctype html>
+<html lang="@T.Locale.Tag">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@T["Shell.ErrorTitle"]</title>
+</head>
+<body>
+    <main id="google-export-error">
+        <h1>@T["Viewer.GoogleUnsupported", field]</h1>
+        <p>@guidance</p>
+    </main>
+</body>
+</html>

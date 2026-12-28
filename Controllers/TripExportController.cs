@@ -125,7 +125,18 @@ namespace Wayfarer.Controllers
 
             // Keep serialization outside the missing-Trip and access-denial boundary.
             string kml;
-            try { kml = _exportSvc.GenerateGoogleMyMapsKml(trip.Id); await LoadAndAuthorizeAsync(id); }
+            try
+            {
+                try { kml = _exportSvc.GenerateGoogleMyMapsKml(trip.Id); }
+                catch (TripExportService.InvalidGoogleText error)
+                {
+                    var current = await LoadAndAuthorizeAsync(id);
+                    Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+                    return View("GoogleExportError", (error.Label, error.Credit,
+                        current.UserId == User.FindFirstValue(ClaimTypes.NameIdentifier)));
+                }
+                await LoadAndAuthorizeAsync(id);
+            }
             catch (UnauthorizedAccessException) { return Forbid(); }
             catch (System.Data.DBConcurrencyException)
             { return Conflict("The Trip changed while export was waiting. Review its current availability before trying again."); }
@@ -134,7 +145,7 @@ namespace Wayfarer.Controllers
             var bytes = System.Text.Encoding.UTF8.GetBytes(kml);
             return File(bytes,
                 "application/vnd.google-earth.kml+xml",
-                $"{trip.Name}-Google.kml");
+                $"{trip.Name.ReplaceLineEndings("_").Replace('\t', '_')}-Google.kml");
         }
 
         /// <summary>

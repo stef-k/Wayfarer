@@ -11,7 +11,7 @@ const abandonedImport = tr('Editor.TripsImportTheEarlierImportOutcomeIsStill', '
 const failures = new Map([
     ['invalid_file', tr('Editor.TripsImportSelectANonEmptyKMLFile', 'Select a non-empty KML file to import.')],
     ['validation_failed', genericImportFailure],
-    ['invalid_kml', tr('Editor.TripsImportTheSelectedFileIsNotA', 'The selected file is not a valid KML import. Select a corrected file to try again.')],
+    ['invalid_kml', tr('Editor.TripsImportTheSelectedFileIsNotA', 'Check the KML file and select a corrected copy. For an older Wayfarer export, download it again from the upgraded source Trip or ask its owner for a fresh copy.')],
     ['import_review_required', tr('Editor.TripsImportReviewTheCurrentTripBeforeApplying', 'Review the current Trip before applying this update.')],
     ['photo_loss_web_review_required', 'Review this action in Wayfarer Web. Refresh the import review to see the affected photos.'],
     ['import_review_stale', tr('Editor.TripsImportTheTripOrFileChangedRefresh', 'The Trip or file changed. Refresh the review, inspect the current content, then apply your choices.')],

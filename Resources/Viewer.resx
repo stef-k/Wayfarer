@@ -734,4 +734,9 @@
   <data name="Viewer.ScheduleguideRejected" xml:space="preserve"><value>An earlier change was not applied.</value></data>
   <data name="Viewer.ScheduleguideError" xml:space="preserve"><value>Could not confirm. Reopen review to check the latest guide.</value></data>
   <data name="Viewer.ScheduleguideSaved" xml:space="preserve"><value>Schedule updated</value></data>
+  <data name="Viewer.GoogleTripName" xml:space="preserve"><value>Trip name</value></data>
+  <data name="Viewer.GoogleUnsupported" xml:space="preserve"><value>Google My Maps KML cannot include a character in {0}.</value></data>
+  <data name="Viewer.GoogleCorrectName" xml:space="preserve"><value>Open Trip settings and retype the affected text. Keep all required credits and licence terms, save and try again.</value></data>
+  <data name="Viewer.GoogleCorrectCredit" xml:space="preserve"><value>Open Trip settings → Sources &amp; credits and retype the affected text. Keep all required credits and licence terms, save and try again.</value></data>
+  <data name="Viewer.GoogleContactOwner" xml:space="preserve"><value>Contact the Trip owner for a corrected download.</value></data>
 </root>

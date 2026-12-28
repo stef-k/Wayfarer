@@ -216,9 +216,10 @@ public class TripExportControllerTests : TestBase
 
     /// <summary>A cached/preflight grant cannot authorize KML delivery after the generation callback revokes it.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task FinalKmlDeliveryRechecksPolicy(bool google)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task FinalKmlDeliveryRechecksPolicy(bool google, bool refusal)
     {
         using var db = CreateDbContext();
         var owner = TestDataFixtures.CreateUser(id: "source-owner");
@@ -227,7 +228,10 @@ public class TripExportControllerTests : TestBase
         var service = new Mock<ITripExportService>();
         string Revoke()
         {
-            trip.ContributionPolicy = "view-only"; db.SaveChanges(); return "<kml/>";
+            trip.ContributionPolicy = "view-only";
+            db.SaveChanges();
+            if (refusal) throw new TripExportService.InvalidGoogleText("Editor.Notices", 1);
+            return "<kml/>";
         }
         service.Setup(s => s.GenerateWayfarerKml(trip.Id)).Returns(Revoke);
         service.Setup(s => s.GenerateGoogleMyMapsKml(trip.Id)).Returns(Revoke);
@@ -288,7 +292,7 @@ public class TripExportControllerTests : TestBase
 [Collection(PostgresImportTestCollection.Name)]
 public sealed class TripExportPostgresTests(PostgresImportTestFixture fixture) : TestBase
 {
-    /// <summary>Existing Trips with invalid XML produce a safe 500; missing, private and valid exports retain their contracts.</summary>
+    /// <summary>Invalid titles give Google recovery or native 500; missing, private and valid exports retain their contracts.</summary>
     [PostgresTheory]
     [InlineData("ExportWayfarerKml", "Wayfarer")]
     [InlineData("ExportGoogleMyMapsKml", "Google")]
@@ -344,14 +348,15 @@ public sealed class TripExportPostgresTests(PostgresImportTestFixture fixture) :
                 .Descendants(XName.Get("name", "http://www.opengis.net/kml/2.2")).First().Value);
         }
 
-        // PostgreSQL accepts this character; the unchanged XML writers reject it after the Trip lookup succeeds.
+        // PostgreSQL accepts this character; Google must identify it before encoding after the Trip lookup succeeds.
         await db.Trips.Where(row => row.Id == trip.Id).ExecuteUpdateAsync(set =>
             set.SetProperty(row => row.Name, "private-export-sentinel\u0001name"));
         using var failed = await client.GetAsync(route);
-        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        var google = suffix == "Google";
+        Assert.Equal(google ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.InternalServerError, failed.StatusCode);
         Assert.Null(failed.Content.Headers.ContentDisposition);
         var body = await failed.Content.ReadAsStringAsync();
-        Assert.Contains("An error occurred while processing your request.", body);
+        Assert.Contains(google ? "Trip name" : "An error occurred while processing your request.", body);
         foreach (var secret in new[] { "private-export-sentinel", trip.Id.ToString(), "ArgumentException", "<kml" })
             Assert.DoesNotContain(secret, body);
     }

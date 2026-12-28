@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Preserve credit line breaks when reimporting unchanged Google My Maps KML.
+  Downloads now identify unsupported characters by field. For older files
+  with conflicting credits, request a fresh Wayfarer export (#1111).
+
 - Clarify how to host Wayfarer at the HTTPS root of a domain or subdomain
   and use the same public address for QR, copied and manual mobile pairing (#1110).
 

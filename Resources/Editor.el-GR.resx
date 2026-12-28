@@ -4360,7 +4360,7 @@
     <value>Επιλέξτε μη κενό αρχείο KML για εισαγωγή.</value>
   </data>
   <data name="Editor.TripsImportTheSelectedFileIsNotA" xml:space="preserve">
-    <value>Το επιλεγμένο αρχείο δεν είναι έγκυρο KML για εισαγωγή. Επιλέξτε διορθωμένο αρχείο για να δοκιμάσετε ξανά.</value>
+    <value>Ελέγξτε το αρχείο KML και επιλέξτε διορθωμένο αντίγραφο. Για παλιότερη εξαγωγή από το Wayfarer, κατεβάστε ξανά το αρχείο από το αρχικό ταξίδι μετά την αναβάθμιση ή ζητήστε νέο αντίγραφο από τον κάτοχό του.</value>
   </data>
   <data name="Editor.TripsImportReviewTheCurrentTripBeforeApplying" xml:space="preserve">
     <value>Ελέγξτε το τρέχον ταξίδι πριν εφαρμόσετε αυτή την ενημέρωση.</value>

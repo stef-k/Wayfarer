@@ -4361,7 +4361,7 @@
     <value>Select a non-empty KML file to import.</value>
   </data>
   <data name="Editor.TripsImportTheSelectedFileIsNotA" xml:space="preserve">
-    <value>The selected file is not a valid KML import. Select a corrected file to try again.</value>
+    <value>Check the KML file and select a corrected copy. For an older Wayfarer export, download it again from the upgraded source Trip or ask its owner for a fresh copy.</value>
   </data>
   <data name="Editor.TripsImportReviewTheCurrentTripBeforeApplying" xml:space="preserve">
     <value>Review the current Trip before applying this update.</value>
