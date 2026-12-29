@@ -182,7 +182,8 @@ test('Area 1 Viewer to Editor language journey', async ({ page }, info) => {
   // Recovery can replace early input while the settings form is still inert.
   const form = editor.locator('#trip-editor-metadata-form');
   await expect(form).not.toHaveAttribute('inert', '');
-  const name = form.getByRole('textbox', { name: 'Όνομα', exact: true });
+  // The label includes the validation message after submission.
+  const name = form.getByRole('textbox', { name: /^Όνομα(?:\s|$)/ });
   const original = await name.inputValue();
   await name.fill(' ');
   await expect(name).toHaveValue(' ');
