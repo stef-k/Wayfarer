@@ -13,6 +13,7 @@ using Wayfarer.Models.ViewModels;
 using Wayfarer.Services;
 using Wayfarer.Tests.Infrastructure;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Wayfarer.Tests.Services;
 
@@ -47,24 +48,13 @@ public sealed class OperationalLogStorageTests : TestBase
             "Host=127.0.0.1;Port=1;Database=unused;Username=unused;Timeout=1";
         var request = Guid.NewGuid().ToString("N");
         var import = Guid.NewGuid().ToString("N");
-        string console;
-        try
+        var console = await CaptureAsync(builder, storage, async () =>
         {
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(appRoot, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-            console = await CaptureAsync(builder, storage, async () =>
-            {
-                await using var app = builder.Build();
-                Assert.Same(storage, app.Services.GetRequiredService<StoragePaths>());
-                using (LogContext.PushProperty("RequestId", request))
-                    Log.Error(new InvalidOperationException("Synthetic failure"), "Import {ImportId}", import);
-            });
-        }
-        finally
-        {
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(appRoot, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
+            await using var app = builder.Build();
+            Assert.Same(storage, app.Services.GetRequiredService<StoragePaths>());
+            using (LogContext.PushProperty("RequestId", request))
+                Log.Error(new InvalidOperationException("Synthetic failure"), "Import {ImportId}", import);
+        }, readOnlyRoot: appRoot);
 
         var name = $"wayfarer-{DateTime.Now:yyyyMMdd}.log";
         var controller = new LogsController(NullLogger<LogsController>.Instance, CreateDbContext(), storage, WebText);
@@ -85,26 +75,36 @@ public sealed class OperationalLogStorageTests : TestBase
     }
 
     /// <summary>Capture the real sinks through disposal without closing a pre-existing global logger.</summary>
-    internal static async Task<string> CaptureAsync(WebApplicationBuilder builder, StoragePaths storage, Func<Task> emit)
+    internal static async Task<string> CaptureAsync(WebApplicationBuilder builder, StoragePaths storage,
+        Func<Task> emit, string? readOnlyRoot = null)
     {
         var previousLogger = Log.Logger;
         var previousOutput = Console.Out;
         using var console = new StringWriter();
-        try
+        // Keep the original setup or assertion failure even if an independent cleanup step also fails.
+        var errors = new ExceptionAggregator();
+        await errors.RunAsync(async () =>
         {
+            if (readOnlyRoot != null && !OperatingSystem.IsWindows())
+                File.SetUnixFileMode(readOnlyRoot, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             Console.SetOut(console);
             ApplicationConfiguration.ConfigureLogging(builder, storage);
             await emit();
             Log.Information("Final diagnostic marker");
-        }
-        finally
+        });
+
+        var owned = Log.Logger;
+        Log.Logger = previousLogger;
+        errors.Run(() => Console.SetOut(previousOutput));
+        if (!ReferenceEquals(owned, previousLogger) && owned is IDisposable disposable)
+            errors.Run(disposable.Dispose);
+        errors.Run(() =>
         {
-            var owned = Log.Logger;
-            Log.Logger = previousLogger;
-            Console.SetOut(previousOutput);
-            if (!ReferenceEquals(owned, previousLogger))
-                (owned as IDisposable)?.Dispose();
-        }
+            if (readOnlyRoot != null && !OperatingSystem.IsWindows())
+                File.SetUnixFileMode(readOnlyRoot, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        });
+        if (errors.ToException() is { } failure)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         return console.ToString();
     }
 
