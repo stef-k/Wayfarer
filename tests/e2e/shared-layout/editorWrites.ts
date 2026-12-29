@@ -3,14 +3,14 @@ import type { EditorTripState, EditorSegmentSaveRequest } from '../../../ClientA
 
 /** Advertise protected editor writes through the supervisor's trusted loopback peer. */
 export async function editorIngress(page: Page) {
-  await page.route(url => /^\/api\/trips\/[0-9a-f-]+\/editor(\/|$)/.test(url.pathname), route =>
+  await page.context().route(url => /^\/api\/trips\/[0-9a-f-]+\/editor(\/|$)/.test(url.pathname), route =>
     route.fallback({ headers: { ...route.request().headers(), 'x-wayfarer-verified-trip-ingress': '4' } }));
 }
 
 /** Web construction and the mounted comparison both use lifecycle ingress, including issuance. */
 export async function compositionIngress(page: Page) {
   await editorIngress(page);
-  await page.route('**/api/trip-lifecycle/web/**', route =>
+  await page.context().route('**/api/trip-lifecycle/web/**', route =>
     route.fallback({ headers: { ...route.request().headers(), 'x-wayfarer-verified-trip-ingress': '6' } }));
 }
 
@@ -25,6 +25,14 @@ export async function construct(page: Page, sourceA: string, name: string, sourc
     return compositionApi(token).write(account, sourceB ? 'compose-start' : 'version', scope,
       { sourceA, sourceB, name, changeNote: null, keepOwnBasePlanning: true }, () => true, crypto.randomUUID());
   }, { sourceA, sourceB, name });
+}
+
+/** Keep/Keep may put an empty Unassigned Places before the fixture's original Region. */
+export function browserAnchor(graph: EditorTripState) {
+  const region = graph.regionOrder.find(id => graph.regionsById[id].name === 'Browser region');
+  const place = region && graph.placeOrderByRegionId[region].find(id => graph.placesById[id].name === 'Browser place');
+  if (!region || !place) throw new Error('Missing fixture Region or Place');
+  return { region, place };
 }
 
 type Creation = { kind: 'region-create'; value: object }

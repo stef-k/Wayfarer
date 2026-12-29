@@ -1,4 +1,4 @@
-import { applied, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
+import { applied, browserAnchor, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
 import { expect, test, type Page } from '@playwright/test';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -39,8 +39,7 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   const b = version.tripId;
   const endpoint = `/api/trips/${b}/editor`;
   const initial = await (await page.request.get(endpoint)).json();
-  const region = initial.regionOrder[0];
-  const from = initial.placeOrderByRegionId[region][0];
+  const { region, place: from } = browserAnchor(initial);
   const to = await create(page, b, { kind: 'place-create', region,
     value: { name: 'Coastal viewpoint', notesHtml: '<p>Captured coastal idea</p>', location: { latitude: 38.05, longitude: 24 }, iconName: 'marker', markerColor: 'bg-blue', address: '', reverseGeocode: false }
   });
@@ -95,7 +94,7 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   await record('1 Independent C populated map, A/B hierarchies and inspector rendered', { a, b, c, composition });
   await page.screenshot({ path: `${evidence}/01-populated-desktop.png`, fullPage: true });
   const cState = await (await page.request.get(`/api/trips/${c}/editor`)).json();
-  await inspector.getByLabel('Destination Region', { exact: true }).selectOption(cState.regionOrder[0]);
+  await inspector.getByLabel('Destination Region', { exact: true }).selectOption(browserAnchor(cState).region);
   await record('3 Begin actual Tiptap item/block draft editing');
   // Observe the real Tiptap owner as the same source item moves between its independent item/block drafts.
   await inspector.getByLabel('Notes action', { exact: true }).selectOption('edit');

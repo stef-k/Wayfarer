@@ -80,6 +80,7 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   await form.getByLabel('Transport mode').selectOption(mode);
   // Manual duration requires an active profile with an automatic estimate.
   await form.getByLabel('Enter manually', { exact: true }).check();
+  await expect(form.getByLabel('Enter manually', { exact: true })).toBeChecked();
   await form.getByLabel('Estimated duration minutes', { exact: true }).fill('42');
   await form.getByLabel('Place to add').selectOption(via.id);
   await form.getByRole('button', { name: 'Add intermediate place', exact: true }).click();
@@ -97,7 +98,8 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   await expect(form.getByLabel('From place')).toHaveValue(from.id);
   await expect(form.getByLabel('To place')).toHaveValue(to.id);
   await expect(waypoint).toHaveValue(via.id);
-  await expect(form.getByLabel('Enter manually', { exact: true })).toBeChecked();
+  // Reopening retains the saved Manual estimate without staging a second duration change.
+  await expect(form.getByLabel('Keep duration', { exact: true })).toBeChecked();
   await expect(form.getByLabel('Estimated duration minutes', { exact: true })).toHaveValue('42');
   const persisted = (await state()).segmentsById[created.id];
   expect(persisted).toMatchObject({ fromPlaceId: from.id, toPlaceId: to.id, waypointPlaceIds: [via.id],

@@ -1,4 +1,4 @@
-import { applied } from './editorWrites';
+import { applied, browserAnchor } from './editorWrites';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
@@ -207,8 +207,11 @@ test('Trip sidebar Editor retains Notes and selection through layout actions', a
   await expectWidth(dock, 500);
   await expect(page.locator('.leaflet-tile-loaded').first()).toBeVisible();
   await observations(page, info, 'editor');
-  const row = page.locator('[data-place-id]').first();
-  const placeId = await row.getAttribute('data-place-id');
+  // Wait for the desktop editor to reopen after the phone snapshot before switching targets.
+  await expect(page.locator('#trip-editor-metadata-form')).toBeVisible();
+  const endpoint = `/api/trips/${process.env.WAYFARER_E2E_TRIP_ID}/editor`;
+  const { place: placeId } = browserAnchor(await (await page.request.get(endpoint)).json());
+  const row = page.locator(`[data-place-id="${placeId}"]`);
   await row.getByRole('button', { name: 'Edit', exact: true }).click();
   const form = page.locator('#trip-editor-place-form');
   const notes = form.getByRole('textbox', { name: 'Notes', exact: true });
@@ -252,13 +255,12 @@ test('Trip sidebar Editor retains Notes and selection through layout actions', a
   await page.getByRole('dialog').getByRole('button', { name: 'Dock to sidebar', exact: true }).click();
   await expectWidth(dock, 420);
   await selector.selectOption('standard');
-  const endpoint = `/api/trips/${process.env.WAYFARER_E2E_TRIP_ID}/editor`;
   const save = page.waitForResponse(response => response.request().method() === 'PATCH' &&
     new URL(response.url()).pathname === `${endpoint}/places/${placeId}/conditional/receipt`);
   await page.getByRole('button', { name: 'Save Place', exact: true }).click();
   await applied(await save, 'place-fields', { id: placeId });
   const state = await (await page.request.get(endpoint)).json();
-  expect(state.placesById[placeId!].notesHtml).toContain('Sidebar draft retains selected Notes');
+  expect(state.placesById[placeId].notesHtml).toContain('Sidebar draft retains selected Notes');
   expect(custom).toBeGreaterThan(700);
   await noOverflow(page);
 });

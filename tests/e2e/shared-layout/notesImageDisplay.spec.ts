@@ -1,5 +1,23 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
+
+/** Seed the canonical Notes before observing either display projection. */
+async function saveNotes(page: Page, tripId: string, api: string, notes: string) {
+    // Bind the replacement comparison and exact Notes bytes to the editor's v2 permit.
+    const outcome = await page.evaluate(async ({ api, tripId, notes }) => {
+        const entry = document.querySelector<HTMLScriptElement>('script[src$="/trip-editor/src/main.ts"]')!;
+        const { freezeRequest, issuePermit, sendAttempt } = await import(new URL('recovery/receiptApi.ts', entry.src).href);
+        const token = document.querySelector<HTMLInputElement>('#trip-editor-antiforgery input')!.value;
+        const account = document.querySelector<HTMLElement>('#trip-editor-app')!.dataset.accountId!;
+        const read = await fetch(api + '/metadata/conditional', { cache: 'no-store', headers: { 'X-Wayfarer-Trip-Replacement': '1' } });
+        const { metadata, replacementBase, subjectId } = await read.json();
+        if (!read.ok || subjectId !== account) throw new Error('Unexpected metadata owner');
+        const body = freezeRequest({ replacementBase, expected: { notesHtml: metadata.originalValues.notesHtml }, changes: { notesHtml: notes } });
+        const permit = await issuePermit(api, token, account, tripId, body);
+        return (await sendAttempt(api, token, { permit, body, submitted: {} })).state;
+    }, { api, tripId, notes });
+    expect(outcome).toBe('applied');
+}
 
 /** One mounted modal/Print path and one failed editor image establish the DOM/network boundaries. */
 test('notes images stay proxied before insertion while local maps and canonical saves retain their URLs', async ({ page }, testInfo) => {
@@ -24,20 +42,7 @@ test('notes images stay proxied before insertion while local maps and canonical 
     ]);
     await page.goto(`/User/Trip/Edit/${tripId}`);
     const api = `/api/trips/${tripId}/editor`;
-    // Bind the replacement comparison and exact Notes bytes to the editor's v2 permit.
-    const outcome = await page.evaluate(async ({ api, tripId, notes }) => {
-        const entry = document.querySelector<HTMLScriptElement>('script[src$="/trip-editor/src/main.ts"]')!;
-        const { freezeRequest, issuePermit, sendAttempt } = await import(new URL('recovery/receiptApi.ts', entry.src).href);
-        const token = document.querySelector<HTMLInputElement>('#trip-editor-antiforgery input')!.value;
-        const account = document.querySelector<HTMLElement>('#trip-editor-app')!.dataset.accountId!;
-        const read = await fetch(api + '/metadata/conditional', { cache: 'no-store', headers: { 'X-Wayfarer-Trip-Replacement': '1' } });
-        const { metadata, replacementBase, subjectId } = await read.json();
-        if (!read.ok || subjectId !== account) throw new Error('Unexpected metadata owner');
-        const body = freezeRequest({ replacementBase, expected: { notesHtml: metadata.originalValues.notesHtml }, changes: { notesHtml: notes } });
-        const permit = await issuePermit(api, token, account, tripId, body);
-        return (await sendAttempt(api, token, { permit, body, submitted: {} })).state;
-    }, { api, tripId, notes });
-    expect(outcome).toBe('applied');
+    await saveNotes(page, tripId, api, notes);
     expect((await (await page.request.get(api)).json()).metadata.notesHtml).toBe(notes);
     await page.goto(`/Public/Trips/${tripId}`);
     await page.locator('[data-bs-target="#readableViewModal"]').click();
@@ -73,7 +78,8 @@ test('notes images stay proxied before insertion while local maps and canonical 
     await page.getByRole('textbox', { name: 'URL', exact: true }).fill(source);
     await page.getByRole('button', { name: 'Apply', exact: true }).click();
     expect((await failedPreview).status()).toBe(501);
-    const image = page.locator('#notes .rich-notes-content img');
+    // ProseMirror also inserts separator images without a source.
+    const image = page.locator('#notes .rich-notes-content img[src]');
     expect(new URL((await image.getAttribute('src'))!, page.url()).searchParams.get('url')).toBe(source);
     // Run the actual form handler without posting a Location outside the fixture's ownership.
     await page.evaluate(() => document.querySelector('#notes')!.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true })));

@@ -1,4 +1,4 @@
-import { applied, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
+import { applied, browserAnchor, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
@@ -18,14 +18,14 @@ test('Batch 5 copy selected block into existing populated Trip', async ({ page }
   const source = (await construct(page, destination, 'Batch 5 coastal ideas')).tripId;
   const endpoint = `/api/trips/${source}/editor`;
   for (const [name, longitude] of [['Beach', 24], ['Castle', 24.1]] as const) {
-    const current = await (await page.request.get(endpoint)).json(); const region = current.regionOrder[0];
+    const current = await (await page.request.get(endpoint)).json(); const { region } = browserAnchor(current);
     await create(page, source, { kind: 'place-create', region,
       value: { name, notesHtml: `<p>${name} idea</p>`, location: { latitude: 38, longitude }, iconName: 'marker', markerColor: 'bg-blue', address: '', reverseGeocode: false }
     });
   }
   const beforeSource = await (await page.request.get(endpoint)).json();
   const before = await (await page.request.get(`/api/trips/${destination}/editor`)).json();
-  const region = before.regionOrder[0]; const reference = before.placeOrderByRegionId[region][0];
+  const { region, place: reference } = browserAnchor(before);
   await page.goto('/User/Trip');
   await page.getByRole('link', { name: 'Copy to existing Trip', exact: true }).click();
   await page.getByLabel('Find source Trip', { exact: true }).fill('Batch 5 coastal ideas');
@@ -43,8 +43,8 @@ test('Batch 5 copy selected block into existing populated Trip', async ({ page }
     await tree.getByRole('button', { name: new RegExp(`Place · ${name}`) }).click();
     const item = choices.locator('fieldset.composition-choice').filter({ has: page.locator('legend', { hasText: `place · ${name}` }) });
     await item.getByLabel('Destination Region', { exact: true }).selectOption(region);
-    await item.getByLabel('Insertion position (independent of Region)').selectOption('after');
-    await item.getByLabel('After this current destination place').selectOption(reference);
+    await item.getByLabel('Insertion position', { exact: true }).selectOption('after');
+    await item.getByLabel('After this current destination Place').selectOption(reference);
     await expect(item.locator('.composition-result')).toContainText('After');
   }
   await page.screenshot({ path: `${evidence}/01-copy-review-desktop.png`, fullPage: true });
@@ -120,11 +120,11 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
   const b = (await construct(page, a, 'Focused correction ideas B')).tripId;
   // Ordinary persisted graphs retain the original 5-minute/35-minute specimen without a special host/fixture.
   for (const [id, title, minutes, name] of [[a, 'Own harbour route', 5, 'Own quay'], [b, 'B harbour route', 35, 'B quay']] as const) {
-    const state = await read(id); const region = state.regionOrder[0];
+    const { region, place } = browserAnchor(await read(id));
     const anchor = await create(page, id, { kind: 'place-create', region,
       value: { name, notesHtml: '', location: { latitude: 37.99, longitude: 23.74 }, iconName: 'marker', markerColor: 'bg-blue', address: '', reverseGeocode: false }
     });
-    await create(page, id, { kind: 'segment-create', value: { title, fromPlaceId: state.placeOrderByRegionId[region][0], toPlaceId: anchor.id,
+    await create(page, id, { kind: 'segment-create', value: { title, fromPlaceId: place, toPlaceId: anchor.id,
       waypointPlaceIds: [], waypointRouteVertexIndices: [], mode: 'walk', estimatedDistanceKm: null, estimatedDurationMinutes: minutes,
       durationChange: { kind: 'setManual', minutes }, estimatedDurationSource: 'Manual', notesHtml: '', aggregateConcurrencyToken: null, route: null } });
   }
@@ -139,8 +139,8 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
   const inspector = page.getByRole('region', { name: 'Contextual comparison inspector' });
   const tree = page.getByRole('region', { name: 'Source B hierarchy' });
   const workspace = await (await page.request.get(`/api/trip-compositions/${composition}`)).json();
-  const region = workspace.current.regionOrder[0];
-  const sourcePlace = workspace.sourceB.graph.regions[0].places.find((p: any) => p.name === 'Browser place').id;
+  const { region } = browserAnchor(await read(c));
+  const sourcePlace = workspace.sourceB.graph.regions.find((r: { name: string }) => r.name === 'Browser region').places.find((p: any) => p.name === 'Browser place').id;
   try {
     await tree.getByText('↝ Trip-level Segments', { exact: true }).click();
     const routeRow = tree.getByRole('button', { name: /B harbour route/ });
@@ -171,7 +171,7 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
       await routeRow.focus(); await page.keyboard.press('Enter');
       const heading = inspector.getByRole('heading', { name: 'B harbour route', exact: true });
       await expect(heading).toBeFocused(); await expect(heading).toBeInViewport();
-      await expect(inspector.locator('#composition-selection-context')).toHaveText('Source B · segment · Read-only captured idea');
+      await expect(inspector.locator('#composition-selection-context')).toHaveText('Source B · Segment · Read-only captured idea');
       expect(await inspector.evaluate(element => element.scrollTop)).toBe(0);
       observations.focus = await heading.evaluate(element => ({ tag: document.activeElement?.tagName, focused: element === document.activeElement,
         outline: getComputedStyle(element).outlineStyle, context: element.nextElementSibling?.textContent }));
@@ -204,7 +204,7 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
     await inspector.getByLabel('Action for C', { exact: true }).selectOption('reuse');
     await inspector.getByLabel('Current C counterpart', { exact: true }).selectOption(region);
     await inspector.getByLabel('Region and direct Places/Areas (otherwise Region only)', { exact: true }).check();
-    const child = inspector.getByRole('group', { name: 'place · Browser place', exact: true });
+    const child = inspector.getByRole('group', { name: 'Place · Browser place', exact: true });
     const regionNotesField = inspector.getByRole('group', { name: 'Notes', exact: true }).last();
     await regionNotesField.getByLabel('Notes action', { exact: true }).selectOption('edit');
     await regionNotesField.locator('.tiptap').fill('Independent Region Notes');
