@@ -1,3 +1,4 @@
+import { applied, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
 import { expect, test, type Page } from '@playwright/test';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -31,32 +32,26 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   });
   page.on('requestfailed', request => { void record('Browser requestfailed', { path: new URL(request.url()).pathname, method: request.method(), failure: request.failure() }); });
   await record('Preparing A/B fixture through ordinary APIs');
+  await compositionIngress(page);
   await page.goto(`/User/Trip/Edit/${a}`);
   await expect(page.locator('.trip-editor-workspace')).toBeVisible();
-  const token = await page.locator('#trip-editor-antiforgery input').inputValue();
-  const post = async (url: string, data: unknown) => {
-    const response = await page.request.post(url, { headers: { RequestVerificationToken: token }, data });
-    expect(response.ok(), await response.text()).toBeTruthy(); return await response.json();
-  };
-  // Prepare a distinct owned B through ordinary production construction/editing APIs.
-  const version = await post('/api/trip-compositions/versions', { sourceA: a, name: 'Coastal ideas B' });
+  const version = await construct(page, a, 'Coastal ideas B');
   const b = version.tripId;
   const endpoint = `/api/trips/${b}/editor`;
   const initial = await (await page.request.get(endpoint)).json();
   const region = initial.regionOrder[0];
   const from = initial.placeOrderByRegionId[region][0];
-  const to = (await post(`${endpoint}/regions/${region}/places/conditional`, {
-    expected: { regionId: region, places: initial.placeOrderByRegionId[region].map((id: string) => ({ id, displayOrder: initial.placesById[id].originalValues.displayOrder })) },
+  const to = await create(page, b, { kind: 'place-create', region,
     value: { name: 'Coastal viewpoint', notesHtml: '<p>Captured coastal idea</p>', location: { latitude: 38.05, longitude: 24 }, iconName: 'marker', markerColor: 'bg-blue', address: '', reverseGeocode: false }
-  })).data;
-  const route = (await post(`${endpoint}/segments`, { title: 'Coastal alternative', fromPlaceId: from, toPlaceId: to.id, waypointPlaceIds: [], waypointRouteVertexIndices: [],
+  });
+  const route = await create(page, b, { kind: 'segment-create', value: { title: 'Coastal alternative', fromPlaceId: from, toPlaceId: to.id, waypointPlaceIds: [], waypointRouteVertexIndices: [],
     mode: initial.options.transportModes.find((m: { value: string }) => m.value === 'walk')?.value ?? initial.options.transportModes[0].value,
     estimatedDistanceKm: null, estimatedDurationMinutes: null, estimatedDurationSource: 'Automatic', notesHtml: '<p>Full custom route</p>', aggregateConcurrencyToken: null,
-    route: { type: 'LineString', coordinates: [[23.73, 37.98], [23.77, 38.1], [24, 38.05]] } })).data;
-  await post(`${endpoint}/regions/${region}/areas`, { name: 'Coastal Area with hole', notesHtml: '', fillHex: '#ecb663', geometry: {
+    route: { type: 'LineString', coordinates: [[23.73, 37.98], [23.77, 38.1], [24, 38.05]] } } });
+  await create(page, b, { kind: 'area-create', region, value: { name: 'Coastal Area with hole', notesHtml: '', fillHex: '#ecb663', geometry: {
     type: 'Polygon', coordinates: [[[23.7, 37.95], [24.02, 37.95], [24.02, 38.12], [23.7, 38.12], [23.7, 37.95]],
       [[23.8, 38], [23.8, 38.03], [23.84, 38.03], [23.84, 38], [23.8, 38]]]
-  } });
+  } } });
   await record('1 Starting independent C from prepared A/B', { a, b, route: route.id });
   await page.goto('/User/Trip/Compose');
   await page.getByLabel('Find eligible B', { exact: true }).fill('Coastal ideas B');
@@ -65,12 +60,12 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   await page.getByLabel('Source A', { exact: true }).selectOption(a);
   await page.getByLabel('Source B', { exact: true }).selectOption(b);
   await page.getByLabel('New Trip name (optional)').fill('Coastal comparison C');
-  const creation = page.waitForResponse(r => r.url().endsWith('/api/trip-compositions') && r.request().method() === 'POST');
+  const creation = lifecycleWrite(page, 'compose-start', [a, b]);
   // Observe the new page's own read; a separate GET would compete with the UI and change the observation.
   const workspaceRead = page.waitForResponse(r => r.request().method() === 'GET'
     && /^\/api\/trip-compositions\/[0-9a-f-]+$/.test(new URL(r.url()).pathname));
   await page.getByRole('button', { name: 'Start New composition', exact: true }).click();
-  expect((await creation).ok()).toBeTruthy();
+  const started = await creation;
   await expect(page).toHaveURL(/\/User\/Trip\/Compose\/[0-9a-f-]+$/);
   // Read the destination document's workspace response after navigation.
   const composition = new URL(page.url()).pathname.split('/').at(-1)!;
@@ -79,6 +74,7 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   expect(response.ok(), await response.text()).toBeTruthy();
   const created = await response.json(); const c = created.tripId;
   expect(created.compositionId).toBe(composition); expect(c).not.toBe(a); expect(c).not.toBe(b);
+  await applied(started, 'compose-start', { compositionId: composition, tripId: c });
   const inspector = page.getByRole('region', { name: 'Contextual comparison inspector' });
   const bTree = page.getByRole('region', { name: 'Source B hierarchy' });
   // The unavailable shell also has .composition-workspace; qualify populated map, trees and item controls.
@@ -115,11 +111,12 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   await record('3 Tiptap item/block ownership and independent drafts observed');
   await page.screenshot({ path: `${evidence}/02-block-notes.png`, fullPage: true });
   await record('2 Begin reviewed block Apply');
-  const submittedBlock = page.waitForRequest(r => r.url().endsWith(`/trip-compositions/${composition}/actions`) && r.method() === 'POST');
-  let saved = page.waitForResponse(r => r.url().endsWith(`/trip-compositions/${composition}/actions`));
+  let saved = lifecycleWrite(page, 'compose-apply', [composition]);
   await inspector.getByRole('button', { name: 'Apply reviewed action to C', exact: true }).click();
-  expect((await saved).ok()).toBeTruthy(); await expect(page.locator('.composition-feedback')).toContainText('Saved to C.');
-  const blockBody = (await submittedBlock).postDataJSON();
+  const block = await saved;
+  await applied(block, 'compose-apply', { compositionId: composition, tripId: c });
+  await expect(page.locator('.composition-feedback')).toContainText('Saved to C.');
+  const blockBody = block.request().postDataJSON();
   await record('2 Place block Apply submitted', blockBody);
   expect(JSON.stringify(blockBody.items[0].fields.notes)).toContain('Applied block Notes draft');
   const afterBlock = await (await page.request.get(`/api/trips/${c}/editor`)).json();
@@ -132,9 +129,10 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   const fromC = Object.values(current.placesById).find((p: any) => p.name === 'Browser place') as any;
   const anchors = inspector.getByRole('group', { name: /From · Browser place/ });
   await anchors.getByLabel('Approved current C Place').selectOption(fromC.id);
-  saved = page.waitForResponse(r => r.url().endsWith(`/trip-compositions/${composition}/actions`));
+  saved = lifecycleWrite(page, 'compose-apply', [composition]);
   await inspector.getByRole('button', { name: 'Apply reviewed action to C', exact: true }).click();
-  expect((await saved).ok()).toBeTruthy(); await expect(page.locator('.composition-feedback')).toContainText('Saved to C.');
+  await applied(await saved, 'compose-apply', { compositionId: composition, tripId: c });
+  await expect(page.locator('.composition-feedback')).toContainText('Saved to C.');
   await record('2 Route copied with reviewed existing From and mapped To dependency');
   await record('4 Begin complete route/anchor geometry and overlay inspection');
   // Rendered SVG bounds prove the route fits the visible map, including after keyboard resizing.
@@ -231,12 +229,12 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   await metadata.locator('.tiptap[contenteditable="true"]').fill('Actually saved current C Trip Notes');
   await metadata.getByLabel('Public trip', { exact: true }).check();
   await expect(metadata.getByLabel('Publication policy', { exact: true })).toHaveValue('CC-BY-4.0');
-  const editSave = page.waitForResponse(r => r.url().endsWith('/metadata/conditional') && r.request().method() === 'PATCH');
+  const editSave = page.waitForResponse(r => new URL(r.url()).pathname === `/api/trips/${c}/editor/metadata/conditional` && r.request().method() === 'PATCH');
   await page.getByRole('button', { name: 'Save settings & Continue', exact: true }).click();
   const publish = page.getByRole('dialog', { name: 'Publish Trip?', exact: true });
   await expect(publish).toContainText('CC-BY-4.0');
   await publish.getByRole('button', { name: 'Publish', exact: true }).click();
-  expect((await editSave).ok()).toBeTruthy();
+  expect(await (await editSave).json()).toMatchObject({ state: 'applied', tripId: c });
   await page.getByRole('link', { name: 'Return to saved comparison', exact: true }).click();
   await expect(page.locator('.composition-header')).toContainText('Edited current C');
   await expect(page.locator('.composition-header')).toContainText('Public · saved changes update the same Trip');
@@ -278,10 +276,11 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   await page.screenshot({ path: `${evidence}/06-finish-dialog.png`, fullPage: true });
   await page.keyboard.press('Escape'); await expect(finishButton).toBeFocused();
   await record('7 Finish dialog keyboard initial focus, trap, Escape and focus return');
-  const completion = page.waitForResponse(r => r.url().endsWith(`/trip-compositions/${composition}/finish`));
+  const completion = lifecycleWrite(page, 'compose-finish', [composition]);
   await page.getByRole('button', { name: 'Finish comparison', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Finish comparison?' }); await expect(dialog).toContainText('historical comparison cannot reopen');
-  await dialog.getByRole('button', { name: 'Finish comparison', exact: true }).click(); expect((await completion).ok()).toBeTruthy();
+  await dialog.getByRole('button', { name: 'Finish comparison', exact: true }).click();
+  await applied(await completion, 'compose-finish', { compositionId: composition, tripId: c });
   await expect(page.getByRole('heading', { name: 'Comparison finished', exact: true })).toBeVisible();
   const finalC = await (await page.request.get(`/api/trips/${c}/editor`)).json();
   expect(finalC.metadata.name).toBe('Edited current C'); expect(finalC.metadata.isPublic).toBe(true); expect(Object.values(finalC.segmentsById).some((s: any) => s.title === 'Coastal alternative')).toBeTruthy();

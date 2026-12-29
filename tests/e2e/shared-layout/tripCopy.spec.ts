@@ -1,3 +1,4 @@
+import { applied, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
@@ -11,19 +12,14 @@ test('Batch 5 copy selected block into existing populated Trip', async ({ page }
   await page.goto('/Identity/Account/Login');
   await page.getByLabel('Username').fill(credentials.username); await page.getByLabel('Password').fill(credentials.password);
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
+  await compositionIngress(page);
   await page.goto(`/User/Trip/Edit/${destination}`);
   await expect(page.locator('.trip-editor-workspace')).toBeVisible();
-  const token = await page.locator('#trip-editor-antiforgery input').inputValue();
-  const post = async (url: string, data: unknown) => {
-    const response = await page.request.post(url, { headers: { RequestVerificationToken: token }, data });
-    expect(response.ok(), await response.text()).toBeTruthy(); return await response.json();
-  };
-  const source = (await post('/api/trip-compositions/versions', { sourceA: destination, name: 'Batch 5 coastal ideas' })).tripId;
+  const source = (await construct(page, destination, 'Batch 5 coastal ideas')).tripId;
   const endpoint = `/api/trips/${source}/editor`;
   for (const [name, longitude] of [['Beach', 24], ['Castle', 24.1]] as const) {
     const current = await (await page.request.get(endpoint)).json(); const region = current.regionOrder[0];
-    await post(`${endpoint}/regions/${region}/places/conditional`, {
-      expected: { regionId: region, places: current.placeOrderByRegionId[region].map((id: string) => ({ id, displayOrder: current.placesById[id].originalValues.displayOrder })) },
+    await create(page, source, { kind: 'place-create', region,
       value: { name, notesHtml: `<p>${name} idea</p>`, location: { latitude: 38, longitude }, iconName: 'marker', markerColor: 'bg-blue', address: '', reverseGeocode: false }
     });
   }
@@ -57,9 +53,10 @@ test('Batch 5 copy selected block into existing populated Trip', async ({ page }
   await apply.focus(); await expect(apply).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
   await page.screenshot({ path: `${evidence}/02-copy-review-narrow-focus.png`, fullPage: true });
-  const saving = page.waitForResponse(r => r.url().endsWith('/api/trip-compositions/copy') && r.request().method() === 'POST');
+  const saving = lifecycleWrite(page, 'copy', [source, destination]);
   await page.keyboard.press('Enter');
-  const response = await saving; expect(response.ok(), await response.text()).toBeTruthy();
+  const response = await saving;
+  await applied(response, 'copy', { sourceTripId: source, tripId: destination });
   await expect(page.getByText('Saved to destination Trip.', { exact: true })).toBeVisible();
   const saved = await (await page.request.get(`/api/trips/${destination}/editor`)).json();
   expect(saved.tripId).toBe(destination);
@@ -115,28 +112,23 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
   await page.goto('/Identity/Account/Login');
   await page.getByLabel('Username').fill(credentials.username); await page.getByLabel('Password').fill(credentials.password);
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
+  await compositionIngress(page);
   await page.goto(`/User/Trip/Edit/${a}`); await expect(page.locator('.trip-editor-workspace')).toBeVisible();
   observations.editorMap = await observeMap(page, page.locator('.trip-editor-map'));
   await capture('M1-ordinary-editor-shared-attribution');
-  const token = await page.locator('#trip-editor-antiforgery input').inputValue();
-  const post = async (url: string, data: unknown) => {
-    const response = await page.request.post(url, { headers: { RequestVerificationToken: token }, data });
-    expect(response.ok(), await response.text()).toBeTruthy(); return response.json();
-  };
   const read = async (id: string) => (await page.request.get(`/api/trips/${id}/editor`)).json();
-  const b = (await post('/api/trip-compositions/versions', { sourceA: a, name: 'Focused correction ideas B' })).tripId;
+  const b = (await construct(page, a, 'Focused correction ideas B')).tripId;
   // Ordinary persisted graphs retain the original 5-minute/35-minute specimen without a special host/fixture.
   for (const [id, title, minutes, name] of [[a, 'Own harbour route', 5, 'Own quay'], [b, 'B harbour route', 35, 'B quay']] as const) {
     const state = await read(id); const region = state.regionOrder[0];
-    const anchor = (await post(`/api/trips/${id}/editor/regions/${region}/places/conditional`, {
-      expected: { regionId: region, places: state.placeOrderByRegionId[region].map((placeId: string) => ({ id: placeId, displayOrder: state.placesById[placeId].originalValues.displayOrder })) },
+    const anchor = await create(page, id, { kind: 'place-create', region,
       value: { name, notesHtml: '', location: { latitude: 37.99, longitude: 23.74 }, iconName: 'marker', markerColor: 'bg-blue', address: '', reverseGeocode: false }
-    })).data;
-    await post(`/api/trips/${id}/editor/segments`, { title, fromPlaceId: state.placeOrderByRegionId[region][0], toPlaceId: anchor.id,
+    });
+    await create(page, id, { kind: 'segment-create', value: { title, fromPlaceId: state.placeOrderByRegionId[region][0], toPlaceId: anchor.id,
       waypointPlaceIds: [], waypointRouteVertexIndices: [], mode: 'walk', estimatedDistanceKm: null, estimatedDurationMinutes: minutes,
-      estimatedDurationSource: 'Manual', notesHtml: '', aggregateConcurrencyToken: null, route: null });
+      durationChange: { kind: 'setManual', minutes }, estimatedDurationSource: 'Manual', notesHtml: '', aggregateConcurrencyToken: null, route: null } });
   }
-  const started = await post('/api/trip-compositions', { sourceA: a, sourceB: b, name: 'Focused correction C' });
+  const started = await construct(page, a, 'Focused correction C', b);
   const composition = started.compositionId; const c = started.tripId;
   // The normal preselected-source/destination entry loads its preview on mount.
   await page.goto(`/User/Trip/Copy?source=${b}&destination=${a}`);
@@ -240,11 +232,11 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
     await child.locator('.tiptap').fill('Applied block child Notes');
     await expect(child.locator('.composition-result')).toContainText('Browser region · Append');
     await capture('G1-region-block-final-reviewed-effect');
-    const submitted = page.waitForRequest(r => r.url().endsWith(`/trip-compositions/${composition}/actions`) && r.method() === 'POST');
-    const reply = page.waitForResponse(r => r.url().endsWith(`/trip-compositions/${composition}/actions`) && r.request().method() === 'POST');
+    const reply = lifecycleWrite(page, 'compose-apply', [composition]);
     await inspector.getByRole('button', { name: 'Apply reviewed action to C', exact: true }).click();
-    const response = await reply; expect(response.ok(), await response.text()).toBeTruthy();
-    const body = (await submitted).postDataJSON();
+    const response = await reply;
+    await applied(response, 'compose-apply', { compositionId: composition, tripId: c });
+    const body = response.request().postDataJSON();
     const identities = body.items.flatMap((item: any) => [item, ...(item.children ?? [])]);
     expect(identities.filter((item: any) => item.sourceId === sourcePlace)).toHaveLength(1);
     await expect(page.locator('.composition-feedback')).toContainText('Saved to C.');

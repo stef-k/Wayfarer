@@ -1,3 +1,4 @@
+import { applied } from './editorWrites';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
@@ -251,10 +252,12 @@ test('Trip sidebar Editor retains Notes and selection through layout actions', a
   await page.getByRole('dialog').getByRole('button', { name: 'Dock to sidebar', exact: true }).click();
   await expectWidth(dock, 420);
   await selector.selectOption('standard');
-  const save = page.waitForResponse(response => response.url().endsWith(`/places/${placeId}/conditional`) && response.request().method() === 'PATCH');
+  const endpoint = `/api/trips/${process.env.WAYFARER_E2E_TRIP_ID}/editor`;
+  const save = page.waitForResponse(response => response.request().method() === 'PATCH' &&
+    new URL(response.url()).pathname === `${endpoint}/places/${placeId}/conditional/receipt`);
   await page.getByRole('button', { name: 'Save Place', exact: true }).click();
-  expect((await save).ok()).toBeTruthy();
-  const state = await (await page.request.get(`/api/trips/${process.env.WAYFARER_E2E_TRIP_ID}/editor`)).json();
+  await applied(await save, 'place-fields', { id: placeId });
+  const state = await (await page.request.get(endpoint)).json();
   expect(state.placesById[placeId!].notesHtml).toContain('Sidebar draft retains selected Notes');
   expect(custom).toBeGreaterThan(700);
   await noOverflow(page);
