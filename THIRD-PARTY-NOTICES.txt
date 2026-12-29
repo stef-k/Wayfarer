@@ -321,7 +321,7 @@ Licensed under the PostgreSQL License.
 
 --------------------------------------------------------------------------------
 
-Npgsql.EntityFrameworkCore.PostgreSQL 10.0.0
+Npgsql.EntityFrameworkCore.PostgreSQL 10.0.3
 --------------------------------------------
 https://github.com/npgsql/efcore.pg
 Copyright (c) The Npgsql Development Team
@@ -341,7 +341,7 @@ Includes Quartz.Extensions.DependencyInjection and Quartz.Serialization.Json 3.2
 
 --------------------------------------------------------------------------------
 
-Serilog 4.3.0
+Serilog 4.4.0
 -------------
 https://serilog.net/
 Copyright (c) 2013-2024 Serilog Contributors
@@ -350,9 +350,8 @@ Licensed under the Apache License, Version 2.0.
 
 Includes:
 - Serilog.Extensions.Logging 10.0.0
-- Serilog.Sinks.Console 6.0.0
+- Serilog.Sinks.Console 6.1.1
 - Serilog.Sinks.File 7.0.0
-- Serilog.Sinks.PostgreSQL 2.3.0
 
 --------------------------------------------------------------------------------
 
