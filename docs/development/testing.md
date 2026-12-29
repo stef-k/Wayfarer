@@ -477,6 +477,13 @@ two-spec aggregate/route-work selection with real C# provider rereads. Runs use
 one worker and zero retries. Playwright owns assertions and browser installation;
 reusable Chromium caches stay outside disposable roots.
 
+For shared-layout, keep the run UUID and manifest together. Stop and reap the
+managed host before running `cleanup-layout` and `verify-cleanup-layout`.
+Do not share this database with another running scheduler. Cleanup removes only
+the owned Trip's pending CacheWarmup pair in the fixture transaction. A fired
+entry, inconsistent link or uncertain ownership requires inspection of the
+retained run before retrying. Never clear a scheduler group to recover a run.
+
 Python stops and reaps its owned host, Node/browser and helper children, verifies
 endpoint release, runs fixture cleanup and a separate verification, then deletes
 only its exact owned root. Cancellation uses the same finalizer. Primary failure

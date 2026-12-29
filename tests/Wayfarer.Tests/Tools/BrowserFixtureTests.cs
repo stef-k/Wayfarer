@@ -1,4 +1,9 @@
+using System.Collections.Specialized;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Quartz;
+using Quartz.Impl;
+using Wayfarer.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Wayfarer.Models;
@@ -140,12 +145,18 @@ public sealed class BrowserFixtureTests : TestBase
             Assert.True(await SharedLayoutFixture.TryRunAsync("provision-layout", path, db));
             var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(path));
             var userId = manifest.RootElement.GetProperty("userId").GetString()!;
+            var tripId = manifest.RootElement.GetProperty("tripId").GetGuid();
+            await SchedulePendingWarmupAsync(fixture, tripId);
             var owned = (await service.GetConnectionTokenStatusAsync(userId))!;
             Assert.NotNull(await service.ReplaceConnectionTokenAsync(userId, owned.TokenId, owned.IssuedAt));
             Assert.True(await SharedLayoutFixture.TryRunAsync("cleanup-layout", path, db));
             Assert.True(await SharedLayoutFixture.TryRunAsync("verify-cleanup-layout", path, db));
             Assert.True(await SharedLayoutFixture.TryRunAsync("cleanup-layout", path, db));
             await using var fresh = fixture.CreateContext();
+            Assert.False(await fresh.Database.SqlQuery<bool>($"""
+                SELECT EXISTS (SELECT FROM qrtz_job_details WHERE sched_name = 'QuartzScheduler'
+                    AND job_group = 'CacheWarmup' AND job_name = {$"CacheWarmupJob-{tripId}"}) AS "Value"
+                """).SingleAsync());
             var retained = await fresh.ApiTokens.SingleAsync(token => token.Id == foreign.TokenId);
             Assert.Equal(ApiTokenService.HashToken(foreign.Token), retained.TokenHash);
             Assert.Equal("unrelated-password-verifier", (await fresh.Users.SingleAsync(user => user.Id == other.Id)).PasswordHash);
@@ -157,6 +168,35 @@ public sealed class BrowserFixtureTests : TestBase
             if (ownsRole) await db.Roles.Where(item => item.Id == role.Id).ExecuteDeleteAsync();
             Environment.SetEnvironmentVariable("WAYFARER_E2E_RUN_ID", originalRun);
             Environment.SetEnvironmentVariable("WAYFARER_E2E_PASSWORD", originalPassword);
+        }
+    }
+
+    /// <summary>Persist the production job without starting workers on the shared store.</summary>
+    private static async Task SchedulePendingWarmupAsync(PostgresImportTestFixture fixture, Guid tripId)
+    {
+        await using var connection = fixture.CreateConnection();
+        var connectionString = connection.ConnectionString;
+        await QuartzSchemaInstaller.EnsureQuartzTablesExistAsync(connection, CancellationToken.None);
+        var scheduler = await new StdSchedulerFactory(new NameValueCollection
+        {
+            ["quartz.scheduler.instanceName"] = "QuartzScheduler",
+            ["quartz.jobStore.type"] = "Quartz.Impl.AdoJobStore.JobStoreTX, Quartz",
+            ["quartz.jobStore.driverDelegateType"] = "Quartz.Impl.AdoJobStore.PostgreSQLDelegate, Quartz",
+            ["quartz.jobStore.tablePrefix"] = "qrtz_",
+            ["quartz.jobStore.useProperties"] = "true",
+            ["quartz.jobStore.dataSource"] = "layout",
+            ["quartz.dataSource.layout.provider"] = "Npgsql",
+            ["quartz.dataSource.layout.connectionString"] = connectionString,
+            ["quartz.serializer.type"] = "Quartz.Simpl.JsonObjectSerializer, Quartz.Serialization.Json"
+        }).GetScheduler();
+        try
+        {
+            await new CacheWarmupScheduler(scheduler, NullLogger<CacheWarmupScheduler>.Instance).ScheduleWarmupAsync(tripId);
+            Assert.True(await scheduler.CheckExists(new TriggerKey($"CacheWarmup-{tripId}", "CacheWarmup")));
+        }
+        finally
+        {
+            await scheduler.Shutdown();
         }
     }
 }
