@@ -1,4 +1,6 @@
-import { applied, browserAnchor, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
+import { ordered } from '../../../ClientApps/trip-editor/src/composition/compositionModel';
+import type { Workspace } from '../../../ClientApps/trip-editor/src/composition/compositionTypes';
+import { applied, browserAnchor, clonedId, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
@@ -15,10 +17,11 @@ test('Batch 5 copy selected block into existing populated Trip', async ({ page }
   await compositionIngress(page);
   await page.goto(`/User/Trip/Edit/${destination}`);
   await expect(page.locator('.trip-editor-workspace')).toBeVisible();
-  const source = (await construct(page, destination, 'Batch 5 coastal ideas')).tripId;
+  const version = await construct(page, destination, 'Batch 5 coastal ideas');
+  const source = version.tripId;
   const endpoint = `/api/trips/${source}/editor`;
   for (const [name, longitude] of [['Beach', 24], ['Castle', 24.1]] as const) {
-    const current = await (await page.request.get(endpoint)).json(); const { region } = browserAnchor(current);
+    const current = await (await page.request.get(endpoint)).json(); const { region } = browserAnchor(current, version.effects);
     await create(page, source, { kind: 'place-create', region,
       value: { name, notesHtml: `<p>${name} idea</p>`, location: { latitude: 38, longitude }, iconName: 'marker', markerColor: 'bg-blue', address: '', reverseGeocode: false }
     });
@@ -61,7 +64,13 @@ test('Batch 5 copy selected block into existing populated Trip', async ({ page }
   const saved = await (await page.request.get(`/api/trips/${destination}/editor`)).json();
   expect(saved.tripId).toBe(destination);
   const names = saved.placeOrderByRegionId[region].map((id: string) => saved.placesById[id].name);
-  expect(names).toEqual([before.placesById[reference].name, 'Beach', 'Castle', ...before.placeOrderByRegionId[region].slice(1).map((id: string) => before.placesById[id].name)]);
+  // Only the two reviewed insertions may interrupt the original identity order.
+  const prior: string[] = before.placeOrderByRegionId[region];
+  const insertion = prior.indexOf(reference) + 1;
+  const order: string[] = saved.placeOrderByRegionId[region];
+  expect(names.slice(insertion, insertion + 2)).toEqual(['Beach', 'Castle']);
+  expect([...order.slice(0, insertion), ...order.slice(insertion + 2)]).toEqual(prior);
+  expect(saved.placesById[reference].name).toBe(before.placesById[reference].name);
   expect((await (await page.request.get(endpoint)).json()).placeOrderByRegionId).toEqual(beforeSource.placeOrderByRegionId);
   await page.screenshot({ path: `${evidence}/03-copy-confirmed.png`, fullPage: true });
   await page.getByRole('link', { name: 'Edit / inspect destination Trip', exact: true }).click();
@@ -100,6 +109,21 @@ async function observeMap(page: Page, map: Locator) {
   return observation;
 }
 
+/**
+ * Only the folded authored Place and the fresh quay belong in the reused Region.
+ * All other direct children already have counterparts inherited from A.
+ */
+function reviewedChildren(source: Workspace['sourceB'], idea: { region: string; place: string; quay: string }) {
+  expect(source.regionOrder).toContain(idea.region);
+  const places = source.placeOrder[idea.region];
+  expect(places).toEqual(expect.arrayContaining([idea.place, idea.quay]));
+  return [
+    ...places.map(sourceId => ({ kind: 'place', sourceId,
+      decision: sourceId === idea.place || sourceId === idea.quay ? 'copy' : 'skip' })),
+    ...(source.areaOrder[idea.region] ?? []).map(sourceId => ({ kind: 'area', sourceId, decision: 'skip' }))
+  ];
+}
+
 /** Focused assembled-workspace correction proof; exhaustive draft/race permutations remain component tests. */
 test('Final 911 map conformance and G1 saved effect with route focus', async ({ page }, testInfo) => {
   test.setTimeout(180_000); page.setDefaultTimeout(15_000);
@@ -117,17 +141,21 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
   observations.editorMap = await observeMap(page, page.locator('.trip-editor-map'));
   await capture('M1-ordinary-editor-shared-attribution');
   const read = async (id: string) => (await page.request.get(`/api/trips/${id}/editor`)).json();
-  const b = (await construct(page, a, 'Focused correction ideas B')).tripId;
-  // Ordinary persisted graphs retain the original 5-minute/35-minute specimen without a special host/fixture.
-  for (const [id, title, minutes, name] of [[a, 'Own harbour route', 5, 'Own quay'], [b, 'B harbour route', 35, 'B quay']] as const) {
-    const { region, place } = browserAnchor(await read(id));
+  const version = await construct(page, a, 'Focused correction ideas B');
+  const b = version.tripId;
+  // Retain both creation receipts. Older Segments may precede either specimen.
+  const addRoute = async (id: string, title: string, minutes: number, name: string) => {
+    const { region, place } = browserAnchor(await read(id), version.effects);
     const anchor = await create(page, id, { kind: 'place-create', region,
       value: { name, notesHtml: '', location: { latitude: 37.99, longitude: 23.74 }, iconName: 'marker', markerColor: 'bg-blue', address: '', reverseGeocode: false }
     });
-    await create(page, id, { kind: 'segment-create', value: { title, fromPlaceId: place, toPlaceId: anchor.id,
+    const segment = await create(page, id, { kind: 'segment-create', value: { title, fromPlaceId: place, toPlaceId: anchor.id,
       waypointPlaceIds: [], waypointRouteVertexIndices: [], mode: 'walk', estimatedDistanceKm: null, estimatedDurationMinutes: minutes,
       durationChange: { kind: 'setManual', minutes }, estimatedDurationSource: 'Manual', notesHtml: '', aggregateConcurrencyToken: null, route: null } });
-  }
+    return { region, place, quay: anchor.id, segment: segment.id };
+  };
+  const own = await addRoute(a, 'Own harbour route', 5, 'Own quay');
+  const idea = await addRoute(b, 'B harbour route', 35, 'B quay');
   const started = await construct(page, a, 'Focused correction C', b);
   const composition = started.compositionId; const c = started.tripId;
   // The normal preselected-source/destination entry loads its preview on mount.
@@ -138,21 +166,39 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
   await page.goto(`/User/Trip/Compose/${composition}`);
   const inspector = page.getByRole('region', { name: 'Contextual comparison inspector' });
   const tree = page.getByRole('region', { name: 'Source B hierarchy' });
-  const workspace = await (await page.request.get(`/api/trip-compositions/${composition}`)).json();
-  const { region } = browserAnchor(await read(c));
-  const sourcePlaces: { id: string; name: string }[] = workspace.sourceB.graph.regions
-    .find((r: { name: string }) => r.name === 'Browser region').places;
-  const sourcePlace = sourcePlaces.find(p => p.name === 'Browser place')!.id;
+  const workspace: Workspace = await (await page.request.get(`/api/trip-compositions/${composition}`)).json();
+  const before = await read(c);
+  const { region, place } = browserAnchor(before, workspace.mappings);
+  const source = workspace.sourceB;
+  const sourceRegion = source.graph.regions.find(r => r.id === idea.region);
+  if (!sourceRegion?.name) throw new Error('Missing captured B Region');
+  const sourcePlace = sourceRegion.places?.find(p => p.id === idea.place);
+  if (!sourcePlace) throw new Error('Missing captured B Place');
+  const routes = ordered(source, 'segment');
+  const routeIndex = routes.findIndex(s => s.id === idea.segment);
+  expect(routeIndex).toBeGreaterThanOrEqual(0);
+  const sourceRoute = routes[routeIndex];
+  const currentId = clonedId(workspace.mappings, 'segment', own.segment);
+  const currentRoute = workspace.current.graph.segments.find(s => s.id === currentId);
+  expect(sourceRoute).toMatchObject({ title: 'B harbour route', fromPlaceId: idea.place, toPlaceId: idea.quay });
+  expect(currentRoute).toMatchObject({ title: 'Own harbour route', fromPlaceId: place,
+    toPlaceId: clonedId(workspace.mappings, 'place', own.quay) });
+  // SourceTree and Region review render the captured order vectors, Places before Areas.
+  const children = reviewedChildren(source, idea);
+  const regionTree = tree.locator('details').nth(source.regionOrder.indexOf(idea.region));
+  const regionRow = regionTree.locator('button:not(.composition-child)');
   try {
-    await tree.getByText('↝ Trip-level Segments', { exact: true }).click();
-    const routeRow = tree.getByRole('button', { name: /B harbour route/ });
+    const segments = tree.locator('details').filter({ has: page.getByText('↝ Trip-level Segments', { exact: true }) });
+    await segments.locator('summary').click();
+    const routeRow = segments.locator('button.composition-row').nth(routeIndex);
+    await expect(routeRow).toContainText('B harbour route');
     await routeRow.focus(); await page.keyboard.press('Enter');
     await expect(inspector.getByRole('heading', { name: 'B harbour route', exact: true })).toBeVisible();
     observations.compositionMap = await observeMap(page, page.locator('.composition-map'));
     await capture('M3-full-composition-desktop-attribution');
     await expect(routeRow).toBeFocused(); // Desktop source remains visible and owns its focus.
     await inspector.getByLabel('Action for C', { exact: true }).selectOption('reuse');
-    await inspector.getByLabel('Current C counterpart', { exact: true }).selectOption(workspace.current.graph.segments[0].id);
+    await inspector.getByLabel('Current C counterpart', { exact: true }).selectOption(currentId);
     const routeField = inspector.getByRole('group', { name: 'Complete route', exact: true });
     await page.getByRole('separator', { name: 'Resize comparison drawer' }).focus(); await page.keyboard.press('End');
     const differences = routeField.locator('.composition-differences > div');
@@ -160,7 +206,7 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
     await expect(differences.nth(1)).toContainText('5 min · Manual'); await expect(differences.nth(2)).toContainText('5 min · Manual');
     await expect(differences.nth(1)).toContainText('Different saved route facts: duration');
     await routeField.scrollIntoViewIfNeeded(); await capture('F1-saved-35-versus-5-minutes');
-    observations.route = { rendered: await routeField.innerText(), source: workspace.sourceB.graph.segments[0], current: workspace.current.graph.segments[0] };
+    observations.route = { rendered: await routeField.innerText(), source: sourceRoute, current: currentRoute };
 
     await page.setViewportSize({ width: 430, height: 932 });
     await page.getByRole('button', { name: 'Source B', exact: true }).click();
@@ -184,11 +230,15 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
     await expect(routeRow).toBeVisible(); // Source-return path and expansion survive.
     await routeRow.focus(); await page.keyboard.press('Space');
     await expect(inspector.getByRole('heading', { name: 'B harbour route', exact: true })).toBeFocused();
-    await expect(inspector.getByLabel('Current C counterpart', { exact: true })).toHaveValue(workspace.current.graph.segments[0].id);
+    await expect(inspector.getByLabel('Current C counterpart', { exact: true })).toHaveValue(currentId);
 
     await page.setViewportSize({ width: 1536, height: 1100 });
-    await tree.getByText('Browser region', { exact: true }).click();
-    const itemRow = tree.getByRole('button', { name: /Place · Browser place/ });
+    const summary = regionTree.locator('summary');
+    await expect(summary).toHaveText(sourceRegion.name);
+    await summary.click();
+    const original = source.placeOrder[idea.region].indexOf(idea.place);
+    const itemRow = regionTree.locator('.composition-child').nth(original);
+    await expect(itemRow).toContainText(`Place · ${sourcePlace.name}`);
     await itemRow.click();
     await inspector.getByLabel('Destination Region', { exact: true }).selectOption(region);
     await inspector.getByLabel('Use a custom name', { exact: true }).check();
@@ -202,11 +252,12 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
     await expect(notes).toHaveText('Independent selected-item Notes'); await notes.fill('Authored block Notes');
     await inspector.getByRole('button', { name: 'Return to selected item', exact: true }).click();
     await expect(notes).toHaveText('Independent selected-item Notes');
-    await tree.getByRole('button', { name: /Region · Browser region/ }).click();
+    await regionRow.click();
     await inspector.getByLabel('Action for C', { exact: true }).selectOption('reuse');
     await inspector.getByLabel('Current C counterpart', { exact: true }).selectOption(region);
     await inspector.getByLabel('Region and direct Places/Areas (otherwise Region only)', { exact: true }).check();
-    const child = inspector.getByRole('group', { name: 'Place · Browser place', exact: true });
+    const groups = inspector.locator('.composition-choice > .composition-choice');
+    const child = groups.nth(original);
     const regionNotesField = inspector.getByRole('group', { name: 'Notes', exact: true }).last();
     await regionNotesField.getByLabel('Notes action', { exact: true }).selectOption('edit');
     await regionNotesField.locator('.tiptap').fill('Independent Region Notes');
@@ -218,7 +269,7 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
     // The independent item conflicts with the authored folded block child; neither draft may win silently.
     await itemRow.click(); await expect(notes).toHaveText('Independent selected-item Notes');
     await inspector.getByRole('button', { name: 'Add this reviewed item to block', exact: true }).click();
-    await expect(page.locator('.composition-feedback [role="alert"]')).toContainText('Conflicting choices for Browser place');
+    await expect(page.locator('.composition-feedback [role="alert"]')).toContainText(`Conflicting choices for ${sourcePlace.name}`);
     await expect(notes).toHaveText('Independent selected-item Notes');
     await capture('G1-conflicting-choices-retained');
     // Remove the owning block Region, then deliberately collect the retained item and Region again.
@@ -227,30 +278,47 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
     await inspector.getByRole('button', { name: 'Remove from local block', exact: true }).click();
     await itemRow.click(); await expect(notes).toHaveText('Independent selected-item Notes');
     await inspector.getByRole('button', { name: 'Add this reviewed item to block', exact: true }).click();
-    await tree.getByRole('button', { name: /Region · Browser region/ }).click();
+    await regionRow.click();
     await expect(regionNotesField.locator('.tiptap')).toHaveText('Independent Region Notes');
     await inspector.getByRole('button', { name: 'Add this reviewed item to block', exact: true }).click();
     await inspector.getByRole('button', { name: 'Review block · 1 items', exact: true }).click();
-    // Batch 5 can leave both versions with the same two siblings. Review them explicitly.
-    for (const sibling of sourcePlaces.filter(p => ['Beach', 'Castle'].includes(p.name))) {
-      await inspector.getByRole('group', { name: `Place · ${sibling.name}`, exact: true })
-        .getByLabel('Action for C', { exact: true }).selectOption('skip');
+    await expect(groups).toHaveCount(children.length);
+    for (const [index, entry] of children.entries()) {
+      const action = groups.nth(index).getByLabel('Action for C', { exact: true });
+      if (entry.decision === 'skip') await action.selectOption('skip');
+      await expect(action).toHaveValue(entry.decision);
     }
     await child.locator('.tiptap').fill('Applied block child Notes');
-    await expect(child.locator('.composition-result')).toContainText('Browser region · Append');
+    await expect(child.locator('.composition-result')).toContainText(`${before.regionsById[region].name} · Append`);
     await capture('G1-region-block-final-reviewed-effect');
     const reply = lifecycleWrite(page, 'compose-apply', [composition]);
     await inspector.getByRole('button', { name: 'Apply reviewed action to C', exact: true }).click();
     const response = await reply;
     await applied(response, 'compose-apply', { compositionId: composition, tripId: c });
     const body = response.request().postDataJSON();
-    const identities = body.items.flatMap((item: any) => [item, ...(item.children ?? [])]);
-    expect(identities.filter((item: any) => item.sourceId === sourcePlace)).toHaveLength(1);
+    expect(body.items).toMatchObject([{ kind: 'region', sourceId: idea.region, destinationId: region,
+      decision: 'reuse', children }]);
     await expect(page.locator('.composition-feedback')).toContainText('Saved to C.');
     await expect(regionNotesField.locator('.tiptap')).toHaveText('Independent Region Notes');
-    const saved = await read(c); const copied = Object.values(saved.placesById).filter((p: any) => p.name === 'Reviewed lookout') as any[];
-    expect(copied).toHaveLength(1); expect(copied[0].notesHtml).toContain('Applied block child Notes');
-    observations.block = { submitted: body, status: response.status(), result: await response.json(), copied: copied[0], independentRegion: 'Independent Region Notes' };
+    const saved = await read(c);
+    // Bind persisted copies to B through saved decisions, even if a prior Place has the same label.
+    const { mappings }: Workspace = await (await page.request.get(`/api/trip-compositions/${composition}/current`)).json();
+    const savedChild = (id: string, decision: string) => {
+      const match = mappings.filter(m => m.source === 'b' && m.kind === 'place' && m.sourceId === id);
+      expect(match).toMatchObject([{ decision }]);
+      return saved.placesById[match[0].destinationId];
+    };
+    const copied = savedChild(idea.place, 'separate');
+    const quay = savedChild(idea.quay, 'included');
+    expect(copied.name).toBe('Reviewed lookout');
+    expect(quay.name).toBe('B quay');
+    expect(saved.placeOrderByRegionId[region]).toEqual([...before.placeOrderByRegionId[region],
+      ...children.filter(entry => entry.decision === 'copy').map(entry => entry.sourceId === idea.place ? copied.id : quay.id)]);
+    expect(saved.areaOrderByRegionId).toEqual(before.areaOrderByRegionId);
+    expect(saved.segmentsById[currentId]).toMatchObject({ estimatedDurationMinutes: 5, estimatedDurationSource: 'Manual' });
+    expect((await read(b)).segmentsById[idea.segment]).toMatchObject({ estimatedDurationMinutes: 35, estimatedDurationSource: 'Manual' });
+    expect(copied.notesHtml).toContain('Applied block child Notes');
+    observations.block = { submitted: body, status: response.status(), result: await response.json(), copied, independentRegion: 'Independent Region Notes' };
     await itemRow.click(); await expect(notes).toHaveText('Independent selected-item Notes');
     await expect(inspector.getByLabel('Custom name', { exact: true })).toHaveValue('Reviewed lookout');
     // The independent item intentionally retains its old originals; explicitly review C before selecting a newly saved identity.
@@ -259,17 +327,17 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
     await expect(inspector.getByLabel('Custom name', { exact: true })).toHaveValue('Reviewed lookout');
     await expect(notes).toHaveText('Independent selected-item Notes');
     await inspector.getByLabel('Action for C', { exact: true }).selectOption('reuse');
-    await expect(inspector.getByLabel('Current C counterpart', { exact: true }).locator(`option[value="${copied[0].id}"]`)).toHaveCount(1);
-    await inspector.getByLabel('Current C counterpart', { exact: true }).selectOption(copied[0].id);
+    await expect(inspector.getByLabel('Current C counterpart', { exact: true }).locator(`option[value="${copied.id}"]`)).toHaveCount(1);
+    await inspector.getByLabel('Current C counterpart', { exact: true }).selectOption(copied.id);
     const notesField = inspector.getByRole('group', { name: 'Notes', exact: true });
     await expect(notesField.locator('.composition-differences > div').nth(2)).toContainText('Applied block child Notes');
     await expect(notes).toHaveText('Independent selected-item Notes');
     await notesField.scrollIntoViewIfNeeded(); await capture('G1-saved-effect-and-independent-item-draft');
     const displayed = await notesField.innerText(); const independentItem = await notes.innerText();
-    await tree.getByRole('button', { name: /Region · Browser region/ }).click();
+    await regionRow.click();
     await expect(regionNotesField.locator('.tiptap')).toHaveText('Independent Region Notes');
     await capture('G1-retained-independent-region-draft');
-    observations.block = { ...observations.block as object, explicitReview: true, counterpartAvailable: copied[0].id,
+    observations.block = { ...observations.block as object, explicitReview: true, counterpartAvailable: copied.id,
       displayed, independentItem, independentRegion: 'Independent Region Notes' };
   } finally { await writeFile(`${evidence}/correction-observations.json`, JSON.stringify(observations, null, 2)); }
 });

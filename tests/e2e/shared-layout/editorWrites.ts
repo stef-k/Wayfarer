@@ -1,3 +1,4 @@
+import type { Mapping } from '../../../ClientApps/trip-editor/src/composition/compositionTypes';
 import { expect, type Page, type Response } from '@playwright/test';
 import type { EditorTripState, EditorSegmentSaveRequest } from '../../../ClientApps/trip-editor/src/types';
 
@@ -27,11 +28,27 @@ export async function construct(page: Page, sourceA: string, name: string, sourc
   }, { sourceA, sourceB, name });
 }
 
-/** Keep/Keep may put an empty Unassigned Places before the fixture's original Region. */
-export function browserAnchor(graph: EditorTripState) {
-  const region = graph.regionOrder.find(id => graph.regionsById[id].name === 'Browser region');
-  const place = region && graph.placeOrderByRegionId[region].find(id => graph.placesById[id].name === 'Browser place');
-  if (!region || !place) throw new Error('Missing fixture Region or Place');
+/** Construction receipts and comparison workspaces both map A into the new Trip. */
+export function clonedId(mappings: Mapping[], kind: Mapping['kind'], sourceId: string): string {
+  const matches = mappings.filter(m => m.source === 'a' && m.kind === kind && m.sourceId === sourceId);
+  expect(matches, `Unique clone of ${kind} ${sourceId}`).toHaveLength(1);
+  return matches[0].destinationId;
+}
+
+/** Resolve the supervisor's seed, including on versions whose IDs have all changed. */
+export function browserAnchor(graph: EditorTripState, mappings?: Mapping[]) {
+  let region = process.env.WAYFARER_E2E_REGION_ID;
+  let place = process.env.WAYFARER_E2E_PLACE_ID;
+  if (!region || !place) throw new Error('Missing shared-layout seed identities');
+  if (graph.tripId !== process.env.WAYFARER_E2E_TRIP_ID) {
+    if (!mappings) throw new Error('Missing fixture clone mappings');
+    region = clonedId(mappings, 'region', region);
+    place = clonedId(mappings, 'place', place);
+  }
+  expect(graph.regionOrder).toContain(region);
+  expect(graph.regionsById[region]).toMatchObject({ id: region });
+  expect(graph.placeOrderByRegionId[region]).toContain(place);
+  expect(graph.placesById[place]).toMatchObject({ id: place, regionId: region });
   return { region, place };
 }
 

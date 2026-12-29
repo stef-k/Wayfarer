@@ -39,7 +39,8 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   const b = version.tripId;
   const endpoint = `/api/trips/${b}/editor`;
   const initial = await (await page.request.get(endpoint)).json();
-  const { region, place: from } = browserAnchor(initial);
+  const { region, place: from } = browserAnchor(initial, version.effects);
+  const regionName = initial.regionsById[region].name;
   const to = await create(page, b, { kind: 'place-create', region,
     value: { name: 'Coastal viewpoint', notesHtml: '<p>Captured coastal idea</p>', location: { latitude: 38.05, longitude: 24 }, iconName: 'marker', markerColor: 'bg-blue', address: '', reverseGeocode: false }
   });
@@ -76,6 +77,9 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
     body: { kind: 'compose-start', state: 'applied', result: { compositionId: composition, tripId: c } } });
   const inspector = page.getByRole('region', { name: 'Contextual comparison inspector' });
   const bTree = page.getByRole('region', { name: 'Source B hierarchy' });
+  const regionIndex = created.sourceB.regionOrder.indexOf(region);
+  expect(regionIndex).toBeGreaterThanOrEqual(0);
+  const regionTree = bTree.locator('details').nth(regionIndex);
   // The unavailable shell also has .composition-workspace; qualify populated map, trees and item controls.
   await test.step('Independent C workspace rendered', async () => {
     const map = page.getByRole('region', { name: 'Shared A B C Trip map' });
@@ -85,7 +89,8 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
     await expect(map.locator('.leaflet-overlay-pane path').first()).toBeVisible();
     await expect(page.getByRole('region', { name: 'Source A hierarchy' }).getByRole('button', { name: /Trip details/ })).toBeVisible();
     await expect(bTree.getByRole('heading', { name: /Coastal ideas B/ })).toBeVisible();
-    await bTree.getByText('Browser region', { exact: true }).click();
+    await expect(regionTree.locator('summary')).toHaveText(regionName);
+    await regionTree.locator('summary').click();
     await bTree.getByRole('button', { name: /Place · Coastal viewpoint/ }).click();
     await expect(inspector.getByRole('heading', { name: 'Coastal viewpoint', exact: true })).toBeVisible();
     await expect(inspector.getByLabel('Destination Region', { exact: true })).toBeVisible();
@@ -94,7 +99,8 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   await record('1 Independent C populated map, A/B hierarchies and inspector rendered', { a, b, c, composition });
   await page.screenshot({ path: `${evidence}/01-populated-desktop.png`, fullPage: true });
   const cState = await (await page.request.get(`/api/trips/${c}/editor`)).json();
-  await inspector.getByLabel('Destination Region', { exact: true }).selectOption(browserAnchor(cState).region);
+  const destination = browserAnchor(cState, created.mappings);
+  await inspector.getByLabel('Destination Region', { exact: true }).selectOption(destination.region);
   await record('3 Begin actual Tiptap item/block draft editing');
   // Observe the real Tiptap owner as the same source item moves between its independent item/block drafts.
   await inspector.getByLabel('Notes action', { exact: true }).selectOption('edit');
@@ -125,9 +131,9 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   await bTree.getByText('↝ Trip-level Segments', { exact: true }).click();
   await bTree.getByRole('button', { name: /Coastal alternative/ }).click();
   const current = await (await page.request.get(`/api/trips/${c}/editor`)).json();
-  const fromC = Object.values(current.placesById).find((p: any) => p.name === 'Browser place') as any;
-  const anchors = inspector.getByRole('group', { name: /From · Browser place/ });
-  await anchors.getByLabel('Approved current C Place').selectOption(fromC.id);
+  expect(current.placesById[destination.place].regionId).toBe(destination.region);
+  const anchors = inspector.getByRole('group', { name: `From · ${initial.placesById[from].name}`, exact: true });
+  await anchors.getByLabel('Approved current C Place').selectOption(destination.place);
   saved = lifecycleWrite(page, 'compose-apply', [composition]);
   await inspector.getByRole('button', { name: 'Apply reviewed action to C', exact: true }).click();
   await applied(await saved, 'compose-apply', { compositionId: composition, tripId: c });
@@ -165,8 +171,8 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   await expect.poll(() => page.locator('.composition-map path[stroke-width="5"]').first().getAttribute('d')).toMatch(/M.*[zZ].*M.*[zZ]/);
   await observeGeometry(page, evidence, 'desktop-area-with-hole', 'path[stroke-width="5"]');
   await page.screenshot({ path: `${evidence}/04-area-hole.png`, fullPage: true });
-  await bTree.getByRole('button', { name: /Region · Browser region/ }).click();
-  await expect(inspector.getByRole('heading', { name: 'Browser region', exact: true })).toBeVisible();
+  await regionTree.locator('button:not(.composition-child)').click();
+  await expect(inspector.getByRole('heading', { name: regionName, exact: true })).toBeVisible();
   await observeGeometry(page, evidence, 'desktop-region-children', 'path[stroke="#bf6300"]:not([stroke-width="3"])');
   await record('4 Source hierarchy Region selection and child geography inspected');
   await bTree.getByRole('button', { name: /Coastal alternative/ }).click();
