@@ -680,6 +680,9 @@ for durable application data.
 
 ## Native troubleshooting
 
+Before moving to 2.0.0, replace any SQL diagnostic queries with journal or
+daily file access. See [log retrieval, retention and restore effects](operations.md#read-logs).
+
 Application:
 
 ```sh

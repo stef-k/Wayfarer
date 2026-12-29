@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **Before upgrading to 2.0.0**, switch any SQL searches or alerts for technical
+  logs to daily files or service output. PostgreSQL stops receiving diagnostics
+  even where the feed works today. Existing rows stay in place and application
+  audit history continues. See [log access and retention](docs/self-hosting/operations.md#read-logs) (#1115).
+
 - Preserve credit line breaks when reimporting unchanged Google My Maps KML.
   Downloads now identify unsupported characters by field. For older files
   with conflicting credits, request a fresh Wayfarer export (#1111).

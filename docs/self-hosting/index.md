@@ -246,7 +246,9 @@ The key ring is required to decrypt durable protected data such as personal
 provider credentials. Database-only backup is therefore incomplete once protected
 credentials exist.
 
-Caches, thumbnails and logs are rebuildable and are not recovery substitutes.
+Caches and thumbnails can be rebuilt. Recreating log storage lets Wayfarer write
+new files but cannot recover past messages. Preserve needed diagnostic files
+separately. Before upgrading to 2.0.0, [switch SQL log readers to files or service output](operations.md#read-logs).
 
 Use the managed backup/restore path in [Operations](operations.md#protect-the-instance-with-backups)
 rather than assembling ad-hoc copies while writers are active.

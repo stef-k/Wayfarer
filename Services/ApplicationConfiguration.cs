@@ -28,7 +28,7 @@ internal static class ApplicationConfiguration
         return paths;
     }
 
-    /// <summary>Preserves console, daily file and audit sinks using the shared operational root.</summary>
+    /// <summary>Writes diagnostics to the console and daily files. Application audits use EF separately.</summary>
     internal static void ConfigureLogging(WebApplicationBuilder builder, StoragePaths storagePaths)
     {
         // Fail startup on an unusable operational root rather than falling back to the app tree.
@@ -38,7 +38,6 @@ internal static class ApplicationConfiguration
             "wayfarer-" + DateTime.Now.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture) + ".log");
         using (new FileStream(today, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { }
 
-        // Configure Serilog for logging to console, file, and PostgreSQL.
         // .Enrich.FromLogContext() enables LogContext properties (e.g., RequestId pushed by
         // RequestIdLoggingMiddleware) to flow into all sinks automatically.
         // {Properties:j} in output templates renders pushed properties as JSON.
@@ -48,9 +47,6 @@ internal static class ApplicationConfiguration
                 "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}")
             .WriteTo.File(logFilePath, rollingInterval: RollingInterval.Day, outputTemplate:
                 "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}")
-            .WriteTo.PostgreSQL(builder.Configuration.GetConnectionString("DefaultConnection"),
-                "AuditLogs", // Table for storing logs
-                needAutoCreateTable: false) // Schema belongs to explicit migrations
             .CreateLogger();
 
         // Add Serilog as the logging provider
