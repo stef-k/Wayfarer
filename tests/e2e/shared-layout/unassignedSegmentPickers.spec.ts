@@ -1,4 +1,4 @@
-import { applied, create, editorIngress } from './editorWrites';
+import { applied, capturePost, create, editorIngress } from './editorWrites';
 import { expect, test } from '@playwright/test';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
@@ -112,13 +112,10 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   await expect(protectedCard.locator('.trip-editor-region-card__header').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await expect(protectedCard.getByRole('button', { name: 'Add Area', exact: true })).toHaveCount(0);
   // The protected owner checks canonical membership before issuing a permit.
-  const denial = page.waitForResponse(r => r.request().method() === 'POST' &&
-    new URL(r.url()).pathname === `${endpoint}/regions/${canonical.id}/areas/receipt/operations`);
+  const denial = await capturePost(page, `${endpoint}/regions/${canonical.id}/areas/receipt/operations`, '4');
   await expect(create(page, tripId, { kind: 'area-create', region: canonical.id, value: {
     name: 'Forbidden Area', notesHtml: null, fillHex: '#123456', geometry: { type: 'Polygon', coordinates: [[[23,38],[24,38],[24,39],[23,38]]] }
   } })).rejects.toThrow('Protected Trip save is unavailable');
-  const denied = await denial;
-  expect(denied.status()).toBe(403);
-  expect(await denied.json()).toMatchObject({ code: 'mutation-operation-forbidden' });
+  expect(denial()).toMatchObject({ status: 403, body: { code: 'mutation-operation-forbidden' } });
   expect((await state()).areasById).toEqual(moved.areasById);
 });

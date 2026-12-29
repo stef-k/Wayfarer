@@ -140,7 +140,9 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
   const tree = page.getByRole('region', { name: 'Source B hierarchy' });
   const workspace = await (await page.request.get(`/api/trip-compositions/${composition}`)).json();
   const { region } = browserAnchor(await read(c));
-  const sourcePlace = workspace.sourceB.graph.regions.find((r: { name: string }) => r.name === 'Browser region').places.find((p: any) => p.name === 'Browser place').id;
+  const sourcePlaces: { id: string; name: string }[] = workspace.sourceB.graph.regions
+    .find((r: { name: string }) => r.name === 'Browser region').places;
+  const sourcePlace = sourcePlaces.find(p => p.name === 'Browser place')!.id;
   try {
     await tree.getByText('↝ Trip-level Segments', { exact: true }).click();
     const routeRow = tree.getByRole('button', { name: /B harbour route/ });
@@ -229,6 +231,11 @@ test('Final 911 map conformance and G1 saved effect with route focus', async ({ 
     await expect(regionNotesField.locator('.tiptap')).toHaveText('Independent Region Notes');
     await inspector.getByRole('button', { name: 'Add this reviewed item to block', exact: true }).click();
     await inspector.getByRole('button', { name: 'Review block · 1 items', exact: true }).click();
+    // Batch 5 can leave both versions with the same two siblings. Review them explicitly.
+    for (const sibling of sourcePlaces.filter(p => ['Beach', 'Castle'].includes(p.name))) {
+      await inspector.getByRole('group', { name: `Place · ${sibling.name}`, exact: true })
+        .getByLabel('Action for C', { exact: true }).selectOption('skip');
+    }
     await child.locator('.tiptap').fill('Applied block child Notes');
     await expect(child.locator('.composition-result')).toContainText('Browser region · Append');
     await capture('G1-region-block-final-reviewed-effect');

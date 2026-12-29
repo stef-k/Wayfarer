@@ -78,6 +78,21 @@ export async function create(page: Page, trip: string, input: Creation): Promise
   }, { trip, input });
 }
 
+/** Keep the real reply before navigation or an unread refusal can discard its body. */
+export async function capturePost(page: Page, path: string, ingress: '4' | '6') {
+  let observed: { status: number; input: unknown; body: unknown } | undefined;
+  await page.route(url => url.pathname === path, async route => {
+    const request = route.request();
+    expect(request.method()).toBe('POST');
+    // Page routes precede context routes, so forward the same verified peer marker here.
+    const response = await route.fetch({ maxRedirects: 0,
+      headers: { ...request.headers(), 'x-wayfarer-verified-trip-ingress': ingress } });
+    observed = { status: response.status(), input: request.postDataJSON(), body: await response.json() };
+    await route.fulfill({ response });
+  }, { times: 1 });
+  return () => observed;
+}
+
 /** Match only the final Web action, including its ordered Trip pair or comparison identity. */
 export function lifecycleWrite(page: Page, kind: string, scope: string[]) {
   return page.waitForResponse(response => {
@@ -85,7 +100,6 @@ export function lifecycleWrite(page: Page, kind: string, scope: string[]) {
     if (request.method() !== 'POST' || new URL(response.url()).pathname !== `/api/trip-lifecycle/web/${kind}/write`) return false;
     const body = request.postDataJSON();
     if (kind === 'copy') return body.sourceTripId === scope[0] && body.destinationTripId === scope[1];
-    if (kind === 'compose-start') return body.sourceA === scope[0] && body.sourceB === scope[1];
     return body.compositionId === scope[0];
   });
 }

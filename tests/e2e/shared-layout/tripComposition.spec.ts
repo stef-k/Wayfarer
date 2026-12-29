@@ -1,4 +1,4 @@
-import { applied, browserAnchor, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
+import { applied, browserAnchor, capturePost, compositionIngress, construct, create, lifecycleWrite } from './editorWrites';
 import { expect, test, type Page } from '@playwright/test';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -59,12 +59,11 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   await page.getByLabel('Source A', { exact: true }).selectOption(a);
   await page.getByLabel('Source B', { exact: true }).selectOption(b);
   await page.getByLabel('New Trip name (optional)').fill('Coastal comparison C');
-  const creation = lifecycleWrite(page, 'compose-start', [a, b]);
+  const creation = await capturePost(page, '/api/trip-lifecycle/web/compose-start/write', '6');
   // Observe the new page's own read; a separate GET would compete with the UI and change the observation.
   const workspaceRead = page.waitForResponse(r => r.request().method() === 'GET'
     && /^\/api\/trip-compositions\/[0-9a-f-]+$/.test(new URL(r.url()).pathname));
   await page.getByRole('button', { name: 'Start New composition', exact: true }).click();
-  const started = await creation;
   await expect(page).toHaveURL(/\/User\/Trip\/Compose\/[0-9a-f-]+$/);
   // Read the destination document's workspace response after navigation.
   const composition = new URL(page.url()).pathname.split('/').at(-1)!;
@@ -73,7 +72,8 @@ test('Batch 4 Layout B start copy edit return resume and Finish', async ({ page 
   expect(response.ok(), await response.text()).toBeTruthy();
   const created = await response.json(); const c = created.tripId;
   expect(created.compositionId).toBe(composition); expect(c).not.toBe(a); expect(c).not.toBe(b);
-  await applied(started, 'compose-start', { compositionId: composition, tripId: c });
+  expect(creation()).toMatchObject({ status: 200, input: { sourceA: a, sourceB: b },
+    body: { kind: 'compose-start', state: 'applied', result: { compositionId: composition, tripId: c } } });
   const inspector = page.getByRole('region', { name: 'Contextual comparison inspector' });
   const bTree = page.getByRole('region', { name: 'Source B hierarchy' });
   // The unavailable shell also has .composition-workspace; qualify populated map, trees and item controls.
