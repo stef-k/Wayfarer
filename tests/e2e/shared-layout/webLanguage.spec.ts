@@ -10,7 +10,8 @@ import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 /** Use the mounted Development editor's own protected transport for both creates. */
 const addSegment = async (page: Page, tripId: string) => {
   const endpoint = `/api/trips/${tripId}/editor`;
-  await page.route(url => url.pathname === endpoint || url.pathname.startsWith(endpoint + '/'), route =>
+  // The Viewer opens its Editor in another page of the same authenticated context.
+  await page.context().route(url => url.pathname === endpoint || url.pathname.startsWith(endpoint + '/'), route =>
     route.fallback({ headers: { ...route.request().headers(), 'x-wayfarer-verified-trip-ingress': '4' } }));
   const owner = page.waitForResponse(response => new URL(response.url()).pathname === endpoint);
   await page.goto(`/User/Trip/Edit/${tripId}`);
@@ -178,11 +179,16 @@ test('Area 1 Viewer to Editor language journey', async ({ page }, info) => {
   const [editor] = await Promise.all([page.context().waitForEvent('page'), page.getByRole('link', { name: 'Επεξεργασία', exact: true }).click()]);
   await expect(editor.locator('html')).toHaveAttribute('lang', 'el-GR');
   editor.setDefaultTimeout(15_000);
-  const name = editor.locator('#trip-editor-metadata-form input').first();
+  // Recovery can replace early input while the settings form is still inert.
+  const form = editor.locator('#trip-editor-metadata-form');
+  await expect(form).not.toHaveAttribute('inert', '');
+  const name = form.getByRole('textbox', { name: 'Όνομα', exact: true });
+  const original = await name.inputValue();
   await name.fill(' ');
+  await expect(name).toHaveValue(' ');
   await editor.getByRole('button', { name: 'Αποθήκευση ρυθμίσεων και συνέχεια' }).click();
   await expect(editor.getByText(/Το όνομα (είναι υποχρεωτικό|πρέπει να έχει)/)).toBeVisible();
-  await name.fill('Shared layout browser Trip');
+  await name.fill(original);
   await captureDarkLayouts(editor, folder);
 });
 
