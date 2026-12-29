@@ -247,6 +247,10 @@ class BrowserRun:
             # Publish consumes existing MvcFrontendKit output; helper compilation disables its build target.
             self.checked('frontend-tools', ['dotnet', 'tool', 'restore'])
             self.checked('frontend-build', ['dotnet', 'frontend', 'build'])
+        else:
+            # Share the seed identities even after a journey edits its labels or ordering.
+            self.env.update(WAYFARER_E2E_REGION_ID=manifest['regionId'],
+                            WAYFARER_E2E_PLACE_ID=manifest['placeId'])
         self.checked('host-build', ['dotnet', 'build' if self.profile == 'shared-layout' else 'publish',
                                    'Wayfarer.csproj', *build, '-o', self.root.path / 'host'])
         if self.profile == 'shared-layout':

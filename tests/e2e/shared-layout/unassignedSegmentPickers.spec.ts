@@ -1,4 +1,6 @@
+import { applied, capturePost, create, editorIngress } from './editorWrites';
 import { expect, test } from '@playwright/test';
+import { savedTrip } from './tripCustody';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** One real persistence journey covers #847 selection and the merged #848 preservation boundary. */
@@ -10,38 +12,25 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   await page.getByLabel('Username').fill(config.username);
   await page.getByLabel('Password').fill(config.password);
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
+  await editorIngress(page);
   await page.goto(`/User/Trip/Edit/${tripId}`);
   await expect(page.locator('.trip-editor-workspace')).toBeVisible();
-  const token = await page.locator('#trip-editor-antiforgery input').inputValue();
-  const headers = { RequestVerificationToken: token };
   const state = async () => (await page.request.get(endpoint)).json();
-  const post = async (path: string, data: unknown) => {
-    const response = await page.request.post(endpoint + path, { headers, data });
-    expect(response.ok(), await response.text()).toBeTruthy();
-    return (await response.json()).data;
-  };
-  // Fixture setup uses the same complete stored membership/order originals as protected creation.
-  const regions = Object.values((await state()).regionsById).map((region: any) => ({
-    id: region.id, displayOrder: region.displayOrder, isCanonical: region.name === 'Unassigned Places'
-  }));
-  const source = await post('/regions/conditional', { expected: { regions },
+  const source = await create(page, tripId, { kind: 'region-create',
     value: { name: 'Preserved route Places', notesHtml: null, center: null, coverImage: null } });
-  const createPlace = async (name: string, longitude: number) => {
-    const places = Object.values((await state()).placesById).filter((place: any) => place.regionId === source.id)
-      .map((place: any) => ({ id: place.id, displayOrder: place.originalValues.displayOrder }));
-    return post(`/regions/${source.id}/places/conditional`, { expected: { regionId: source.id, places }, value: {
+  const createPlace = (name: string, longitude: number) =>
+    create(page, tripId, { kind: 'place-create', region: source.id, value: {
       name, notesHtml: null, address: '', location: { longitude, latitude: 38 }, iconName: 'marker', markerColor: 'bg-blue', reverseGeocode: false
     } });
-  };
   const from = await createPlace('Unassigned From', 23);
   const via = await createPlace('Unassigned Via', 23.1);
   const to = await createPlace('Unassigned To', 23.2);
   const alternate = await createPlace('Unassigned Alternate', 23.15);
-  const mode = (await state()).options.transportModes[0].value;
-  const route = { type: 'LineString', coordinates: [[23,38],[23.05,38.01],[23.1,38],[23.2,38]] };
-  const existing = await post('/segments', { fromPlaceId: from.id, toPlaceId: to.id, waypointPlaceIds: [via.id],
+  const mode = (await state()).options.transportModes.find((m: { speedKmh: number }) => m.speedKmh > 0).value;
+  const route = { type: 'LineString' as const, coordinates: [[23,38],[23.05,38.01],[23.1,38],[23.2,38]] as [number, number][] };
+  const existing = await create(page, tripId, { kind: 'segment-create', value: { fromPlaceId: from.id, toPlaceId: to.id, waypointPlaceIds: [via.id],
     waypointRouteVertexIndices: [2], mode, route, notesHtml: '<p>Preserved custom route</p>', estimatedDistanceKm: null,
-    estimatedDurationMinutes: 42, estimatedDurationSource: 'Manual', aggregateConcurrencyToken: null });
+    estimatedDurationMinutes: 42, estimatedDurationSource: 'Manual', durationChange: { kind: 'setManual', minutes: 42 }, aggregateConcurrencyToken: null } });
   const before = (await state()).segmentsById[existing.id];
 
   // Execute the shipped Keep/Keep workflow, then compare the full Segment projection after reload.
@@ -57,7 +46,7 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   const canonical = Object.values(moved.regionsById).find((region: any) => region.isShadow) as any;
   for (const place of [from, via, to, alternate]) expect(moved.placesById[place.id].regionId).toBe(canonical.id);
   // Data Protection issues randomized token ciphertext on each read; compare all actual Segment fields.
-  expect({ ...moved.segmentsById[existing.id], aggregateConcurrencyToken: null }).toEqual({ ...before, aggregateConcurrencyToken: null });
+  expect({ ...moved.segmentsById[existing.id], aggregateConcurrencyToken: null, originalRouteToken: null }).toEqual({ ...before, aggregateConcurrencyToken: null, originalRouteToken: null });
   const form = page.locator('#trip-editor-segment-form');
   const open = async (id: string) => {
     await page.locator(`[data-segment-id="${id}"] .trip-editor-list-button`).click();
@@ -74,11 +63,25 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
 
   // An ordinary metadata save retains custom geometry, anchor indices and manual measurements.
   await form.locator('.rich-notes-content').fill('Edited preserved route');
-  const savedExisting = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(`/segments/${existing.id}`));
-  await page.getByRole('button', { name: 'Save Segment', exact: true }).click();
-  expect((await savedExisting).ok()).toBeTruthy();
+  const savedExisting = page.waitForResponse(r => r.request().method() === 'PATCH' &&
+    new URL(r.url()).pathname === `${endpoint}/segments/${existing.id}/conditional/receipt`);
+  const save = page.getByRole('button', { name: 'Save Segment', exact: true });
+  await save.click();
+  const patch = await savedExisting;
+  await applied(patch, 'segment-fields', { id: existing.id });
+  // A receipt precedes local settlement. Reloading with this reservation can block any Segment create.
+  const settled = async (operationId: string) => {
+    await expect.poll(async () => {
+      const structure = (await savedTrip(page, tripId))?.structure;
+      return { state: structure?.outcomes[operationId]?.state,
+        reserved: structure?.attempts.some(attempt => attempt.permit.operationId === operationId) };
+    }).toEqual({ state: 'applied', reserved: false });
+    await expect(save).toBeEnabled();
+  };
+  await settled((await patch.json()).operationId);
   await page.reload();
   const edited = (await state()).segmentsById[existing.id];
+  expect(edited.notesHtml).toContain('Edited preserved route');
   expect(edited).toMatchObject({ fromPlaceId: from.id, toPlaceId: to.id, waypointPlaceIds: [via.id],
     waypointRouteVertexIndices: [2], route, estimatedDurationSource: 'Manual', estimatedDurationMinutes: 42 });
   expect(edited.estimatedDistanceKm).toBe(before.estimatedDistanceKm);
@@ -88,28 +91,50 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   await form.getByLabel('From place').selectOption(from.id);
   await form.getByLabel('To place').selectOption(to.id);
   await form.getByLabel('Transport mode').selectOption(mode);
-  // The selected mode need not have a planning speed; use the existing Manual duration contract.
-  await form.getByLabel('Enter manually', { exact: true }).check();
-  await form.getByLabel('Estimated duration minutes', { exact: true }).fill('42');
   await form.getByLabel('Place to add').selectOption(via.id);
   await form.getByRole('button', { name: 'Add intermediate place', exact: true }).click();
   const waypoint = form.getByLabel(/Intermediate place 1:/);
   await waypoint.selectOption(alternate.id);
   await waypoint.selectOption(via.id);
   for (const id of [from.id, to.id, via.id]) await expect(form.getByLabel('Place to add').locator(`option[value="${id}"]`)).toHaveCount(0);
-  const createdResponse = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/segments'));
-  await page.getByRole('button', { name: 'Save Segment', exact: true }).click();
+  // Edit duration last so the first Via selection cannot satisfy the final durable draft check.
+  await form.getByLabel('Enter manually', { exact: true }).check();
+  await expect(form.getByLabel('Enter manually', { exact: true })).toBeChecked();
+  await form.getByLabel('Estimated duration minutes', { exact: true }).fill('42');
+  const intent = { fromPlaceId: from.id, toPlaceId: to.id, waypointPlaceIds: [via.id],
+    waypointRouteVertexIndices: [null], mode, route: null, durationChange: { kind: 'setManual', minutes: 42 } };
+  await expect.poll(async () => {
+    const structure = (await savedTrip(page, tripId))?.structure;
+    return Object.values(structure?.drafts ?? {}).filter(draft => draft.route.kind === 'segment-create')
+      .map(draft => ({ generation: draft.generation, payload: draft.payload }));
+  }).toMatchObject([{ generation: expect.any(Number), payload: { value: intent } }]);
+
+  const path = endpoint + '/segments/receipt';
+  const posts: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (request.method() === 'POST' && [path, path + '/operations'].includes(url.pathname)) posts.push(url.pathname);
+  });
+  const createdResponse = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === path);
+  await save.click();
   const response = await createdResponse;
-  expect(response.ok(), await response.text()).toBeTruthy();
-  const created = (await response.json()).data;
+  await applied(response, 'segment-create', { segment: { id: expect.any(String) } });
+  expect(response.request().postDataJSON().value).toMatchObject(intent);
+  const receipt = await response.json();
+  const created = receipt.result.segment;
+  await settled(receipt.operationId);
   await page.reload();
   await open(created.id);
   await expect(form.getByLabel('From place')).toHaveValue(from.id);
   await expect(form.getByLabel('To place')).toHaveValue(to.id);
   await expect(waypoint).toHaveValue(via.id);
-  await expect(form.getByLabel('Enter manually', { exact: true })).toBeChecked();
+  // Reopening retains the saved Manual estimate without staging a second duration change.
+  await expect(form.getByLabel('Keep duration', { exact: true })).toBeChecked();
   await expect(form.getByLabel('Estimated duration minutes', { exact: true })).toHaveValue('42');
-  const persisted = (await state()).segmentsById[created.id];
+  const reloaded = await state();
+  expect(posts).toEqual([path + '/operations', path]);
+  expect(reloaded.segmentOrder).toEqual([...moved.segmentOrder, created.id]);
+  const persisted = reloaded.segmentsById[created.id];
   expect(persisted).toMatchObject({ fromPlaceId: from.id, toPlaceId: to.id, waypointPlaceIds: [via.id],
     waypointRouteVertexIndices: [null], route: null, mode, estimatedDurationSource: 'Manual', estimatedDurationMinutes: 42 });
   expect(persisted.effectiveRoute.coordinates).toEqual([[23,38],[23.1,38],[23.2,38]]);
@@ -119,8 +144,11 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   expect(canonical.capabilities).toMatchObject({ canEdit: false, canDelete: false, canReorder: false, canAddChildren: false });
   await expect(protectedCard.locator('.trip-editor-region-card__header').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await expect(protectedCard.getByRole('button', { name: 'Add Area', exact: true })).toHaveCount(0);
-  const denied = await page.request.post(`${endpoint}/regions/${canonical.id}/areas`, { headers,
-    data: { name: 'Forbidden Area', notesHtml: null, fillHex: '#123456', geometry: { type: 'Polygon', coordinates: [[[23,38],[24,38],[24,39],[23,38]]] } } });
-  expect(denied.status()).toBe(403);
+  // The protected owner checks canonical membership before issuing a permit.
+  const denial = await capturePost(page, `${endpoint}/regions/${canonical.id}/areas/receipt/operations`, '4');
+  await expect(create(page, tripId, { kind: 'area-create', region: canonical.id, value: {
+    name: 'Forbidden Area', notesHtml: null, fillHex: '#123456', geometry: { type: 'Polygon', coordinates: [[[23,38],[24,38],[24,39],[23,38]]] }
+  } })).rejects.toThrow('Protected Trip save is unavailable');
+  expect(denial()).toMatchObject({ status: 403, body: { code: 'mutation-operation-forbidden' } });
   expect((await state()).areasById).toEqual(moved.areasById);
 });

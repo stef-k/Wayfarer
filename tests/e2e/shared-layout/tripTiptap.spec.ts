@@ -1,3 +1,4 @@
+import { applied, editorIngress } from './editorWrites';
 import { expect, test } from '@playwright/test';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
@@ -54,11 +55,12 @@ test('Batch 1 portable title and publication credits', async ({ page }, testInfo
   await page.getByLabel('Username').fill(config.username);
   await page.getByLabel('Password').fill(config.password);
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
+  await editorIngress(page);
   await page.goto(`/User/Trip/Edit/${tripId}`);
   const form = page.locator('#trip-editor-metadata-form');
   const publication = form.getByLabel('Public trip', { exact: true });
   const save = page.getByRole('button', { name: 'Save settings & Continue', exact: true });
-  const receipt = () => page.waitForResponse(r => r.url().endsWith('/metadata/conditional') && r.request().method() === 'PATCH');
+  const receipt = () => page.waitForResponse(r => new URL(r.url()).pathname === `/api/trips/${tripId}/editor/metadata/conditional` && r.request().method() === 'PATCH');
   // The shared recovery journey may already have made this fixture private.
   await expect(form).not.toHaveAttribute('inert', '');
   if (await publication.isChecked()) {
@@ -86,10 +88,13 @@ test('Batch 1 portable title and publication credits', async ({ page }, testInfo
   await page.getByRole('button', { name: 'Add Segment', exact: true }).click();
   await page.locator('[data-segment-field="title"]').fill('Morning walk');
   await page.locator('[data-segment-field="mode"]').selectOption('walk');
-  const segmentSaved = page.waitForResponse(r => r.url().endsWith('/segments') && r.request().method() === 'POST');
+  const segmentSaved = page.waitForResponse(r => r.request().method() === 'POST' &&
+    new URL(r.url()).pathname === `/api/trips/${tripId}/editor/segments/receipt` && r.request().postDataJSON().value.title === 'Morning walk');
   await page.getByRole('button', { name: 'Save Segment', exact: true }).click();
   const created = await segmentSaved;
-  expect(created.ok(), await created.text()).toBeTruthy();
+  await applied(created, 'segment-create', { segment: { id: expect.any(String) } });
+  const state = await (await page.request.get(`/api/trips/${tripId}/editor`)).json();
+  expect(state.segmentsById[(await created.json()).result.segment.id].title).toBe('Morning walk');
   await page.goto(`/Public/Trips/${tripId}`);
   await expect(page.locator('.segment-list-item').filter({ hasText: 'Morning walk' }).first()).toBeVisible();
   await page.locator('details:visible').filter({ has: page.getByText('Credits', { exact: true }) }).first().locator('summary').click();

@@ -31,8 +31,17 @@ public static class SharedLayoutFixture
             if (!owned && await db.Trips.AnyAsync(trip => trip.Id == manifest.TripId || trip.UserId == manifest.UserId))
                 throw new InvalidOperationException("Shared-layout Trip ownership mismatch.");
 
-            if (owned) await RemovePendingWarmupAsync(db, manifest.TripId);
-            await VerifyWarmupGoneAsync(db, manifest.TripId);
+            // Account deletion also cascades version and composition Trips. Quartz has no such FK.
+            if (owned)
+            {
+                var trips = await db.Trips.Where(trip => trip.UserId == manifest.UserId).Select(trip => trip.Id).ToArrayAsync();
+                foreach (var id in trips)
+                {
+                    await RemovePendingWarmupAsync(db, id);
+                    await VerifyWarmupGoneAsync(db, id);
+                }
+            }
+            else await VerifyWarmupGoneAsync(db, manifest.TripId);
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM public.trip_metadata_receipts WHERE subject_id = {manifest.UserId}");
             await db.Groups.Where(group => group.OwnerUserId == manifest.UserId).ExecuteDeleteAsync();
             await db.Trips.Where(trip => trip.Id == manifest.TripId && trip.UserId == manifest.UserId).ExecuteDeleteAsync();

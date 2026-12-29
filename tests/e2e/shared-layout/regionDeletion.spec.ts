@@ -1,3 +1,4 @@
+import { create, editorIngress } from './editorWrites';
 import { expect, test } from '@playwright/test';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
@@ -10,17 +11,13 @@ test('four-way Region preservation keeps Areas usable in Unassigned Places', asy
   await page.getByLabel('Username').fill(config.username);
   await page.getByLabel('Password').fill(config.password);
   await Promise.all([page.waitForURL(url => !url.pathname.endsWith('/Account/Login')), page.getByRole('button', { name: 'Log in' }).click()]);
+  await editorIngress(page);
   await page.goto(`/User/Trip/Edit/${tripId}`);
   await expect(page.locator('.trip-editor-workspace')).toBeVisible();
-  const token = await page.locator('#trip-editor-antiforgery input').inputValue();
-  const post = async (path: string, data: unknown) => {
-    const response = await page.request.post(endpoint + path, { headers: { RequestVerificationToken: token }, data });
-    expect(response.ok(), await response.text()).toBeTruthy(); return (await response.json()).data;
-  };
-  const source = await post('/regions', { name: 'Preserve this Region', notesHtml: '<p>Region metadata</p>', coverImage: null, center: null });
+  const source = await create(page, tripId, { kind: 'region-create', value: { name: 'Preserve this Region', notesHtml: '<p>Region metadata</p>', coverImage: null, center: null } });
   const polygon = { type: 'Polygon', coordinates: [[[23,37],[24,37],[24,38],[23,38],[23,37]], [[23.2,37.2],[23.2,37.4],[23.4,37.4],[23.4,37.2],[23.2,37.2]]] };
-  const area = await post(`/regions/${source.id}/areas`, { name: 'Kept polygon with hole', notesHtml: '<p>Area notes</p>', fillHex: '#123456', geometry: polygon });
-  const second = await post(`/regions/${source.id}/areas`, { name: 'Second kept Area', notesHtml: null, fillHex: '#abcdef', geometry: polygon });
+  const area = await create(page, tripId, { kind: 'area-create', region: source.id, value: { name: 'Kept polygon with hole', notesHtml: '<p>Area notes</p>', fillHex: '#123456', geometry: polygon } });
+  const second = await create(page, tripId, { kind: 'area-create', region: source.id, value: { name: 'Second kept Area', notesHtml: null, fillHex: '#abcdef', geometry: polygon } });
   await page.reload();
   const card = page.locator(`[data-region-id="${source.id}"]`);
   await card.locator('.trip-editor-region-card__header').getByRole('button', { name: 'Edit', exact: true }).click();
