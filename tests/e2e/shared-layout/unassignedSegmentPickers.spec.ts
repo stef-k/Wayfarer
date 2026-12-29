@@ -1,5 +1,6 @@
 import { applied, capturePost, create, editorIngress } from './editorWrites';
 import { expect, test } from '@playwright/test';
+import { savedTrip } from './tripCustody';
 import { loadSharedLayoutConfig } from './sharedLayoutConfig';
 
 /** One real persistence journey covers #847 selection and the merged #848 preservation boundary. */
@@ -64,8 +65,20 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   await form.locator('.rich-notes-content').fill('Edited preserved route');
   const savedExisting = page.waitForResponse(r => r.request().method() === 'PATCH' &&
     new URL(r.url()).pathname === `${endpoint}/segments/${existing.id}/conditional/receipt`);
-  await page.getByRole('button', { name: 'Save Segment', exact: true }).click();
-  await applied(await savedExisting, 'segment-fields', { id: existing.id });
+  const save = page.getByRole('button', { name: 'Save Segment', exact: true });
+  await save.click();
+  const patch = await savedExisting;
+  await applied(patch, 'segment-fields', { id: existing.id });
+  // A receipt precedes local settlement. Reloading with this reservation can block any Segment create.
+  const settled = async (operationId: string) => {
+    await expect.poll(async () => {
+      const structure = (await savedTrip(page, tripId))?.structure;
+      return { state: structure?.outcomes[operationId]?.state,
+        reserved: structure?.attempts.some(attempt => attempt.permit.operationId === operationId) };
+    }).toEqual({ state: 'applied', reserved: false });
+    await expect(save).toBeEnabled();
+  };
+  await settled((await patch.json()).operationId);
   await page.reload();
   const edited = (await state()).segmentsById[existing.id];
   expect(edited.notesHtml).toContain('Edited preserved route');
@@ -78,21 +91,38 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   await form.getByLabel('From place').selectOption(from.id);
   await form.getByLabel('To place').selectOption(to.id);
   await form.getByLabel('Transport mode').selectOption(mode);
-  // Manual duration requires an active profile with an automatic estimate.
-  await form.getByLabel('Enter manually', { exact: true }).check();
-  await expect(form.getByLabel('Enter manually', { exact: true })).toBeChecked();
-  await form.getByLabel('Estimated duration minutes', { exact: true }).fill('42');
   await form.getByLabel('Place to add').selectOption(via.id);
   await form.getByRole('button', { name: 'Add intermediate place', exact: true }).click();
   const waypoint = form.getByLabel(/Intermediate place 1:/);
   await waypoint.selectOption(alternate.id);
   await waypoint.selectOption(via.id);
   for (const id of [from.id, to.id, via.id]) await expect(form.getByLabel('Place to add').locator(`option[value="${id}"]`)).toHaveCount(0);
-  const createdResponse = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === endpoint + '/segments/receipt');
-  await page.getByRole('button', { name: 'Save Segment', exact: true }).click();
+  // Edit duration last so the first Via selection cannot satisfy the final durable draft check.
+  await form.getByLabel('Enter manually', { exact: true }).check();
+  await expect(form.getByLabel('Enter manually', { exact: true })).toBeChecked();
+  await form.getByLabel('Estimated duration minutes', { exact: true }).fill('42');
+  const intent = { fromPlaceId: from.id, toPlaceId: to.id, waypointPlaceIds: [via.id],
+    waypointRouteVertexIndices: [null], mode, route: null, durationChange: { kind: 'setManual', minutes: 42 } };
+  await expect.poll(async () => {
+    const structure = (await savedTrip(page, tripId))?.structure;
+    return Object.values(structure?.drafts ?? {}).filter(draft => draft.route.kind === 'segment-create')
+      .map(draft => ({ generation: draft.generation, payload: draft.payload }));
+  }).toMatchObject([{ generation: expect.any(Number), payload: { value: intent } }]);
+
+  const path = endpoint + '/segments/receipt';
+  const posts: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (request.method() === 'POST' && [path, path + '/operations'].includes(url.pathname)) posts.push(url.pathname);
+  });
+  const createdResponse = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === path);
+  await save.click();
   const response = await createdResponse;
   await applied(response, 'segment-create', { segment: { id: expect.any(String) } });
-  const created = (await response.json()).result.segment;
+  expect(response.request().postDataJSON().value).toMatchObject(intent);
+  const receipt = await response.json();
+  const created = receipt.result.segment;
+  await settled(receipt.operationId);
   await page.reload();
   await open(created.id);
   await expect(form.getByLabel('From place')).toHaveValue(from.id);
@@ -101,7 +131,10 @@ test('Unassigned Segment pickers persist endpoints and waypoints after Region pr
   // Reopening retains the saved Manual estimate without staging a second duration change.
   await expect(form.getByLabel('Keep duration', { exact: true })).toBeChecked();
   await expect(form.getByLabel('Estimated duration minutes', { exact: true })).toHaveValue('42');
-  const persisted = (await state()).segmentsById[created.id];
+  const reloaded = await state();
+  expect(posts).toEqual([path + '/operations', path]);
+  expect(reloaded.segmentOrder).toEqual([...moved.segmentOrder, created.id]);
+  const persisted = reloaded.segmentsById[created.id];
   expect(persisted).toMatchObject({ fromPlaceId: from.id, toPlaceId: to.id, waypointPlaceIds: [via.id],
     waypointRouteVertexIndices: [null], route: null, mode, estimatedDurationSource: 'Manual', estimatedDurationMinutes: 42 });
   expect(persisted.effectiveRoute.coordinates).toEqual([[23,38],[23.1,38],[23.2,38]]);
