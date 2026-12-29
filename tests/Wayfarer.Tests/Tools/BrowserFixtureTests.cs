@@ -146,7 +146,12 @@ public sealed class BrowserFixtureTests : TestBase
             var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(path));
             var userId = manifest.RootElement.GetProperty("userId").GetString()!;
             var tripId = manifest.RootElement.GetProperty("tripId").GetGuid();
+            // Composition creates additional owned Trips whose warmups outlive the account cascade.
+            var version = new Trip { Id = Guid.NewGuid(), UserId = userId, Name = "Browser version", UpdatedAt = DateTime.UtcNow };
+            db.Trips.Add(version);
+            await db.SaveChangesAsync();
             await SchedulePendingWarmupAsync(fixture, tripId);
+            await SchedulePendingWarmupAsync(fixture, version.Id);
             var owned = (await service.GetConnectionTokenStatusAsync(userId))!;
             Assert.NotNull(await service.ReplaceConnectionTokenAsync(userId, owned.TokenId, owned.IssuedAt));
             Assert.True(await SharedLayoutFixture.TryRunAsync("cleanup-layout", path, db));
@@ -155,7 +160,7 @@ public sealed class BrowserFixtureTests : TestBase
             await using var fresh = fixture.CreateContext();
             Assert.False(await fresh.Database.SqlQuery<bool>($"""
                 SELECT EXISTS (SELECT FROM qrtz_job_details WHERE sched_name = 'QuartzScheduler'
-                    AND job_group = 'CacheWarmup' AND job_name = {$"CacheWarmupJob-{tripId}"}) AS "Value"
+                    AND job_group = 'CacheWarmup' AND job_name IN ({$"CacheWarmupJob-{tripId}"}, {$"CacheWarmupJob-{version.Id}"})) AS "Value"
                 """).SingleAsync());
             var retained = await fresh.ApiTokens.SingleAsync(token => token.Id == foreign.TokenId);
             Assert.Equal(ApiTokenService.HashToken(foreign.Token), retained.TokenHash);
