@@ -27,6 +27,24 @@ wayfarerctl logs db --tail 100
 Do not begin by deleting containers, volumes, lock files, lifecycle receipts or
 generated deployment files.
 
+## Missing log messages
+
+From 2.0.0, a SQL diagnostic table stops updating even if it worked before.
+Check [Admin Logs or service output](operations.md#read-logs). For a specific
+account change, search Admin Audit Logs by actor or action instead.
+
+1. Match the time and search for the same `RequestId` across request messages.
+   For a background import check Admin Jobs and search for the import number
+   (for example `ImportId 42` or `import 42`). Background and startup events
+   may lack a request ID. Log levels can exclude informational messages.
+2. Check the configured log directory, volume mount, free space and service
+   account permissions. Failure to create the directory or open today's file
+   for append stops startup. PostgreSQL outages can still block readiness,
+   jobs, Admin access and data operations even when logging works.
+3. Compare the daily file with service output. Runtime disk or permission
+   failures can be silent. A file at 1 GiB can miss the rest of the day.
+   Preserve surviving copies promptly. There is no replay of missed events.
+
 ## Setup failed
 
 ### “Setup has not started”

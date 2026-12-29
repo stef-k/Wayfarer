@@ -112,6 +112,21 @@ result. Preserve receipts and retained state; see
 
 ## Read logs
 
+**Before upgrading to 2.0.0**, move any searches, exports or alerts that read
+technical messages from PostgreSQL to daily files or console output. Test the
+new workflow first. Rotating text files cannot reproduce a structured SQL history.
+
+- **Admin → Logs** lists, searches and downloads daily diagnostic files named
+  `wayfarer-YYYYMMDD.log` under `Storage:LogRoot` (normally `/var/log/wayfarer`
+  on production Linux, mounted from `app-logs` in Compose).
+- **Admin → Audit Logs** searches explicit application actions in PostgreSQL,
+  such as account edits. A request or error message alone creates no audit entry.
+  Both screens require the Admin role.
+
+For a native service use `sudo journalctl -u wayfarer -n 100`. For standalone
+Compose use `docker compose logs --tail 100 wayfarer` with the same project,
+files and environment as the running installation. For managed installations use
+
 ```sh
 wayfarerctl logs
 wayfarerctl logs wayfarer --follow
@@ -125,6 +140,34 @@ Tail counts must be between 1 and 10000.
 The operator withholds known credential/key-material lines, but logs are still
 administrator data. Do not paste secrets, tokens, private locations or connection
 strings into support reports.
+
+### Retention and recovery
+
+Wayfarer rolls files daily by local date and retains up to 31 files by default.
+At the 1 GiB file limit, further events can be lost until the next day. There
+is no size-based rollover. Daily cleanup also targets matching daily files at
+the log root with local creation times older than one calendar month. Copies
+can have new creation times. Neither rule guarantees a full month of messages.
+Journal, container and collector retention depend on the host.
+
+A separate daily job removes application audit rows strictly older than two
+years measured in UTC. This also applies to expired rows after a restore.
+Neither job cleans up old SQL diagnostics.
+
+Through v1.9.19 the logger could create a separate lowercase `auditlogs` table.
+From v1.9.20 it could still write to a compatible table without creating one.
+Version 2.0.0 leaves these records in place and stops all new diagnostic writes.
+The separate application table `"AuditLogs"` continues to receive explicit actions.
+
+Old diagnostics can persist indefinitely in the database and full dumps.
+Restoring a database under 2.0.0 does not restart the SQL feed. An older binary
+could resume writes or create the table depending on version, visible schema
+and permissions. This does not establish downgrade support.
+
+Archive needed files separately before replacing storage. Restrict host,
+journal, volume, database and backup access independently. Logs can reveal
+identities, locations, paths and exception details. Share only redacted excerpts.
+See [missing messages](troubleshooting.md#missing-log-messages) for delivery limits.
 
 ## Recover a user account
 
